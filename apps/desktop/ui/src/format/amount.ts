@@ -63,6 +63,28 @@ export function formatAmount(
   return { text: negative ? `(${magnitude})` : magnitude, negative, magnitude };
 }
 
+/**
+ * Decimal text in the reader's own marks, with as many places as it was written with:
+ * for a figure whose commodity is known only by its code, as in a record of changes.
+ */
+export function formatDecimal(amount: string, locale: string): ShownAmount {
+  const places = amount.split(".")[1]?.length ?? 0;
+  return formatAmount(
+    amount,
+    { id: "", kind: "other", code: "", name: "", scale: places },
+    {
+      locale,
+    },
+  );
+}
+
+/** A moment, such as when a change was made, in the reader's own way of writing it. */
+export function formatMoment(at: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(at),
+  );
+}
+
 /** The locale to format figures and dates for: the one the reader's system is set to. */
 export function readerLocale(): string {
   return typeof navigator === "undefined" ? "en" : navigator.language;

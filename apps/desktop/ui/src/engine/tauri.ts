@@ -25,6 +25,7 @@ export function tauriTransport(): Transport {
     currencies: () => call("currencies"),
     openBook: () => call("open_book"),
     createBook: (request) => call("create_book", { request }),
+    importBook: () => call("import_book"),
     closeBook: () => call("close_book"),
     dispatch: (command) => call("dispatch", { command }),
     query: (query) => call("query", { query }),

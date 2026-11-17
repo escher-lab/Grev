@@ -5,7 +5,6 @@ use std::fmt;
 
 use crate::changes::{self, StoredChangeSet};
 use crate::error::StoreError;
-use crate::queries::Queries;
 use crate::store::Store;
 
 /// Something wrong with a book. A healthy book has none.
@@ -42,6 +41,12 @@ pub enum Problem {
     },
     /// A change set was left open, which a finished write never does.
     OpenChangeSet,
+    /// An account's kept balance is not the sum of its splits.
+    BalanceOutOfStep {
+        account: String,
+        kept: i64,
+        actual: i64,
+    },
 }
 
 impl Problem {
@@ -56,6 +61,7 @@ impl Problem {
             Problem::HistoryUnlinked { .. } => "verify.history_unlinked",
             Problem::HistoryUnsealed { .. } => "verify.history_unsealed",
             Problem::OpenChangeSet => "verify.open_change_set",
+            Problem::BalanceOutOfStep { .. } => "verify.balance_out_of_step",
         }
     }
 }
@@ -85,6 +91,14 @@ impl fmt::Display for Problem {
             }
             Problem::HistoryUnsealed { seq } => write!(f, "change set {seq} was never sealed"),
             Problem::OpenChangeSet => write!(f, "a change set was left open"),
+            Problem::BalanceOutOfStep {
+                account,
+                kept,
+                actual,
+            } => write!(
+                f,
+                "account {account} is kept at a balance of {kept}, but its splits sum to {actual}"
+            ),
         }
     }
 }
@@ -136,6 +150,31 @@ impl Store {
             }
         }
 
+        // Every kept balance against the splits it stands for, both ways round: an account
+        // with splits but no kept balance is as wrong as a kept balance with no account.
+        let mut statement = conn.prepare(
+            "WITH actual AS (SELECT account_id, SUM(quantity) AS quantity
+                               FROM split GROUP BY account_id)
+             SELECT a.id, COALESCE(b.quantity, 0), COALESCE(t.quantity, 0)
+               FROM account a
+               LEFT JOIN account_balance b ON b.account_id = a.id
+               LEFT JOIN actual t ON t.account_id = a.id
+              WHERE COALESCE(b.quantity, 0) <> COALESCE(t.quantity, 0)
+             UNION ALL
+             SELECT b.account_id, b.quantity, 0
+               FROM account_balance b
+              WHERE NOT EXISTS (SELECT 1 FROM account a WHERE a.id = b.account_id)
+              ORDER BY 1",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::BalanceOutOfStep {
+                account: row.get(0)?,
+                kept: row.get(1)?,
+                actual: row.get(2)?,
+            });
+        }
+
         let open: Option<String> = conn.query_row(
             "SELECT change_set_id FROM change_context WHERE id = 1",
             [],
@@ -152,7 +191,6 @@ impl Store {
     /// Recomputes every change set's seal and follows each device's chain from its start.
     fn verify_history(&self, problems: &mut Vec<Problem>) -> Result<(), StoreError> {
         let conn = self.conn();
-        let queries = Queries::new(conn);
         let sql = format!(
             "SELECT {} FROM change_set ORDER BY seq",
             StoredChangeSet::COLUMNS
@@ -172,11 +210,7 @@ impl Store {
             match &set.hash {
                 None => problems.push(Problem::HistoryUnsealed { seq: set.seq }),
                 Some(hash) => {
-                    let id = set.id.parse().map_err(|_| {
-                        StoreError::corrupt(format!("change set {} has an unreadable id", set.seq))
-                    })?;
-                    let changes = queries.changes_of(id)?;
-                    if &changes::seal(&set, &changes) != hash {
+                    if &changes::seal_recorded(conn, &set)? != hash {
                         problems.push(Problem::HistoryAltered { seq: set.seq });
                     }
                 }

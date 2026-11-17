@@ -60,6 +60,8 @@ pub struct Split {
     /// transaction's currency.
     pub quantity: Amount,
     pub memo: String,
+    /// A short label for what the split does, such as Buy, Sell or Interest.
+    pub action: String,
     pub reconcile: ReconcileState,
 }
 
@@ -72,6 +74,7 @@ pub struct Transaction {
     pub description: String,
     /// A cheque number, reference or other short identifier.
     pub number: Option<String>,
+    pub notes: String,
     pub splits: Vec<Split>,
 }
 
@@ -233,6 +236,7 @@ mod tests {
             value: Amount::from_minor(value),
             quantity: Amount::from_minor(quantity),
             memo: String::new(),
+            action: String::new(),
             reconcile: ReconcileState::default(),
         }
     }
@@ -244,6 +248,7 @@ mod tests {
             currency: commodity(USD),
             description: "Test".into(),
             number: None,
+            notes: String::new(),
             splits,
         }
     }

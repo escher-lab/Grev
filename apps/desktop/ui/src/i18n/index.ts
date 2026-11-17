@@ -27,6 +27,16 @@ export function useT(): Translate {
   return useCallback((id, values) => i18n._(id, values), [i18n]);
 }
 
+/** The message under `id` if the catalogue has one, and `fallback` if not. */
+export function translateOr(
+  t: Translate,
+  id: string,
+  fallback: string,
+  values?: Record<string, string | number>,
+): string {
+  return isMessageId(id) ? t(id, values) : fallback;
+}
+
 /** Words for a recorded action, such as: Post transaction “Weekly shop”. */
 export function describeAction(t: Translate, action: Reversible): string {
   const id = `action.${action.command}`;

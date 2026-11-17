@@ -27,6 +27,10 @@ use ts_rs::TS;
 pub enum Command {
     CreateAccount(CreateAccount),
     PostTransaction(PostTransaction),
+    EditTransaction(EditTransaction),
+    DeleteTransaction(DeleteTransaction),
+    /// Mark a transaction's splits in one account as cleared, or not.
+    SetCleared(SetCleared),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -74,12 +78,19 @@ pub struct PostTransaction {
     #[serde(default)]
     #[ts(optional)]
     pub currency: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
     pub splits: Vec<NewSplit>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSplit {
+    /// In an edit, the id of the split this replaces. Leave out for a new split.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
     /// The account, by id or by path. A path may be shortened to its last part or parts
     /// when that still names exactly one account: `Groceries` for `Expenses:Groceries`.
     pub account: String,
@@ -93,6 +104,56 @@ pub struct NewSplit {
     #[serde(default)]
     #[ts(optional)]
     pub memo: Option<String>,
+    /// A short label such as Buy, Sell or Interest.
+    #[serde(default)]
+    #[ts(optional)]
+    pub action: Option<String>,
+}
+
+/// Replaces a transaction's details and splits.
+///
+/// Splits are matched by id. A split that is left out is removed; one without an id is
+/// added. Details that are left out keep their current values.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditTransaction {
+    pub id: String,
+    /// The posting date, as `YYYY-MM-DD`.
+    pub date: String,
+    pub description: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub number: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    pub splits: Vec<NewSplit>,
+    /// A split that has been reconciled may only be changed or removed when this is set.
+    /// Without it, the edit is refused with `transaction.reconciled`, so that the person
+    /// can be asked first.
+    #[serde(default)]
+    pub confirm_reconciled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteTransaction {
+    pub id: String,
+    /// As for an edit: needed to delete a transaction with a reconciled split.
+    #[serde(default)]
+    pub confirm_reconciled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCleared {
+    pub transaction: String,
+    /// The account whose splits change, by id or by path.
+    pub account: String,
+    pub cleared: bool,
 }
 
 /// What a command did.
@@ -135,12 +196,16 @@ pub struct BookChanged {
 pub enum CommandResult {
     AccountCreated(Created),
     TransactionPosted(Created),
+    TransactionEdited(Created),
+    TransactionDeleted(Created),
+    ClearedChanged(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
     NothingToRedo,
 }
 
+/// The record a command created or changed.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Created {
@@ -178,6 +243,47 @@ pub enum Query {
     Accounts,
     History(HistoryQuery),
     Verify,
+    /// One window of an account's register.
+    Register(RegisterQuery),
+    /// One transaction with all its splits.
+    Transaction(TransactionQuery),
+    /// Earlier transactions whose description starts with some text, for autocomplete.
+    Suggest(SuggestQuery),
+    /// Everything ever done to one transaction.
+    TransactionHistory(TransactionQuery),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterQuery {
+    /// The account, by id or by path.
+    pub account: String,
+    /// Which transactions to list, in the filter language: words to look for, and
+    /// `account:`, `amount>`, `amount<`, `amount:`, `from:`, `to:` and `state:` terms.
+    #[serde(default)]
+    pub filter: String,
+    /// The first row to return, counting from 0 among the transactions the filter keeps.
+    pub offset: u32,
+    /// How many rows to return. At most 1,000.
+    pub limit: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionQuery {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestQuery {
+    /// What has been typed so far.
+    pub text: String,
+    /// Only transactions that touch this account, by id or by path.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    pub limit: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -195,6 +301,194 @@ pub enum Answer {
     Accounts(AccountsView),
     History(HistoryView),
     Verify(VerifyView),
+    Register(RegisterView),
+    Transaction(TransactionView),
+    Suggest(SuggestionsView),
+    TransactionHistory(TransactionHistoryView),
+}
+
+// ---------------------------------------------------------------------------------------
+// The register
+// ---------------------------------------------------------------------------------------
+
+/// A window of an account's register, with the account's figures.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterView {
+    pub account: AccountView,
+    /// How many transactions the account has.
+    pub total_count: u32,
+    /// How many of them the filter keeps.
+    pub match_count: u32,
+    /// The position of the first row returned, among those the filter keeps.
+    pub offset: u32,
+    pub rows: Vec<RegisterRow>,
+    /// The account's balance, and the parts of it that are cleared and reconciled, signed
+    /// the way a person reads them.
+    pub balance: String,
+    pub cleared: String,
+    pub reconciled: String,
+    /// Filter terms that could not be understood, and so were left out.
+    pub ignored: Vec<String>,
+}
+
+/// One transaction as an account's register shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRow {
+    pub transaction_id: String,
+    /// The row's position among those the filter keeps, counting from 0.
+    pub index: u32,
+    pub date: String,
+    pub number: Option<String>,
+    pub description: String,
+    /// The memo on this account's split.
+    pub memo: String,
+    /// What the transaction did to this account, in its own commodity, debits positive.
+    pub amount: String,
+    /// The account's balance once this transaction is counted, signed the way a person
+    /// reads it. It counts every transaction, including those the filter hides.
+    pub balance: String,
+    pub state: ReconcileState,
+    pub other: OtherSide,
+    /// Whether the register can edit it in place: every split is in the transaction's
+    /// currency. Others open in full.
+    pub simple: bool,
+}
+
+/// Where the money in a register row came from or went.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum OtherSide {
+    /// One other account.
+    Account(OtherAccount),
+    /// Several other accounts.
+    Split(SplitCount),
+    /// No other account: every split is in this one.
+    None,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherAccount {
+    pub id: String,
+    pub path: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitCount {
+    pub count: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReconcileState {
+    Unreconciled,
+    Cleared,
+    Reconciled,
+}
+
+/// A transaction with all its splits.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionView {
+    pub id: String,
+    pub date: String,
+    pub number: Option<String>,
+    pub description: String,
+    pub notes: String,
+    pub currency: CommodityView,
+    pub entered_at: String,
+    pub splits: Vec<SplitView>,
+    /// Whether every split is in the transaction's currency.
+    pub simple: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitView {
+    pub id: String,
+    pub account_id: String,
+    pub account_path: String,
+    /// The commodity the account holds.
+    pub commodity: CommodityView,
+    /// In the account's commodity, debits positive.
+    pub quantity: String,
+    /// In the transaction's currency, debits positive.
+    pub value: String,
+    pub memo: String,
+    pub action: String,
+    pub state: ReconcileState,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionsView {
+    /// For each matching description, the latest transaction that had it.
+    pub transactions: Vec<TransactionView>,
+}
+
+// ---------------------------------------------------------------------------------------
+// A transaction's history
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionHistoryView {
+    /// Oldest first.
+    pub entries: Vec<TransactionHistoryEntry>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionHistoryEntry {
+    pub change_set: ChangeSetView,
+    pub actor: String,
+    pub changes: Vec<TransactionChange>,
+}
+
+/// One thing a change set did to a transaction.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TransactionChange {
+    Created,
+    Deleted,
+    /// One of the transaction's own details changed.
+    Field(FieldChange),
+    SplitAdded(SplitChange),
+    SplitRemoved(SplitChange),
+    /// Something about an existing split changed.
+    SplitChanged(SplitFieldChange),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldChange {
+    /// `date`, `number`, `description`, `notes` or `currency`.
+    pub field: String,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitChange {
+    pub account: String,
+    /// In the account's commodity, debits positive.
+    pub amount: String,
+    pub commodity: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitFieldChange {
+    /// The account the split is in, after the change.
+    pub account: String,
+    /// `account`, `amount`, `value`, `memo`, `action` or `state`.
+    pub field: String,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -378,6 +672,47 @@ pub struct CurrencyChoice {
 }
 
 // ---------------------------------------------------------------------------------------
+// Importing
+// ---------------------------------------------------------------------------------------
+
+/// What an import brought across, and everything it adjusted or left behind.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    /// The name of the file it came from.
+    pub source: String,
+    /// How the file was saved: `xml`, `compressed_xml` or `sqlite`.
+    pub format: String,
+    pub commodities: u32,
+    pub accounts: u32,
+    pub transactions: u32,
+    pub splits: u32,
+    /// How many accounts' balances were checked, once written, against the file.
+    pub balances_checked: u32,
+    pub notes: Vec<ImportNote>,
+}
+
+/// One kind of adjustment or omission, with how often it happened.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportNote {
+    /// A stable code such as `import.prices`, for the interface to put into words.
+    pub code: String,
+    pub count: u32,
+    /// Particulars in English: a few examples, or what was done.
+    pub detail: String,
+}
+
+/// The book an import made, now open, and the import's report.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportOutcome {
+    pub session: Session,
+    /// `null` when the person closed the file or folder picker without choosing.
+    pub report: Option<ImportReport>,
+}
+
+// ---------------------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------------------
 
@@ -472,6 +807,16 @@ impl From<&books_store::ChangeSetRecord> for Reversible {
         Reversible {
             command: set.command.clone(),
             detail: set.detail.clone(),
+        }
+    }
+}
+
+impl From<books_domain::ReconcileState> for ReconcileState {
+    fn from(state: books_domain::ReconcileState) -> Self {
+        match state {
+            books_domain::ReconcileState::Unreconciled => ReconcileState::Unreconciled,
+            books_domain::ReconcileState::Cleared => ReconcileState::Cleared,
+            books_domain::ReconcileState::Reconciled => ReconcileState::Reconciled,
         }
     }
 }

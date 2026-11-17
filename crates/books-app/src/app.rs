@@ -1,33 +1,42 @@
-//! Running commands and answering queries.
+//! Opening a book, and the one way to use it: commands and queries.
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
 use books_domain::commodity::{KnownCurrency, known_currency};
-use books_domain::{
-    Account, AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind, Date,
-    ReconcileState, Split, SplitId, Transaction, TransactionError, TransactionId,
-};
+use books_domain::{AccountId, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind};
 use books_store::{
-    BookRow, ChangeSetRecord, NewChangeSet, SCHEMA_VERSION, Stamp, Store, StoreError, Touched,
+    BookRow, ChangeSetRecord, NewChangeSet, SCHEMA_VERSION, Stamp, Store, StoreError,
 };
 
 use crate::accounts::AccountIndex;
 use crate::api::{
     AccountsView, Answer, BookView, ChangeSetView, Command, CommandResult, CommodityView,
-    CreateAccount, Created, HistoryEntryView, HistoryView, Outcome, PostTransaction, ProblemView,
-    Query, Reversible, UndoState, VerifyView,
+    HistoryEntryView, HistoryView, Outcome, ProblemView, Query, Reversible, UndoState, VerifyView,
 };
 use crate::chart;
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
+use crate::register::RegisterCache;
 
 /// The stable codes recorded against each change set. The interface turns them into
 /// words; they are never shown as they are.
 pub mod commands {
     pub const BOOK_CREATE: &str = "book.create";
+    pub const BOOK_IMPORT: &str = "book.import";
+    /// Made-up transactions, added to a sample book for measuring and showing the app.
+    pub const BOOK_SAMPLE: &str = "book.sample";
     pub const ACCOUNT_CREATE: &str = "account.create";
     pub const TRANSACTION_POST: &str = "transaction.post";
+    pub const TRANSACTION_EDIT: &str = "transaction.edit";
+    pub const TRANSACTION_DELETE: &str = "transaction.delete";
+    pub const TRANSACTION_CLEAR: &str = "transaction.clear";
+    pub const TRANSACTION_UNCLEAR: &str = "transaction.unclear";
+
+    /// The actions that bring a book into being. They are never offered for undo:
+    /// undoing one would leave a database with no book in it.
+    pub(crate) const FOUNDING: &[&str] = &[BOOK_CREATE, BOOK_IMPORT];
 }
 
 /// What a new book starts with.
@@ -87,18 +96,33 @@ impl BookPlan {
     }
 }
 
-/// What a command produced: its result, the change set that recorded it, and the rows
+/// What a command produced: its result, the change set that recorded it, and the tables
 /// it altered.
-type Done = (CommandResult, Option<ChangeSetRecord>, Vec<Touched>);
+pub(crate) type Done = (CommandResult, Option<ChangeSetRecord>, Vec<String>);
 
 /// An open book, and the one way to use it.
 pub struct App {
-    store: Store,
-    identity: Identity,
-    environment: Box<dyn Environment>,
+    pub(crate) store: Store,
+    pub(crate) identity: Identity,
+    pub(crate) environment: Box<dyn Environment>,
+    /// The register last asked for, kept until the book changes.
+    pub(crate) register: RefCell<Option<RegisterCache>>,
 }
 
 impl App {
+    pub(crate) fn assemble(
+        store: Store,
+        identity: Identity,
+        environment: Box<dyn Environment>,
+    ) -> Self {
+        Self {
+            store,
+            identity,
+            environment,
+            register: RefCell::new(None),
+        }
+    }
+
     /// Creates a book in `dir` and opens it.
     pub fn create(dir: &Path, book: &NewBook, identity: Identity) -> Result<Self, AppError> {
         Self::create_with(dir, book, identity, Box::new(SystemEnvironment))
@@ -111,17 +135,10 @@ impl App {
         environment: Box<dyn Environment>,
     ) -> Result<Self, AppError> {
         let plan = BookPlan::new(book)?;
-        let mut app = Self {
-            store: Store::create(dir)?,
-            identity,
-            environment,
-        };
+        let mut app = Self::assemble(Store::create(dir)?, identity, environment);
         if let Err(error) = app.initialise(&plan) {
-            // Do not leave behind a database with no book in it.
             drop(app);
-            for suffix in ["", "-wal", "-shm"] {
-                let _ = fs::remove_file(dir.join(format!("{}{suffix}", Store::DATABASE_FILE)));
-            }
+            remove_half_made_book(dir);
             return Err(error);
         }
         Ok(app)
@@ -137,11 +154,7 @@ impl App {
         identity: Identity,
         environment: Box<dyn Environment>,
     ) -> Result<Self, AppError> {
-        let app = Self {
-            store: Store::open(dir)?,
-            identity,
-            environment,
-        };
+        let app = Self::assemble(Store::open(dir)?, identity, environment);
         app.book()?;
         Ok(app)
     }
@@ -153,30 +166,22 @@ impl App {
         environment: Box<dyn Environment>,
     ) -> Result<Self, AppError> {
         let plan = BookPlan::new(book)?;
-        let mut app = Self {
-            store: Store::in_memory()?,
-            identity,
-            environment,
-        };
+        let mut app = Self::assemble(Store::in_memory()?, identity, environment);
         app.initialise(&plan)?;
         Ok(app)
     }
 
     /// Changes the book.
     pub fn dispatch(&mut self, command: Command) -> Result<Outcome, AppError> {
-        let (result, change_set, touched) = match command {
+        let (result, change_set, tables) = match command {
             Command::CreateAccount(request) => self.create_account(request)?,
             Command::PostTransaction(request) => self.post_transaction(request)?,
+            Command::EditTransaction(request) => self.edit_transaction(request)?,
+            Command::DeleteTransaction(request) => self.delete_transaction(request)?,
+            Command::SetCleared(request) => self.set_cleared(request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
-
-        let mut tables: Vec<String> = Vec::new();
-        for row in touched {
-            if !tables.contains(&row.table) {
-                tables.push(row.table);
-            }
-        }
         Ok(Outcome {
             result,
             change_set: change_set.as_ref().map(ChangeSetView::from),
@@ -187,14 +192,20 @@ impl App {
 
     /// Reads the book. The answer is always of the kind the query asked for.
     ///
-    /// Callers written in Rust can use the typed methods below instead and skip the
-    /// matching: [`App::book_view`], [`App::accounts_view`] and the rest.
+    /// Callers written in Rust can use the typed methods instead and skip the matching:
+    /// [`App::book_view`], [`App::accounts_view`], [`App::register_view`] and the rest.
     pub fn query(&self, query: Query) -> Result<Answer, AppError> {
         Ok(match query {
             Query::Book => Answer::Book(self.book_view()?),
             Query::Accounts => Answer::Accounts(self.accounts_view()?),
             Query::History(request) => Answer::History(self.history_view(request.limit)?),
             Query::Verify => Answer::Verify(self.verify_view()?),
+            Query::Register(request) => Answer::Register(self.register_view(&request)?),
+            Query::Transaction(request) => Answer::Transaction(self.transaction_view(&request.id)?),
+            Query::Suggest(request) => Answer::Suggest(self.suggest(&request)?),
+            Query::TransactionHistory(request) => {
+                Answer::TransactionHistory(self.transaction_history_view(&request.id)?)
+            }
         })
     }
 
@@ -259,10 +270,6 @@ impl App {
         })
     }
 
-    // -----------------------------------------------------------------------------------
-    // Commands
-    // -----------------------------------------------------------------------------------
-
     fn initialise(&mut self, plan: &BookPlan) -> Result<(), AppError> {
         let currency = Commodity::new(
             CommodityId::from_uuid(self.environment.new_uuid()),
@@ -293,225 +300,21 @@ impl App {
         Ok(())
     }
 
-    fn create_account(&mut self, request: CreateAccount) -> Result<Done, AppError> {
-        Account::validate_name(&request.name)?;
-        let book = self.book()?;
-        let index = AccountIndex::load(self.store.read())?;
-
-        let parent = request
-            .parent
-            .as_deref()
-            .map(|reference| index.resolve(reference))
-            .transpose()?;
-        let parent_id = parent.map(|row| row.account.id);
-        let kind = match (request.kind, parent) {
-            (Some(kind), _) => kind.into(),
-            (None, Some(parent)) => parent.account.kind,
-            (None, None) => return Err(AppError::AccountKindRequired),
-        };
-        if let Some(parent) = parent {
-            Account::validate_nesting(kind, parent.account.kind)?;
-        }
-        if index.has_child_named(parent_id, &request.name) {
-            return Err(AppError::AccountNameTaken { name: request.name });
-        }
-
-        // An account may be opened in a currency the book has not used before. The
-        // currency is then added in the same change set, so one undo removes both.
-        let mut new_commodity = None;
-        let commodity = match request.commodity.as_deref().map(str::trim) {
-            None | Some("") => parent.map_or(book.base_currency, |row| row.account.commodity),
-            Some(code) => match self.find_commodity(code)? {
-                Some(existing) => existing.id,
-                None => {
-                    let known =
-                        known_currency(code).ok_or_else(|| AppError::CommodityNotFound {
-                            code: code.to_owned(),
-                        })?;
-                    let currency = Commodity::new(
-                        CommodityId::from_uuid(self.environment.new_uuid()),
-                        CommodityKind::Currency,
-                        known.code,
-                        known.name,
-                        known.scale(),
-                    )?;
-                    let id = currency.id;
-                    new_commodity = Some(currency);
-                    id
-                }
-            },
-        };
-
-        let account = Account {
-            id: AccountId::from_uuid(self.environment.new_uuid()),
-            parent: parent_id,
-            name: request.name,
-            code: request
-                .code
-                .map(|code| code.trim().to_owned())
-                .filter(|code| !code.is_empty()),
-            kind,
-            commodity,
-            placeholder: request.placeholder,
-            hidden: false,
-        };
-
-        let new = self.change(
-            commands::ACCOUNT_CREATE,
-            &index.path_under(parent_id, &account.name),
-        );
-        let committed = self.store.write(&new, |writer| {
-            if let Some(currency) = &new_commodity {
-                writer.insert_commodity(currency)?;
-            }
-            let position = writer.read().next_account_position(account.parent)?;
-            writer.insert_account(&account, position)
-        })?;
-
-        let created = Created {
-            id: account.id.to_string(),
-        };
-        Ok((
-            CommandResult::AccountCreated(created),
-            committed.change_set,
-            committed.touched,
-        ))
-    }
-
-    fn post_transaction(&mut self, request: PostTransaction) -> Result<Done, AppError> {
-        let post_date: Date = request
-            .date
-            .trim()
-            .parse()
-            .map_err(|_| AppError::InvalidDate {
-                text: request.date.clone(),
-            })?;
-        let book = self.book()?;
-        let index = AccountIndex::load(self.store.read())?;
-
-        let currency = match request.currency.as_deref().map(str::trim) {
-            None | Some("") => index.commodity(book.base_currency)?.clone(),
-            Some(code) => {
-                self.find_commodity(code)?
-                    .ok_or_else(|| AppError::CommodityNotFound {
-                        code: code.to_owned(),
-                    })?
-            }
-        };
-
-        let mut splits = Vec::with_capacity(request.splits.len());
-        for (position, split) in request.splits.iter().enumerate() {
-            let row = index.resolve(&split.account)?;
-            let commodity = index.commodity(row.account.commodity)?;
-            let quantity = Amount::parse_decimal(split.quantity.trim(), commodity.scale)?;
-            let value = match split.value.as_deref() {
-                Some(text) => Amount::parse_decimal(text.trim(), currency.scale)?,
-                None if commodity.id == currency.id => quantity,
-                None => {
-                    return Err(AppError::ValueRequired {
-                        number: position + 1,
-                    });
-                }
-            };
-            splits.push(Split {
-                id: SplitId::from_uuid(self.environment.new_uuid()),
-                account: row.account.id,
-                value,
-                quantity,
-                memo: split.memo.clone().unwrap_or_default(),
-                reconcile: ReconcileState::Unreconciled,
-            });
-        }
-
-        let transaction = Transaction {
-            id: TransactionId::from_uuid(self.environment.new_uuid()),
-            post_date,
-            currency: currency.id,
-            description: request.description.trim().to_owned(),
-            number: request
-                .number
-                .map(|number| number.trim().to_owned())
-                .filter(|number| !number.is_empty()),
-            splits,
-        };
-        // The domain's rules give a precise reason when something is wrong. The store
-        // checks the same rules again as the write commits.
-        transaction
-            .validate(&|account| index.facts(account))
-            .map_err(|error| match error {
-                // Said in the currency's own units, which the domain does not know.
-                TransactionError::Unbalanced { imbalance } => AppError::Unbalanced {
-                    side: if imbalance.is_negative() {
-                        "credits exceed debits"
-                    } else {
-                        "debits exceed credits"
-                    },
-                    difference: Amount::from_minor(imbalance.minor().saturating_abs())
-                        .to_decimal(currency.scale),
-                    currency: currency.code.clone(),
-                },
-                other => other.into(),
-            })?;
-
-        let new = self.change(commands::TRANSACTION_POST, &transaction.description);
-        let entered_at = new.stamp.at;
-        let committed = self.store.write(&new, |writer| {
-            writer.insert_transaction(&transaction, entered_at)
-        })?;
-
-        let created = Created {
-            id: transaction.id.to_string(),
-        };
-        Ok((
-            CommandResult::TransactionPosted(created),
-            committed.change_set,
-            committed.touched,
-        ))
-    }
-
-    fn undo(&mut self) -> Result<Done, AppError> {
-        if self.undoable()?.is_none() {
-            return Ok((CommandResult::NothingToUndo, None, Vec::new()));
-        }
-        let stamp = self.stamp();
-        Ok(match self.store.undo(&stamp)? {
-            Some(reverted) => (
-                CommandResult::Undone(Reversible::from(&reverted.target)),
-                Some(reverted.change_set),
-                reverted.touched,
-            ),
-            None => (CommandResult::NothingToUndo, None, Vec::new()),
-        })
-    }
-
-    fn redo(&mut self) -> Result<Done, AppError> {
-        let stamp = self.stamp();
-        Ok(match self.store.redo(&stamp)? {
-            Some(reverted) => (
-                CommandResult::Redone(Reversible::from(&reverted.target)),
-                Some(reverted.change_set),
-                reverted.touched,
-            ),
-            None => (CommandResult::NothingToRedo, None, Vec::new()),
-        })
-    }
-
     // -----------------------------------------------------------------------------------
-    // Helpers
+    // Shared by the commands and queries
     // -----------------------------------------------------------------------------------
 
-    fn book(&self) -> Result<BookRow, AppError> {
+    pub(crate) fn book(&self) -> Result<BookRow, AppError> {
         self.store.read().book()?.ok_or(AppError::MissingBook)
     }
 
-    /// The change set Undo would reverse. The book's own creation is never offered:
-    /// undoing it would leave a database with no book in it.
-    fn undoable(&self) -> Result<Option<ChangeSetRecord>, AppError> {
+    /// The change set Undo would reverse. The founding of the book is never offered.
+    pub(crate) fn undoable(&self) -> Result<Option<ChangeSetRecord>, AppError> {
         let target = self.store.read().undo_target()?;
-        Ok(target.filter(|set| set.command != commands::BOOK_CREATE))
+        Ok(target.filter(|set| !commands::FOUNDING.contains(&set.command.as_str())))
     }
 
-    fn undo_state(&self) -> Result<UndoState, AppError> {
+    pub(crate) fn undo_state(&self) -> Result<UndoState, AppError> {
         Ok(UndoState {
             undo: self.undoable()?.as_ref().map(Reversible::from),
             redo: self
@@ -525,7 +328,7 @@ impl App {
 
     /// Finds a commodity in this book by its code. Where a currency and something else
     /// share a code, the currency is meant.
-    fn find_commodity(&self, code: &str) -> Result<Option<Commodity>, AppError> {
+    pub(crate) fn find_commodity(&self, code: &str) -> Result<Option<Commodity>, AppError> {
         let mut matches = self.store.read().commodities_by_code(code)?;
         if matches.len() > 1 {
             matches.retain(|commodity| commodity.kind == CommodityKind::Currency);
@@ -538,7 +341,7 @@ impl App {
         Ok(matches.pop())
     }
 
-    fn stamp(&self) -> Stamp {
+    pub(crate) fn stamp(&self) -> Stamp {
         Stamp {
             id: ChangeSetId::from_uuid(self.environment.new_uuid()),
             at: self.environment.now(),
@@ -547,12 +350,20 @@ impl App {
         }
     }
 
-    fn change(&self, command: &str, detail: &str) -> NewChangeSet {
+    pub(crate) fn change(&self, command: &str, detail: &str) -> NewChangeSet {
         NewChangeSet {
             stamp: self.stamp(),
             command: command.to_owned(),
             detail: detail.to_owned(),
         }
+    }
+}
+
+/// Removes the database files of a book whose creation failed part way, so that no
+/// database without a book is left behind.
+pub(crate) fn remove_half_made_book(dir: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(dir.join(format!("{}{suffix}", Store::DATABASE_FILE)));
     }
 }
 

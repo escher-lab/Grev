@@ -11,9 +11,10 @@ use std::process::ExitCode;
 
 use books_app::api::{
     AccountKind, AccountsView, BookView, ChangeKind, Command, CommandResult, CreateAccount,
-    HistoryView, NewSplit, Outcome, PostTransaction, VerifyView,
+    HistoryView, ImportReport, NewSplit, OtherSide, Outcome, PostTransaction, ReconcileState,
+    RegisterQuery, RegisterView, VerifyView,
 };
-use books_app::{App, AppError, Identity, NewBook, typescript_bindings};
+use books_app::{App, AppError, Identity, NewBook, SampleSpec, typescript_bindings};
 use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -108,6 +109,37 @@ enum Commands {
     },
     /// Check the book for damage. Exits with status 2 if any is found.
     Verify { dir: PathBuf },
+    /// Make a new book from a GnuCash file. The GnuCash file is only read.
+    Import {
+        /// The GnuCash file: XML, compressed XML or SQLite.
+        file: PathBuf,
+        /// The folder to create the new book in.
+        dir: PathBuf,
+    },
+    /// Make a book of made-up household transactions, every one through Assets:Checking,
+    /// for measuring speed and for showing the app. The same seed makes the same book.
+    Sample {
+        /// The folder to create the new book in.
+        dir: PathBuf,
+        /// How many transactions to make.
+        #[arg(long, default_value_t = 100_000)]
+        transactions: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+    /// List an account's transactions with the balance after each.
+    Register {
+        dir: PathBuf,
+        /// The account, as a path such as `Assets:Checking`, or the end of one.
+        account: String,
+        /// Which transactions to list: words, and `account:`, `amount>`, `from:`, `to:`
+        /// and `state:` terms.
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// The most rows to show, the latest last.
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
         /// The file to write. Prints to the terminal if left out.
@@ -158,10 +190,12 @@ fn parse_split(text: &str) -> Result<NewSplit, String> {
         return Err("a split needs both an account and a quantity".into());
     }
     Ok(NewSplit {
+        id: None,
         account: account.to_owned(),
         quantity: quantity.to_owned(),
         value: value.map(|value| value.trim().to_owned()),
         memo: None,
+        action: None,
     })
 }
 
@@ -282,6 +316,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 description: description.clone(),
                 number: number.clone(),
                 currency: currency.clone(),
+                notes: None,
                 splits: splits.clone(),
             });
             let outcome = open(dir)?.dispatch(command)?;
@@ -305,6 +340,55 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             if !report.healthy {
                 return Ok(ExitCode::from(2));
             }
+        }
+        Commands::Import { file, dir } => {
+            let (_app, report) = App::import_gnucash(dir, file, identity()?)?;
+            print(json, &report, || render_import(&report, dir));
+        }
+        Commands::Sample {
+            dir,
+            transactions,
+            seed,
+        } => {
+            let spec = SampleSpec {
+                transactions: *transactions,
+                seed: *seed,
+                until: jiff::ZonedDateTime::now().date(),
+            };
+            let started = std::time::Instant::now();
+            App::create_sample(dir, &spec, identity()?)?;
+            let report = SampleReport {
+                transactions: *transactions,
+                account: "Assets:Checking",
+                seconds: started.elapsed().as_secs_f64(),
+            };
+            print(json, &report, || {
+                format!(
+                    "Made a sample book in {} with {} transactions, every one through {}, in {:.1} s.\n",
+                    dir.display(),
+                    report.transactions,
+                    report.account,
+                    report.seconds
+                )
+            });
+        }
+        Commands::Register {
+            dir,
+            account,
+            filter,
+            limit,
+        } => {
+            let app = open(dir)?;
+            let query = |offset| RegisterQuery {
+                account: account.clone(),
+                filter: filter.clone(),
+                offset,
+                limit: *limit,
+            };
+            // The latest rows: find how many there are, then read the last of them.
+            let count = app.register_view(&query(0))?.match_count;
+            let view = app.register_view(&query(count.saturating_sub(*limit)))?;
+            print(json, &view, || render_register(&view));
         }
         Commands::Bindings { out } => match out {
             Some(file) => {
@@ -363,11 +447,25 @@ fn print<T: Serialize>(json: bool, value: &T, render: impl FnOnce() -> String) {
 // ---------------------------------------------------------------------------------------
 
 /// The engine names actions by code. These are the words for them at a terminal.
+/// What `books sample` made, for `--json`.
+#[derive(Serialize)]
+struct SampleReport {
+    transactions: u32,
+    account: &'static str,
+    seconds: f64,
+}
+
 fn describe(command: &str) -> &str {
     match command {
         "book.create" => "Create book",
+        "book.import" => "Import",
+        "book.sample" => "Add made-up transactions",
         "account.create" => "Add account",
         "transaction.post" => "Post transaction",
+        "transaction.edit" => "Change transaction",
+        "transaction.delete" => "Delete transaction",
+        "transaction.clear" => "Mark cleared",
+        "transaction.unclear" => "Mark not cleared",
         other => other,
     }
 }
@@ -457,6 +555,9 @@ fn render_outcome(outcome: &Outcome) -> String {
     match &outcome.result {
         CommandResult::AccountCreated(_) => format!("Added the account `{detail}`.\n"),
         CommandResult::TransactionPosted(_) => format!("Posted `{detail}`.\n"),
+        CommandResult::TransactionEdited(_) => format!("Changed `{detail}`.\n"),
+        CommandResult::TransactionDeleted(_) => format!("Deleted `{detail}`.\n"),
+        CommandResult::ClearedChanged(_) => format!("Marked `{detail}`.\n"),
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -502,6 +603,173 @@ fn render_history(history: &HistoryView) -> String {
     if out.is_empty() {
         out.push_str("Nothing has been recorded yet.\n");
     }
+    out
+}
+
+fn render_import(report: &ImportReport, dir: &Path) -> String {
+    let mut out = format!(
+        "Imported {} into {}: {} accounts, {} transactions, {} splits, {} commodities.\n",
+        report.source,
+        dir.display(),
+        report.accounts,
+        report.transactions,
+        report.splits,
+        report.commodities
+    );
+    let _ = writeln!(
+        out,
+        "All {} accounts hold exactly the balances the file gives them.",
+        report.balances_checked
+    );
+    if !report.notes.is_empty() {
+        let _ = writeln!(out, "\nAdjusted or left behind:");
+        let width = widest(
+            report
+                .notes
+                .iter()
+                .map(|note| note.count.to_string())
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str),
+        );
+        for note in &report.notes {
+            let detail = if note.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", note.detail)
+            };
+            let _ = writeln!(
+                out,
+                "  {:>width$}  {}{detail}",
+                note.count,
+                describe_note(&note.code)
+            );
+        }
+    }
+    out
+}
+
+/// What each import note means, at a terminal.
+fn describe_note(code: &str) -> &str {
+    match code {
+        "import.prices" => "prices, not imported yet",
+        "import.scheduled" => "scheduled transactions, not imported yet",
+        "import.templates" => "templates of scheduled transactions, not imported yet",
+        "import.budgets" => "budgets, not imported yet",
+        "import.lots" => "lots, not imported yet; gains will be worked out from trades",
+        "import.business" => "business records, not imported yet",
+        "import.other" => "other records, not imported",
+        "import.voided" => "voided transactions, kept with zero amounts as GnuCash keeps them",
+        "import.imbalance" => "transactions that did not balance, balanced into Imbalance accounts",
+        "import.quantity_aligned" => "quantities set to their value, as GnuCash does on loading",
+        "import.renamed_account" => "accounts renamed, for a `:` or a name shared with a sibling",
+        "import.commodity_renamed" => "commodity symbols changed to be usable",
+        "import.orphan_account" => "accounts whose parent was missing, placed at the top",
+        "import.placeholder_cleared" => "placeholder accounts with postings, made postable",
+        "import.unusual_nesting" => "accounts nested under a different kind of account",
+        "import.extra_precision" => "commodities given more decimal places, to keep amounts exact",
+        "import.unknown_account" => "transactions skipped: a split's account is not in the file",
+        "import.inexact_amount" => "transactions skipped: an amount cannot be written exactly",
+        "import.missing_currency" => "transactions skipped: no currency",
+        "import.bad_date" => "transactions skipped: no readable date",
+        "import.no_splits" => "transactions skipped: no splits",
+        "import.opposite_signs" => "transactions skipped: a value and quantity with opposite signs",
+        "import.account_without_commodity" => {
+            "accounts with no commodity, given the book's currency"
+        }
+        "import.unknown_account_type" => {
+            "accounts of a type this version does not know, made assets"
+        }
+        "import.new_ids" => "records given new ids, because theirs could not be used",
+        other => other,
+    }
+}
+
+fn render_register(view: &RegisterView) -> String {
+    let code = &view.account.commodity.code;
+    let mut out = format!(
+        "{} ({})  {} of {} transactions\n\n",
+        view.account.path, code, view.match_count, view.total_count
+    );
+    if !view.ignored.is_empty() {
+        let _ = writeln!(
+            out,
+            "Not understood, so left out: {}\n",
+            view.ignored.join(", ")
+        );
+    }
+    let rows: Vec<[String; 6]> = view
+        .rows
+        .iter()
+        .map(|row| {
+            let other = match &row.other {
+                OtherSide::Account(other) => other.path.clone(),
+                OtherSide::Split(split) => format!("Split across {} accounts", split.count),
+                OtherSide::None => String::new(),
+            };
+            let state = match row.state {
+                ReconcileState::Unreconciled => "",
+                ReconcileState::Cleared => "c",
+                ReconcileState::Reconciled => "R",
+            };
+            [
+                row.date.clone(),
+                row.description.clone(),
+                other,
+                state.to_owned(),
+                row.amount.clone(),
+                row.balance.clone(),
+            ]
+        })
+        .collect();
+    let width = |column: usize, title: &str| {
+        widest(rows.iter().map(|row| row[column].as_str()).chain([title]))
+    };
+    let widths = [
+        width(0, "Date"),
+        width(1, "Description"),
+        width(2, "Account"),
+        1,
+        width(4, "Amount"),
+        width(5, "Balance"),
+    ];
+    let _ = writeln!(
+        out,
+        "{:<w0$}  {:<w1$}  {:<w2$}  {:<1}  {:>w4$}  {:>w5$}",
+        "Date",
+        "Description",
+        "Account",
+        "",
+        "Amount",
+        "Balance",
+        w0 = widths[0],
+        w1 = widths[1],
+        w2 = widths[2],
+        w4 = widths[4],
+        w5 = widths[5]
+    );
+    for row in &rows {
+        let _ = writeln!(
+            out,
+            "{:<w0$}  {:<w1$}  {:<w2$}  {:<1}  {:>w4$}  {:>w5$}",
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            w0 = widths[0],
+            w1 = widths[1],
+            w2 = widths[2],
+            w4 = widths[4],
+            w5 = widths[5]
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nBalance {} {code}   Cleared {} {code}   Reconciled {} {code}",
+        view.balance, view.cleared, view.reconciled
+    );
     out
 }
 

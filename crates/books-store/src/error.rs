@@ -33,6 +33,8 @@ pub enum StoreError {
     BadSplit { split: String, rule: &'static str },
     #[error("the change history names `{table}`, which is not a table that records changes")]
     UnknownTable { table: String },
+    #[error("there is no {what} {id}")]
+    NotFound { what: &'static str, id: String },
 }
 
 impl StoreError {
@@ -56,6 +58,7 @@ impl ErrorCode for StoreError {
             StoreError::NoSplits { .. } => "transaction.no_splits",
             StoreError::BadSplit { .. } => "transaction.bad_split",
             StoreError::UnknownTable { .. } => "store.unknown_table",
+            StoreError::NotFound { .. } => "store.not_found",
         }
     }
 }

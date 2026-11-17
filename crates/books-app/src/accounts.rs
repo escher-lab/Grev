@@ -89,6 +89,23 @@ impl AccountIndex {
         })
     }
 
+    pub(crate) fn get(&self, id: AccountId) -> Option<&AccountRow> {
+        self.by_id.get(&id).map(|index| &self.rows[*index])
+    }
+
+    /// An account's full path, such as `Assets:Checking`.
+    pub(crate) fn path_of(&self, id: AccountId) -> Option<&str> {
+        self.by_id.get(&id).map(|index| self.paths[*index].as_str())
+    }
+
+    /// The commodity an account holds.
+    pub(crate) fn commodity_of(&self, id: AccountId) -> Result<&Commodity, AppError> {
+        let row = self
+            .get(id)
+            .ok_or_else(|| corrupt(format!("account {id} is missing")))?;
+        self.commodity(row.account.commodity)
+    }
+
     /// The path a new account would have under `parent`.
     pub(crate) fn path_under(&self, parent: Option<AccountId>, name: &str) -> String {
         match parent.and_then(|id| self.by_id.get(&id)) {

@@ -2,6 +2,8 @@
 //
 // It answers with fixed data and records what it was asked to do. The real engine's
 // behaviour is tested in Rust; these tests are about what the interface shows and sends.
+// Its ledger is just enough for the register: three transactions in Checking, which can be
+// posted to, changed, cleared and deleted.
 
 import type {
   AccountKind,
@@ -13,14 +15,23 @@ import type {
   Command,
   CommodityView,
   CurrencyChoice,
+  ErrorReport,
+  HistoryView,
+  ImportOutcome,
   NewBookRequest,
   Outcome,
   Query,
+  ReconcileState,
+  RegisterRow,
+  RegisterView,
   Session,
+  TransactionHistoryView,
+  TransactionView,
   Transport,
   UndoState,
 } from "../engine";
 import { Engine } from "../engine";
+import { canonical, toMinor } from "../format/entry";
 
 export const USD: CommodityView = {
   id: "usd",
@@ -84,7 +95,7 @@ export const BOOK: BookView = {
   name: "Household",
   baseCurrency: USD,
   path: "C:/books/household",
-  schemaVersion: 1,
+  schemaVersion: 2,
   accountCount: ACCOUNTS.accounts.length,
   transactionCount: 3,
   createdAt: "2026-11-16T10:00:00Z",
@@ -96,6 +107,201 @@ const CURRENCIES: CurrencyChoice[] = [
   { code: "GBP", name: "Pound sterling", scale: 2 },
   { code: "USD", name: "US dollar", scale: 2 },
 ];
+
+interface FakeSplit {
+  id: string;
+  account: string;
+  quantity: string;
+  memo: string;
+  state: ReconcileState;
+}
+
+interface FakeTransaction {
+  id: string;
+  date: string;
+  number: string | null;
+  description: string;
+  splits: FakeSplit[];
+}
+
+function ledger(): FakeTransaction[] {
+  return [
+    {
+      id: "t1",
+      date: "2026-11-01",
+      number: "101",
+      description: "Opening deposit",
+      splits: [
+        { id: "t1-a", account: "Assets:Checking", quantity: "1634.20", memo: "", state: "cleared" },
+        {
+          id: "t1-b",
+          account: "Assets:Cash",
+          quantity: "-1634.20",
+          memo: "",
+          state: "unreconciled",
+        },
+      ],
+    },
+    {
+      id: "t2",
+      date: "2026-11-14",
+      number: null,
+      description: "Weekly shop",
+      splits: [
+        {
+          id: "t2-a",
+          account: "Expenses:Groceries",
+          quantity: "54.20",
+          memo: "",
+          state: "unreconciled",
+        },
+        {
+          id: "t2-b",
+          account: "Assets:Checking",
+          quantity: "-54.20",
+          memo: "",
+          state: "unreconciled",
+        },
+      ],
+    },
+    {
+      id: "t3",
+      date: "2026-11-15",
+      number: null,
+      description: "Dinner",
+      splits: [
+        {
+          id: "t3-a",
+          account: "Assets:Checking",
+          quantity: "-80.00",
+          memo: "",
+          state: "reconciled",
+        },
+        {
+          id: "t3-b",
+          account: "Expenses:Dining out",
+          quantity: "80.00",
+          memo: "",
+          state: "unreconciled",
+        },
+      ],
+    },
+  ];
+}
+
+const minor = (decimal: string) => toMinor(decimal, 2) ?? 0n;
+
+/** The register's figures for one account, as the engine works them out. */
+function registerOf(
+  transactions: FakeTransaction[],
+  accountId: string,
+  filter: string,
+  offset: number,
+  limit: number,
+): RegisterView {
+  const found = ACCOUNTS.accounts.find((candidate) => candidate.id === accountId);
+  if (!found) {
+    throw report("account.not_found", `\`${accountId}\` does not name an account`, {
+      reference: accountId,
+    });
+  }
+  const ordered = [...transactions]
+    .filter((transaction) => transaction.splits.some((split) => split.account === accountId))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let balance = 0n;
+  let cleared = 0n;
+  let reconciled = 0n;
+  const rows: RegisterRow[] = [];
+  for (const transaction of ordered) {
+    const own = transaction.splits.filter((split) => split.account === accountId);
+    const amount = own.reduce((sum, split) => sum + minor(split.quantity), 0n);
+    balance += amount;
+    const state = own[0]?.state ?? "unreconciled";
+    if (state !== "unreconciled") {
+      cleared += amount;
+    }
+    if (state === "reconciled") {
+      reconciled += amount;
+    }
+    const others = transaction.splits.filter((split) => split.account !== accountId);
+    rows.push({
+      transactionId: transaction.id,
+      index: 0,
+      date: transaction.date,
+      number: transaction.number,
+      description: transaction.description,
+      memo: own[0]?.memo ?? "",
+      amount: canonical(amount, 2),
+      balance: canonical(balance, 2),
+      state,
+      other:
+        others.length === 1 && others[0]
+          ? { type: "account", id: others[0].account, path: others[0].account }
+          : others.length === 0
+            ? { type: "none" }
+            : { type: "split", count: others.length },
+      simple: true,
+    });
+  }
+  const words = filter.toLowerCase();
+  const kept = rows
+    .filter((row) => words === "" || row.description.toLowerCase().includes(words))
+    .map((row, index) => ({ ...row, index }));
+  return {
+    account: found,
+    totalCount: rows.length,
+    matchCount: kept.length,
+    offset,
+    rows: kept.slice(offset, offset + limit),
+    balance: canonical(balance, 2),
+    cleared: canonical(cleared, 2),
+    reconciled: canonical(reconciled, 2),
+    ignored: [],
+  };
+}
+
+function viewOf(transaction: FakeTransaction): TransactionView {
+  return {
+    id: transaction.id,
+    date: transaction.date,
+    number: transaction.number,
+    description: transaction.description,
+    notes: "",
+    currency: USD,
+    enteredAt: "2026-11-16T10:00:00Z",
+    simple: true,
+    splits: transaction.splits.map((split) => ({
+      id: split.id,
+      accountId: split.account,
+      accountPath: split.account,
+      commodity: USD,
+      quantity: split.quantity,
+      value: split.quantity,
+      memo: split.memo,
+      action: "",
+      state: split.state,
+    })),
+  };
+}
+
+function report(code: string, message: string, details: Record<string, string> = {}): ErrorReport {
+  return { code, message, details };
+}
+
+/** What the fake's import brings across. */
+export const IMPORTED: ImportOutcome["report"] = {
+  source: "household.gnucash",
+  format: "compressed_xml",
+  commodities: 2,
+  accounts: 9,
+  transactions: 3,
+  splits: 6,
+  balancesChecked: 9,
+  notes: [
+    { code: "import.prices", count: 12, detail: "" },
+    { code: "import.imbalance", count: 1, detail: "Gift" },
+  ],
+};
 
 export interface FakeEngine {
   engine: Engine;
@@ -110,10 +316,97 @@ export interface FakeEngine {
 export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } = {}): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
   let undo: UndoState = BOOK.undo;
+  let transactions = ledger();
+  let posted = 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const session = (): Session => ({ book: book && { ...book, undo } });
+  const done = (result: Outcome["result"]): Outcome => ({
+    result,
+    changeSet: null,
+    touched: ["txn", "split"],
+    undo,
+  });
+
+  function find(id: string): FakeTransaction {
+    const found = transactions.find((transaction) => transaction.id === id);
+    if (!found) {
+      throw report("transaction.not_found", `there is no transaction ${id}`, { id });
+    }
+    return found;
+  }
+
+  function guardReconciled(transaction: FakeTransaction, confirmed: boolean) {
+    const locked = transaction.splits.find((split) => split.state === "reconciled");
+    if (locked && !confirmed) {
+      throw report(
+        "transaction.reconciled",
+        `the split in \`${locked.account}\` has been reconciled`,
+        { account: locked.account },
+      );
+    }
+  }
+
+  const history = (): HistoryView => ({
+    undo,
+    entries: [
+      {
+        changeSet: {
+          id: "c2",
+          seq: 2,
+          kind: "do",
+          command: "transaction.post",
+          detail: "Weekly shop",
+          at: "2026-11-16T10:05:00Z",
+        },
+        actor: "Sam on DESK",
+        changes: 3,
+        reverted: false,
+      },
+      {
+        changeSet: {
+          id: "c1",
+          seq: 1,
+          kind: "do",
+          command: "book.create",
+          detail: "Household",
+          at: "2026-11-16T10:00:00Z",
+        },
+        actor: "Sam on DESK",
+        changes: 12,
+        reverted: false,
+      },
+    ],
+  });
+
+  const transactionHistory = (id: string): TransactionHistoryView => {
+    const transaction = find(id);
+    return {
+      entries: [
+        {
+          changeSet: {
+            id: `c-${id}`,
+            seq: 2,
+            kind: "do",
+            command: "transaction.post",
+            detail: transaction.description,
+            at: "2026-11-16T10:05:00Z",
+          },
+          actor: "Sam on DESK",
+          changes: [
+            { type: "created" },
+            ...transaction.splits.map((split) => ({
+              type: "splitAdded" as const,
+              account: split.account,
+              amount: split.quantity,
+              commodity: "USD",
+            })),
+          ],
+        },
+      ],
+    };
+  };
 
   const transport: Transport = {
     canChooseBook: options.canChooseBook ?? true,
@@ -128,21 +421,84 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
       book = { ...BOOK, name: request.name };
       return session();
     },
+    importBook: async () => {
+      book = BOOK;
+      return { session: session(), report: IMPORTED };
+    },
     closeBook: async () => {
       book = null;
       return session();
     },
     dispatch: async (command): Promise<Outcome> => {
       dispatched.push(command);
-      if (command.type === "undo") {
-        undo = { undo: null, redo: SHOP };
-        return { result: { type: "undone", ...SHOP }, changeSet: null, touched: [], undo };
+      switch (command.type) {
+        case "undo":
+          undo = { undo: null, redo: SHOP };
+          return done({ type: "undone", ...SHOP });
+        case "redo":
+          undo = { undo: SHOP, redo: null };
+          return done({ type: "redone", ...SHOP });
+        case "postTransaction": {
+          posted += 1;
+          const id = `new-${posted}`;
+          transactions = [
+            ...transactions,
+            {
+              id,
+              date: command.date,
+              number: command.number ?? null,
+              description: command.description,
+              splits: command.splits.map((split, index) => ({
+                id: `${id}-${index}`,
+                account: split.account,
+                quantity: split.quantity,
+                memo: split.memo ?? "",
+                state: "unreconciled",
+              })),
+            },
+          ];
+          return done({ type: "transactionPosted", id });
+        }
+        case "editTransaction": {
+          const transaction = find(command.id);
+          guardReconciled(transaction, command.confirmReconciled);
+          transactions = transactions.map((candidate) =>
+            candidate.id === command.id
+              ? {
+                  ...candidate,
+                  date: command.date,
+                  description: command.description,
+                  number: command.number || null,
+                  splits: command.splits.map((split, index) => ({
+                    id: split.id ?? `${command.id}-new-${index}`,
+                    account: split.account,
+                    quantity: split.quantity,
+                    memo: split.memo ?? "",
+                    state:
+                      candidate.splits.find((old) => old.id === split.id)?.state ?? "unreconciled",
+                  })),
+                }
+              : candidate,
+          );
+          return done({ type: "transactionEdited", id: command.id });
+        }
+        case "deleteTransaction": {
+          guardReconciled(find(command.id), command.confirmReconciled);
+          transactions = transactions.filter((candidate) => candidate.id !== command.id);
+          return done({ type: "transactionDeleted", id: command.id });
+        }
+        case "setCleared": {
+          const transaction = find(command.transaction);
+          transaction.splits = transaction.splits.map((split) =>
+            split.account === command.account
+              ? { ...split, state: command.cleared ? "cleared" : "unreconciled" }
+              : split,
+          );
+          return done({ type: "clearedChanged", id: command.transaction });
+        }
+        case "createAccount":
+          return done({ type: "accountCreated", id: command.name });
       }
-      if (command.type === "redo") {
-        undo = { undo: SHOP, redo: null };
-        return { result: { type: "redone", ...SHOP }, changeSet: null, touched: [], undo };
-      }
-      return { result: { type: "nothingToUndo" }, changeSet: null, touched: [], undo };
     },
     query: async (query: Query): Promise<Answer> => {
       if (book === null) {
@@ -154,9 +510,28 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
         case "accounts":
           return { type: "accounts", ...ACCOUNTS };
         case "history":
-          return { type: "history", entries: [], undo };
+          return { type: "history", ...history() };
         case "verify":
           return { type: "verify", healthy: true, problems: [] };
+        case "register":
+          return {
+            type: "register",
+            ...registerOf(transactions, query.account, query.filter, query.offset, query.limit),
+          };
+        case "transaction":
+          return { type: "transaction", ...viewOf(find(query.id)) };
+        case "suggest": {
+          const typed = query.text.toLowerCase();
+          const latest = new Map<string, FakeTransaction>();
+          for (const transaction of transactions) {
+            if (transaction.description.toLowerCase().startsWith(typed)) {
+              latest.set(transaction.description, transaction);
+            }
+          }
+          return { type: "suggest", transactions: [...latest.values()].map(viewOf) };
+        }
+        case "transactionHistory":
+          return { type: "transactionHistory", ...transactionHistory(query.id) };
       }
     },
     onChanged: (listener) => {

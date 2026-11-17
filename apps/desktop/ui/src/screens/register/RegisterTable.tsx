@@ -1,0 +1,727 @@
+// The register's rows: every transaction in the account, oldest at the top, and at the
+// bottom the line for a new one, as in GnuCash. Only the rows on screen are drawn, so a
+// book of 100,000 transactions scrolls as easily as one of ten.
+//
+// The keyboard does everything. Up and down move between transactions, Enter edits one,
+// Space marks it cleared, Delete deletes it and H shows its history.
+
+import { useQueryClient } from "@tanstack/react-query";
+import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  memo,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { keys, useEngine, useProblems } from "../../app/context";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Figure } from "../../components/Figure";
+import { Icon } from "../../components/Icon";
+import type {
+  AccountView,
+  CommodityView,
+  ReconcileState,
+  RegisterRow,
+  RegisterView,
+} from "../../engine";
+import { toEngineError } from "../../engine";
+import { formatAmount, readerLocale } from "../../format/amount";
+import { formatDate, today } from "../../format/entry";
+import { type Translate, useT } from "../../i18n";
+import { useRegisterRows } from "./data";
+import { draftFromView, emptyDraft } from "./draft";
+import { Editor, type EditorHandle, type EditorState, type FieldName, StateMark } from "./Editor";
+import { COLUMN_NAMES, holdsMoney } from "./kinds";
+
+export interface RegisterTableHandle {
+  /** Brings the line for a new transaction into view and puts the cursor in it. */
+  startNew: () => void;
+}
+
+interface OpenEdit {
+  id: string;
+  index: number;
+  value: EditorState;
+  currency: CommodityView;
+  state: ReconcileState;
+  focus: FieldName;
+}
+
+const COLUMNS = 8;
+
+export function RegisterTable(props: {
+  ref?: Ref<RegisterTableHandle>;
+  view: RegisterView;
+  /** The filter `view` was made with. */
+  filter: string;
+  /** Every account in the book. */
+  accounts: readonly AccountView[];
+  onAnnounce: (text: string) => void;
+  onShowTransaction: (id: string) => void;
+}) {
+  const { view, filter } = props;
+  const account = view.account;
+  const t = useT();
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const problems = useProblems();
+  const locale = readerLocale();
+  const keysId = useId();
+  const names = COLUMN_NAMES[account.kind];
+  const money = holdsMoney(account.kind);
+
+  const postable = useMemo(
+    () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
+    [props.accounts],
+  );
+  const dataCount = view.matchCount;
+  // A placeholder only groups other accounts, so nothing is entered in its register.
+  const entryIndex = account.placeholder ? null : dataCount;
+  const count = dataCount + (entryIndex === null ? 0 : 1);
+
+  // --- what is open, and where the cursor is -----------------------------------------
+
+  const [active, setActive] = useState<number | null>(null);
+  const activeIndex =
+    dataCount === 0 ? null : Math.min(Math.max(active ?? dataCount - 1, 0), dataCount - 1);
+
+  const [entry, setEntry] = useState<{ generation: number; value: EditorState; focus?: FieldName }>(
+    () => ({ generation: 0, value: { draft: emptyDraft(account, today()), touched: false } }),
+  );
+  const [edit, setEdit] = useState<OpenEdit | null>(null);
+  const editIndex = edit !== null && edit.index < dataCount ? edit.index : null;
+  const entryRef = useRef<EditorHandle>(null);
+  const editRef = useRef<EditorHandle>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    id: string;
+    description: string;
+    account: string;
+  } | null>(null);
+
+  // --- the virtual list --------------------------------------------------------------
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLTableSectionElement>(null);
+  const [headHeight, setHeadHeight] = useState(0);
+  const [rowHeight] = useState(rowHeightInPixels);
+
+  useLayoutEffect(() => {
+    setHeadHeight(headRef.current?.offsetHeight ?? 0);
+  }, []);
+
+  // The line being typed in, the transaction being changed and the row with the cursor
+  // stay drawn even when scrolled out of sight, so nothing typed and no focus is lost.
+  const pinned = [entryIndex, editIndex, activeIndex].filter(
+    (index): index is number => index !== null,
+  );
+  const pinnedKey = pinned.join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pinnedKey stands for pinned.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = new Set(defaultRangeExtractor(range));
+      for (const index of pinned) {
+        if (index < range.count) {
+          indexes.add(index);
+        }
+      }
+      return [...indexes].sort((a, b) => a - b);
+    },
+    [pinnedKey],
+  );
+  // An editor's height is its own, and a fresh one is measured afresh.
+  const entryKey = `entry-${entry.generation}`;
+  const editKey = `edit-${edit?.id ?? ""}`;
+  const getItemKey = useCallback(
+    (index: number) => (index === entryIndex ? entryKey : index === editIndex ? editKey : index),
+    [entryIndex, editIndex, entryKey, editKey],
+  );
+
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
+    count,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 8,
+    scrollMargin: headHeight,
+    scrollPaddingStart: headHeight,
+    getItemKey,
+    rangeExtractor,
+  });
+
+  // The latest transactions are at the bottom, so the register opens there, and opens
+  // there again when the filter changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on opening and on a new filter.
+  useLayoutEffect(() => {
+    if (count > 0) {
+      virtualizer.scrollToIndex(count - 1, { align: "end" });
+    }
+  }, [filter, headHeight]);
+
+  // After a new transaction is saved, the line for the next one stays in view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when a line is saved.
+  useLayoutEffect(() => {
+    if (entry.generation > 0 && entryIndex !== null) {
+      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+    }
+  }, [entry.generation]);
+
+  const items = virtualizer.getVirtualItems();
+  const rowAt = useRegisterRows(
+    account.id,
+    filter,
+    items.filter((item) => item.index < dataCount).map((item) => item.index),
+    dataCount,
+  );
+
+  // --- moving the cursor --------------------------------------------------------------
+
+  const focusRequest = useRef<number | null>(null);
+
+  // Runs after every render: once a requested row is drawn, it takes focus.
+  useLayoutEffect(() => {
+    const wanted = focusRequest.current;
+    if (wanted === null) {
+      return;
+    }
+    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${wanted}"]`);
+    if (row) {
+      focusRequest.current = null;
+      row.focus({ preventScroll: true });
+    }
+  });
+
+  function focusRow(index: number) {
+    const next = Math.min(Math.max(index, 0), dataCount - 1);
+    if (next < 0) {
+      return;
+    }
+    setActive(next);
+    focusRequest.current = next;
+    virtualizer.scrollToIndex(next, { align: "auto" });
+  }
+
+  function move(index: number) {
+    if (entryIndex !== null && index >= dataCount) {
+      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+      entryRef.current?.focus("date");
+      return;
+    }
+    focusRow(index);
+  }
+
+  function rowsPerScreen(): number {
+    const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;
+    return Math.max(1, Math.floor(height / rowHeight) - 1);
+  }
+
+  useImperativeHandle(props.ref, () => ({
+    startNew: () => {
+      if (entryIndex === null) {
+        return;
+      }
+      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+      entryRef.current?.focus("date");
+    },
+  }));
+
+  // --- acting on a transaction --------------------------------------------------------
+
+  /** Saves a changed edit and closes it. False if it could not be saved. */
+  async function leaveEdit(): Promise<boolean> {
+    if (edit === null) {
+      return true;
+    }
+    const saved = (await editRef.current?.commit()) ?? true;
+    if (saved) {
+      setEdit(null);
+    }
+    return saved;
+  }
+
+  async function openEditor(index: number, row: RegisterRow, focus: FieldName) {
+    if (edit?.id === row.transactionId) {
+      editRef.current?.focus(focus);
+      return;
+    }
+    if (!(await leaveEdit())) {
+      return;
+    }
+    if (!row.simple) {
+      // Money moving between currencies is shown, not edited, until investments arrive.
+      props.onShowTransaction(row.transactionId);
+      return;
+    }
+    try {
+      const found = await engine.transaction(row.transactionId);
+      setActive(index);
+      setEdit({
+        id: found.id,
+        index,
+        currency: found.currency,
+        state: row.state,
+        focus,
+        value: { draft: draftFromView(found, account.id, locale), touched: false },
+      });
+    } catch (error) {
+      problems.report(error);
+    }
+  }
+
+  async function toggleCleared(row: RegisterRow) {
+    if (row.state === "reconciled") {
+      return;
+    }
+    const cleared = row.state === "unreconciled";
+    try {
+      await engine.dispatch({
+        type: "setCleared",
+        transaction: row.transactionId,
+        account: account.id,
+        cleared,
+      });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onAnnounce(
+        t(cleared ? "register.announce.cleared" : "register.announce.uncleared", {
+          description: row.description,
+        }),
+      );
+    } catch (error) {
+      problems.report(error);
+    }
+  }
+
+  async function remove(target: { id: string; description: string }, confirmReconciled = false) {
+    try {
+      await engine.dispatch({ type: "deleteTransaction", id: target.id, confirmReconciled });
+      if (edit?.id === target.id) {
+        setEdit(null);
+      }
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onAnnounce(t("register.deleted", { description: target.description }));
+    } catch (error) {
+      const failure = toEngineError(error);
+      if (failure.code === "transaction.reconciled") {
+        setConfirmDelete({ ...target, account: failure.details.account ?? "" });
+      } else {
+        problems.report(error);
+      }
+    }
+  }
+
+  // --- the keyboard and the mouse -----------------------------------------------------
+
+  function rowFromEvent(target: EventTarget): { index: number; row?: RegisterRow } | null {
+    if (!(target instanceof Element)) {
+      return null;
+    }
+    const element = target.closest<HTMLElement>("tr[data-row-index]");
+    if (!element) {
+      return null;
+    }
+    const index = Number(element.dataset.rowIndex);
+    return { index, row: rowAt(index) };
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTableElement>) {
+    // Keys typed into an editor are the editor's.
+    if (!(event.target instanceof HTMLTableRowElement)) {
+      return;
+    }
+    const found = rowFromEvent(event.target);
+    if (!found || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    const { index, row } = found;
+    switch (event.key) {
+      case "ArrowDown":
+        move(index + 1);
+        break;
+      case "ArrowUp":
+        move(index - 1);
+        break;
+      case "PageDown":
+        move(index + rowsPerScreen());
+        break;
+      case "PageUp":
+        move(index - rowsPerScreen());
+        break;
+      case "Home":
+        move(0);
+        break;
+      case "End":
+        move(dataCount - 1);
+        break;
+      case "Enter":
+      case "F2":
+        if (row) {
+          void openEditor(index, row, "date");
+        }
+        break;
+      case " ":
+        if (row) {
+          void toggleCleared(row);
+        }
+        break;
+      case "Delete":
+        if (row) {
+          void remove({ id: row.transactionId, description: row.description });
+        }
+        break;
+      case "h":
+      case "H":
+        if (row) {
+          props.onShowTransaction(row.transactionId);
+        }
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+
+  function onClick(event: MouseEvent<HTMLTableElement>) {
+    const found = rowFromEvent(event.target);
+    if (!found) {
+      return;
+    }
+    const toggle =
+      event.target instanceof Element && event.target.closest("[data-action='toggle']") !== null;
+    if (toggle && found.row) {
+      void toggleCleared(found.row);
+      return;
+    }
+    setActive(found.index);
+    // Choosing another transaction saves the one being changed, as moving off it does
+    // in GnuCash.
+    void leaveEdit();
+  }
+
+  function onDoubleClick(event: MouseEvent<HTMLTableElement>) {
+    if (!(event.target instanceof Element) || event.target.closest("[data-action]")) {
+      return;
+    }
+    const found = rowFromEvent(event.target);
+    const cell = event.target.closest<HTMLElement>("td[data-field]");
+    if (found?.row) {
+      void openEditor(found.index, found.row, (cell?.dataset.field as FieldName) ?? "description");
+    }
+  }
+
+  // --- drawing ---------------------------------------------------------------------------
+
+  function renderItem(index: number, key: string | number | bigint): ReactNode {
+    if (index === entryIndex) {
+      return (
+        <Editor
+          key={String(key)}
+          ref={entryRef}
+          value={entry.value}
+          onChange={(value) => setEntry((current) => ({ ...current, value }))}
+          account={account}
+          accounts={postable}
+          currency={account.commodity}
+          state={null}
+          locale={locale}
+          index={index}
+          measureRef={virtualizer.measureElement}
+          {...(entry.focus ? { autoFocus: entry.focus } : {})}
+          onSaved={(saved) => {
+            setEntry((current) => ({
+              generation: current.generation + 1,
+              value: { draft: emptyDraft(account, saved.date), touched: false },
+              // The date is kept for the next one, so the description is next to type.
+              focus: "description",
+            }));
+            props.onAnnounce(t("register.saved", { description: saved.description }));
+          }}
+          onCancel={() => {
+            if (entry.value.touched) {
+              setEntry((current) => ({
+                generation: current.generation + 1,
+                value: { draft: emptyDraft(account, current.value.draft.date), touched: false },
+                focus: "date",
+              }));
+            } else if (dataCount > 0) {
+              focusRow(dataCount - 1);
+            }
+          }}
+        />
+      );
+    }
+    if (index === editIndex && edit !== null) {
+      const closeAndReturn = () => {
+        const inside =
+          document.activeElement === document.body ||
+          document.activeElement?.closest("tbody.editor") !== null;
+        setEdit(null);
+        if (inside) {
+          focusRow(edit.index);
+        }
+      };
+      return (
+        <Editor
+          key={String(key)}
+          ref={editRef}
+          value={edit.value}
+          onChange={(value) => setEdit((current) => current && { ...current, value })}
+          account={account}
+          accounts={postable}
+          currency={edit.currency}
+          state={edit.state}
+          locale={locale}
+          index={index}
+          measureRef={virtualizer.measureElement}
+          autoFocus={edit.focus}
+          onSaved={(saved) => {
+            closeAndReturn();
+            props.onAnnounce(t("register.saved", { description: saved.description }));
+          }}
+          onCancel={closeAndReturn}
+          onHistory={() => props.onShowTransaction(edit.id)}
+          onDelete={() => void remove({ id: edit.id, description: edit.value.draft.description })}
+        />
+      );
+    }
+    return (
+      <RowBody
+        key={String(key)}
+        index={index}
+        row={rowAt(index)}
+        selected={index === activeIndex}
+        commodity={account.commodity}
+        money={money}
+        locale={locale}
+        measureRef={virtualizer.measureElement}
+      />
+    );
+  }
+
+  // Rows not drawn are stood in for by empty space of the same height, so the scroll bar
+  // is true to the whole list.
+  const bodies: ReactNode[] = [];
+  let reached = headHeight;
+  for (const item of items) {
+    if (item.start > reached) {
+      bodies.push(<Spacer key={`gap-${item.index}`} height={item.start - reached} />);
+    }
+    bodies.push(renderItem(item.index, item.key));
+    reached = item.end;
+  }
+  const rest = virtualizer.getTotalSize() + headHeight - reached;
+  if (rest > 0) {
+    bodies.push(<Spacer key="rest" height={rest} />);
+  }
+
+  return (
+    <div className="register-scroll" ref={scrollRef} data-scroll-root="">
+      <table
+        className="table register-table"
+        // A real table keeps its rows and column headings for assistive technology; the
+        // grid role adds that its rows are moved between and acted on with the keyboard,
+        // as in the WAI-ARIA data grid pattern.
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an ARIA data grid.
+        role="grid"
+        aria-label={t("register.table.caption", { account: account.name })}
+        aria-describedby={keysId}
+        aria-rowcount={count + 1}
+        onKeyDown={onKeyDown}
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
+      >
+        <colgroup>
+          <col className="col-date" />
+          <col className="col-number" />
+          <col className="col-description" />
+          <col className="col-account" />
+          <col className="col-status" />
+          <col className="col-figure" />
+          <col className="col-figure" />
+          <col className="col-balance" />
+        </colgroup>
+        <thead ref={headRef}>
+          <tr aria-rowindex={1}>
+            <th scope="col">{t("register.column.date")}</th>
+            <th scope="col">{t("register.column.number")}</th>
+            <th scope="col">{t("register.column.description")}</th>
+            <th scope="col">{t("register.column.account")}</th>
+            <th scope="col">{t("register.column.status")}</th>
+            <th scope="col" className="num">
+              {t(names.debit)}
+            </th>
+            <th scope="col" className="num">
+              {t(names.credit)}
+            </th>
+            <th scope="col" className="num">
+              {t("register.column.balance")}
+            </th>
+          </tr>
+        </thead>
+        {dataCount === 0 && (
+          <tbody>
+            <tr>
+              <td colSpan={COLUMNS} className="register-empty">
+                {filter ? (
+                  <>
+                    <strong>{t("register.noMatch.title")}</strong> {t("register.noMatch.body")}
+                  </>
+                ) : (
+                  <>
+                    <strong>{t("register.empty.title")}</strong>{" "}
+                    {entryIndex !== null && t("register.empty.body")}
+                  </>
+                )}
+              </td>
+            </tr>
+          </tbody>
+        )}
+        {bodies}
+      </table>
+      <p id={keysId} className="sr-only">
+        {t("register.keys")}
+      </p>
+      {confirmDelete && (
+        <ConfirmDialog
+          isOpen
+          title={t("confirm.reconciled.title")}
+          body={t("confirm.reconciled.body", { account: confirmDelete.account })}
+          confirmLabel={t("confirm.reconciled.delete")}
+          cancelLabel={t("confirm.cancel")}
+          onConfirm={() => {
+            const target = confirmDelete;
+            setConfirmDelete(null);
+            void remove(target, true);
+          }}
+          onCancel={() => setConfirmDelete(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Empty space standing in for rows that are not drawn. */
+function Spacer({ height }: { height: number }) {
+  return (
+    <tbody className="register-spacer" aria-hidden="true">
+      <tr style={{ height }}>
+        <td colSpan={COLUMNS} />
+      </tr>
+    </tbody>
+  );
+}
+
+/**
+ * One transaction, as a row. Drawn again only when its own data or its selection
+ * changes, not on every frame of a scroll.
+ */
+const RowBody = memo(function RowBody(props: {
+  index: number;
+  row: RegisterRow | undefined;
+  selected: boolean;
+  commodity: CommodityView;
+  money: boolean;
+  locale: string;
+  measureRef: (element: HTMLTableSectionElement | null) => void;
+}) {
+  const t = useT();
+  const { row, index, commodity, locale } = props;
+  const rowProps = {
+    "data-row-index": index,
+    "aria-rowindex": index + 2,
+    "aria-selected": props.selected,
+    tabIndex: props.selected ? 0 : -1,
+  };
+
+  if (!row) {
+    return (
+      <tbody ref={props.measureRef} data-index={index}>
+        <tr className="register-row" aria-busy="true" {...rowProps}>
+          <td colSpan={COLUMNS} className="muted">
+            {t("register.loadingRow")}
+          </td>
+        </tr>
+      </tbody>
+    );
+  }
+
+  const shown = formatAmount(row.amount, commodity, { locale });
+  const zero = /^-?0*\.?0*$/.test(row.amount);
+  return (
+    <tbody ref={props.measureRef} data-index={index}>
+      <tr className="register-row" {...rowProps}>
+        <td data-field="date">{formatDate(row.date, locale)}</td>
+        <td data-field="number" className="register-text">
+          {row.number}
+        </td>
+        <td data-field="description" className="register-text">
+          {row.description}
+          {row.memo && <span className="muted"> · {row.memo}</span>}
+        </td>
+        <td data-field="account" className="register-text">
+          <OtherSide row={row} t={t} />
+        </td>
+        <td className="register-state">
+          <StateCell state={row.state} />
+        </td>
+        <td data-field="debit" className="num">
+          {!zero && !shown.negative && shown.magnitude}
+        </td>
+        <td data-field="credit" className={props.money ? "num neg" : "num"}>
+          {!zero && shown.negative && shown.magnitude}
+        </td>
+        <td className="num">
+          <Figure amount={row.balance} commodity={commodity} />
+        </td>
+      </tr>
+    </tbody>
+  );
+});
+
+function OtherSide({ row, t }: { row: RegisterRow; t: Translate }) {
+  switch (row.other.type) {
+    case "account":
+      return <>{row.other.path}</>;
+    case "split":
+      return <span className="muted">{t("register.other.split", { count: row.other.count })}</span>;
+    case "none":
+      return <span className="muted">{t("register.other.none")}</span>;
+  }
+}
+
+/**
+ * Whether a split is cleared, as a switch: the word and a tick when it is, and the same
+ * word for a screen reader either way, with the switch's state saying which. A
+ * reconciled split is settled against a statement, so it is shown but not switched here.
+ */
+function StateCell({ state }: { state: ReconcileState }) {
+  const t = useT();
+  if (state === "reconciled") {
+    return <StateMark state="reconciled" />;
+  }
+  const cleared = state === "cleared";
+  return (
+    <button
+      type="button"
+      className="state-toggle"
+      data-action="toggle"
+      aria-pressed={cleared}
+      // The row has the keyboard's attention; Space on it does the same.
+      tabIndex={-1}
+    >
+      <Icon name="check" size={18} />
+      <span className={cleared ? undefined : "sr-only"}>{t("register.state.cleared")}</span>
+    </button>
+  );
+}
+
+/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
+function rowHeightInPixels(): number {
+  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
+}

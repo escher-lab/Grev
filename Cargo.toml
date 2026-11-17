@@ -11,6 +11,7 @@ publish = false
 books-domain = { path = "crates/books-domain" }
 books-store = { path = "crates/books-store" }
 books-app = { path = "crates/books-app" }
+books-import = { path = "crates/books-import" }
 
 axum = "0.8"
 blake3 = "1"

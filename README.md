@@ -3,9 +3,11 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 0, foundations.** The engine, the command line and the first screen
-exist. You can create a book, post transactions, undo and redo them, and see the chart of
-accounts with balances in the app. There is no register, import or reporting yet.
+**Status: milestone 1, a ledger you can live in.** You can import a GnuCash book, then work
+in each account's register: enter and change transactions in place, split them across
+accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
+them, undo and redo anything, and see the history of every transaction and of the whole
+book. Statement imports, reconciliation, schedules, budgets and reports come next.
 
 ## How it is built
 
@@ -15,6 +17,7 @@ accounts with balances in the app. There is no register, import or reporting yet
 | Shell               | `apps/desktop/src-tauri` | The desktop window (Tauri 2). Keeps track of which book is open and passes calls through                             |
 | Command line        | `crates/books-cli`       | The same commands and queries from a terminal                                                                        |
 | Application service | `crates/books-app`       | The one entry point: run a command, answer a query                                                                   |
+| Import              | `crates/books-import`    | Reads GnuCash books (XML, compressed XML, SQLite) and plans the new book                                             |
 | Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
 | Domain              | `crates/books-domain`    | Pure rules: exact amounts, commodities, accounts, balanced transactions                                              |
 
@@ -31,7 +34,47 @@ Three ideas carry the design:
 
 A book is a folder holding `book.db`. Amounts are whole numbers of a currency's smallest
 unit, never floating point. A transaction's splits must sum to zero, and the store checks
-that again before every commit.
+that again before every commit. Account balances are kept up to date as splits change,
+and `verify` checks every one against the splits.
+
+## The register
+
+Each account has a register: its balance, cleared and reconciled figures, then every
+transaction, oldest first, with a running balance and a line at the bottom for the next.
+
+- **Keyboard.** Up and down move between transactions, Enter edits one, Space marks it
+  cleared, Delete deletes it, H shows its history. In a transaction, Enter saves and
+  Escape leaves. In a date, `+` and `-` step a day and `t` makes it today. A figure takes
+  a sum: `12.50+3.20`.
+- **Autocomplete.** Typing a description on the new line offers the latest transaction
+  with it; choosing one copies its accounts and figures.
+- **Splits.** A transaction with one other account is one line; "Show splits" opens every
+  split, with a running check that they balance.
+- **Filter.** Words, and terms such as `amount>50`, `account:groceries`, `from:2026-01`,
+  `to:2026-03-31` and `state:cleared`. The filter is kept in the address.
+- **Reconciled transactions** can still be changed or deleted, after a question.
+
+Only the rows on screen are drawn, and the engine sends them a page at a time.
+
+### Speed, measured
+
+On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
+desktop build, WebView2):
+
+| What                                  | Measured                                  |
+| ------------------------------------- | ----------------------------------------- |
+| Opening the book                      | 44 ms                                     |
+| Opening the register the first time   | about 0.5 s                               |
+| Any page of 200 rows                  | about 4 ms                                |
+| Saving, then the register catching up | 5 ms, then 14 ms                          |
+| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.5 ms |
+| A jump to the middle                  | filled in 28 ms                           |
+| A key typed, to the screen            | within one frame, at most 22 ms           |
+| A filter over all 100,000             | 7 to 14 ms                                |
+| Autocomplete                          | 1 to 6 ms, from the first letter          |
+
+Not yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to
+be shown. To measure again, see `tools/perf/measure-register.mjs`.
 
 ## Working on it
 
@@ -51,10 +94,17 @@ From a terminal, without the app:
 ```
 cargo run -p books-cli -- new ./my-book --name Household --currency USD
 cargo run -p books-cli -- post ./my-book -d "Weekly shop" -s "Groceries=54.20" -s "Checking=-54.20"
-cargo run -p books-cli -- accounts ./my-book
+cargo run -p books-cli -- register ./my-book Checking --filter "amount>50"
 cargo run -p books-cli -- undo ./my-book
+cargo run -p books-cli -- history ./my-book
 cargo run -p books-cli -- verify ./my-book
+cargo run -p books-cli -- import ./household.gnucash ./imported-book
+cargo run -p books-cli -- sample ./big-book --transactions 100000
 ```
+
+`import` makes a new book from a GnuCash file and only reads the file. Every account's
+balance is checked against the file once written; anything adjusted or not brought across
+(prices, schedules, budgets and business records, for now) is listed.
 
 To run the interface in an ordinary browser, with the engine served on a local port:
 
@@ -69,6 +119,9 @@ After changing a type in `crates/books-app/src/api.rs`, regenerate the interface
 cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 ```
 
+`tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
+independent reading of the same GnuCash files.
+
 ### Notes
 
 - **Keep books off cloud-synced folders.** A file-sync tool can corrupt a database that is
@@ -77,7 +130,7 @@ cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
   elsewhere with a `.cargo/config.toml` (ignored by git) containing
   `[build] target-dir = "<a folder outside the synced one>"`.
 - **GnuCash** is read as a specification of formats and behaviour. None of its code,
-  templates or translations is copied here.
+  templates, translations or sample books is copied here.
 
 ## Licence
 

@@ -1,0 +1,21 @@
+[package]
+name = "books-import"
+description = "Reading other programs' books and statements, starting with GnuCash."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+books-domain = { workspace = true }
+flate2 = "1.1"
+jiff = { workspace = true }
+quick-xml = "0.42"
+rusqlite = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

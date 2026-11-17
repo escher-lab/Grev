@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use books_app::api::{
-    Answer, Command, CurrencyChoice, ErrorReport, NewBookRequest, Outcome, Query, Session,
+    Answer, Command, CurrencyChoice, ErrorReport, ImportOutcome, NewBookRequest, Outcome, Query,
+    Session,
 };
 use books_app::{App, AppError, Identity, NewBook, known_currencies};
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,17 @@ impl Desk {
         let app =
             App::create(dir, &NewBook::from(request), self.identity.clone()).map_err(refusal)?;
         self.adopt(app, dir)
+    }
+
+    /// Makes a new book in `dir` from a GnuCash file, and opens it.
+    fn import(&self, file: &Path, dir: &Path) -> Reply<ImportOutcome> {
+        let (app, report) =
+            App::import_gnucash(dir, file, self.identity.clone()).map_err(refusal)?;
+        let session = self.adopt(app, dir)?;
+        Ok(ImportOutcome {
+            session,
+            report: Some(report),
+        })
     }
 
     fn close(&self) -> Reply<Session> {
@@ -220,6 +232,44 @@ async fn create_book(
     desk.create(&parent.join(folder_name(&request.name)), &request)
 }
 
+/// Lets the person pick a GnuCash file and where the new book goes, then imports it
+/// into a folder named after the file. If they pick nothing, nothing changes.
+#[tauri::command]
+async fn import_book(app: AppHandle, desk: State<'_, Desk>) -> Reply<ImportOutcome> {
+    let unchanged = || -> Reply<ImportOutcome> {
+        Ok(ImportOutcome {
+            session: desk.session()?,
+            report: None,
+        })
+    };
+    let Some(file) = app
+        .dialog()
+        .file()
+        .add_filter(
+            "GnuCash books",
+            &["gnucash", "gnc", "xac", "sqlite", "sqlite3"],
+        )
+        .add_filter("All files", &["*"])
+        .blocking_pick_file()
+    else {
+        return unchanged();
+    };
+    let file = file
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return unchanged();
+    };
+    let parent = folder
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    let name = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    desk.import(&file, &parent.join(folder_name(&name)))
+}
+
 #[tauri::command]
 fn close_book(desk: State<'_, Desk>) -> Reply<Session> {
     desk.close()
@@ -269,6 +319,7 @@ pub fn run() {
             currencies,
             open_book,
             create_book,
+            import_book,
             close_book,
             dispatch,
             query
@@ -286,6 +337,51 @@ mod tests {
             device_id: "device-test".into(),
             actor: "tester".into(),
         }
+    }
+
+    #[test]
+    fn an_imported_book_is_open_and_is_opened_again_next_time() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../crates/books-import/tests/fixtures/household.gnucash");
+        let dir = books.path().join("household");
+
+        let desk = Desk::new(settings.path().to_owned(), identity());
+        let outcome = desk.import(&file, &dir).unwrap();
+
+        let book = outcome.session.book.expect("the imported book is open");
+        assert_eq!(book.name, "household");
+        assert_eq!(outcome.report.map(|report| report.transactions), Some(11));
+        drop(desk);
+
+        let desk = Desk::new(settings.path().to_owned(), identity());
+        desk.reopen_last();
+        assert_eq!(
+            desk.session().unwrap().book.map(|book| book.name),
+            Some("household".to_owned())
+        );
+    }
+
+    #[test]
+    fn importing_something_that_is_not_gnucash_keeps_the_book_that_was_open() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let desk = Desk::new(settings.path().to_owned(), identity());
+        desk.create(&books.path().join("Household"), &request("Household"))
+            .unwrap();
+        let notes = books.path().join("notes.txt");
+        fs::write(&notes, "eggs").unwrap();
+
+        let error = desk
+            .import(&notes, &books.path().join("notes"))
+            .unwrap_err();
+
+        assert_eq!(error.code, "import.not_gnucash");
+        assert_eq!(
+            desk.session().unwrap().book.map(|book| book.name),
+            Some("Household".to_owned())
+        );
     }
 
     fn request(name: &str) -> NewBookRequest {

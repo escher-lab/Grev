@@ -31,6 +31,14 @@ export const keys = {
   book: ["book"],
   bookInfo: ["book", "info"],
   accounts: ["book", "accounts"],
+  history: ["book", "history"],
+  /** One account's register, under one filter. */
+  register: (account: string, filter: string) => ["book", "register", account, filter] as const,
+  transaction: (id: string) => ["book", "transaction", id] as const,
+  transactionHistory: (id: string) => ["book", "transactionHistory", id] as const,
+  suggest: (account: string, text: string) => ["book", "suggest", account, text] as const,
+  /** The report of the latest import, shown once the imported book opens. */
+  importReport: ["importReport"],
 } as const;
 
 interface Problems {

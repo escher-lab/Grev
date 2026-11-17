@@ -12,6 +12,9 @@ import {
 } from "@tanstack/react-router";
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
+import { HistoryScreen } from "../screens/history/HistoryScreen";
+import { readRegisterSearch } from "../screens/register/data";
+import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { Shell } from "./Shell";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -23,7 +26,21 @@ const accountsRoute = createRoute({
   component: AccountsScreen,
 });
 
-const routeTree = rootRoute.addChildren([accountsRoute]);
+/** One account's register. The account is named by its id. */
+const registerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account/$accountId",
+  validateSearch: readRegisterSearch,
+  component: RegisterScreen,
+});
+
+const historyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/history",
+  component: HistoryScreen,
+});
+
+const routeTree = rootRoute.addChildren([accountsRoute, registerRoute, historyRoute]);
 
 export function createAppRouter() {
   return createRouter({ routeTree, history: createHashHistory() });

@@ -2,8 +2,10 @@
 // sections and the actions that apply everywhere, and beneath it the section itself.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet } from "@tanstack/react-router";
+import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import type { ImportReport } from "../engine";
 import { useT } from "../i18n";
+import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
 import { UndoRedo } from "./UndoRedo";
 
@@ -12,8 +14,16 @@ export function Shell() {
   const queryClient = useQueryClient();
   const problems = useProblems();
   const t = useT();
+  const path = useRouterState({ select: (state) => state.location.pathname });
 
   const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
+  // Left by an import, to be shown once the book it made is open.
+  const report = useQuery<ImportReport | null>({
+    queryKey: keys.importReport,
+    queryFn: () => null,
+    enabled: false,
+    initialData: null,
+  });
 
   const close = useMutation({
     mutationFn: () => engine.closeBook(),
@@ -24,13 +34,24 @@ export function Shell() {
     onError: problems.report,
   });
 
+  // An account's register is part of the accounts section.
+  const inAccounts = path === "/" || path.startsWith("/account/");
+
   return (
     <div className="app">
       <header className="topbar">
         <strong className="topbar-name">{t("app.name")}</strong>
         <nav className="topbar-sections" aria-label={t("nav.sections")}>
-          <Link to="/" className="topbar-section">
+          <Link
+            to="/"
+            className="topbar-section"
+            activeOptions={{ exact: true }}
+            aria-current={inAccounts ? "page" : undefined}
+          >
             {t("nav.accounts")}
+          </Link>
+          <Link to="/history" className="topbar-section">
+            {t("nav.history")}
           </Link>
         </nav>
         <span className="topbar-grow" />
@@ -49,6 +70,10 @@ export function Shell() {
       <div className="shell">
         <Outlet />
       </div>
+      <ImportReportDrawer
+        report={report.data}
+        onClose={() => queryClient.setQueryData(keys.importReport, null)}
+      />
     </div>
   );
 }

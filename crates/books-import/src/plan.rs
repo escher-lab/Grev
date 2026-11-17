@@ -1,0 +1,824 @@
+//! Turning what a GnuCash file holds into this app's own records.
+//!
+//! The rules follow what GnuCash itself does when it loads a book, so that balances come
+//! out as GnuCash shows them:
+//!
+//! - A transaction that does not balance gets a balancing split in an `Imbalance-<currency>`
+//!   account, as GnuCash's scrub adds one.
+//! - In an account that holds the transaction's currency, a split's quantity is set to its
+//!   value, as GnuCash's scrub does.
+//! - Amounts stay exact. A commodity is given as many decimal places as its amounts need,
+//!   which is usually the number GnuCash uses for it.
+//!
+//! Anything that cannot be brought across is counted in the report, never dropped quietly.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use books_domain::commodity::known_currency;
+use books_domain::{
+    Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, ReconcileState,
+    Scale, Split, SplitId, Transaction, TransactionId,
+};
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use crate::error::ImportError;
+use crate::gnucash::{CommodityRef, Format, GcAccount, GcTransaction, GnuCashBook, decimal_places};
+
+/// The most decimal places an amount can have.
+const MAX_PLACES: u8 = Scale::MAX_PLACES;
+
+/// Everything to write to make the new book, and what had to change on the way.
+#[derive(Debug)]
+pub struct ImportPlan {
+    pub book_name: String,
+    pub base_currency: CommodityId,
+    pub commodities: Vec<Commodity>,
+    /// Parents before children, each with its position among its siblings.
+    pub accounts: Vec<(Account, i64)>,
+    /// Each with when it was entered.
+    pub transactions: Vec<(Transaction, Timestamp)>,
+    /// What each account's own balance must be once everything is written, debits
+    /// positive. Checked after writing.
+    pub expected_balances: HashMap<AccountId, i64>,
+    pub report: ImportReport,
+}
+
+/// What was brought across, and everything that was adjusted or left behind.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ImportReport {
+    pub format: Format,
+    pub commodities: u64,
+    pub accounts: u64,
+    pub transactions: u64,
+    pub splits: u64,
+    pub notes: Vec<ImportNote>,
+}
+
+/// One kind of adjustment or omission, with how often it happened.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ImportNote {
+    /// A stable code such as `import.prices`, for the interface to put into words.
+    pub code: &'static str,
+    pub count: u64,
+    /// Particulars in English: a few examples, or what was done.
+    pub detail: String,
+}
+
+/// Plans an import. `new_id` mints ids for the records GnuCash gives none, and replaces
+/// any GnuCash id that cannot be used; `now` stands in for an entry time the file lacks.
+pub fn plan(
+    book: &GnuCashBook,
+    book_name: &str,
+    now: Timestamp,
+    new_id: &mut dyn FnMut() -> Uuid,
+) -> Result<ImportPlan, ImportError> {
+    let mut planner = Planner {
+        notes: Notes::default(),
+        ids: Ids {
+            used: HashSet::new(),
+            new_id,
+            reissued: 0,
+        },
+        commodities: Vec::new(),
+        commodity_index: HashMap::new(),
+        drafts: Vec::new(),
+        account_ids: HashMap::new(),
+        imbalance_accounts: HashMap::new(),
+    };
+
+    planner.plan_commodities(book);
+    let base = planner.base_currency(book)?;
+    planner.plan_accounts(book, base);
+    let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
+    planner.clear_busy_placeholders(&balances);
+    planner.note_left_behind(book);
+
+    let commodities = planner.finish_commodities()?;
+    let base_currency = commodities[base].id;
+    let accounts = planner.ordered_accounts();
+
+    let report = ImportReport {
+        format: book.format,
+        commodities: commodities.len() as u64,
+        accounts: accounts.len() as u64,
+        transactions: transactions.len() as u64,
+        splits,
+        notes: planner.notes.finish(),
+    };
+    Ok(ImportPlan {
+        book_name: book_name.to_owned(),
+        base_currency,
+        commodities,
+        accounts,
+        transactions,
+        expected_balances: balances,
+        report,
+    })
+}
+
+struct CommodityDraft {
+    reference: CommodityRef,
+    kind: CommodityKind,
+    name: String,
+    /// The places GnuCash's fraction for it implies, where that is a power of ten or
+    /// otherwise exact in decimals.
+    fraction_places: Option<u8>,
+    /// The places its amounts need.
+    needed: u8,
+    id: CommodityId,
+}
+
+impl CommodityDraft {
+    fn places(&self) -> u8 {
+        self.fraction_places.unwrap_or(0).max(self.needed)
+    }
+}
+
+struct AccountDraft {
+    account: Account,
+    /// Siblings are listed by code where they have one, then by name.
+    sort_key: (bool, String, String),
+}
+
+struct Planner<'a> {
+    notes: Notes,
+    ids: Ids<'a>,
+    commodities: Vec<CommodityDraft>,
+    commodity_index: HashMap<CommodityRef, usize>,
+    drafts: Vec<AccountDraft>,
+    /// GnuCash's account guids, to this book's ids, and the commodity each holds.
+    account_ids: HashMap<String, (AccountId, usize)>,
+    /// One `Imbalance-<currency>` account per currency, once one is needed.
+    imbalance_accounts: HashMap<usize, AccountId>,
+}
+
+impl Planner<'_> {
+    // -----------------------------------------------------------------------------------
+    // Commodities
+    // -----------------------------------------------------------------------------------
+
+    fn plan_commodities(&mut self, book: &GnuCashBook) {
+        for commodity in &book.commodities {
+            if commodity.reference.is_template() {
+                continue;
+            }
+            let index = self.commodity(&commodity.reference);
+            let draft = &mut self.commodities[index];
+            if !commodity.name.trim().is_empty() {
+                draft.name = commodity.name.trim().to_owned();
+            }
+            if let Some(places) = commodity
+                .fraction
+                .and_then(|fraction| u64::try_from(fraction).ok())
+                .and_then(decimal_places)
+                .filter(|places| *places <= MAX_PLACES)
+            {
+                draft.fraction_places = Some(places);
+            }
+        }
+
+        // The places each commodity's amounts need, so that none has to be rounded.
+        let account_commodities: HashMap<&str, &CommodityRef> = book
+            .accounts
+            .iter()
+            .filter_map(|account| Some((account.guid.as_str(), account.commodity.as_ref()?)))
+            .collect();
+        for transaction in &book.transactions {
+            let Some(currency) = &transaction.currency else {
+                continue;
+            };
+            let currency = self.commodity(currency);
+            for split in &transaction.splits {
+                if let Some(places) = split.value.and_then(|value| value.places()) {
+                    self.need(currency, places);
+                }
+                if let (Some(reference), Some(places)) = (
+                    account_commodities.get(split.account.as_str()),
+                    split.quantity.and_then(|quantity| quantity.places()),
+                ) {
+                    let commodity = self.commodity(reference);
+                    self.need(commodity, places);
+                }
+            }
+        }
+    }
+
+    fn need(&mut self, commodity: usize, places: u8) {
+        if places <= MAX_PLACES {
+            let draft = &mut self.commodities[commodity];
+            draft.needed = draft.needed.max(places);
+        }
+    }
+
+    /// The draft for a commodity, made when first seen. A currency the file only refers
+    /// to takes its name and places from this app's own table.
+    fn commodity(&mut self, reference: &CommodityRef) -> usize {
+        let reference = &reference.normalized();
+        if let Some(index) = self.commodity_index.get(reference) {
+            return *index;
+        }
+        let known = reference
+            .is_currency()
+            .then(|| known_currency(&reference.code))
+            .flatten();
+        let draft = CommodityDraft {
+            reference: reference.clone(),
+            kind: if reference.is_currency() {
+                CommodityKind::Currency
+            } else {
+                CommodityKind::Security
+            },
+            name: known.map_or_else(|| reference.code.clone(), |known| known.name.to_owned()),
+            fraction_places: known.map(|known| known.places),
+            needed: 0,
+            id: CommodityId::from_uuid(self.ids.fresh()),
+        };
+        self.commodities.push(draft);
+        let index = self.commodities.len() - 1;
+        self.commodity_index.insert(reference.clone(), index);
+        index
+    }
+
+    /// The currency the new book is kept in: the one on GnuCash's root account, or else
+    /// the currency most transactions use.
+    ///
+    /// Books converted from GnuCash's first versions can have transactions denominated in
+    /// a stock, so only currencies count here.
+    fn base_currency(&mut self, book: &GnuCashBook) -> Result<usize, ImportError> {
+        let on_root = book
+            .accounts
+            .iter()
+            .find(|account| account.account_type == "ROOT")
+            .and_then(|root| root.commodity.clone())
+            .filter(CommodityRef::is_currency);
+        let mut uses: BTreeMap<CommodityRef, u64> = BTreeMap::new();
+        for currency in book
+            .transactions
+            .iter()
+            .filter_map(|transaction| transaction.currency.as_ref())
+            .filter(|currency| currency.is_currency())
+        {
+            *uses.entry(currency.normalized()).or_default() += 1;
+        }
+        let most_used = uses
+            .iter()
+            .max_by_key(|(_, count)| **count)
+            .map(|(currency, _)| currency.clone());
+        let first_currency = self
+            .commodities
+            .iter()
+            .find(|draft| draft.kind == CommodityKind::Currency)
+            .map(|draft| draft.reference.clone());
+
+        let chosen = on_root
+            .or(most_used)
+            .or(first_currency)
+            .unwrap_or(CommodityRef {
+                space: "CURRENCY".to_owned(),
+                code: "USD".to_owned(),
+            });
+        if !chosen.is_currency() {
+            return Err(ImportError::NoCurrency);
+        }
+        Ok(self.commodity(&chosen))
+    }
+
+    /// The finished commodities, with codes that are unique and usable.
+    fn finish_commodities(&mut self) -> Result<Vec<Commodity>, ImportError> {
+        let mut taken: HashSet<(CommodityKind, String)> = HashSet::new();
+        let mut finished = Vec::with_capacity(self.commodities.len());
+        for draft in &self.commodities {
+            let mut code = tidy_code(&draft.reference.code);
+            if code != draft.reference.code {
+                self.notes
+                    .add("import.commodity_renamed", &draft.reference.code);
+            }
+            if !taken.insert((draft.kind, code.clone())) {
+                let mut candidate = tidy_code(&format!("{code}.{}", draft.reference.space));
+                let mut counter = 2;
+                while taken.contains(&(draft.kind, candidate.clone())) {
+                    candidate = tidy_code(&format!("{code}.{counter}"));
+                    counter += 1;
+                }
+                self.notes.add("import.commodity_renamed", &candidate);
+                taken.insert((draft.kind, candidate.clone()));
+                code = candidate;
+            }
+            let places = draft.places();
+            if draft
+                .fraction_places
+                .is_some_and(|fraction| draft.needed > fraction)
+            {
+                self.notes.add(
+                    "import.extra_precision",
+                    &format!("{code}: {places} decimal places"),
+                );
+            }
+            let scale =
+                Scale::new(places).map_err(|error| ImportError::damaged(error.to_string()))?;
+            let commodity = Commodity::new(draft.id, draft.kind, code, draft.name.clone(), scale)
+                .map_err(|error| ImportError::damaged(error.to_string()))?;
+            finished.push(commodity);
+        }
+        Ok(finished)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Accounts
+    // -----------------------------------------------------------------------------------
+
+    fn plan_accounts(&mut self, book: &GnuCashBook, base: usize) {
+        let roots: HashSet<&str> = book
+            .accounts
+            .iter()
+            .filter(|account| account.account_type == "ROOT")
+            .map(|account| account.guid.as_str())
+            .collect();
+        let real: Vec<&GcAccount> = book
+            .accounts
+            .iter()
+            .filter(|account| account.account_type != "ROOT")
+            .collect();
+
+        // Ids first, so that parents can be found in any order.
+        for account in &real {
+            let commodity = match &account.commodity {
+                Some(reference) if !reference.is_template() => self.commodity(reference),
+                _ => {
+                    self.notes
+                        .add("import.account_without_commodity", &account.name);
+                    base
+                }
+            };
+            let id = AccountId::from_uuid(self.ids.for_guid(&account.guid));
+            self.account_ids
+                .entry(account.guid.clone())
+                .or_insert((id, commodity));
+        }
+
+        let kinds: HashMap<&str, AccountKind> = real
+            .iter()
+            .map(|account| (account.guid.as_str(), self.kind_of(account)))
+            .collect();
+        let mut names_taken: HashSet<(Option<AccountId>, String)> = HashSet::new();
+
+        for account in &real {
+            let Some((id, commodity)) = self.account_ids.get(&account.guid).copied() else {
+                continue;
+            };
+            let parent = match account.parent.as_deref() {
+                None => None,
+                Some(parent) if roots.contains(parent) => None,
+                Some(parent) => match self.account_ids.get(parent) {
+                    Some((parent_id, _)) => Some(*parent_id),
+                    None => {
+                        self.notes.add("import.orphan_account", &account.name);
+                        None
+                    }
+                },
+            };
+            let kind = kinds[account.guid.as_str()];
+            if let Some(parent_kind) = account
+                .parent
+                .as_deref()
+                .and_then(|parent| kinds.get(parent))
+                && !kind.can_nest_under(*parent_kind)
+            {
+                self.notes.add("import.unusual_nesting", &account.name);
+            }
+
+            let name = self.unique_name(parent, &account.name, &mut names_taken);
+            let code = account.code.trim().to_owned();
+            self.drafts.push(AccountDraft {
+                sort_key: (code.is_empty(), code.clone(), name.to_lowercase()),
+                account: Account {
+                    id,
+                    parent,
+                    name,
+                    code: Some(code).filter(|code| !code.is_empty()),
+                    kind,
+                    commodity: self.commodities[commodity].id,
+                    placeholder: account.placeholder,
+                    hidden: account.hidden,
+                    description: account.description.clone(),
+                    notes: account.notes.clone(),
+                },
+            });
+        }
+    }
+
+    fn kind_of(&mut self, account: &GcAccount) -> AccountKind {
+        match account.account_type.as_str() {
+            "BANK" | "CASH" | "ASSET" | "STOCK" | "MUTUAL" | "CURRENCY" | "RECEIVABLE"
+            | "CHECKING" | "SAVINGS" | "MONEYMRKT" => AccountKind::Asset,
+            "CREDIT" | "LIABILITY" | "PAYABLE" | "CREDITLINE" => AccountKind::Liability,
+            "INCOME" => AccountKind::Income,
+            "EXPENSE" => AccountKind::Expense,
+            // Trading accounts hold the other side of currency and security trades, which
+            // GnuCash reports with equity.
+            "EQUITY" | "TRADING" => AccountKind::Equity,
+            other => {
+                self.notes.add("import.unknown_account_type", other);
+                AccountKind::Asset
+            }
+        }
+    }
+
+    /// A name that the book will accept: no `:`, which separates names in a path, not
+    /// empty, and not already used by a sibling.
+    fn unique_name(
+        &mut self,
+        parent: Option<AccountId>,
+        name: &str,
+        taken: &mut HashSet<(Option<AccountId>, String)>,
+    ) -> String {
+        let mut tidy = name.replace(':', "-");
+        if tidy.trim().is_empty() {
+            tidy = "Unnamed".to_owned();
+        }
+        if tidy != name {
+            self.notes.add("import.renamed_account", name);
+        }
+        let mut candidate = tidy.clone();
+        let mut counter = 2;
+        while !taken.insert((parent, candidate.clone())) {
+            candidate = format!("{tidy} ({counter})");
+            counter += 1;
+        }
+        if candidate != tidy {
+            self.notes.add("import.renamed_account", &candidate);
+        }
+        candidate
+    }
+
+    /// An account to hold the difference in a transaction that does not balance: the
+    /// file's own `Imbalance-<currency>` if it has one, or a new one.
+    fn imbalance_account(&mut self, currency: usize) -> AccountId {
+        if let Some(id) = self.imbalance_accounts.get(&currency) {
+            return *id;
+        }
+        let commodity = self.commodities[currency].id;
+        let name = format!("Imbalance-{}", self.commodities[currency].reference.code);
+        let existing = self
+            .drafts
+            .iter()
+            .find(|draft| {
+                draft.account.parent.is_none()
+                    && draft.account.name == name
+                    && draft.account.commodity == commodity
+            })
+            .map(|draft| draft.account.id);
+        let id = existing.unwrap_or_else(|| {
+            let mut unique = name.clone();
+            let mut counter = 2;
+            while self
+                .drafts
+                .iter()
+                .any(|draft| draft.account.parent.is_none() && draft.account.name == unique)
+            {
+                unique = format!("{name} ({counter})");
+                counter += 1;
+            }
+            let id = AccountId::from_uuid(self.ids.fresh());
+            self.drafts.push(AccountDraft {
+                sort_key: (true, String::new(), unique.to_lowercase()),
+                account: Account {
+                    id,
+                    parent: None,
+                    name: unique,
+                    code: None,
+                    kind: AccountKind::Asset,
+                    commodity,
+                    placeholder: false,
+                    hidden: false,
+                    description:
+                        "Holds the difference in imported transactions that did not balance"
+                            .to_owned(),
+                    notes: String::new(),
+                },
+            });
+            id
+        });
+        self.imbalance_accounts.insert(currency, id);
+        id
+    }
+
+    /// A placeholder cannot be posted to, but GnuCash lets a placeholder keep postings it
+    /// had before it became one. Such an account is imported as an ordinary account.
+    fn clear_busy_placeholders(&mut self, balances: &HashMap<AccountId, i64>) {
+        let busy: HashSet<AccountId> = balances.keys().copied().collect();
+        for draft in &mut self.drafts {
+            if draft.account.placeholder && busy.contains(&draft.account.id) {
+                draft.account.placeholder = false;
+                self.notes
+                    .add("import.placeholder_cleared", &draft.account.name);
+            }
+        }
+    }
+
+    /// The accounts, parents before children, siblings in order, each with its position.
+    fn ordered_accounts(&mut self) -> Vec<(Account, i64)> {
+        let mut children: HashMap<Option<AccountId>, Vec<usize>> = HashMap::new();
+        for (index, draft) in self.drafts.iter().enumerate() {
+            children
+                .entry(draft.account.parent)
+                .or_default()
+                .push(index);
+        }
+        for siblings in children.values_mut() {
+            siblings.sort_by(|a, b| self.drafts[*a].sort_key.cmp(&self.drafts[*b].sort_key));
+        }
+
+        let mut ordered = Vec::with_capacity(self.drafts.len());
+        let mut pending: Vec<(usize, i64)> = children
+            .get(&None)
+            .map(|top| {
+                top.iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(position, index)| (*index, position as i64))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut placed: HashSet<usize> = HashSet::new();
+        while let Some((index, position)) = pending.pop() {
+            if !placed.insert(index) {
+                continue;
+            }
+            let id = self.drafts[index].account.id;
+            ordered.push((self.drafts[index].account.clone(), position));
+            if let Some(kids) = children.get(&Some(id)) {
+                pending.extend(
+                    kids.iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(position, index)| (*index, position as i64)),
+                );
+            }
+        }
+        // An account caught in a loop of parents is never reached from the top. It is
+        // brought in at the top level rather than lost.
+        for (index, draft) in self.drafts.iter().enumerate() {
+            if !placed.contains(&index) {
+                let mut account = draft.account.clone();
+                account.parent = None;
+                self.notes.add("import.orphan_account", &account.name);
+                ordered.push((account, 0));
+            }
+        }
+        ordered
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Transactions
+    // -----------------------------------------------------------------------------------
+
+    #[allow(clippy::type_complexity)]
+    fn plan_transactions(
+        &mut self,
+        book: &GnuCashBook,
+        now: Timestamp,
+    ) -> Result<(Vec<(Transaction, Timestamp)>, HashMap<AccountId, i64>, u64), ImportError> {
+        let mut transactions = Vec::with_capacity(book.transactions.len());
+        let mut balances: HashMap<AccountId, i64> = HashMap::new();
+        let mut split_count = 0_u64;
+
+        for source in &book.transactions {
+            let Some(transaction) = self.plan_transaction(source, now)? else {
+                continue;
+            };
+            for split in &transaction.splits {
+                let balance = balances.entry(split.account).or_default();
+                *balance = balance.checked_add(split.quantity.minor()).ok_or_else(|| {
+                    ImportError::damaged("an account's balance is too large to hold")
+                })?;
+            }
+            split_count += transaction.splits.len() as u64;
+            if source.voided {
+                self.notes.add("import.voided", &source.description);
+            }
+            transactions.push((transaction, source.entered.unwrap_or(now)));
+        }
+        Ok((transactions, balances, split_count))
+    }
+
+    /// One transaction, or `None` if it cannot be brought across, in which case the
+    /// reason is noted.
+    fn plan_transaction(
+        &mut self,
+        source: &GcTransaction,
+        now: Timestamp,
+    ) -> Result<Option<Transaction>, ImportError> {
+        let _ = now;
+        let label = if source.description.trim().is_empty() {
+            source.guid.clone()
+        } else {
+            source.description.clone()
+        };
+        let Some(currency_ref) = &source.currency else {
+            self.notes.add("import.missing_currency", &label);
+            return Ok(None);
+        };
+        let currency = self.commodity(currency_ref);
+        let currency_places = self.commodities[currency].places();
+        let Some(post_date) = source.posted else {
+            self.notes.add("import.bad_date", &label);
+            return Ok(None);
+        };
+
+        let mut splits = Vec::with_capacity(source.splits.len() + 1);
+        let mut total = 0_i128;
+        for split in &source.splits {
+            let Some((account, commodity)) = self.account_ids.get(&split.account).copied() else {
+                self.notes.add("import.unknown_account", &label);
+                return Ok(None);
+            };
+            let places = self.commodities[commodity].places();
+            let (Some(value), Some(mut quantity)) = (
+                split
+                    .value
+                    .and_then(|value| value.to_minor(currency_places)),
+                split
+                    .quantity
+                    .and_then(|quantity| quantity.to_minor(places)),
+            ) else {
+                self.notes.add("import.inexact_amount", &label);
+                return Ok(None);
+            };
+            if commodity == currency && quantity != value {
+                self.notes.add("import.quantity_aligned", &label);
+                quantity = value;
+            }
+            if commodity != currency && value.signum() * quantity.signum() < 0 {
+                self.notes.add("import.opposite_signs", &label);
+                return Ok(None);
+            }
+            total += i128::from(value);
+            splits.push(Split {
+                id: SplitId::from_uuid(self.ids.for_guid(&split.guid)),
+                account,
+                value: Amount::from_minor(value),
+                quantity: Amount::from_minor(quantity),
+                memo: split.memo.clone(),
+                action: split.action.clone(),
+                reconcile: match split.state {
+                    'c' => ReconcileState::Cleared,
+                    'y' | 'f' => ReconcileState::Reconciled,
+                    _ => ReconcileState::Unreconciled,
+                },
+            });
+        }
+        if splits.is_empty() {
+            self.notes.add("import.no_splits", &label);
+            return Ok(None);
+        }
+        if total != 0 {
+            let Ok(difference) = i64::try_from(-total) else {
+                self.notes.add("import.inexact_amount", &label);
+                return Ok(None);
+            };
+            let account = self.imbalance_account(currency);
+            self.notes.add("import.imbalance", &label);
+            splits.push(Split {
+                id: SplitId::from_uuid(self.ids.fresh()),
+                account,
+                value: Amount::from_minor(difference),
+                quantity: Amount::from_minor(difference),
+                memo: String::new(),
+                action: String::new(),
+                reconcile: ReconcileState::Unreconciled,
+            });
+        }
+
+        Ok(Some(Transaction {
+            id: TransactionId::from_uuid(self.ids.for_guid(&source.guid)),
+            post_date,
+            currency: self.commodities[currency].id,
+            description: source.description.clone(),
+            number: Some(source.number.trim().to_owned()).filter(|number| !number.is_empty()),
+            notes: source.notes.clone(),
+            splits,
+        }))
+    }
+
+    fn note_left_behind(&mut self, book: &GnuCashBook) {
+        let left = &book.left_behind;
+        self.notes.count("import.prices", left.prices);
+        self.notes
+            .count("import.scheduled", left.scheduled_transactions);
+        self.notes.count("import.templates", left.templates);
+        self.notes.count("import.budgets", left.budgets);
+        self.notes.count("import.lots", left.lots);
+        let business: u64 = left.business.values().sum();
+        if business > 0 {
+            let detail = left
+                .business
+                .iter()
+                .map(|(kind, count)| format!("{kind} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.notes.count_with("import.business", business, detail);
+        }
+        let other: u64 = left.other.values().sum();
+        if other > 0 {
+            let detail = left.other.keys().cloned().collect::<Vec<_>>().join(", ");
+            self.notes.count_with("import.other", other, detail);
+        }
+        if self.ids.reissued > 0 {
+            self.notes.count("import.new_ids", self.ids.reissued);
+        }
+    }
+}
+
+/// A commodity code this book accepts: no spaces, at most 32 characters.
+fn tidy_code(code: &str) -> String {
+    let joined: String = code
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(Commodity::MAX_CODE_LENGTH)
+        .collect();
+    if joined.is_empty() {
+        "UNNAMED".to_owned()
+    } else {
+        joined
+    }
+}
+
+/// Hands out ids: GnuCash's own where they can be used, which keeps a record's identity
+/// across imports, and fresh ones otherwise.
+struct Ids<'a> {
+    used: HashSet<Uuid>,
+    new_id: &'a mut dyn FnMut() -> Uuid,
+    reissued: u64,
+}
+
+impl Ids<'_> {
+    fn for_guid(&mut self, guid: &str) -> Uuid {
+        match Uuid::parse_str(guid.trim()) {
+            Ok(id) if !id.is_nil() && self.used.insert(id) => id,
+            _ => {
+                self.reissued += 1;
+                self.fresh()
+            }
+        }
+    }
+
+    fn fresh(&mut self) -> Uuid {
+        loop {
+            let id = (self.new_id)();
+            if self.used.insert(id) {
+                return id;
+            }
+        }
+    }
+}
+
+/// Notes gathered while planning, by code.
+#[derive(Default)]
+struct Notes {
+    entries: BTreeMap<&'static str, (u64, Vec<String>, Option<String>)>,
+}
+
+impl Notes {
+    /// The most examples a note lists.
+    const EXAMPLES: usize = 3;
+
+    fn add(&mut self, code: &'static str, example: &str) {
+        let (count, examples, _) = self.entries.entry(code).or_default();
+        *count += 1;
+        let example = example.trim();
+        if examples.len() < Self::EXAMPLES
+            && !example.is_empty()
+            && !examples.iter().any(|seen| seen == example)
+        {
+            examples.push(example.to_owned());
+        }
+    }
+
+    fn count(&mut self, code: &'static str, count: u64) {
+        if count > 0 {
+            self.entries.entry(code).or_default().0 += count;
+        }
+    }
+
+    fn count_with(&mut self, code: &'static str, count: u64, detail: String) {
+        let entry = self.entries.entry(code).or_default();
+        entry.0 += count;
+        entry.2 = Some(detail);
+    }
+
+    fn finish(self) -> Vec<ImportNote> {
+        self.entries
+            .into_iter()
+            .map(|(code, (count, examples, detail))| ImportNote {
+                code,
+                count,
+                detail: detail.unwrap_or_else(|| examples.join("; ")),
+            })
+            .collect()
+    }
+}

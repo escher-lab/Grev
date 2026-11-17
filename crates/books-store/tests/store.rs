@@ -98,6 +98,8 @@ fn fixture_in(mut store: Store) -> Fixture {
         commodity,
         placeholder,
         hidden: false,
+        description: String::new(),
+        notes: String::new(),
     };
     let assets = account("Assets", AccountKind::Asset, None, usd.id, true);
     let checking = account(
@@ -163,6 +165,7 @@ impl Fixture {
             currency: self.usd,
             description: description.into(),
             number: None,
+            notes: String::new(),
             splits: splits
                 .iter()
                 .map(|(account, value, quantity)| Split {
@@ -171,6 +174,7 @@ impl Fixture {
                     value: Amount::from_minor(*value),
                     quantity: Amount::from_minor(*quantity),
                     memo: String::new(),
+                    action: String::new(),
                     reconcile: ReconcileState::Unreconciled,
                 })
                 .collect(),
@@ -335,7 +339,8 @@ fn posting_a_transaction_records_one_change_set_with_a_change_for_every_row() {
             .iter()
             .all(|change| change.before.is_none() && change.after.is_some())
     );
-    assert_eq!(committed.touched.len(), 3);
+    assert_eq!(committed.changes, 3);
+    assert_eq!(committed.tables, ["txn", "split"]);
 
     assert_eq!(book.balance(checking), 250_000);
     assert_eq!(book.balance(salary), -250_000);
@@ -663,6 +668,64 @@ fn altering_recorded_history_is_detected() {
 }
 
 #[test]
+fn kept_balances_follow_every_edit_and_undo_and_a_wrong_one_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (salary, checking, groceries, savings) =
+        (book.salary, book.checking, book.groceries, book.savings);
+    book.transfer("Pay", salary, checking, 250_000);
+    let shop = book.transaction(
+        "Shop",
+        &[(checking, -5_420, -5_420), (groceries, 5_420, 5_420)],
+    );
+    book.try_post(&shop).unwrap();
+
+    // Move the shop's money to another account and change the figure: both accounts'
+    // kept balances move with it, and undo moves them back.
+    let mut edited = shop.clone();
+    edited.splits[0].account = savings;
+    edited.splits[0].value = Amount::from_minor(-6_000);
+    edited.splits[0].quantity = Amount::from_minor(-6_000);
+    edited.splits[1].value = Amount::from_minor(6_000);
+    edited.splits[1].quantity = Amount::from_minor(6_000);
+    book.try_edit(&edited).unwrap();
+    assert_eq!(
+        (
+            book.balance(checking),
+            book.balance(savings),
+            book.balance(groceries)
+        ),
+        (250_000, -6_000, 6_000)
+    );
+    book.assert_healthy();
+    assert!(book.undo());
+    assert_eq!(
+        (
+            book.balance(checking),
+            book.balance(savings),
+            book.balance(groceries)
+        ),
+        (244_580, 0, 5_420)
+    );
+    book.assert_healthy();
+
+    // Someone changes a kept balance behind the store's back.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    outsider
+        .execute("UPDATE account_balance SET quantity = quantity + 1", [])
+        .unwrap();
+    drop(outsider);
+
+    let problems = book.store.verify().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| matches!(problem, Problem::BalanceOutOfStep { .. })),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn removing_a_change_set_from_the_middle_of_history_is_detected() {
     let dir = tempfile::tempdir().unwrap();
     let mut book = fixture_in(Store::create(dir.path()).unwrap());
@@ -832,4 +895,363 @@ proptest! {
         prop_assert_eq!(copy.content_digest().unwrap(), original.digest());
         prop_assert_eq!(copy.verify().unwrap(), Vec::<Problem>::new());
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Editing, deleting and clearing
+// ---------------------------------------------------------------------------------------
+
+impl Fixture {
+    fn try_edit(&mut self, transaction: &Transaction) -> Result<Committed<()>, StoreError> {
+        let new = self
+            .clock
+            .change("transaction.edit", &transaction.description);
+        self.store
+            .write(&new, |writer| writer.update_transaction(transaction))
+    }
+
+    fn stored(&self, id: TransactionId) -> Transaction {
+        self.store
+            .read()
+            .transaction(id)
+            .unwrap()
+            .expect("the transaction exists")
+            .transaction
+    }
+
+    fn new_split(&mut self, account: AccountId, amount: i64) -> Split {
+        Split {
+            id: SplitId::from_uuid(self.clock.uuid()),
+            account,
+            value: Amount::from_minor(amount),
+            quantity: Amount::from_minor(amount),
+            memo: String::new(),
+            action: String::new(),
+            reconcile: ReconcileState::Unreconciled,
+        }
+    }
+}
+
+#[test]
+fn a_posted_transaction_reads_back_exactly_as_written() {
+    let mut book = fixture();
+    let (salary, checking) = (book.salary, book.checking);
+    let mut pay = book.transaction(
+        "Pay",
+        &[(checking, 250_000, 250_000), (salary, -250_000, -250_000)],
+    );
+    pay.number = Some("1001".into());
+    pay.notes = "November".into();
+    pay.splits[0].memo = "Net pay".into();
+    pay.splits[1].action = "Salary".into();
+    book.try_post(&pay).unwrap();
+
+    let stored = book.store.read().transaction(pay.id).unwrap().unwrap();
+    assert_eq!(stored.transaction, pay);
+    let missing = TransactionId::from_uuid(Uuid::from_u128(999_999));
+    assert!(book.store.read().transaction(missing).unwrap().is_none());
+}
+
+#[test]
+fn editing_a_transaction_updates_adds_and_removes_splits_and_one_undo_restores_it() {
+    let mut book = fixture();
+    let (checking, groceries, savings) = (book.checking, book.groceries, book.savings);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let before = book.digest();
+
+    // The shop was 60.00, and 10.00 of it went to savings rather than groceries.
+    let mut edited = book.stored(shop.id);
+    edited.description = "Weekly shop".into();
+    edited.splits[0].value = Amount::from_minor(5_000);
+    edited.splits[0].quantity = Amount::from_minor(5_000);
+    edited.splits[1].value = Amount::from_minor(-6_000);
+    edited.splits[1].quantity = Amount::from_minor(-6_000);
+    let extra = book.new_split(savings, 1_000);
+    edited.splits.push(extra);
+    let committed = book.try_edit(&edited).unwrap();
+
+    assert_eq!(committed.tables, ["txn", "split"]);
+    assert_eq!(book.stored(shop.id), edited);
+    assert_eq!(book.balance(groceries), 5_000);
+    assert_eq!(book.balance(savings), 1_000);
+    assert_eq!(book.balance(checking), -6_000);
+
+    // Now drop the savings split again, and put it all back on groceries.
+    let mut trimmed = edited.clone();
+    trimmed.splits.pop();
+    trimmed.splits[0].value = Amount::from_minor(6_000);
+    trimmed.splits[0].quantity = Amount::from_minor(6_000);
+    book.try_edit(&trimmed).unwrap();
+    assert_eq!(book.stored(shop.id).splits.len(), 2);
+    assert_eq!(book.balance(savings), 0);
+
+    assert!(book.undo());
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn an_edit_that_changes_nothing_records_nothing() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let unchanged = book.stored(shop.id);
+
+    let committed = book.try_edit(&unchanged).unwrap();
+
+    assert!(committed.change_set.is_none());
+    assert_eq!(committed.changes, 0);
+}
+
+#[test]
+fn an_edit_that_would_unbalance_a_transaction_is_refused_and_leaves_it_as_it_was() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let before = book.digest();
+
+    let mut lopsided = book.stored(shop.id);
+    lopsided.splits[0].value = Amount::from_minor(9_999);
+    lopsided.splits[0].quantity = Amount::from_minor(9_999);
+
+    assert!(matches!(
+        book.try_edit(&lopsided),
+        Err(StoreError::Unbalanced { .. })
+    ));
+    assert_eq!(book.digest(), before);
+}
+
+#[test]
+fn editing_a_transaction_that_does_not_exist_is_an_error() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let ghost = book.transaction("Ghost", &[(groceries, 100, 100), (checking, -100, -100)]);
+    assert!(matches!(
+        book.try_edit(&ghost),
+        Err(StoreError::NotFound { .. })
+    ));
+}
+
+#[test]
+fn deleting_a_transaction_removes_it_and_undo_brings_it_back() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let before = book.digest();
+
+    let new = book.clock.change("transaction.delete", "Shop");
+    let committed = book
+        .store
+        .write(&new, |writer| writer.delete_transaction(shop.id))
+        .unwrap();
+
+    assert_eq!(committed.tables, ["split", "txn"]);
+    assert!(book.store.read().transaction(shop.id).unwrap().is_none());
+    assert_eq!(book.balance(groceries), 0);
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn clearing_marks_only_the_splits_in_that_account() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+
+    let new = book.clock.change("transaction.clear", "Shop");
+    let marked = book
+        .store
+        .write(&new, |writer| {
+            writer.set_reconcile_state(shop.id, checking, ReconcileState::Cleared)
+        })
+        .unwrap();
+
+    assert_eq!(marked.value, 1);
+    let stored = book.stored(shop.id);
+    let state_in = |account: AccountId| {
+        stored
+            .splits
+            .iter()
+            .find(|split| split.account == account)
+            .unwrap()
+            .reconcile
+    };
+    assert_eq!(state_in(checking), ReconcileState::Cleared);
+    assert_eq!(state_in(groceries), ReconcileState::Unreconciled);
+}
+
+// ---------------------------------------------------------------------------------------
+// The register, autocomplete and a transaction's history
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn the_register_lists_an_account_s_transactions_by_date_with_what_is_on_the_other_side() {
+    let mut book = fixture();
+    let (checking, groceries, savings, salary) =
+        (book.checking, book.groceries, book.savings, book.salary);
+
+    let mut shop = book.transaction(
+        "Shop",
+        &[(groceries, 5_420, 5_420), (checking, -5_420, -5_420)],
+    );
+    shop.post_date = Date::constant(2026, 11, 14);
+    shop.splits[1].memo = "Card".into();
+    let mut pay = book.transaction(
+        "Pay",
+        &[(checking, 250_000, 250_000), (salary, -250_000, -250_000)],
+    );
+    pay.post_date = Date::constant(2026, 11, 1);
+    let mut split_up = book.transaction(
+        "Split up",
+        &[
+            (checking, -3_000, -3_000),
+            (groceries, 1_000, 1_000),
+            (savings, 2_000, 2_000),
+        ],
+    );
+    split_up.post_date = Date::constant(2026, 11, 20);
+    // Entered out of date order on purpose.
+    for transaction in [&shop, &split_up, &pay] {
+        book.try_post(transaction).unwrap();
+    }
+
+    let entries = book.store.read().register(checking).unwrap();
+
+    let order: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry.description.as_str())
+        .collect();
+    assert_eq!(order, ["Pay", "Shop", "Split up"]);
+    let shop_entry = &entries[1];
+    assert_eq!(shop_entry.quantity, Amount::from_minor(-5_420));
+    assert_eq!(shop_entry.memo, "Card");
+    assert_eq!(shop_entry.state, ReconcileState::Unreconciled);
+    assert_eq!(shop_entry.others.len(), 1);
+    assert_eq!(shop_entry.others[0].account, groceries);
+    assert_eq!(shop_entry.others[0].value, Amount::from_minor(5_420));
+    let other_accounts: Vec<AccountId> = entries[2]
+        .others
+        .iter()
+        .map(|other| other.account)
+        .collect();
+    assert_eq!(other_accounts, [groceries, savings]);
+
+    assert!(
+        book.store
+            .read()
+            .register(book.brokerage)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn autocomplete_offers_the_latest_transaction_for_each_matching_description() {
+    let mut book = fixture();
+    let (checking, groceries, savings) = (book.checking, book.groceries, book.savings);
+
+    let mut old_coffee =
+        book.transaction("Coffee", &[(groceries, 300, 300), (checking, -300, -300)]);
+    old_coffee.post_date = Date::constant(2026, 1, 1);
+    let mut new_coffee =
+        book.transaction("coffee", &[(groceries, 450, 450), (checking, -450, -450)]);
+    new_coffee.post_date = Date::constant(2026, 6, 1);
+    let coop = book.transaction(
+        "Co-op groceries",
+        &[(groceries, 8_000, 8_000), (checking, -8_000, -8_000)],
+    );
+    let saving = book.transaction("Cocoa fund", &[(savings, 500, 500), (checking, -500, -500)]);
+    let cash = book.transaction("Cash", &[(groceries, 100, 100), (checking, -100, -100)]);
+    for transaction in [&old_coffee, &new_coffee, &coop, &saving, &cash] {
+        book.try_post(transaction).unwrap();
+    }
+
+    let read = book.store.read();
+    assert_eq!(
+        read.latest_by_description("co", None, 10).unwrap(),
+        [coop.id, saving.id, new_coffee.id]
+    );
+    assert_eq!(
+        read.latest_by_description("co", Some(groceries), 10)
+            .unwrap(),
+        [coop.id, new_coffee.id]
+    );
+    assert_eq!(read.latest_by_description("c", None, 2).unwrap().len(), 2);
+    assert!(
+        read.latest_by_description("%", None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_transaction_s_history_follows_it_through_edits_undo_and_deletion() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let mut edited = book.stored(shop.id);
+    edited.description = "Weekly shop".into();
+    book.try_edit(&edited).unwrap();
+    book.undo();
+    let new = book.clock.change("transaction.delete", "Shop");
+    book.store
+        .write(&new, |writer| writer.delete_transaction(shop.id))
+        .unwrap();
+    // Another transaction's history does not leak in.
+    book.transfer("Other", checking, groceries, 100);
+
+    let history = book.store.read().transaction_history(shop.id).unwrap();
+
+    let summary: Vec<(ChangeKind, &str, usize)> = history
+        .iter()
+        .map(|entry| {
+            (
+                entry.set.kind,
+                entry.set.command.as_str(),
+                entry.changes.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (ChangeKind::Do, "transaction.post", 3),
+            (ChangeKind::Do, "transaction.edit", 1),
+            (ChangeKind::Undo, "transaction.edit", 1),
+            (ChangeKind::Do, "transaction.delete", 3),
+        ]
+    );
+    let edit = &history[1].changes[0];
+    assert_eq!(edit.op, ChangeOp::Update);
+    assert!(edit.after.as_deref().unwrap().contains("Weekly shop"));
+}
+
+#[test]
+fn a_change_recorded_before_a_column_existed_can_still_be_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let mut edited = book.stored(shop.id);
+    edited.description = "Weekly shop".into();
+    book.try_edit(&edited).unwrap();
+
+    // Make the edit's record look as it would have before transactions had notes.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    let stripped = outsider
+        .execute(
+            "UPDATE change SET before = json_remove(before, '$.notes'),
+                               after = json_remove(after, '$.notes')
+              WHERE tbl = 'txn' AND op = 'update'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(stripped, 1);
+    drop(outsider);
+
+    assert!(book.undo());
+    assert_eq!(book.stored(shop.id).description, "Shop");
 }

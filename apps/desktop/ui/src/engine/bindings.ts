@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -39,9 +39,13 @@ number?: string,
  * The code of the currency the transaction balances in. Leave out for the book's
  * base currency.
  */
-currency?: string, splits: Array<NewSplit>, };
+currency?: string, notes?: string, splits: Array<NewSplit>, };
 
 export type NewSplit = { 
+/**
+ * In an edit, the id of the split this replaces. Leave out for a new split.
+ */
+id?: string, 
 /**
  * The account, by id or by path. A path may be shortened to its last part or parts
  * when that still names exactly one account: `Groceries` for `Expenses:Groceries`.
@@ -55,7 +59,35 @@ quantity: string,
  * What that quantity is worth in the transaction's currency. Leave out when the
  * account holds that currency, where the two are the same figure.
  */
-value?: string, memo?: string, };
+value?: string, memo?: string, 
+/**
+ * A short label such as Buy, Sell or Interest.
+ */
+action?: string, };
+
+export type EditTransaction = { id: string, 
+/**
+ * The posting date, as `YYYY-MM-DD`.
+ */
+date: string, description: string, number?: string, notes?: string, currency?: string, splits: Array<NewSplit>, 
+/**
+ * A split that has been reconciled may only be changed or removed when this is set.
+ * Without it, the edit is refused with `transaction.reconciled`, so that the person
+ * can be asked first.
+ */
+confirmReconciled: boolean, };
+
+export type DeleteTransaction = { id: string, 
+/**
+ * As for an edit: needed to delete a transaction with a reconciled split.
+ */
+confirmReconciled: boolean, };
+
+export type SetCleared = { transaction: string, 
+/**
+ * The account whose splits change, by id or by path.
+ */
+account: string, cleared: boolean, };
 
 export type Outcome = { result: CommandResult, 
 /**
@@ -77,7 +109,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -101,7 +133,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" };
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery;
 
 export type HistoryQuery = { 
 /**
@@ -109,7 +141,151 @@ export type HistoryQuery = {
  */
 limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView;
+export type RegisterQuery = { 
+/**
+ * The account, by id or by path.
+ */
+account: string, 
+/**
+ * Which transactions to list, in the filter language: words to look for, and
+ * `account:`, `amount>`, `amount<`, `amount:`, `from:`, `to:` and `state:` terms.
+ */
+filter: string, 
+/**
+ * The first row to return, counting from 0 among the transactions the filter keeps.
+ */
+offset: number, 
+/**
+ * How many rows to return. At most 1,000.
+ */
+limit: number, };
+
+export type TransactionQuery = { id: string, };
+
+export type SuggestQuery = { 
+/**
+ * What has been typed so far.
+ */
+text: string, 
+/**
+ * Only transactions that touch this account, by id or by path.
+ */
+account?: string, limit: number, };
+
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView;
+
+export type RegisterView = { account: AccountView, 
+/**
+ * How many transactions the account has.
+ */
+totalCount: number, 
+/**
+ * How many of them the filter keeps.
+ */
+matchCount: number, 
+/**
+ * The position of the first row returned, among those the filter keeps.
+ */
+offset: number, rows: Array<RegisterRow>, 
+/**
+ * The account's balance, and the parts of it that are cleared and reconciled, signed
+ * the way a person reads them.
+ */
+balance: string, cleared: string, reconciled: string, 
+/**
+ * Filter terms that could not be understood, and so were left out.
+ */
+ignored: Array<string>, };
+
+export type RegisterRow = { transactionId: string, 
+/**
+ * The row's position among those the filter keeps, counting from 0.
+ */
+index: number, date: string, number: string | null, description: string, 
+/**
+ * The memo on this account's split.
+ */
+memo: string, 
+/**
+ * What the transaction did to this account, in its own commodity, debits positive.
+ */
+amount: string, 
+/**
+ * The account's balance once this transaction is counted, signed the way a person
+ * reads it. It counts every transaction, including those the filter hides.
+ */
+balance: string, state: ReconcileState, other: OtherSide, 
+/**
+ * Whether the register can edit it in place: every split is in the transaction's
+ * currency. Others open in full.
+ */
+simple: boolean, };
+
+export type OtherSide = { "type": "account" } & OtherAccount | { "type": "split" } & SplitCount | { "type": "none" };
+
+export type OtherAccount = { id: string, path: string, };
+
+export type SplitCount = { count: number, };
+
+export type ReconcileState = "unreconciled" | "cleared" | "reconciled";
+
+export type TransactionView = { id: string, date: string, number: string | null, description: string, notes: string, currency: CommodityView, enteredAt: string, splits: Array<SplitView>, 
+/**
+ * Whether every split is in the transaction's currency.
+ */
+simple: boolean, };
+
+export type SplitView = { id: string, accountId: string, accountPath: string, 
+/**
+ * The commodity the account holds.
+ */
+commodity: CommodityView, 
+/**
+ * In the account's commodity, debits positive.
+ */
+quantity: string, 
+/**
+ * In the transaction's currency, debits positive.
+ */
+value: string, memo: string, action: string, state: ReconcileState, };
+
+export type SuggestionsView = { 
+/**
+ * For each matching description, the latest transaction that had it.
+ */
+transactions: Array<TransactionView>, };
+
+export type TransactionHistoryView = { 
+/**
+ * Oldest first.
+ */
+entries: Array<TransactionHistoryEntry>, };
+
+export type TransactionHistoryEntry = { changeSet: ChangeSetView, actor: string, changes: Array<TransactionChange>, };
+
+export type TransactionChange = { "type": "created" } | { "type": "deleted" } | { "type": "field" } & FieldChange | { "type": "splitAdded" } & SplitChange | { "type": "splitRemoved" } & SplitChange | { "type": "splitChanged" } & SplitFieldChange;
+
+export type FieldChange = { 
+/**
+ * `date`, `number`, `description`, `notes` or `currency`.
+ */
+field: string, before: string, after: string, };
+
+export type SplitChange = { account: string, 
+/**
+ * In the account's commodity, debits positive.
+ */
+amount: string, commodity: string, };
+
+export type SplitFieldChange = { 
+/**
+ * The account the split is in, after the change.
+ */
+account: string, 
+/**
+ * `account`, `amount`, `value`, `memo`, `action` or `state`.
+ */
+field: string, before: string, after: string, };
 
 export type BookView = { id: string, name: string, baseCurrency: CommodityView, 
 /**
@@ -226,6 +402,36 @@ export type CurrencyChoice = { code: string,
  * An English name. The interface shows its own localised name where it has one.
  */
 name: string, scale: number, };
+
+export type ImportReport = { 
+/**
+ * The name of the file it came from.
+ */
+source: string, 
+/**
+ * How the file was saved: `xml`, `compressed_xml` or `sqlite`.
+ */
+format: string, commodities: number, accounts: number, transactions: number, splits: number, 
+/**
+ * How many accounts' balances were checked, once written, against the file.
+ */
+balancesChecked: number, notes: Array<ImportNote>, };
+
+export type ImportNote = { 
+/**
+ * A stable code such as `import.prices`, for the interface to put into words.
+ */
+code: string, count: number, 
+/**
+ * Particulars in English: a few examples, or what was done.
+ */
+detail: string, };
+
+export type ImportOutcome = { session: Session, 
+/**
+ * `null` when the person closed the file or folder picker without choosing.
+ */
+report: ImportReport | null, };
 
 export type ErrorReport = { 
 /**

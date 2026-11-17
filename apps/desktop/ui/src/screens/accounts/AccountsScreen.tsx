@@ -3,12 +3,13 @@
 // Both choices live in the address, so the view survives a reload and can be returned to.
 
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { type CSSProperties, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { Tile } from "../../components/Tile";
 import type { AccountKind, AccountView, CommodityView } from "../../engine";
-import { formatAmount, readerLocale } from "../../format/amount";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { ACCOUNT_KINDS, countByKind, visibleAccounts } from "./tree";
 
@@ -149,19 +150,19 @@ export function AccountsScreen() {
             <Tile
               label={t("accounts.tile.netWorth")}
               amount={view.totals.netWorth}
-              currency={base}
+              commodity={base}
               note={t("accounts.tile.netWorth.sub")}
             />
             <Tile
               label={t("accounts.tile.assets")}
               amount={view.totals.assets}
-              currency={base}
+              commodity={base}
               note={t("accounts.count", { count: counts.asset })}
             />
             <Tile
               label={t("accounts.tile.liabilities")}
               amount={view.totals.liabilities}
-              currency={base}
+              commodity={base}
               note={t("accounts.count", { count: counts.liability })}
             />
           </div>
@@ -256,18 +257,6 @@ function KindChoice(props: {
   );
 }
 
-function Tile(props: { label: string; amount: string; currency: CommodityView; note: string }) {
-  return (
-    <div className="tile">
-      <span className="label">{props.label}</span>
-      <span className="value">
-        <Figure amount={props.amount} commodity={props.currency} withSymbol />
-      </span>
-      <span className="sub">{props.note}</span>
-    </div>
-  );
-}
-
 function AccountRow(props: {
   account: AccountView;
   base: CommodityView;
@@ -301,7 +290,14 @@ function AccountRow(props: {
           ) : (
             <span className="tree-spacer" />
           )}
-          <span className="account-name">{account.name}</span>
+          {/* Every account opens its register, a group too: it may hold postings of its own. */}
+          <Link
+            to="/account/$accountId"
+            params={{ accountId: account.id }}
+            className="account-name"
+          >
+            {account.name}
+          </Link>
           {account.code && <span className="account-code muted">{account.code}</span>}
         </div>
       </td>
@@ -313,43 +309,5 @@ function AccountRow(props: {
         )}
       </td>
     </tr>
-  );
-}
-
-/**
- * A figure. A negative one is printed in brackets and in the negative colour, and read
- * aloud as "minus", so its sign never rests on colour or on punctuation alone.
- */
-function Figure(props: {
-  amount: string;
-  commodity: CommodityView;
-  withSymbol?: boolean;
-  showCode?: boolean;
-}) {
-  const t = useT();
-  const shown = formatAmount(props.amount, props.commodity, {
-    locale: readerLocale(),
-    withSymbol: props.withSymbol ?? false,
-  });
-  const code = props.showCode ? ` ${props.commodity.code}` : "";
-  if (!shown.negative) {
-    return (
-      <>
-        {shown.text}
-        {code}
-      </>
-    );
-  }
-  return (
-    <span className="neg">
-      <span aria-hidden="true">
-        {shown.text}
-        {code}
-      </span>
-      <span className="sr-only">
-        {t("amount.negative", { amount: shown.magnitude })}
-        {code}
-      </span>
-    </span>
   );
 }

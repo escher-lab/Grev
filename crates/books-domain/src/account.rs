@@ -96,6 +96,9 @@ pub struct Account {
     /// A placeholder only groups other accounts and cannot be posted to.
     pub placeholder: bool,
     pub hidden: bool,
+    /// A line about what the account is for.
+    pub description: String,
+    pub notes: String,
 }
 
 impl Account {

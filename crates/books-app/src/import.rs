@@ -1,0 +1,118 @@
+//! Making a new book from a GnuCash file.
+
+use std::path::Path;
+
+use books_domain::BookId;
+use books_import::ImportPlan;
+use books_store::{Store, StoreError};
+
+use crate::api::{ImportNote, ImportReport};
+use crate::app::{App, commands, remove_half_made_book};
+use crate::environment::{Environment, Identity, SystemEnvironment};
+use crate::error::AppError;
+
+impl App {
+    /// Creates a book in `dir` from the GnuCash file `file`, and opens it.
+    ///
+    /// The whole book is written as one change set, so it is one entry in the history.
+    /// Once written, every account's balance is checked against the file; if any differs,
+    /// the import is abandoned and nothing is left behind. The GnuCash file is only read.
+    pub fn import_gnucash(
+        dir: &Path,
+        file: &Path,
+        identity: Identity,
+    ) -> Result<(App, ImportReport), AppError> {
+        Self::import_gnucash_with(dir, file, identity, Box::new(SystemEnvironment))
+    }
+
+    pub fn import_gnucash_with(
+        dir: &Path,
+        file: &Path,
+        identity: Identity,
+        environment: Box<dyn Environment>,
+    ) -> Result<(App, ImportReport), AppError> {
+        let book = books_import::gnucash::read(file)?;
+        let name = file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().trim().to_owned())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or_else(|| "Imported book".to_owned());
+        let plan = {
+            let mut new_id = || environment.new_uuid();
+            books_import::plan(&book, &name, environment.now(), &mut new_id)?
+        };
+
+        let mut app = App::assemble(Store::create(dir)?, identity, environment);
+        match app.write_import(&plan, file) {
+            Ok(report) => Ok((app, report)),
+            Err(error) => {
+                drop(app);
+                remove_half_made_book(dir);
+                Err(error)
+            }
+        }
+    }
+
+    fn write_import(&mut self, plan: &ImportPlan, file: &Path) -> Result<ImportReport, AppError> {
+        let source = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let book_id = BookId::from_uuid(self.environment.new_uuid());
+        let new = self.change(commands::BOOK_IMPORT, &source);
+        let created_at = new.stamp.at;
+        self.store.write(&new, |writer| {
+            for commodity in &plan.commodities {
+                writer.insert_commodity(commodity)?;
+            }
+            writer.insert_book(book_id, &plan.book_name, plan.base_currency, created_at)?;
+            for (account, position) in &plan.accounts {
+                writer.insert_account(account, *position)?;
+            }
+            for (transaction, entered_at) in &plan.transactions {
+                writer.insert_transaction(transaction, *entered_at)?;
+            }
+            Ok::<_, StoreError>(())
+        })?;
+
+        // The plan worked out every account's balance from the file. The book, as now
+        // written, must hold exactly those.
+        let accounts = self.store.read().accounts()?;
+        for row in &accounts {
+            let expected = plan
+                .expected_balances
+                .get(&row.account.id)
+                .copied()
+                .unwrap_or(0);
+            if row.balance.minor() != expected {
+                return Err(AppError::ImportMismatch {
+                    account: row.account.name.clone(),
+                });
+            }
+        }
+
+        let report = &plan.report;
+        Ok(ImportReport {
+            source,
+            format: report.format.as_str().to_owned(),
+            commodities: count(report.commodities),
+            accounts: count(report.accounts),
+            transactions: count(report.transactions),
+            splits: count(report.splits),
+            balances_checked: count(accounts.len() as u64),
+            notes: report
+                .notes
+                .iter()
+                .map(|note| ImportNote {
+                    code: note.code.to_owned(),
+                    count: count(note.count),
+                    detail: note.detail.clone(),
+                })
+                .collect(),
+        })
+    }
+}
+
+fn count(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}

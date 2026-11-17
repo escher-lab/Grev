@@ -44,6 +44,7 @@ export function httpTransport(base = "/api"): Transport {
     currencies: () => call("/currencies"),
     openBook: unsupported,
     createBook: unsupported,
+    importBook: unsupported,
     closeBook: unsupported,
     dispatch: (command) => call("/dispatch", command),
     query: (query) => call("/query", query),

@@ -1,12 +1,14 @@
 //! Reading a book.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use books_domain::{
-    Account, AccountFacts, AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, Scale,
+    Account, AccountFacts, AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, Date,
+    ReconcileState, Scale, Split, Transaction, TransactionId,
 };
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::changes::{ChangeOp, ChangeRecord, ChangeSetRecord, StoredChangeSet};
 use crate::error::StoreError;
@@ -30,6 +32,47 @@ pub struct AccountRow {
     pub balance: Amount,
 }
 
+/// A transaction as stored, with when it was first entered.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StoredTransaction {
+    pub transaction: Transaction,
+    pub entered_at: Timestamp,
+}
+
+/// One transaction as an account's register shows it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RegisterEntry {
+    pub transaction: TransactionId,
+    pub post_date: Date,
+    /// When the transaction was first entered, exactly as stored. Among transactions
+    /// posted on the same day, the register lists them in this order.
+    pub entered_at: String,
+    pub number: Option<String>,
+    pub description: String,
+    pub notes: String,
+    pub currency: CommodityId,
+    /// What the transaction did to this account, in the account's own commodity, debits
+    /// positive. The sum of the account's splits, in the rare case it has more than one.
+    pub quantity: Amount,
+    /// The same, in the transaction's currency.
+    pub value: Amount,
+    /// The least reconciled of this account's splits.
+    pub state: ReconcileState,
+    /// The memos of this account's splits.
+    pub memo: String,
+    /// The transaction's splits in other accounts, in their order.
+    pub others: Vec<OtherSplit>,
+}
+
+/// A split of a register entry's transaction that posts to some other account.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OtherSplit {
+    pub account: AccountId,
+    pub memo: String,
+    pub value: Amount,
+    pub quantity: Amount,
+}
+
 /// A change set as the history shows it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct HistoryEntry {
@@ -38,6 +81,13 @@ pub struct HistoryEntry {
     pub changes: i64,
     /// Whether a later change set has reversed it.
     pub reverted: bool,
+}
+
+/// A change set, and the changes it made that concern one subject.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SubjectChanges {
+    pub set: ChangeSetRecord,
+    pub changes: Vec<ChangeRecord>,
 }
 
 /// Read-only questions about a book. Available on the store itself and, inside a write, on
@@ -111,13 +161,14 @@ impl<'conn> Queries<'conn> {
     }
 
     /// Every account with its own balance, ordered so that siblings come out in the
-    /// order they should be shown.
+    /// order they should be shown. The balances are the ones the store keeps up to date,
+    /// so this costs the same however many splits the book holds.
     pub fn accounts(&self) -> Result<Vec<AccountRow>, StoreError> {
-        let mut statement = self.conn.prepare(
+        let mut statement = self.conn.prepare_cached(
             "SELECT a.id, a.parent_id, a.name, a.code, a.kind, a.commodity_id, a.placeholder,
-                    a.hidden, a.position,
-                    COALESCE((SELECT SUM(s.quantity) FROM split s WHERE s.account_id = a.id), 0)
+                    a.hidden, a.position, COALESCE(b.quantity, 0), a.description, a.notes
                FROM account a
+               LEFT JOIN account_balance b ON b.account_id = a.id
               ORDER BY a.position, a.name COLLATE NOCASE, a.id",
         )?;
         let mut rows = statement.query([])?;
@@ -164,8 +215,277 @@ impl<'conn> Queries<'conn> {
     }
 
     // -----------------------------------------------------------------------------------
+    // Transactions
+    // -----------------------------------------------------------------------------------
+
+    /// One transaction with all its splits, in their order.
+    pub fn transaction(&self, id: TransactionId) -> Result<Option<StoredTransaction>, StoreError> {
+        let id_text = id.to_string();
+        let header = self
+            .conn
+            .prepare_cached(
+                "SELECT post_date, currency_id, description, number, notes, entered_at
+                   FROM txn WHERE id = ?1",
+            )?
+            .query_row([&id_text], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })
+            .optional()?;
+        let Some((post_date, currency, description, number, notes, entered_at)) = header else {
+            return Ok(None);
+        };
+
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, account_id, value, quantity, memo, action, reconcile
+               FROM split WHERE txn_id = ?1 ORDER BY position",
+        )?;
+        let mut rows = statement.query([&id_text])?;
+        let mut splits = Vec::new();
+        while let Some(row) = rows.next()? {
+            let split_id: String = row.get(0)?;
+            let account: String = row.get(1)?;
+            let reconcile: String = row.get(6)?;
+            splits.push(Split {
+                id: parse(&split_id, "split id")?,
+                account: parse(&account, "account id")?,
+                value: Amount::from_minor(row.get(2)?),
+                quantity: Amount::from_minor(row.get(3)?),
+                memo: row.get(4)?,
+                action: row.get(5)?,
+                reconcile: read_state(&reconcile)?,
+            });
+        }
+
+        Ok(Some(StoredTransaction {
+            transaction: Transaction {
+                id,
+                post_date: parse(&post_date, "posting date")?,
+                currency: parse(&currency, "currency id")?,
+                description,
+                number,
+                notes,
+                splits,
+            },
+            entered_at: parse(&entered_at, "entry time")?,
+        }))
+    }
+
+    /// Every transaction that touches an account, as its register lists them: by posting
+    /// date, then by when they were entered.
+    pub fn register(&self, account: AccountId) -> Result<Vec<RegisterEntry>, StoreError> {
+        self.register_entries(account, None)
+    }
+
+    /// One transaction as `account`'s register shows it, or `None` if it does not touch
+    /// the account, or no longer exists.
+    pub fn register_entry(
+        &self,
+        account: AccountId,
+        transaction: TransactionId,
+    ) -> Result<Option<RegisterEntry>, StoreError> {
+        Ok(self.register_entries(account, Some(transaction))?.pop())
+    }
+
+    fn register_entries(
+        &self,
+        account: AccountId,
+        only: Option<TransactionId>,
+    ) -> Result<Vec<RegisterEntry>, StoreError> {
+        let account_text = account.to_string();
+        let only_text = only.map(|id| id.to_string());
+
+        let mut others: HashMap<String, Vec<OtherSplit>> = HashMap::new();
+        let mut statement = self.conn.prepare_cached(if only.is_some() {
+            "SELECT txn_id, account_id, memo, value, quantity
+               FROM split
+              WHERE txn_id = ?2 AND +account_id <> ?1
+              ORDER BY txn_id, position"
+        } else {
+            "SELECT txn_id, account_id, memo, value, quantity
+               FROM split
+              WHERE txn_id IN (SELECT txn_id FROM split WHERE account_id = ?1)
+                AND account_id <> ?1
+              ORDER BY txn_id, position"
+        })?;
+        let mut rows = match &only_text {
+            Some(id) => statement.query(params![account_text, id])?,
+            None => statement.query([&account_text])?,
+        };
+        while let Some(row) = rows.next()? {
+            let txn: String = row.get(0)?;
+            let other: String = row.get(1)?;
+            others.entry(txn).or_default().push(OtherSplit {
+                account: parse(&other, "account id")?,
+                memo: row.get(2)?,
+                value: Amount::from_minor(row.get(3)?),
+                quantity: Amount::from_minor(row.get(4)?),
+            });
+        }
+
+        // For one transaction, start from it and read only its own splits. Left to itself,
+        // SQLite may instead walk every split in the account looking for it, which in a
+        // busy account is a hundred thousand rows: `+` keeps it off that index.
+        let mut statement = self.conn.prepare_cached(if only.is_some() {
+            "SELECT t.id, t.post_date, t.number, t.description, t.notes, t.currency_id,
+                    SUM(s.quantity), SUM(s.value),
+                    MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
+                    COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
+                    t.entered_at
+               FROM txn t
+              CROSS JOIN split s
+              WHERE t.id = ?2 AND s.txn_id = t.id AND +s.account_id = ?1
+              GROUP BY t.id"
+        } else {
+            "SELECT t.id, t.post_date, t.number, t.description, t.notes, t.currency_id,
+                    SUM(s.quantity), SUM(s.value),
+                    MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
+                    COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
+                    t.entered_at
+               FROM split s
+               JOIN txn t ON t.id = s.txn_id
+              WHERE s.account_id = ?1
+              GROUP BY t.id
+              ORDER BY t.post_date, t.entered_at, t.id"
+        })?;
+        let mut rows = match &only_text {
+            Some(id) => statement.query(params![account_text, id])?,
+            None => statement.query([&account_text])?,
+        };
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            let txn: String = row.get(0)?;
+            let post_date: String = row.get(1)?;
+            let currency: String = row.get(5)?;
+            let state = match row.get::<_, i64>(8)? {
+                0 => ReconcileState::Unreconciled,
+                1 => ReconcileState::Cleared,
+                _ => ReconcileState::Reconciled,
+            };
+            entries.push(RegisterEntry {
+                transaction: parse(&txn, "transaction id")?,
+                post_date: parse(&post_date, "posting date")?,
+                entered_at: row.get(10)?,
+                number: row.get(2)?,
+                description: row.get(3)?,
+                notes: row.get(4)?,
+                currency: parse(&currency, "currency id")?,
+                quantity: Amount::from_minor(row.get(6)?),
+                value: Amount::from_minor(row.get(7)?),
+                state,
+                memo: row.get(9)?,
+                others: others.remove(&txn).unwrap_or_default(),
+            });
+        }
+        Ok(entries)
+    }
+
+    /// Transactions whose description starts with `prefix`, ignoring case: for each
+    /// distinct description, the most recently posted. In order of description.
+    ///
+    /// With `account`, only transactions that touch that account count.
+    pub fn latest_by_description(
+        &self,
+        prefix: &str,
+        account: Option<AccountId>,
+        limit: u32,
+    ) -> Result<Vec<TransactionId>, StoreError> {
+        if prefix.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pattern = format!("{}%", escape_like(prefix));
+        // Every description that starts with the prefix sorts between the prefix and the
+        // prefix followed by the last character there is. Saying so lets SQLite read just
+        // that stretch of the description index, not every transaction in the book.
+        let upper = format!("{prefix}\u{10FFFF}");
+        // A transaction is checked against its own splits only. Left to itself, SQLite may
+        // instead walk every split in the account for each one: `+` keeps it off that
+        // index.
+        let touches = if account.is_some() {
+            "AND EXISTS (SELECT 1 FROM split s WHERE s.txn_id = x.id AND +s.account_id = ?5)"
+        } else {
+            ""
+        };
+        // First the distinct descriptions, from the index alone; then, for each, the
+        // latest transaction, which the index holds last among those with that
+        // description. A description none of whose transactions touch the account gives
+        // nothing, so a few more are read than asked for.
+        let sql = format!(
+            "SELECT (SELECT x.id FROM txn x
+                      WHERE x.description = d.description COLLATE NOCASE {touches}
+                      ORDER BY x.post_date DESC, x.entered_at DESC, x.id DESC
+                      LIMIT 1)
+               FROM (SELECT DISTINCT t.description COLLATE NOCASE AS description
+                       FROM txn t
+                      WHERE t.description >= ?1 COLLATE NOCASE
+                        AND t.description < ?2 COLLATE NOCASE
+                        AND t.description LIKE ?3 ESCAPE '\\'
+                        AND t.description <> ''
+                      ORDER BY 1
+                      LIMIT ?4) d
+              ORDER BY d.description COLLATE NOCASE"
+        );
+        let read = i64::from(limit).saturating_mul(3);
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let ids: Vec<Option<String>> = match account {
+            Some(account) => statement
+                .query_map(
+                    params![prefix, upper, pattern, read, account.to_string()],
+                    |row| row.get(0),
+                )?
+                .collect::<Result<_, _>>()?,
+            None => statement
+                .query_map(params![prefix, upper, pattern, read], |row| row.get(0))?
+                .collect::<Result<_, _>>()?,
+        };
+        ids.iter()
+            .flatten()
+            .take(limit as usize)
+            .map(|id| parse(id, "transaction id"))
+            .collect()
+    }
+
+    // -----------------------------------------------------------------------------------
     // History
     // -----------------------------------------------------------------------------------
+
+    /// The position of the latest change set, or 0 for a book with none. It changes
+    /// whenever the book does, so it tells a cache whether it is still current.
+    pub fn latest_change(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM change_set", [], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// What the change sets after position `seq` were about, each once: `txn:<id>` for a
+    /// transaction, `account:<id>` for an account, and so on. `None` when there are more
+    /// than `limit`: so much has changed that anything worked out before is better begun
+    /// again.
+    pub fn subjects_since(&self, seq: i64, limit: u32) -> Result<Option<Vec<String>>, StoreError> {
+        // The recent change sets are few and their changes are found through them. CROSS
+        // JOIN keeps that order: SQLite would otherwise read every change ever recorded.
+        let mut statement = self.conn.prepare_cached(
+            "SELECT DISTINCT c.subject
+               FROM change_set s
+              CROSS JOIN change c
+              WHERE s.seq > ?1 AND c.change_set_id = s.id
+              LIMIT ?2",
+        )?;
+        let subjects = statement
+            .query_map(params![seq, i64::from(limit) + 1], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((subjects.len() <= limit as usize).then_some(subjects))
+    }
 
     pub fn change_set(&self, id: ChangeSetId) -> Result<Option<ChangeSetRecord>, StoreError> {
         let sql = format!(
@@ -187,6 +507,45 @@ impl<'conn> Queries<'conn> {
     /// Every recorded change after position `seq`, oldest first.
     pub fn changes_since(&self, seq: i64) -> Result<Vec<ChangeRecord>, StoreError> {
         self.changes_where("seq > ?1", [seq])
+    }
+
+    /// Everything ever recorded about a transaction and its splits, oldest first, grouped
+    /// by the change set that did it.
+    pub fn transaction_history(
+        &self,
+        id: TransactionId,
+    ) -> Result<Vec<SubjectChanges>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT change_set_id, seq, tbl, row_id, op, before, after
+               FROM change WHERE subject = ?1 ORDER BY seq",
+        )?;
+        let mut rows = statement.query([format!("txn:{id}")])?;
+        let mut grouped: Vec<(String, Vec<ChangeRecord>)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let set: String = row.get(0)?;
+            let change = ChangeRecord {
+                seq: row.get(1)?,
+                table: row.get(2)?,
+                row_id: row.get(3)?,
+                op: ChangeOp::from_stored(&row.get::<_, String>(4)?)?,
+                before: row.get(5)?,
+                after: row.get(6)?,
+            };
+            match grouped.last_mut() {
+                Some((last, changes)) if *last == set => changes.push(change),
+                _ => grouped.push((set, vec![change])),
+            }
+        }
+        grouped
+            .into_iter()
+            .map(|(set, changes)| {
+                let id: ChangeSetId = parse(&set, "change set id")?;
+                let set = self.change_set(id)?.ok_or_else(|| {
+                    StoreError::corrupt(format!("change set {id} is missing from the history"))
+                })?;
+                Ok(SubjectChanges { set, changes })
+            })
+            .collect()
     }
 
     fn changes_where<P: rusqlite::Params>(
@@ -301,13 +660,44 @@ fn read_account(row: &Row<'_>) -> Result<AccountRow, StoreError> {
             commodity: parse(&commodity, "commodity id")?,
             placeholder: row.get(6)?,
             hidden: row.get(7)?,
+            description: row.get(10)?,
+            notes: row.get(11)?,
         },
         position: row.get(8)?,
         balance: Amount::from_minor(row.get(9)?),
     })
 }
 
+fn read_state(text: &str) -> Result<ReconcileState, StoreError> {
+    ReconcileState::from_stored(text)
+        .ok_or_else(|| StoreError::corrupt(format!("`{text}` is not a reconcile state")))
+}
+
+/// Makes text safe to use as the literal start of a LIKE pattern.
+fn escape_like(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
 fn parse<T: FromStr>(text: &str, what: &str) -> Result<T, StoreError> {
     text.parse()
         .map_err(|_| StoreError::corrupt(format!("`{text}` is not a valid {what}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_like;
+
+    #[test]
+    fn like_wildcards_in_typed_text_are_taken_literally() {
+        assert_eq!(escape_like("50% off_now"), "50\\% off\\_now");
+        assert_eq!(escape_like("a\\b"), "a\\\\b");
+        assert_eq!(escape_like("Groceries"), "Groceries");
+    }
 }

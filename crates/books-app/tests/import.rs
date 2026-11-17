@@ -1,0 +1,214 @@
+//! Making a book from a GnuCash file, then living in it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use books_app::api::{
+    Command, CommandResult, DeleteTransaction, EditTransaction, NewSplit, RegisterQuery,
+};
+use books_app::{App, Environment, Identity};
+use books_domain::ErrorCode;
+use jiff::Timestamp;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct TestEnvironment {
+    ticks: AtomicU64,
+}
+
+impl Environment for TestEnvironment {
+    fn now(&self) -> Timestamp {
+        let tick = self.ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        Timestamp::from_second(1_800_000_000 + tick as i64).unwrap()
+    }
+
+    fn new_uuid(&self) -> Uuid {
+        Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+}
+
+fn identity() -> Identity {
+    Identity {
+        device_id: "device-a".into(),
+        actor: "tester".into(),
+    }
+}
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/household.gnucash")
+}
+
+fn imported() -> (tempfile::TempDir, App, books_app::api::ImportReport) {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, report) = App::import_gnucash_with(
+        &dir.path().join("household"),
+        &fixture(),
+        identity(),
+        Box::<TestEnvironment>::default(),
+    )
+    .unwrap();
+    (dir, app, report)
+}
+
+fn checking_rows(app: &App) -> books_app::api::RegisterView {
+    app.register_view(&RegisterQuery {
+        account: "Assets:Checking".into(),
+        filter: String::new(),
+        offset: 0,
+        limit: 100,
+    })
+    .unwrap()
+}
+
+#[test]
+fn an_imported_book_opens_with_gnucash_s_accounts_and_balances() {
+    let (_dir, app, report) = imported();
+
+    assert_eq!(report.source, "household.gnucash");
+    assert_eq!(report.format, "xml");
+    assert_eq!(
+        (
+            report.accounts,
+            report.transactions,
+            report.splits,
+            report.balances_checked
+        ),
+        (20, 11, 23, 20)
+    );
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.code == "import.prices" && note.count == 2)
+    );
+
+    let book = app.book_view().unwrap();
+    assert_eq!(book.name, "household");
+    assert_eq!(book.base_currency.code, "USD");
+
+    let accounts = app.accounts_view().unwrap();
+    let find = |path: &str| {
+        accounts
+            .accounts
+            .iter()
+            .find(|account| account.path == path)
+            .unwrap_or_else(|| panic!("no account at {path}"))
+    };
+    assert_eq!(find("Assets:Checking").balance, "1695.30");
+    assert_eq!(find("Assets:Brokerage").balance, "10.0000");
+    assert_eq!(find("Assets:Brokerage").commodity.code, "ACME");
+    assert_eq!(find("Assets:Old Fund").balance, "1.03125");
+    assert_eq!(find("Liabilities:Visa").balance, "25.00");
+    assert_eq!(find("Income:Salary").balance, "2500.00");
+    assert_eq!(find("Imbalance-USD").balance, "-5.00");
+    assert!(find("Assets:Cash").hidden);
+
+    let register = checking_rows(&app);
+    assert_eq!(register.rows[0].description, "Opening balance");
+    assert_eq!(register.rows[0].date, "2025-12-31");
+    assert_eq!(register.rows.last().unwrap().balance, "1695.30");
+    assert_eq!(register.reconciled, "988.00");
+
+    let verify = app.verify_view().unwrap();
+    assert!(verify.healthy, "{:?}", verify.problems);
+}
+
+#[test]
+fn the_import_is_one_entry_in_the_history_and_cannot_be_undone() {
+    let (_dir, mut app, _) = imported();
+
+    let history = app.history_view(10).unwrap();
+    assert_eq!(history.entries.len(), 1);
+    assert_eq!(history.entries[0].change_set.command, "book.import");
+    assert_eq!(history.entries[0].change_set.detail, "household.gnucash");
+
+    let outcome = app.dispatch(Command::Undo).unwrap();
+    assert_eq!(outcome.result, CommandResult::NothingToUndo);
+}
+
+#[test]
+fn a_reconciled_split_is_only_changed_once_the_person_confirms() {
+    let (_dir, mut app, _) = imported();
+    let opening = checking_rows(&app).rows[0].transaction_id.clone();
+    let view = app.transaction_view(&opening).unwrap();
+
+    let edit = |confirm: bool| EditTransaction {
+        id: view.id.clone(),
+        date: view.date.clone(),
+        description: view.description.clone(),
+        number: None,
+        notes: None,
+        currency: None,
+        splits: view
+            .splits
+            .iter()
+            .map(|split| NewSplit {
+                id: Some(split.id.clone()),
+                account: split.account_id.clone(),
+                quantity: if split.quantity.starts_with('-') {
+                    "-1200.00".into()
+                } else {
+                    "1200.00".into()
+                },
+                value: None,
+                memo: None,
+                action: None,
+            })
+            .collect(),
+        confirm_reconciled: confirm,
+    };
+
+    let refused = app
+        .dispatch(Command::EditTransaction(edit(false)))
+        .unwrap_err();
+    assert_eq!(refused.code(), "transaction.reconciled");
+    assert!(refused.to_string().contains("Assets:Checking"));
+
+    let deleted = app
+        .dispatch(Command::DeleteTransaction(DeleteTransaction {
+            id: opening.clone(),
+            confirm_reconciled: false,
+        }))
+        .unwrap_err();
+    assert_eq!(deleted.code(), "transaction.reconciled");
+
+    app.dispatch(Command::EditTransaction(edit(true))).unwrap();
+    assert_eq!(
+        app.transaction_view(&opening).unwrap().splits[0].quantity,
+        "1200.00"
+    );
+
+    // Undo takes it back to what GnuCash had.
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(
+        app.transaction_view(&opening).unwrap().splits[0].quantity,
+        "1000.00"
+    );
+}
+
+#[test]
+fn a_book_imported_once_reopens_from_disk_unchanged() {
+    let (dir, app, _) = imported();
+    let before = app.accounts_view().unwrap();
+    drop(app);
+
+    let reopened = App::open(&dir.path().join("household"), identity()).unwrap();
+
+    assert_eq!(reopened.accounts_view().unwrap(), before);
+}
+
+#[test]
+fn a_file_that_is_not_a_gnucash_book_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "eggs, milk").unwrap();
+    let target = dir.path().join("book");
+
+    let refused = App::import_gnucash(&target, &notes, identity())
+        .err()
+        .unwrap();
+
+    assert_eq!(refused.code(), "import.not_gnucash");
+    assert!(!target.join("book.db").exists());
+}

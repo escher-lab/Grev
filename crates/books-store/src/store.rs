@@ -1,17 +1,21 @@
 //! Opening a book and writing to it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use blake3::Hasher;
-use books_domain::{Account, BookId, ChangeSetId, Commodity, CommodityId, Transaction};
+use books_domain::{
+    Account, AccountId, BookId, ChangeSetId, Commodity, CommodityId, ReconcileState, Transaction,
+    TransactionId,
+};
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::changes::{
     self, ChangeKind, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
-    StoredChangeSet, Touched,
+    StoredChangeSet,
 };
 use crate::error::StoreError;
 use crate::queries::Queries;
@@ -31,7 +35,10 @@ pub struct Committed<T> {
     /// The change set that recorded it, or `None` if the write altered nothing, in which
     /// case nothing was recorded either.
     pub change_set: Option<ChangeSetRecord>,
-    pub touched: Vec<Touched>,
+    /// The tables the write altered, in the order it first altered them.
+    pub tables: Vec<String>,
+    /// How many rows it altered.
+    pub changes: u64,
 }
 
 /// The result of an undo or a redo.
@@ -41,7 +48,15 @@ pub struct Reverted {
     pub target: ChangeSetRecord,
     /// The new change set that records the reversal.
     pub change_set: ChangeSetRecord,
-    pub touched: Vec<Touched>,
+    pub tables: Vec<String>,
+    pub changes: u64,
+}
+
+/// What closing a change set found.
+struct Closed {
+    record: ChangeSetRecord,
+    tables: Vec<String>,
+    changes: u64,
 }
 
 impl Store {
@@ -171,7 +186,8 @@ impl Store {
         Ok(Some(Reverted {
             target,
             change_set,
-            touched: committed.touched,
+            tables: committed.tables,
+            changes: committed.changes,
         }))
     }
 
@@ -201,15 +217,17 @@ impl Store {
                 Ok(Committed {
                     value,
                     change_set: None,
-                    touched: Vec::new(),
+                    tables: Vec::new(),
+                    changes: 0,
                 })
             }
-            Some((change_set, touched)) => {
+            Some(closed) => {
                 tx.commit().map_err(StoreError::from)?;
                 Ok(Committed {
                     value,
-                    change_set: Some(change_set),
-                    touched,
+                    change_set: Some(closed.record),
+                    tables: closed.tables,
+                    changes: closed.changes,
                 })
             }
         }
@@ -310,25 +328,25 @@ fn begin_change_set(
 }
 
 /// Checks, seals and closes the open change set. `None` if it altered nothing.
-fn finish_change_set(
-    conn: &Connection,
-    id: ChangeSetId,
-) -> Result<Option<(ChangeSetRecord, Vec<Touched>)>, StoreError> {
-    let queries = Queries::new(conn);
-    let changes = queries.changes_of(id)?;
-    if changes.is_empty() {
+fn finish_change_set(conn: &Connection, id: ChangeSetId) -> Result<Option<Closed>, StoreError> {
+    let id_text = id.to_string();
+    let changes: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM change WHERE change_set_id = ?1",
+        [&id_text],
+        |row| row.get(0),
+    )?;
+    if changes == 0 {
         return Ok(None);
     }
 
-    check_touched_transactions(conn, id)?;
+    check_touched_transactions(conn, &id_text)?;
 
-    let id_text = id.to_string();
     let sql = format!(
         "SELECT {} FROM change_set WHERE id = ?1",
         StoredChangeSet::COLUMNS
     );
     let stored = conn.query_row(&sql, [&id_text], StoredChangeSet::from_row)?;
-    let hash = changes::seal(&stored, &changes);
+    let hash = changes::seal_recorded(conn, &stored)?;
     conn.execute(
         "UPDATE change_set SET hash = ?1 WHERE id = ?2",
         params![hash, id_text],
@@ -338,34 +356,39 @@ fn finish_change_set(
         [],
     )?;
 
+    let mut statement = conn.prepare_cached(
+        "SELECT tbl FROM change WHERE change_set_id = ?1 GROUP BY tbl ORDER BY MIN(seq)",
+    )?;
+    let tables = statement
+        .query_map([&id_text], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
     let record = StoredChangeSet {
         hash: Some(hash),
         ..stored
     }
     .into_record()?;
-    let touched = changes.iter().map(Touched::from).collect();
-    Ok(Some((record, touched)))
+    Ok(Some(Closed {
+        record,
+        tables,
+        changes: changes.unsigned_abs(),
+    }))
 }
 
 /// The transactions a change set touched: any it inserted, altered or deleted, and any
-/// whose splits it inserted, altered, deleted or moved away.
+/// whose splits it inserted, altered or deleted. A split's changes carry its
+/// transaction's subject, and a split can never move to another transaction, so the
+/// subjects alone are enough.
 const TOUCHED_TRANSACTIONS: &str = "
     WITH touched (txn_id) AS (
-        SELECT row_id FROM change WHERE change_set_id = ?1 AND tbl = 'txn'
-        UNION
-        SELECT json_extract(after, '$.txn_id') FROM change
-         WHERE change_set_id = ?1 AND tbl = 'split' AND after IS NOT NULL
-        UNION
-        SELECT json_extract(before, '$.txn_id') FROM change
-         WHERE change_set_id = ?1 AND tbl = 'split' AND before IS NOT NULL
+        SELECT DISTINCT substr(subject, 5) FROM change
+         WHERE change_set_id = ?1 AND subject LIKE 'txn:%'
     )";
 
 /// The last line of defence for the ledger's rules. It runs inside the write, sees the
 /// rows as they are about to be committed, and stops the commit if any transaction the
 /// change set touched breaks a rule. Nothing that writes through the store can skip it.
-fn check_touched_transactions(conn: &Connection, id: ChangeSetId) -> Result<(), StoreError> {
-    let id = id.to_string();
-
+fn check_touched_transactions(conn: &Connection, id: &str) -> Result<(), StoreError> {
     let totals = format!(
         "{TOUCHED_TRANSACTIONS}
          SELECT t.txn_id,
@@ -376,7 +399,7 @@ fn check_touched_transactions(conn: &Connection, id: ChangeSetId) -> Result<(), 
           ORDER BY t.txn_id"
     );
     let mut statement = conn.prepare(&totals)?;
-    let mut rows = statement.query([&id])?;
+    let mut rows = statement.query([id])?;
     while let Some(row) = rows.next()? {
         let txn: String = row.get(0)?;
         let splits: i64 = row.get(1)?;
@@ -409,7 +432,7 @@ fn check_touched_transactions(conn: &Connection, id: ChangeSetId) -> Result<(), 
           LIMIT 1"
     );
     let broken = conn
-        .query_row(&rules, [&id], |row| {
+        .query_row(&rules, [id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .optional()?;
@@ -467,11 +490,14 @@ impl Writer<'_> {
     }
 
     pub fn insert_account(&self, account: &Account, position: i64) -> Result<(), StoreError> {
-        self.conn.execute(
-            "INSERT INTO account
-                 (id, parent_id, name, code, kind, commodity_id, placeholder, hidden, position)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
+        self.conn
+            .prepare_cached(
+                "INSERT INTO account
+                     (id, parent_id, name, code, kind, commodity_id, placeholder, hidden, position,
+                      description, notes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?
+            .execute(params![
                 account.id.to_string(),
                 account.parent.map(|parent| parent.to_string()),
                 account.name,
@@ -481,8 +507,9 @@ impl Writer<'_> {
                 account.placeholder,
                 account.hidden,
                 position,
-            ],
-        )?;
+                account.description,
+                account.notes,
+            ])?;
         Ok(())
     }
 
@@ -494,34 +521,160 @@ impl Writer<'_> {
         entered_at: Timestamp,
     ) -> Result<(), StoreError> {
         let id = transaction.id.to_string();
-        self.conn.execute(
-            "INSERT INTO txn (id, post_date, currency_id, description, number, entered_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
+        self.conn
+            .prepare_cached(
+                "INSERT INTO txn (id, post_date, currency_id, description, number, entered_at, notes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(params![
                 id,
                 transaction.post_date.to_string(),
                 transaction.currency.to_string(),
                 transaction.description,
                 transaction.number,
                 entered_at.to_string(),
-            ],
-        )?;
-        let mut insert_split = self.conn.prepare_cached(
-            "INSERT INTO split (id, txn_id, account_id, position, value, quantity, memo, reconcile)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                transaction.notes,
+            ])?;
+        for (position, split) in transaction.splits.iter().enumerate() {
+            self.insert_split(&id, position, split)?;
+        }
+        Ok(())
+    }
+
+    /// Replaces a transaction's details and splits with those given.
+    ///
+    /// Splits are matched by id: one that keeps its id is updated in place, one that is
+    /// gone is deleted, and one with a new id is added. When it was entered does not
+    /// change. Whether the result balances is checked when the change set closes.
+    pub fn update_transaction(&self, transaction: &Transaction) -> Result<(), StoreError> {
+        let id = transaction.id.to_string();
+        let updated = self
+            .conn
+            .prepare_cached(
+                "UPDATE txn SET post_date = ?2, currency_id = ?3, description = ?4, number = ?5,
+                                notes = ?6
+                  WHERE id = ?1",
+            )?
+            .execute(params![
+                id,
+                transaction.post_date.to_string(),
+                transaction.currency.to_string(),
+                transaction.description,
+                transaction.number,
+                transaction.notes,
+            ])?;
+        if updated != 1 {
+            return Err(StoreError::NotFound {
+                what: "transaction",
+                id,
+            });
+        }
+
+        let existing: HashSet<String> = self
+            .conn
+            .prepare_cached("SELECT id FROM split WHERE txn_id = ?1")?
+            .query_map([&id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let kept: HashSet<String> = transaction
+            .splits
+            .iter()
+            .map(|split| split.id.to_string())
+            .collect();
+
+        let mut delete = self
+            .conn
+            .prepare_cached("DELETE FROM split WHERE id = ?1")?;
+        for gone in existing.difference(&kept) {
+            delete.execute([gone])?;
+        }
+
+        let mut update = self.conn.prepare_cached(
+            "UPDATE split SET account_id = ?2, position = ?3, value = ?4, quantity = ?5,
+                              memo = ?6, action = ?7, reconcile = ?8
+              WHERE id = ?1",
         )?;
         for (position, split) in transaction.splits.iter().enumerate() {
-            insert_split.execute(params![
-                split.id.to_string(),
+            let split_id = split.id.to_string();
+            if existing.contains(&split_id) {
+                update.execute(params![
+                    split_id,
+                    split.account.to_string(),
+                    position as i64,
+                    split.value.minor(),
+                    split.quantity.minor(),
+                    split.memo,
+                    split.action,
+                    split.reconcile.as_str(),
+                ])?;
+            } else {
+                self.insert_split(&id, position, split)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes a transaction and all its splits.
+    pub fn delete_transaction(&self, id: TransactionId) -> Result<(), StoreError> {
+        let id = id.to_string();
+        self.conn
+            .prepare_cached("DELETE FROM split WHERE txn_id = ?1")?
+            .execute([&id])?;
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM txn WHERE id = ?1")?
+            .execute([&id])?;
+        if deleted != 1 {
+            return Err(StoreError::NotFound {
+                what: "transaction",
                 id,
+            });
+        }
+        Ok(())
+    }
+
+    /// Sets the reconcile state of a transaction's splits in one account. Returns how many
+    /// splits there were.
+    pub fn set_reconcile_state(
+        &self,
+        transaction: TransactionId,
+        account: AccountId,
+        state: ReconcileState,
+    ) -> Result<usize, StoreError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "UPDATE split SET reconcile = ?3 WHERE txn_id = ?1 AND account_id = ?2",
+            )?
+            .execute(params![
+                transaction.to_string(),
+                account.to_string(),
+                state.as_str()
+            ])?)
+    }
+
+    fn insert_split(
+        &self,
+        txn_id: &str,
+        position: usize,
+        split: &books_domain::Split,
+    ) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO split
+                     (id, txn_id, account_id, position, value, quantity, memo, action, reconcile)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?
+            .execute(params![
+                split.id.to_string(),
+                txn_id,
                 split.account.to_string(),
                 position as i64,
                 split.value.minor(),
                 split.quantity.minor(),
                 split.memo,
+                split.action,
                 split.reconcile.as_str(),
             ])?;
-        }
         Ok(())
     }
 

@@ -21,10 +21,13 @@ mod store;
 mod verify;
 
 pub use changes::{
-    ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp, Touched,
+    ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
 };
 pub use error::StoreError;
-pub use queries::{AccountRow, BookRow, HistoryEntry, Queries};
+pub use queries::{
+    AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
+    SubjectChanges,
+};
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
 pub use store::{Committed, Reverted, Store, Writer};
 pub use verify::Problem;

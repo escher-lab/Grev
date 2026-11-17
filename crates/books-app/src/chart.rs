@@ -53,6 +53,8 @@ pub(crate) fn starter_accounts(
             commodity,
             placeholder: true,
             hidden: false,
+            description: String::new(),
+            notes: String::new(),
         };
         let parent_id = parent.id;
         accounts.push((parent, group_position as i64));
@@ -66,6 +68,8 @@ pub(crate) fn starter_accounts(
                 commodity,
                 placeholder: false,
                 hidden: false,
+                description: String::new(),
+                notes: String::new(),
             };
             accounts.push((account, position as i64));
         }

@@ -60,6 +60,24 @@ pub enum AppError {
         "split {number} needs a value: its account does not hold the transaction's currency, so the value cannot be worked out from the quantity"
     )]
     ValueRequired { number: usize },
+
+    #[error("there is no transaction {id}")]
+    TransactionNotFound { id: String },
+    #[error("split {id} is not part of this transaction")]
+    UnknownSplit { id: String },
+    #[error(
+        "the split in `{account}` has been reconciled; changing or removing it needs confirmation"
+    )]
+    ReconciledSplit { account: String },
+    #[error("the transaction has no split in `{account}`")]
+    AccountNotInTransaction { account: String },
+
+    #[error(transparent)]
+    Import(#[from] books_import::ImportError),
+    #[error(
+        "after importing, `{account}` did not hold the balance the file gives it, so the import was abandoned"
+    )]
+    ImportMismatch { account: String },
 }
 
 impl ErrorCode for AppError {
@@ -83,6 +101,12 @@ impl ErrorCode for AppError {
             AppError::InvalidDate { .. } => "transaction.invalid_date",
             AppError::Unbalanced { .. } => "transaction.unbalanced",
             AppError::ValueRequired { .. } => "transaction.value_required",
+            AppError::TransactionNotFound { .. } => "transaction.not_found",
+            AppError::UnknownSplit { .. } => "transaction.unknown_split",
+            AppError::ReconciledSplit { .. } => "transaction.reconciled",
+            AppError::AccountNotInTransaction { .. } => "transaction.account_not_involved",
+            AppError::Import(error) => error.code(),
+            AppError::ImportMismatch { .. } => "import.balance_mismatch",
         }
     }
 }
@@ -127,6 +151,10 @@ impl AppError {
                 ("currency", currency.clone()),
             ],
             AppError::ValueRequired { number } => vec![("split", number.to_string())],
+            AppError::ReconciledSplit { account }
+            | AppError::AccountNotInTransaction { account } => {
+                vec![("account", account.clone())]
+            }
             AppError::Amount(AmountError::Invalid { text }) => vec![("text", text.clone())],
             AppError::Amount(AmountError::TooPrecise { text, allowed, .. }) => {
                 vec![("text", text.clone()), ("allowed", allowed.to_string())]

@@ -1,0 +1,449 @@
+//! What a GnuCash file holds, read without interpretation.
+//!
+//! GnuCash saves a book in one of three ways: XML, the same XML compressed with gzip, or a
+//! SQLite database. All three are read into the same [`GnuCashBook`]. Its fields follow
+//! GnuCash's own names, so that they can be checked against its source; turning them into
+//! this app's accounts and transactions is [`crate::plan`]'s job.
+
+mod sqlite;
+mod xml;
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+
+use books_domain::Date;
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+
+use crate::error::ImportError;
+
+/// How the file was saved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Xml,
+    CompressedXml,
+    Sqlite,
+}
+
+impl Format {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Format::Xml => "xml",
+            Format::CompressedXml => "compressed_xml",
+            Format::Sqlite => "sqlite",
+        }
+    }
+}
+
+/// A commodity as GnuCash names it: a namespace, such as `CURRENCY` or `NASDAQ`, and a
+/// mnemonic within it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct CommodityRef {
+    pub space: String,
+    pub code: String,
+}
+
+impl CommodityRef {
+    /// Whether GnuCash treats it as a currency.
+    pub fn is_currency(&self) -> bool {
+        matches!(
+            self.space.as_str(),
+            "CURRENCY" | "ISO4217" | "GNC_LEGACY_CURRENCIES"
+        )
+    }
+
+    /// The commodity GnuCash uses for scheduled transactions' templates.
+    pub fn is_template(&self) -> bool {
+        self.space == "template"
+    }
+
+    /// The same commodity under one name. GnuCash's namespace for currencies has been
+    /// called `ISO4217`, `GNC_LEGACY_CURRENCIES` and now `CURRENCY`; all three mean the
+    /// same currencies, and a book written across versions can use more than one.
+    pub fn normalized(&self) -> CommodityRef {
+        if self.is_currency() {
+            CommodityRef {
+                space: "CURRENCY".to_owned(),
+                code: self.code.clone(),
+            }
+        } else {
+            self.clone()
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcCommodity {
+    pub reference: CommodityRef,
+    pub name: String,
+    /// How finely an amount of it can be divided: 100 for cents. GnuCash allows any
+    /// whole number here, including ones such as 32 that are not powers of ten.
+    pub fraction: Option<i64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcAccount {
+    pub guid: String,
+    pub name: String,
+    /// GnuCash's account type, such as `BANK` or `EXPENSE`.
+    pub account_type: String,
+    pub commodity: Option<CommodityRef>,
+    pub code: String,
+    pub description: String,
+    pub notes: String,
+    pub parent: Option<String>,
+    pub placeholder: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcTransaction {
+    pub guid: String,
+    pub currency: Option<CommodityRef>,
+    pub number: String,
+    /// `None` when the file holds no date that can be read.
+    pub posted: Option<Date>,
+    pub entered: Option<Timestamp>,
+    pub description: String,
+    pub notes: String,
+    /// GnuCash keeps a voided transaction, with its amounts set to zero.
+    pub voided: bool,
+    pub splits: Vec<GcSplit>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcSplit {
+    pub guid: String,
+    pub account: String,
+    pub memo: String,
+    pub action: String,
+    /// `n`, `c`, `y`, `f` (frozen) or `v` (void).
+    pub state: char,
+    /// In the transaction's currency.
+    pub value: Option<Rational>,
+    /// In the account's commodity.
+    pub quantity: Option<Rational>,
+}
+
+/// What the file held that this version does not bring across, counted.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct LeftBehind {
+    pub prices: u64,
+    pub scheduled_transactions: u64,
+    /// The template transactions scheduled transactions are made from.
+    pub templates: u64,
+    pub budgets: u64,
+    pub lots: u64,
+    /// Customers, vendors, invoices and the like, by GnuCash's name for each.
+    pub business: BTreeMap<String, u64>,
+    /// Anything else, by element or table name.
+    pub other: BTreeMap<String, u64>,
+}
+
+/// Everything read from a GnuCash file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GnuCashBook {
+    pub format: Format,
+    pub commodities: Vec<GcCommodity>,
+    /// Every account, including GnuCash's hidden root, but not the accounts that only
+    /// hold scheduled transactions' templates.
+    pub accounts: Vec<GcAccount>,
+    /// Every real transaction, without templates.
+    pub transactions: Vec<GcTransaction>,
+    pub left_behind: LeftBehind,
+}
+
+impl GnuCashBook {
+    fn new(format: Format) -> Self {
+        Self {
+            format,
+            commodities: Vec::new(),
+            accounts: Vec::new(),
+            transactions: Vec::new(),
+            left_behind: LeftBehind::default(),
+        }
+    }
+}
+
+/// An exact fraction, as GnuCash stores every amount: `5420/100`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rational {
+    pub num: i64,
+    pub den: i64,
+}
+
+impl Rational {
+    /// Reads `num/den`. The denominator must be positive.
+    pub fn parse(text: &str) -> Option<Rational> {
+        let (num, den) = text.trim().split_once('/')?;
+        let num: i64 = num.trim().parse().ok()?;
+        let den: i64 = den.trim().parse().ok()?;
+        (den > 0).then_some(Rational { num, den })
+    }
+
+    /// How many decimal places it takes to write exactly, or `None` if no number of
+    /// places will do, as for a third.
+    pub fn places(self) -> Option<u8> {
+        if self.num == 0 {
+            return Some(0);
+        }
+        let divisor = gcd(self.num.unsigned_abs(), self.den.unsigned_abs());
+        decimal_places(self.den.unsigned_abs() / divisor)
+    }
+
+    /// The fraction as a whole number of `10^-places` units, or `None` if it is not an
+    /// exact number of them or does not fit.
+    pub fn to_minor(self, places: u8) -> Option<i64> {
+        let scaled = i128::from(self.num).checked_mul(10_i128.checked_pow(u32::from(places))?)?;
+        let den = i128::from(self.den);
+        if scaled % den != 0 {
+            return None;
+        }
+        i64::try_from(scaled / den).ok()
+    }
+}
+
+/// The decimal places a denominator needs: `max(a, b)` for `2^a · 5^b`, or `None` if it
+/// has any other prime factor.
+pub(crate) fn decimal_places(denominator: u64) -> Option<u8> {
+    if denominator == 0 {
+        return None;
+    }
+    let mut rest = denominator;
+    let (mut twos, mut fives) = (0_u8, 0_u8);
+    while rest.is_multiple_of(2) {
+        rest /= 2;
+        twos += 1;
+    }
+    while rest.is_multiple_of(5) {
+        rest /= 5;
+        fives += 1;
+    }
+    (rest == 1).then_some(twos.max(fives))
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// Reads a GnuCash file, whichever way it was saved.
+pub fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
+    let io = |source| ImportError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut file = File::open(path).map_err(io)?;
+    let mut magic = [0_u8; 16];
+    let read = read_up_to(&mut file, &mut magic).map_err(io)?;
+    let magic = &magic[..read];
+
+    if magic.starts_with(b"SQLite format 3\0") {
+        drop(file);
+        return sqlite::read(path);
+    }
+    let file = File::open(path).map_err(io)?;
+    if magic.starts_with(&[0x1f, 0x8b]) {
+        let decoder = flate2::read::MultiGzDecoder::new(BufReader::new(file));
+        xml::read(BufReader::new(decoder), Format::CompressedXml, path)
+    } else {
+        xml::read(BufReader::new(file), Format::Xml, path)
+    }
+}
+
+fn read_up_to(file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..])? {
+            0 => break,
+            n => filled += n,
+        }
+    }
+    Ok(filled)
+}
+
+// ---------------------------------------------------------------------------------------
+// Dates
+// ---------------------------------------------------------------------------------------
+
+/// The fourteen digits of a date and time, from text such as `2026-11-16 10:59:00` or
+/// `20261116105900`, as a calendar date and time.
+fn civil(text: &str) -> Option<DateTime> {
+    let digits: Vec<u8> = text.bytes().filter(u8::is_ascii_digit).collect();
+    if digits.len() < 14 {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i32> {
+        std::str::from_utf8(&digits[range]).ok()?.parse().ok()
+    };
+    DateTime::new(
+        i16::try_from(number(0..4)?).ok()?,
+        i8::try_from(number(4..6)?).ok()?,
+        i8::try_from(number(6..8)?).ok()?,
+        i8::try_from(number(8..10)?).ok()?,
+        i8::try_from(number(10..12)?).ok()?,
+        i8::try_from(number(12..14)?).ok()?,
+        0,
+    )
+    .ok()
+}
+
+/// A moment written as GnuCash's XML writes it: `2026-11-16 10:59:00 +0000`, or with
+/// another offset. Returns the date as written and the moment in UTC.
+pub(crate) fn written_time(text: &str) -> Option<(Date, Timestamp)> {
+    let text = text.trim();
+    let (local, offset_seconds) = match text.rsplit_once(' ') {
+        Some((local, offset))
+            if (offset.starts_with('+') || offset.starts_with('-'))
+                && offset.len() == 5
+                && offset[1..].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            let hours: i64 = offset[1..3].parse().ok()?;
+            let minutes: i64 = offset[3..5].parse().ok()?;
+            let seconds = hours * 3_600 + minutes * 60;
+            (
+                local,
+                if offset.starts_with('-') {
+                    -seconds
+                } else {
+                    seconds
+                },
+            )
+        }
+        _ => (text, 0),
+    };
+    let civil = civil(local)?;
+    let as_if_utc = civil.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp();
+    let instant = Timestamp::from_second(as_if_utc.as_second() - offset_seconds).ok()?;
+    Some((civil.date(), instant))
+}
+
+/// A moment as GnuCash's SQLite files store it: UTC, as `2026-11-16 10:59:00` or, in
+/// older files, `20261116105900`.
+pub(crate) fn stored_time(text: &str) -> Option<Timestamp> {
+    civil(text)?
+        .to_zoned_datetime(TimeZone::UTC)
+        .ok()
+        .map(|zoned| zoned.timestamp())
+}
+
+/// The calendar date GnuCash would show for a posting moment stored in UTC.
+///
+/// Since 2.6 GnuCash posts transactions at 10:59 UTC, a time chosen so that the date is
+/// the same in nearly every time zone; that date is used as it is. Older entries hold the
+/// local midnight of whoever entered them, so they are shown in this computer's time zone,
+/// as GnuCash itself would show them.
+pub(crate) fn posting_date(moment: Timestamp) -> Date {
+    let utc = moment.to_zoned_datetime(TimeZone::UTC);
+    if (utc.hour(), utc.minute(), utc.second()) == (10, 59, 0) {
+        utc.date()
+    } else {
+        moment.to_zoned_datetime(TimeZone::system()).date()
+    }
+}
+
+/// A calendar date written `YYYY-MM-DD` or `YYYYMMDD`.
+pub(crate) fn calendar_date(text: &str) -> Option<Date> {
+    let text = text.trim();
+    if text.len() == 8 && text.bytes().all(|b| b.is_ascii_digit()) {
+        let year: i16 = text[0..4].parse().ok()?;
+        let month: i8 = text[4..6].parse().ok()?;
+        let day: i8 = text[6..8].parse().ok()?;
+        return Date::new(year, month, day).ok();
+    }
+    text.get(..10)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rationals_read_and_convert_exactly_or_not_at_all() {
+        let shop = Rational::parse("-5420/100").unwrap();
+        assert_eq!(shop.places(), Some(1));
+        assert_eq!(shop.to_minor(2), Some(-5420));
+        assert_eq!(shop.to_minor(4), Some(-542_000));
+        assert_eq!(shop.to_minor(0), None);
+
+        let eighth = Rational::parse("1/8").unwrap();
+        assert_eq!(eighth.places(), Some(3));
+        assert_eq!(eighth.to_minor(3), Some(125));
+
+        let third = Rational::parse("1/3").unwrap();
+        assert_eq!(third.places(), None);
+        assert_eq!(third.to_minor(12), None);
+
+        assert_eq!(Rational::parse("0/1").unwrap().places(), Some(0));
+        for bad in ["", "5", "5/0", "5/-2", "a/b", "1/2/3"] {
+            assert_eq!(Rational::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            Rational {
+                num: i64::MAX,
+                den: 1
+            }
+            .to_minor(2),
+            None
+        );
+    }
+
+    #[test]
+    fn a_fraction_of_thirty_two_needs_five_places() {
+        assert_eq!(decimal_places(32), Some(5));
+        assert_eq!(decimal_places(100), Some(2));
+        assert_eq!(decimal_places(1), Some(0));
+        assert_eq!(decimal_places(3), None);
+        assert_eq!(decimal_places(0), None);
+    }
+
+    #[test]
+    fn xml_times_keep_the_date_as_written_and_find_the_moment() {
+        let (date, moment) = written_time("2004-01-01 00:00:00 -0500").unwrap();
+        assert_eq!(date, Date::constant(2004, 1, 1));
+        assert_eq!(moment.to_string(), "2004-01-01T05:00:00Z");
+
+        let (date, moment) = written_time("2026-11-16 10:59:00 +0000").unwrap();
+        assert_eq!(date, Date::constant(2026, 11, 16));
+        assert_eq!(moment.to_string(), "2026-11-16T10:59:00Z");
+
+        assert!(written_time("yesterday").is_none());
+    }
+
+    #[test]
+    fn stored_times_read_both_of_gnucash_s_sqlite_layouts() {
+        assert_eq!(
+            stored_time("2026-11-16 10:59:00").unwrap().to_string(),
+            "2026-11-16T10:59:00Z"
+        );
+        assert_eq!(
+            stored_time("20261116105900").unwrap().to_string(),
+            "2026-11-16T10:59:00Z"
+        );
+        assert!(stored_time("2026-11-16").is_none());
+    }
+
+    #[test]
+    fn a_neutral_posting_time_keeps_its_date_in_any_time_zone() {
+        let moment = stored_time("2026-11-16 10:59:00").unwrap();
+        assert_eq!(posting_date(moment), Date::constant(2026, 11, 16));
+    }
+
+    #[test]
+    fn calendar_dates_read_with_or_without_separators() {
+        assert_eq!(
+            calendar_date("20261116"),
+            Some(Date::constant(2026, 11, 16))
+        );
+        assert_eq!(
+            calendar_date("2026-11-16"),
+            Some(Date::constant(2026, 11, 16))
+        );
+        assert_eq!(calendar_date("2026-02-30"), None);
+    }
+}

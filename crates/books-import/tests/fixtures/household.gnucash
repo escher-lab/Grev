@@ -1,0 +1,608 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A small book in GnuCash's XML format, written for these tests. It is not one of
+     GnuCash's own sample files. Each transaction exercises one rule of the importer;
+     the comment above it says which. -->
+<gnc-v2
+     xmlns:gnc="http://www.gnucash.org/XML/gnc"
+     xmlns:act="http://www.gnucash.org/XML/act"
+     xmlns:book="http://www.gnucash.org/XML/book"
+     xmlns:cd="http://www.gnucash.org/XML/cd"
+     xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+     xmlns:price="http://www.gnucash.org/XML/price"
+     xmlns:slot="http://www.gnucash.org/XML/slot"
+     xmlns:split="http://www.gnucash.org/XML/split"
+     xmlns:sx="http://www.gnucash.org/XML/sx"
+     xmlns:trn="http://www.gnucash.org/XML/trn"
+     xmlns:ts="http://www.gnucash.org/XML/ts"
+     xmlns:lot="http://www.gnucash.org/XML/lot"
+     xmlns:bgt="http://www.gnucash.org/XML/bgt"
+     xmlns:cust="http://www.gnucash.org/XML/cust">
+<gnc:count-data cd:type="book">1</gnc:count-data>
+<gnc:book version="2.0.0">
+<book:id type="guid">b0000000000000000000000000000001</book:id>
+<gnc:count-data cd:type="commodity">3</gnc:count-data>
+<gnc:count-data cd:type="account">20</gnc:count-data>
+<gnc:count-data cd:type="transaction">14</gnc:count-data>
+<gnc:commodity version="2.0.0">
+  <cmdty:space>CURRENCY</cmdty:space>
+  <cmdty:id>USD</cmdty:id>
+  <cmdty:name>US Dollar</cmdty:name>
+  <cmdty:fraction>100</cmdty:fraction>
+</gnc:commodity>
+<gnc:commodity version="2.0.0">
+  <cmdty:space>NASDAQ</cmdty:space>
+  <cmdty:id>ACME</cmdty:id>
+  <cmdty:name>Acme Corporation</cmdty:name>
+  <cmdty:fraction>10000</cmdty:fraction>
+</gnc:commodity>
+<!-- A mnemonic with a space, and a fraction that is not a power of ten. -->
+<gnc:commodity version="2.0.0">
+  <cmdty:space>FUND</cmdty:space>
+  <cmdty:id>Old Fund</cmdty:id>
+  <cmdty:name>An old mutual fund</cmdty:name>
+  <cmdty:fraction>32</cmdty:fraction>
+</gnc:commodity>
+<gnc:pricedb version="1">
+  <price>
+    <price:id type="guid">c0000000000000000000000000000001</price:id>
+    <price:commodity><cmdty:space>NASDAQ</cmdty:space><cmdty:id>ACME</cmdty:id></price:commodity>
+    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:currency>
+    <price:time><ts:date>2026-02-10 10:59:00 +0000</ts:date></price:time>
+    <price:source>user:price</price:source>
+    <price:value>15000/100</price:value>
+  </price>
+  <price>
+    <price:id type="guid">c0000000000000000000000000000002</price:id>
+    <price:commodity><cmdty:space>NASDAQ</cmdty:space><cmdty:id>ACME</cmdty:id></price:commodity>
+    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:currency>
+    <price:time><ts:date>2026-03-01 10:59:00 +0000</ts:date></price:time>
+    <price:source>user:price</price:source>
+    <price:value>16000/100</price:value>
+  </price>
+</gnc:pricedb>
+<gnc:account version="2.0.0">
+  <act:name>Root Account</act:name>
+  <act:id type="guid">a0000000000000000000000000000000</act:id>
+  <act:type>ROOT</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Assets</act:name>
+  <act:id type="guid">a0000000000000000000000000000001</act:id>
+  <act:type>ASSET</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Checking</act:name>
+  <act:id type="guid">a0000000000000000000000000000002</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:code>1010</act:code>
+  <act:description>Everyday account</act:description>
+  <act:slots>
+    <slot><slot:key>notes</slot:key><slot:value type="string">Joint with Sam</slot:value></slot>
+    <slot><slot:key>reconcile-info</slot:key><slot:value type="frame">
+      <slot><slot:key>last-date</slot:key><slot:value type="integer">1767225600</slot:value></slot>
+    </slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Cash</act:name>
+  <act:id type="guid">a0000000000000000000000000000003</act:id>
+  <act:type>CASH</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>hidden</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Brokerage</act:name>
+  <act:id type="guid">a0000000000000000000000000000004</act:id>
+  <act:type>STOCK</act:type>
+  <act:commodity><cmdty:space>NASDAQ</cmdty:space><cmdty:id>ACME</cmdty:id></act:commodity>
+  <act:commodity-scu>10000</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+  <act:lots>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d0000000000000000000000000000001</lot:id>
+    </gnc:lot>
+  </act:lots>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Old Fund</act:name>
+  <act:id type="guid">a0000000000000000000000000000005</act:id>
+  <act:type>MUTUAL</act:type>
+  <act:commodity><cmdty:space>FUND</cmdty:space><cmdty:id>Old Fund</cmdty:id></act:commodity>
+  <act:commodity-scu>32</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+</gnc:account>
+<!-- Euros are only referred to; the file defines no commodity for them. -->
+<gnc:account version="2.0.0">
+  <act:name>Euro account</act:name>
+  <act:id type="guid">a0000000000000000000000000000006</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Joint: shared</act:name>
+  <act:id type="guid">a0000000000000000000000000000007</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Liabilities</act:name>
+  <act:id type="guid">a0000000000000000000000000000010</act:id>
+  <act:type>LIABILITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Visa</act:name>
+  <act:id type="guid">a0000000000000000000000000000011</act:id>
+  <act:type>CREDIT</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000010</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Income</act:name>
+  <act:id type="guid">a0000000000000000000000000000020</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Salary</act:name>
+  <act:id type="guid">a0000000000000000000000000000021</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000020</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Expenses</act:name>
+  <act:id type="guid">a0000000000000000000000000000030</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Groceries</act:name>
+  <act:id type="guid">a0000000000000000000000000000031</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000030</act:parent>
+</gnc:account>
+<!-- GnuCash allows two siblings with the same name; this app does not. -->
+<gnc:account version="2.0.0">
+  <act:name>Groceries</act:name>
+  <act:id type="guid">a0000000000000000000000000000032</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000030</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Dining</act:name>
+  <act:id type="guid">a0000000000000000000000000000033</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000030</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Equity</act:name>
+  <act:id type="guid">a0000000000000000000000000000040</act:id>
+  <act:type>EQUITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Opening Balances</act:name>
+  <act:id type="guid">a0000000000000000000000000000041</act:id>
+  <act:type>EQUITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000040</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Trading</act:name>
+  <act:id type="guid">a0000000000000000000000000000050</act:id>
+  <act:type>TRADING</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a0000000000000000000000000000000</act:parent>
+</gnc:account>
+<!-- Its parent is not in the file. -->
+<gnc:account version="2.0.0">
+  <act:name>Stray</act:name>
+  <act:id type="guid">a0000000000000000000000000000060</act:id>
+  <act:type>ASSET</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a00000000000000000000000000000ff</act:parent>
+</gnc:account>
+<!-- 1. Opening balance, reconciled, with the exact posting date in a slot. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000001</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-12-31 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-01-02 09:15:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Opening balance</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-12-31</gdate></slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000101</split:id>
+      <split:reconciled-state>y</split:reconciled-state>
+      <split:reconcile-date><ts:date>2026-01-05 10:59:00 +0000</ts:date></split:reconcile-date>
+      <split:value>100000/100</split:value>
+      <split:quantity>100000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000102</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-100000/100</split:value>
+      <split:quantity>-100000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000041</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 2. Pay, with a number, an entity in the description, and a cleared split. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000002</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>1001</trn:num>
+  <trn:date-posted><ts:date>2026-01-31 10:59:00 +0000</ts:date><ts:ns>0</ts:ns></trn:date-posted>
+  <trn:date-entered><ts:date>2026-01-31 18:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Pay &amp; bonus &#8212; January</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000201</split:id>
+      <split:reconciled-state>c</split:reconciled-state>
+      <split:value>250000/100</split:value>
+      <split:quantity>250000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000202</split:id>
+      <split:action>Salary</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-250000/100</split:value>
+      <split:quantity>-250000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000021</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 3. An old entry at local midnight five hours behind UTC, and a quantity that
+     differs from its value in a dollar account. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000003</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-02 00:00:00 -0500</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-02 00:00:00 -0500</ts:date></trn:date-entered>
+  <trn:description>Groceries</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000301</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>5420/100</split:value>
+      <split:quantity>5419/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000031</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000302</split:id>
+      <split:memo>Market</split:memo>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-5420/100</split:value>
+      <split:quantity>-5420/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 4. Ten shares for 1,500.00. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000004</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-10 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-10 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Buy Acme</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000401</split:id>
+      <split:action>Buy</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>150000/100</split:value>
+      <split:quantity>100000/10000</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000004</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000402</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-150000/100</split:value>
+      <split:quantity>-150000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 5. Fund units counted in thirty-seconds: 33/32 is 1.03125. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000005</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-11 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-11 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Buy fund units</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000501</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>10000/100</split:value>
+      <split:quantity>33/32</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000005</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000502</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-10000/100</split:value>
+      <split:quantity>-10000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 6. 100.00 euros bought for 108.50 dollars. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000006</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-12 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-12 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Buy euros</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000601</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>10850/100</split:value>
+      <split:quantity>10000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000006</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000602</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-10850/100</split:value>
+      <split:quantity>-10850/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 7. Voided: GnuCash keeps it, with its amounts set to zero. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000007</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-13 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-13 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Duplicate cheque</trn:description>
+  <trn:slots>
+    <slot><slot:key>void-reason</slot:key><slot:value type="string">Entered twice</slot:value></slot>
+    <slot><slot:key>void-time</slot:key><slot:value type="string">2026-02-14 09:00:00 +0000</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000701</split:id>
+      <split:reconciled-state>v</split:reconciled-state>
+      <split:value>0/1</split:value>
+      <split:quantity>0/1</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000031</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000702</split:id>
+      <split:reconciled-state>v</split:reconciled-state>
+      <split:value>0/1</split:value>
+      <split:quantity>0/1</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 8. Out of balance by 5.00. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000008</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-14 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-14 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Dinner</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000801</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>3000/100</split:value>
+      <split:quantity>3000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000033</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000802</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-2500/100</split:value>
+      <split:quantity>-2500/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000011</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 9. Refers to an account the file does not have. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000009</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-15 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-15 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Lost account</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000901</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>100/100</split:value>
+      <split:quantity>100/100</split:quantity>
+      <split:account type="guid">a00000000000000000000000000000ee</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000000902</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-100/100</split:value>
+      <split:quantity>-100/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 10. A third of a dollar cannot be written in cents, or in any number of places. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000010</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-16 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-16 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>A third</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001001</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>1/3</split:value>
+      <split:quantity>1/3</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000031</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001002</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1/3</split:value>
+      <split:quantity>-1/3</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 11. Frozen into a closed period, which reads as reconciled. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000011</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-17 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-17 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Corner shop</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001101</split:id>
+      <split:reconciled-state>f</split:reconciled-state>
+      <split:value>1200/100</split:value>
+      <split:quantity>1200/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000032</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001102</split:id>
+      <split:reconciled-state>f</split:reconciled-state>
+      <split:value>-1200/100</split:value>
+      <split:quantity>-1200/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 12. Posted to a placeholder before it became one. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000012</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-18 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-18 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Old loan payment</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001201</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>1000/100</split:value>
+      <split:quantity>1000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001202</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1000/100</split:value>
+      <split:quantity>-1000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<!-- 13. Notes, kept in a slot. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e0000000000000000000000000000013</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-02-19 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-02-19 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Cash withdrawal</trn:description>
+  <trn:slots>
+    <slot><slot:key>notes</slot:key><slot:value type="string">For the market</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001301</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>2000/100</split:value>
+      <split:quantity>2000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000003</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f0000000000000000000000000001302</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-2000/100</split:value>
+      <split:quantity>-2000/100</split:quantity>
+      <split:account type="guid">a0000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:template-transactions>
+  <gnc:account version="2.0.0">
+    <act:name>Template Root</act:name>
+    <act:id type="guid">a0000000000000000000000000000090</act:id>
+    <act:type>ROOT</act:type>
+  </gnc:account>
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e0000000000000000000000000000090</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2026-01-01 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2026-01-01 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Monthly rent</trn:description>
+    <trn:splits/>
+  </gnc:transaction>
+</gnc:template-transactions>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000001</sx:id>
+  <sx:name>Monthly rent</sx:name>
+</gnc:schedxaction>
+<gnc:budget version="2.0.0">
+  <bgt:id type="guid">60000000000000000000000000000001</bgt:id>
+  <bgt:name>2026</bgt:name>
+</gnc:budget>
+<gnc:GncCustomer version="2.0.0">
+  <cust:name>Corner Cafe</cust:name>
+</gnc:GncCustomer>
+</gnc:book>
+</gnc-v2>

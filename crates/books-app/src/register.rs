@@ -1,0 +1,442 @@
+//! An account's register, one transaction, and autocomplete.
+//!
+//! A register is worked out once per account, with its running balance and the text a
+//! filter searches, and kept. A screen then asks for one window of rows at a time as it
+//! scrolls, and each window is answered from memory. When the book changes, only the
+//! transactions the change touched are read again; the running balances are then worked
+//! out afresh in memory, which is quick even for 100,000 rows.
+
+use std::collections::HashSet;
+
+use books_domain::{
+    AccountId, Amount, AmountError, CommodityId, Date, ReconcileState, Scale, TransactionId,
+};
+use books_store::{AccountRow, RegisterEntry, StoredTransaction};
+
+use crate::accounts::AccountIndex;
+use crate::api::{
+    CommodityView, OtherAccount, OtherSide, RegisterQuery, RegisterRow, RegisterView, SplitCount,
+    SplitView, SuggestQuery, SuggestionsView, TransactionView,
+};
+use crate::app::App;
+use crate::error::AppError;
+use crate::filter::{Candidate, Filter};
+
+/// The most rows one register query returns.
+const MAX_ROWS: u32 = 1_000;
+
+/// The most suggestions one autocomplete query returns.
+const MAX_SUGGESTIONS: u32 = 20;
+
+/// Past this many things changed at once (an import, an undo of one), a register is worked
+/// out afresh rather than caught up.
+const CATCH_UP_LIMIT: u32 = 1_000;
+
+/// One account's register, kept until the book changes.
+pub(crate) struct RegisterCache {
+    account: AccountId,
+    /// The latest change set when it was worked out.
+    as_of: i64,
+    entries: Vec<Entry>,
+    /// Running totals over every entry, debits positive.
+    balance: i128,
+    cleared: i128,
+    reconciled: i128,
+    /// The last filter applied: its text, the entries it keeps, and the terms it ignored.
+    filtered: Option<(String, Vec<u32>, Vec<String>)>,
+}
+
+struct Entry {
+    stored: RegisterEntry,
+    /// The account's balance once this entry is counted, debits positive.
+    running: i128,
+    /// Everything a filter word may be found in, in lower case.
+    text: String,
+    /// The other accounts' paths, in lower case.
+    accounts: Vec<String>,
+    /// Whether every split is in the transaction's currency.
+    simple: bool,
+}
+
+impl Entry {
+    fn new(stored: RegisterEntry, index: &AccountIndex, own_commodity: CommodityId) -> Self {
+        let accounts: Vec<String> = stored
+            .others
+            .iter()
+            .map(|other| {
+                index
+                    .path_of(other.account)
+                    .unwrap_or_default()
+                    .to_lowercase()
+            })
+            .collect();
+        let mut text = String::new();
+        for part in [
+            stored.description.as_str(),
+            stored.number.as_deref().unwrap_or_default(),
+            stored.memo.as_str(),
+            stored.notes.as_str(),
+        ] {
+            text.push_str(part);
+            text.push('\u{1f}');
+        }
+        for (other, path) in stored.others.iter().zip(&accounts) {
+            text.push_str(path);
+            text.push('\u{1f}');
+            text.push_str(&other.memo);
+            text.push('\u{1f}');
+        }
+        let text = text.to_lowercase();
+
+        let simple = own_commodity == stored.currency
+            && stored.others.iter().all(|other| {
+                index
+                    .facts(other.account)
+                    .is_some_and(|facts| facts.commodity == stored.currency)
+            });
+
+        Self {
+            stored,
+            running: 0,
+            text,
+            accounts,
+            simple,
+        }
+    }
+
+    /// Where it comes in the register: the order the store lists transactions in.
+    fn order(&self) -> (Date, &str, TransactionId) {
+        (
+            self.stored.post_date,
+            self.stored.entered_at.as_str(),
+            self.stored.transaction,
+        )
+    }
+}
+
+impl RegisterCache {
+    fn build(
+        app: &App,
+        index: &AccountIndex,
+        row: &AccountRow,
+        as_of: i64,
+    ) -> Result<Self, AppError> {
+        let own_commodity = row.account.commodity;
+        let entries = app
+            .store
+            .read()
+            .register(row.account.id)?
+            .into_iter()
+            .map(|stored| Entry::new(stored, index, own_commodity))
+            .collect();
+        let mut cache = Self {
+            account: row.account.id,
+            as_of,
+            entries,
+            balance: 0,
+            cleared: 0,
+            reconciled: 0,
+            filtered: None,
+        };
+        cache.total();
+        Ok(cache)
+    }
+
+    /// Works out the running balance after every entry, and the totals, in order.
+    fn total(&mut self) {
+        let (mut balance, mut cleared, mut reconciled) = (0_i128, 0_i128, 0_i128);
+        for entry in &mut self.entries {
+            let quantity = i128::from(entry.stored.quantity.minor());
+            balance += quantity;
+            match entry.stored.state {
+                ReconcileState::Unreconciled => {}
+                ReconcileState::Cleared => cleared += quantity,
+                ReconcileState::Reconciled => {
+                    cleared += quantity;
+                    reconciled += quantity;
+                }
+            }
+            entry.running = balance;
+        }
+        self.balance = balance;
+        self.cleared = cleared;
+        self.reconciled = reconciled;
+    }
+
+    /// Catches up with the changes made since it was worked out, reading again only the
+    /// transactions they touched. False when that will not do: an account, a commodity or
+    /// the book itself changed, which can alter how every row reads, or so much changed
+    /// that working it out afresh is quicker. The caller then does that.
+    fn catch_up(
+        &mut self,
+        app: &App,
+        index: &AccountIndex,
+        row: &AccountRow,
+        as_of: i64,
+    ) -> Result<bool, AppError> {
+        let Some(subjects) = app
+            .store
+            .read()
+            .subjects_since(self.as_of, CATCH_UP_LIMIT)?
+        else {
+            return Ok(false);
+        };
+        let mut changed = HashSet::with_capacity(subjects.len());
+        for subject in &subjects {
+            let Some(id) = subject.strip_prefix("txn:") else {
+                return Ok(false);
+            };
+            changed.insert(id.parse::<TransactionId>()?);
+        }
+
+        let queries = app.store.read();
+        let mut fresh = Vec::new();
+        for id in &changed {
+            if let Some(stored) = queries.register_entry(row.account.id, *id)? {
+                fresh.push(Entry::new(stored, index, row.account.commodity));
+            }
+        }
+        fresh.sort_by(|a, b| a.order().cmp(&b.order()));
+
+        // Both lists are in register order: merge them, leaving out the old version of
+        // everything that changed.
+        let kept = std::mem::take(&mut self.entries)
+            .into_iter()
+            .filter(|entry| !changed.contains(&entry.stored.transaction));
+        let mut merged = Vec::with_capacity(kept.size_hint().1.unwrap_or(0) + fresh.len());
+        let mut fresh = fresh.into_iter().peekable();
+        for entry in kept {
+            while let Some(next) = fresh.next_if(|next| next.order() < entry.order()) {
+                merged.push(next);
+            }
+            merged.push(entry);
+        }
+        merged.extend(fresh);
+
+        self.entries = merged;
+        self.as_of = as_of;
+        self.filtered = None;
+        self.total();
+        Ok(true)
+    }
+
+    /// Applies a filter, reusing the last result when the text has not changed.
+    fn apply_filter(&mut self, text: &str, scale: Scale) {
+        if text.is_empty() {
+            self.filtered = None;
+            return;
+        }
+        if self
+            .filtered
+            .as_ref()
+            .is_some_and(|(previous, _, _)| previous == text)
+        {
+            return;
+        }
+        let filter = Filter::parse(text, scale);
+        let keep: Vec<u32> = if filter.is_empty() {
+            (0..self.entries.len() as u32).collect()
+        } else {
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    filter.matches(&Candidate {
+                        text: &entry.text,
+                        accounts: &entry.accounts,
+                        magnitude: entry.stored.quantity.minor().saturating_abs(),
+                        date: entry.stored.post_date,
+                        state: entry.stored.state,
+                    })
+                })
+                .map(|(position, _)| position as u32)
+                .collect()
+        };
+        self.filtered = Some((text.to_owned(), keep, filter.ignored));
+    }
+}
+
+impl App {
+    /// One window of an account's register.
+    pub fn register_view(&self, query: &RegisterQuery) -> Result<RegisterView, AppError> {
+        let book = self.book()?;
+        let index = AccountIndex::load(self.store.read())?;
+        let row = index.resolve(&query.account)?.clone();
+        let commodity = index.commodity(row.account.commodity)?.clone();
+        let as_of = self.store.read().latest_change()?;
+
+        let mut slot = self.register.borrow_mut();
+        let current = match slot.as_mut() {
+            Some(cache) if cache.account == row.account.id && cache.as_of == as_of => true,
+            Some(cache) if cache.account == row.account.id && cache.as_of < as_of => {
+                cache.catch_up(self, &index, &row, as_of)?
+            }
+            _ => false,
+        };
+        if !current {
+            *slot = Some(RegisterCache::build(self, &index, &row, as_of)?);
+        }
+        let Some(cache) = slot.as_mut() else {
+            unreachable!("the register was just worked out");
+        };
+        cache.apply_filter(query.filter.trim(), commodity.scale);
+
+        let (matches, ignored) = match &cache.filtered {
+            Some((_, keep, ignored)) => (Some(keep), ignored.clone()),
+            None => (None, Vec::new()),
+        };
+        let match_count = matches.map_or(cache.entries.len(), Vec::len);
+        let start = (query.offset as usize).min(match_count);
+        let end = start
+            .saturating_add(query.limit.min(MAX_ROWS) as usize)
+            .min(match_count);
+
+        let sign = i128::from(row.account.kind.natural_sign());
+        let scale = commodity.scale;
+        let mut rows = Vec::with_capacity(end - start);
+        for position in start..end {
+            let entry_index = matches.map_or(position, |keep| keep[position] as usize);
+            let entry = &cache.entries[entry_index];
+            let stored = &entry.stored;
+            rows.push(RegisterRow {
+                transaction_id: stored.transaction.to_string(),
+                index: position as u32,
+                date: stored.post_date.to_string(),
+                number: stored.number.clone(),
+                description: stored.description.clone(),
+                memo: stored.memo.clone(),
+                amount: stored.quantity.to_decimal(scale),
+                balance: amount(entry.running * sign)?.to_decimal(scale),
+                state: stored.state.into(),
+                other: other_side(stored, &index),
+                simple: entry.simple,
+            });
+        }
+
+        let account = index
+            .view(index.commodity(book.base_currency)?)?
+            .accounts
+            .into_iter()
+            .find(|view| view.id == row.account.id.to_string())
+            .ok_or_else(|| AppError::AccountNotFound {
+                reference: query.account.clone(),
+            })?;
+
+        Ok(RegisterView {
+            account,
+            total_count: count(cache.entries.len()),
+            match_count: count(match_count),
+            offset: count(start),
+            rows,
+            balance: amount(cache.balance * sign)?.to_decimal(scale),
+            cleared: amount(cache.cleared * sign)?.to_decimal(scale),
+            reconciled: amount(cache.reconciled * sign)?.to_decimal(scale),
+            ignored,
+        })
+    }
+
+    /// One transaction with all its splits.
+    pub fn transaction_view(&self, id: &str) -> Result<TransactionView, AppError> {
+        let id: TransactionId = id.trim().parse()?;
+        let stored = self
+            .store
+            .read()
+            .transaction(id)?
+            .ok_or_else(|| AppError::TransactionNotFound { id: id.to_string() })?;
+        let index = AccountIndex::load(self.store.read())?;
+        view_of(&stored, &index)
+    }
+
+    /// For each earlier description that starts with what has been typed, the latest
+    /// transaction that had it.
+    pub fn suggest(&self, query: &SuggestQuery) -> Result<SuggestionsView, AppError> {
+        let text = query.text.trim();
+        if text.is_empty() {
+            return Ok(SuggestionsView {
+                transactions: Vec::new(),
+            });
+        }
+        let index = AccountIndex::load(self.store.read())?;
+        let account = query
+            .account
+            .as_deref()
+            .map(|reference| index.resolve(reference).map(|row| row.account.id))
+            .transpose()?;
+        let read = self.store.read();
+        let ids =
+            read.latest_by_description(text, account, query.limit.clamp(1, MAX_SUGGESTIONS))?;
+        let mut transactions = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(stored) = read.transaction(id)? {
+                transactions.push(view_of(&stored, &index)?);
+            }
+        }
+        Ok(SuggestionsView { transactions })
+    }
+}
+
+/// A stored transaction as the interface sees it.
+pub(crate) fn view_of(
+    stored: &StoredTransaction,
+    index: &AccountIndex,
+) -> Result<TransactionView, AppError> {
+    let transaction = &stored.transaction;
+    let currency = index.commodity(transaction.currency)?;
+    let mut splits = Vec::with_capacity(transaction.splits.len());
+    let mut simple = true;
+    for split in &transaction.splits {
+        let commodity = index.commodity_of(split.account)?;
+        simple &= commodity.id == currency.id;
+        splits.push(SplitView {
+            id: split.id.to_string(),
+            account_id: split.account.to_string(),
+            account_path: index.path_of(split.account).unwrap_or_default().to_owned(),
+            commodity: CommodityView::from(commodity),
+            quantity: split.quantity.to_decimal(commodity.scale),
+            value: split.value.to_decimal(currency.scale),
+            memo: split.memo.clone(),
+            action: split.action.clone(),
+            state: split.reconcile.into(),
+        });
+    }
+    Ok(TransactionView {
+        id: transaction.id.to_string(),
+        date: transaction.post_date.to_string(),
+        number: transaction.number.clone(),
+        description: transaction.description.clone(),
+        notes: transaction.notes.clone(),
+        currency: CommodityView::from(currency),
+        entered_at: stored.entered_at.to_string(),
+        splits,
+        simple,
+    })
+}
+
+fn other_side(entry: &RegisterEntry, index: &AccountIndex) -> OtherSide {
+    let mut distinct: Vec<AccountId> = Vec::new();
+    for other in &entry.others {
+        if !distinct.contains(&other.account) {
+            distinct.push(other.account);
+        }
+    }
+    match distinct.as_slice() {
+        [] => OtherSide::None,
+        [only] => OtherSide::Account(OtherAccount {
+            id: only.to_string(),
+            path: index.path_of(*only).unwrap_or_default().to_owned(),
+        }),
+        many => OtherSide::Split(SplitCount {
+            count: count(many.len()),
+        }),
+    }
+}
+
+fn amount(raw: i128) -> Result<Amount, AppError> {
+    i64::try_from(raw)
+        .map(Amount::from_minor)
+        .map_err(|_| AmountError::Overflow.into())
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}

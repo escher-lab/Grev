@@ -10,11 +10,17 @@
 //! [`typescript_bindings`].
 
 mod accounts;
+mod actions;
 mod app;
 mod bindings;
 mod chart;
 mod environment;
 mod error;
+mod filter;
+mod history;
+mod import;
+mod register;
+mod sample;
 
 pub mod api;
 
@@ -22,3 +28,4 @@ pub use app::{App, NewBook, commands, known_currencies};
 pub use bindings::typescript_bindings;
 pub use environment::{Environment, Identity, SystemEnvironment};
 pub use error::AppError;
+pub use sample::SampleSpec;

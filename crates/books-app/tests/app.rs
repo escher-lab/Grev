@@ -55,10 +55,12 @@ fn book() -> App {
 
 fn split(account: &str, quantity: &str) -> NewSplit {
     NewSplit {
+        id: None,
         account: account.into(),
         quantity: quantity.into(),
         value: None,
         memo: None,
+        action: None,
     }
 }
 
@@ -68,6 +70,7 @@ fn transaction(description: &str, splits: Vec<NewSplit>) -> Command {
         description: description.into(),
         number: None,
         currency: None,
+        notes: None,
         splits,
     })
 }
@@ -283,6 +286,7 @@ fn bad_input_is_refused_with_a_code_the_interface_can_translate() {
             description: "Test".into(),
             number: None,
             currency: None,
+            notes: None,
             splits: vec![split(account, amount), split("Checking", "-1.00")],
         }))
     };
@@ -660,6 +664,7 @@ fn commands_and_answers_have_a_stable_json_shape() {
             description: "Weekly shop".into(),
             number: None,
             currency: None,
+            notes: None,
             splits: vec![
                 NewSplit {
                     memo: Some("Market".into()),

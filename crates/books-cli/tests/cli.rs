@@ -289,3 +289,64 @@ fn the_typescript_bindings_can_be_printed_or_written() {
     sandbox.ok(&["bindings", "--out", &file]);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), printed);
 }
+
+fn gnucash_fixture() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/household.gnucash")
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_gnucash_book_is_imported_and_its_register_can_be_read() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+
+    let imported = sandbox.ok(&["import", &gnucash_fixture(), &book]);
+    assert!(
+        imported.contains("Imported household.gnucash"),
+        "{imported}"
+    );
+    assert!(imported.contains("All 20 accounts hold exactly the balances the file gives them."));
+    assert!(imported.contains("prices, not imported yet"), "{imported}");
+
+    let register = sandbox.ok(&["register", &book, "Checking", "--limit", "2"]);
+    assert!(
+        register.starts_with("Assets:Checking (USD)  10 of 10 transactions"),
+        "{register}"
+    );
+    assert!(register.contains("Old loan payment"), "{register}");
+    assert!(
+        line_for(&register, "2026-02-19").ends_with("1695.30"),
+        "{register}"
+    );
+    assert!(
+        !register.contains("Opening balance"),
+        "only the latest two rows: {register}"
+    );
+
+    let filtered = sandbox.ok(&[
+        "register",
+        &book,
+        "Checking",
+        "--filter",
+        "state:reconciled",
+    ]);
+    assert!(filtered.contains("2 of 10 transactions"), "{filtered}");
+}
+
+#[test]
+fn importing_into_a_folder_that_already_holds_a_book_is_refused() {
+    let sandbox = Sandbox::with_two_transactions();
+
+    let refused = sandbox.run(&["--json", "import", &gnucash_fixture(), &sandbox.book()]);
+
+    assert_eq!(refused.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "store.already_exists");
+    // The book that was there is untouched.
+    assert!(
+        line_for(&sandbox.ok(&["accounts", &sandbox.book()]), "Checking").ends_with("2445.80 USD")
+    );
+}

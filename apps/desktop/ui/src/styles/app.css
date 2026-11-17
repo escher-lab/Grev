@@ -164,6 +164,14 @@ button.nav-item {
   font-weight: var(--weight-strong);
 }
 
+/* Each name opens the account's register. */
+a.account-name {
+  text-decoration: none;
+}
+a.account-name:hover {
+  text-decoration: underline;
+}
+
 .account-code {
   margin-inline-start: var(--space-2);
   font-size: var(--text-sm);
@@ -263,4 +271,424 @@ button.nav-item {
 
 .drawer .field-hint {
   margin: 0;
+}
+
+/* A drawer that holds a table needs more room than a form does. */
+.drawer.drawer-wide {
+  width: 42rem;
+}
+
+.drawer h3 {
+  font-size: var(--text-lg);
+}
+
+/* A question asked in the middle of the window, over everything else. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: var(--overlay);
+}
+
+.dialog {
+  display: grid;
+  gap: var(--space-4);
+  inline-size: min(32rem, 100%);
+  padding: var(--space-6);
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+.dialog h2 {
+  font-size: var(--text-xl);
+}
+.dialog p {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+/* --- the register ------------------------------------------------------------------------ */
+
+/* The register fills the window. Its figures and filter stay where they are, and its rows
+ * scroll in a region of their own beneath them. */
+.register-page {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: var(--space-6);
+}
+.register-page > * {
+  flex: none;
+}
+
+.register-search {
+  flex: 1 1 22rem;
+  min-inline-size: 16rem;
+  max-inline-size: 40rem;
+}
+
+.register-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.register-scroll {
+  flex: 1 0 18rem;
+  min-block-size: 18rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block-end: var(--border-width) solid var(--border);
+}
+
+/* Separate borders keep every row exactly the height the list is told, and keep the
+ * heading's rule in place as the rows scroll under it. */
+.register-table {
+  table-layout: fixed;
+  /* Below this the words have no room left; the region scrolls sideways instead. */
+  min-inline-size: 48rem;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+/* Widths that hold their contents at the 16px base: a date, a cheque number, the word
+ * Reconciled with its mark, figures into the hundreds of thousands, and a balance into
+ * the millions in brackets. Description and account share the rest. */
+.register-table .col-date {
+  inline-size: 6.75rem;
+}
+.register-table .col-number {
+  inline-size: 4rem;
+}
+.register-table .col-status {
+  inline-size: 7rem;
+}
+.register-table .col-figure {
+  inline-size: 6.75rem;
+}
+.register-table .col-balance {
+  inline-size: 8.5rem;
+}
+
+/* The accounts beside a register are a convenience, and need room the rows need more. In
+ * a window narrower than this they give way; the Accounts section is a click away. */
+@media (max-width: 90rem) {
+  .register-sidebar {
+    display: none;
+  }
+}
+
+/* The register's figures are tiles as everywhere, set a size smaller, so the rows below
+ * them get the height. */
+.register-page .tile {
+  padding: var(--space-3) var(--space-4);
+}
+.register-page .tile .value {
+  font-size: var(--text-xl);
+}
+.register-page > .tiles,
+.register-page > .control-strip,
+.register-page > .page-head {
+  margin-block-end: var(--space-4);
+}
+
+.register-table th,
+.register-table td {
+  padding-inline: var(--space-2);
+}
+
+/* Stands in for rows not drawn. Only its height counts. */
+.register-spacer td {
+  padding: 0;
+  border: 0;
+}
+
+/* A row is 2.75rem from edge to edge, its hairline included. */
+.register-row > td {
+  box-sizing: border-box;
+  block-size: 2.75rem;
+  padding-block: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.register-empty {
+  padding: var(--space-6) var(--space-3);
+  color: var(--muted);
+}
+.register-empty strong {
+  color: var(--ink);
+}
+
+/* Cleared or not, as a switch in the row. Its tick shows when cleared, and on the row
+ * under the pointer as a hint of what a click will do. */
+.state-toggle,
+.state-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+.state-toggle {
+  min-block-size: 2.25rem;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.state-toggle[aria-pressed="false"] .icon {
+  visibility: hidden;
+}
+.register-row:hover .state-toggle[aria-pressed="false"] .icon {
+  visibility: visible;
+  color: var(--muted);
+}
+.state-toggle:hover {
+  background: var(--ground);
+}
+
+/* --- the register's editor --------------------------------------------------------------- */
+
+/* The transaction being written sits in a well, marked by the accent at its edge. Its
+ * background is the one a row takes under the pointer, so it does not flicker there. */
+.editor td {
+  padding: var(--space-1) 0.125rem;
+  background: var(--raised);
+  border-block-end: 0;
+}
+/* Brought into view clear of the sticky column headings. */
+.editor {
+  scroll-margin-block-start: var(--space-12);
+}
+/* Its actions close it off. */
+.editor-actions > td {
+  border-block-end: var(--border-width) solid var(--border-strong);
+}
+.editor td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The row with the keyboard's attention. A table row draws no shadow of its own, so its
+ * cells draw the ring between them. */
+.register-row:focus-visible {
+  box-shadow: none;
+}
+.register-row:focus-visible > td {
+  box-shadow:
+    inset 0 2px 0 var(--accent),
+    inset 0 -2px 0 var(--accent);
+}
+.register-row:focus-visible > td:first-child {
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    inset 0 2px 0 var(--accent),
+    inset 0 -2px 0 var(--accent);
+}
+.register-row:focus-visible > td:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--accent),
+    inset 0 2px 0 var(--accent),
+    inset 0 -2px 0 var(--accent);
+}
+
+/* The line for a new transaction, before anyone starts on it, shows only its fields. */
+.editor-idle:not(:focus-within) .editor-actions {
+  display: none;
+}
+.editor-idle:not(:focus-within) .editor-row > td {
+  border-block-end: var(--border-width) solid var(--border-strong);
+}
+
+.cell-input {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+input.cell-input {
+  padding-inline: var(--space-2);
+}
+.cell-input.num {
+  text-align: end;
+}
+.cell-input[aria-invalid="true"] {
+  border-color: var(--negative);
+  box-shadow: inset 0 0 0 1px var(--negative);
+}
+
+.editor-state {
+  font-size: var(--text-sm);
+}
+.editor-remove {
+  text-align: center;
+}
+
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+.editor-bar .grow {
+  flex: 1;
+}
+
+/* --- choosing from a list ------------------------------------------------------------------ */
+
+.combobox {
+  position: relative;
+}
+
+.combobox-list {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + 2px);
+  z-index: 5;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  max-inline-size: 34rem;
+  max-block-size: 18rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  background: var(--surface);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+.combobox-list.above {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + 2px);
+}
+.combobox-list[hidden] {
+  display: none;
+}
+.combobox-list > [role="option"] {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--target-min);
+  padding: var(--space-1) var(--space-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.combobox-list > [role="option"][aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.suggestion {
+  display: grid;
+  line-height: var(--leading-snug);
+}
+.suggestion .muted {
+  font-size: var(--text-sm);
+}
+
+/* --- the register's sidebar ------------------------------------------------------------------ */
+
+.account-list .account-link {
+  padding-inline-start: calc(var(--space-5) + var(--depth, 0) * var(--space-4));
+}
+.account-link-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.account-list .account-link[data-depth="0"] .account-link-name {
+  font-weight: var(--weight-strong);
+}
+.account-list .num {
+  flex: none;
+  font-size: var(--text-sm);
+}
+
+/* --- a transaction in full, and its history ------------------------------------------------ */
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+.details dt {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.details dd {
+  margin: 0;
+}
+
+.history-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.history-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-entry {
+  display: grid;
+  gap: var(--space-1);
+  padding-block-end: var(--space-3);
+  border-block-end: var(--border-width) solid var(--border);
+}
+.history-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-strong);
+}
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.history-changes {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.history-undone {
+  margin-inline-start: var(--space-2);
+}
+
+/* --- an import's report --------------------------------------------------------------------- */
+
+.import-notes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+.import-notes li {
+  display: grid;
+  gap: 0.125rem;
+}
+.import-notes .muted {
+  font-size: var(--text-sm);
+}
+
+.welcome-progress {
+  min-block-size: 1.5em;
+  margin: var(--space-3) 0 0;
 }

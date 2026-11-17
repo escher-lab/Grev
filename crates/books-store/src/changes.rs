@@ -80,25 +80,6 @@ pub struct ChangeRecord {
     pub after: Option<String>,
 }
 
-/// A row that a change set altered, without its contents. Enough for a screen to know
-/// what to ask for again.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Touched {
-    pub table: String,
-    pub row_id: String,
-    pub op: ChangeOp,
-}
-
-impl From<&ChangeRecord> for Touched {
-    fn from(change: &ChangeRecord) -> Self {
-        Touched {
-            table: change.table.clone(),
-            row_id: change.row_id.clone(),
-            op: change.op,
-        }
-    }
-}
-
 /// A committed change set.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ChangeSetRecord {
@@ -249,30 +230,93 @@ impl StoredChangeSet {
     }
 }
 
-/// The hash that seals a change set: everything about it and every row it altered, bound
-/// to the hash of the change set before it.
-pub(crate) fn seal(set: &StoredChangeSet, changes: &[ChangeRecord]) -> String {
-    let mut hasher = Hasher::new();
-    put(&mut hasher, "books.change_set.v1");
-    put_optional(&mut hasher, set.prev_hash.as_deref());
-    put(&mut hasher, &set.id);
-    put(&mut hasher, &set.kind);
-    put_optional(&mut hasher, set.reverts.as_deref());
-    put(&mut hasher, &set.command);
-    put(&mut hasher, &set.detail);
-    put(&mut hasher, &set.actor);
-    put(&mut hasher, &set.device_id);
-    put(&mut hasher, &set.hlc);
-    put(&mut hasher, &set.created_at);
-    hasher.update(&(changes.len() as u64).to_le_bytes());
-    for change in changes {
-        put(&mut hasher, &change.table);
-        put(&mut hasher, &change.row_id);
-        put(&mut hasher, change.op.as_str());
-        put_optional(&mut hasher, change.before.as_deref());
-        put_optional(&mut hasher, change.after.as_deref());
+/// Builds the hash that seals a change set: everything about it and every row it altered,
+/// bound to the hash of the change set before it.
+///
+/// Changes are fed one at a time, so a change set of any size can be sealed, or checked,
+/// without holding all of it in memory.
+pub(crate) struct Sealer {
+    hasher: Hasher,
+}
+
+impl Sealer {
+    pub(crate) fn new(set: &StoredChangeSet, changes: u64) -> Self {
+        let mut hasher = Hasher::new();
+        put(&mut hasher, "books.change_set.v1");
+        put_optional(&mut hasher, set.prev_hash.as_deref());
+        put(&mut hasher, &set.id);
+        put(&mut hasher, &set.kind);
+        put_optional(&mut hasher, set.reverts.as_deref());
+        put(&mut hasher, &set.command);
+        put(&mut hasher, &set.detail);
+        put(&mut hasher, &set.actor);
+        put(&mut hasher, &set.device_id);
+        put(&mut hasher, &set.hlc);
+        put(&mut hasher, &set.created_at);
+        hasher.update(&changes.to_le_bytes());
+        Self { hasher }
     }
-    hasher.finalize().to_hex().to_string()
+
+    pub(crate) fn add(
+        &mut self,
+        table: &str,
+        row_id: &str,
+        op: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) {
+        put(&mut self.hasher, table);
+        put(&mut self.hasher, row_id);
+        put(&mut self.hasher, op);
+        put_optional(&mut self.hasher, before);
+        put_optional(&mut self.hasher, after);
+    }
+
+    pub(crate) fn finish(self) -> String {
+        self.hasher.finalize().to_hex().to_string()
+    }
+}
+
+/// The seal of a change set whose changes are in hand.
+#[cfg(test)]
+pub(crate) fn seal(set: &StoredChangeSet, changes: &[ChangeRecord]) -> String {
+    let mut sealer = Sealer::new(set, changes.len() as u64);
+    for change in changes {
+        sealer.add(
+            &change.table,
+            &change.row_id,
+            change.op.as_str(),
+            change.before.as_deref(),
+            change.after.as_deref(),
+        );
+    }
+    sealer.finish()
+}
+
+/// The seal of a change set as recorded in the database, read one change at a time.
+pub(crate) fn seal_recorded(
+    conn: &Connection,
+    set: &StoredChangeSet,
+) -> Result<String, StoreError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM change WHERE change_set_id = ?1",
+        [&set.id],
+        |row| row.get(0),
+    )?;
+    let mut sealer = Sealer::new(set, count.unsigned_abs());
+    let mut statement = conn.prepare_cached(
+        "SELECT tbl, row_id, op, before, after FROM change WHERE change_set_id = ?1 ORDER BY seq",
+    )?;
+    let mut rows = statement.query([&set.id])?;
+    while let Some(row) = rows.next()? {
+        let table: String = row.get(0)?;
+        let row_id: String = row.get(1)?;
+        let op: String = row.get(2)?;
+        let before: Option<String> = row.get(3)?;
+        let after: Option<String> = row.get(4)?;
+        sealer.add(&table, &row_id, &op, before.as_deref(), after.as_deref());
+    }
+    Ok(sealer.finish())
 }
 
 /// Every field is written with its length first, so no two different sets of fields can
@@ -300,8 +344,11 @@ fn put_optional(hasher: &mut Hasher, field: Option<&str>) {
 
 /// Applies one recorded change to the database, forwards or in reverse.
 ///
-/// The table must be one that records changes and the row image must name exactly that
-/// table's columns: the history is data, and data is not trusted to choose which SQL runs.
+/// The table must be one that records changes, and every column the row image names must
+/// be a column of that table: the history is data, and data is not trusted to choose which
+/// SQL runs. An image may name fewer columns than the table now has, because it was
+/// recorded before a later schema version added them. Those columns take their defaults
+/// when a row is restored, and keep their current values when one is updated.
 pub(crate) fn apply(
     conn: &Connection,
     change: &ChangeRecord,
@@ -336,16 +383,13 @@ fn insert_row(
     columns: &[String],
     image: &Option<String>,
 ) -> Result<(), StoreError> {
-    let values = row_values(change, columns, image)?;
-    let names: Vec<String> = columns
-        .iter()
-        .map(|column| format!("\"{column}\""))
-        .collect();
-    let slots: Vec<String> = (1..=columns.len()).map(|n| format!("?{n}")).collect();
+    let (names, values) = row_values(change, columns, image)?;
+    let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    let slots: Vec<String> = (1..=names.len()).map(|n| format!("?{n}")).collect();
     let sql = format!(
         "INSERT INTO \"{}\" ({}) VALUES ({})",
         change.table,
-        names.join(", "),
+        quoted.join(", "),
         slots.join(", ")
     );
     conn.execute(&sql, rusqlite::params_from_iter(values))?;
@@ -358,11 +402,11 @@ fn update_row(
     columns: &[String],
     image: &Option<String>,
 ) -> Result<(), StoreError> {
-    let mut values = row_values(change, columns, image)?;
-    let assignments: Vec<String> = columns
+    let (names, mut values) = row_values(change, columns, image)?;
+    let assignments: Vec<String> = names
         .iter()
         .enumerate()
-        .map(|(index, column)| format!("\"{column}\" = ?{}", index + 1))
+        .map(|(index, name)| format!("\"{name}\" = ?{}", index + 1))
         .collect();
     // `id = ?` rather than a cast, so the primary key index is used. Where the id column
     // is an integer (the one-row book table), SQLite converts the text for the comparison.
@@ -370,7 +414,7 @@ fn update_row(
         "UPDATE \"{}\" SET {} WHERE id = ?{}",
         change.table,
         assignments.join(", "),
-        columns.len() + 1
+        names.len() + 1
     );
     values.push(SqlValue::Text(change.row_id.clone()));
     let updated = conn.execute(&sql, rusqlite::params_from_iter(values))?;
@@ -394,12 +438,13 @@ fn expect_one_row(affected: usize, change: &ChangeRecord) -> Result<(), StoreErr
     }
 }
 
-/// Reads a row image into one SQL value per column, in column order.
+/// Reads a row image into the columns it names and their SQL values, in the table's
+/// column order.
 fn row_values(
     change: &ChangeRecord,
     columns: &[String],
     image: &Option<String>,
-) -> Result<Vec<SqlValue>, StoreError> {
+) -> Result<(Vec<String>, Vec<SqlValue>), StoreError> {
     let seq = change.seq;
     let text = image.as_deref().ok_or_else(|| {
         StoreError::corrupt(format!("change {seq} is missing the row it should restore"))
@@ -412,35 +457,46 @@ fn row_values(
             "change {seq} does not hold a row"
         )));
     };
-    if fields.len() != columns.len() {
+    if let Some(unknown) = fields.keys().find(|key| !columns.contains(key)) {
         return Err(StoreError::corrupt(format!(
-            "change {seq} holds {} columns, but `{}` has {}",
-            fields.len(),
-            change.table,
-            columns.len()
+            "change {seq} names `{unknown}`, which is not a column of `{}`",
+            change.table
+        )));
+    }
+    if !fields.contains_key("id") {
+        return Err(StoreError::corrupt(format!(
+            "change {seq} holds a row without an id"
         )));
     }
 
-    columns
-        .iter()
-        .map(|column| match fields.get(column) {
-            None => Err(StoreError::corrupt(format!(
-                "change {seq} has no value for `{column}`"
-            ))),
-            Some(JsonValue::Null) => Ok(SqlValue::Null),
-            Some(JsonValue::String(text)) => Ok(SqlValue::Text(text.clone())),
-            Some(JsonValue::Number(number)) => match (number.as_i64(), number.as_f64()) {
-                (Some(integer), _) => Ok(SqlValue::Integer(integer)),
-                (None, Some(real)) => Ok(SqlValue::Real(real)),
-                (None, None) => Err(StoreError::corrupt(format!(
-                    "change {seq} has an unreadable number in `{column}`"
-                ))),
+    let mut names = Vec::with_capacity(fields.len());
+    let mut values = Vec::with_capacity(fields.len());
+    for column in columns {
+        let Some(field) = fields.get(column) else {
+            continue;
+        };
+        let value = match field {
+            JsonValue::Null => SqlValue::Null,
+            JsonValue::String(text) => SqlValue::Text(text.clone()),
+            JsonValue::Number(number) => match (number.as_i64(), number.as_f64()) {
+                (Some(integer), _) => SqlValue::Integer(integer),
+                (None, Some(real)) => SqlValue::Real(real),
+                (None, None) => {
+                    return Err(StoreError::corrupt(format!(
+                        "change {seq} has an unreadable number in `{column}`"
+                    )));
+                }
             },
-            Some(_) => Err(StoreError::corrupt(format!(
-                "change {seq} has a nested value in `{column}`"
-            ))),
-        })
-        .collect()
+            _ => {
+                return Err(StoreError::corrupt(format!(
+                    "change {seq} has a nested value in `{column}`"
+                )));
+            }
+        };
+        names.push(column.clone());
+        values.push(value);
+    }
+    Ok((names, values))
 }
 
 #[cfg(test)]
@@ -547,5 +603,36 @@ mod tests {
         let absent = stored("x", None);
         let empty = stored("x", Some(""));
         assert_ne!(seal(&absent, &[]), seal(&empty, &[]));
+    }
+
+    fn columns(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_image_from_before_a_column_was_added_names_only_the_columns_it_had() {
+        let image = Some(r#"{"id":"a1","name":"Cash"}"#.to_owned());
+        let (names, values) = row_values(
+            &change("{}"),
+            &columns(&["id", "name", "description"]),
+            &image,
+        )
+        .unwrap();
+        assert_eq!(names, ["id", "name"]);
+        assert_eq!(
+            values,
+            [SqlValue::Text("a1".into()), SqlValue::Text("Cash".into())]
+        );
+    }
+
+    #[test]
+    fn an_image_naming_a_column_the_table_does_not_have_is_refused() {
+        let image = Some(r#"{"id":"a1","name":"Cash","colour":"red"}"#.to_owned());
+        let refused = row_values(&change("{}"), &columns(&["id", "name"]), &image);
+        assert!(matches!(refused, Err(StoreError::Corrupt { .. })));
+
+        let without_id = Some(r#"{"name":"Cash"}"#.to_owned());
+        let refused = row_values(&change("{}"), &columns(&["id", "name"]), &without_id);
+        assert!(matches!(refused, Err(StoreError::Corrupt { .. })));
     }
 }

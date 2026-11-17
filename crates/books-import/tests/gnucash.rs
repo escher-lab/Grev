@@ -1,0 +1,546 @@
+//! Reading GnuCash books and planning their import.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use books_domain::{AccountKind, Date, ErrorCode, ReconcileState};
+use books_import::gnucash::{self, Format};
+use books_import::{ImportError, ImportPlan, plan};
+use jiff::Timestamp;
+use uuid::Uuid;
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/household.gnucash")
+}
+
+fn now() -> Timestamp {
+    "2026-11-17T12:00:00Z".parse().unwrap()
+}
+
+fn planned(path: &Path) -> ImportPlan {
+    let book = gnucash::read(path).unwrap();
+    let mut next = 0_u128;
+    let mut new_id = || {
+        next += 1;
+        Uuid::from_u128(0xFFFF_0000_0000 + next)
+    };
+    plan(&book, "household", now(), &mut new_id).unwrap()
+}
+
+fn guid(text: &str) -> Uuid {
+    Uuid::parse_str(text).unwrap()
+}
+
+/// Each planned account's own balance, by path.
+fn balances(plan: &ImportPlan) -> HashMap<String, i64> {
+    let names: HashMap<_, _> = plan
+        .accounts
+        .iter()
+        .map(|(account, _)| (account.id, (account.parent, account.name.clone())))
+        .collect();
+    let path_of = |id| {
+        let mut parts = Vec::new();
+        let mut current = Some(id);
+        while let Some(id) = current {
+            let (parent, name) = &names[&id];
+            parts.push(name.clone());
+            current = *parent;
+        }
+        parts.reverse();
+        parts.join(":")
+    };
+    plan.accounts
+        .iter()
+        .map(|(account, _)| {
+            (
+                path_of(account.id),
+                plan.expected_balances
+                    .get(&account.id)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+fn note(plan: &ImportPlan, code: &str) -> u64 {
+    plan.report
+        .notes
+        .iter()
+        .find(|note| note.code == code)
+        .map_or(0, |note| note.count)
+}
+
+// ---------------------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn an_xml_book_is_read_whole_except_for_templates() {
+    let book = gnucash::read(&fixture()).unwrap();
+
+    assert_eq!(book.format, Format::Xml);
+    assert_eq!(book.commodities.len(), 3);
+    let acme = book
+        .commodities
+        .iter()
+        .find(|commodity| commodity.reference.code == "ACME")
+        .unwrap();
+    assert_eq!(acme.reference.space, "NASDAQ");
+    assert_eq!(acme.fraction, Some(10_000));
+    // The root is there; the template root inside the templates is not.
+    assert_eq!(book.accounts.len(), 20);
+    assert!(
+        book.accounts
+            .iter()
+            .all(|account| account.name != "Template Root")
+    );
+    assert_eq!(book.transactions.len(), 13);
+
+    let checking = book
+        .accounts
+        .iter()
+        .find(|account| account.name == "Checking")
+        .unwrap();
+    assert_eq!(checking.code, "1010");
+    assert_eq!(checking.description, "Everyday account");
+    assert_eq!(checking.notes, "Joint with Sam");
+    let cash = book
+        .accounts
+        .iter()
+        .find(|account| account.name == "Cash")
+        .unwrap();
+    assert!(cash.hidden && !cash.placeholder);
+    let assets = book
+        .accounts
+        .iter()
+        .find(|account| account.name == "Assets")
+        .unwrap();
+    assert!(assets.placeholder);
+
+    let pay = &book.transactions[1];
+    assert_eq!(pay.description, "Pay & bonus \u{2014} January");
+    assert_eq!(pay.number, "1001");
+    assert_eq!(pay.posted, Some(Date::constant(2026, 1, 31)));
+    assert_eq!(pay.splits[0].state, 'c');
+    assert_eq!(pay.splits[1].action, "Salary");
+
+    let groceries = &book.transactions[2];
+    // Written at local midnight five hours behind UTC: the date as written is kept.
+    assert_eq!(groceries.posted, Some(Date::constant(2026, 2, 2)));
+    assert_eq!(
+        groceries.entered.unwrap().to_string(),
+        "2026-02-02T05:00:00Z"
+    );
+    assert!(book.transactions[6].voided);
+
+    let left = &book.left_behind;
+    assert_eq!(
+        (left.prices, left.scheduled_transactions, left.templates),
+        (2, 1, 1)
+    );
+    assert_eq!((left.budgets, left.lots), (1, 1));
+    assert_eq!(left.business.get("Customer"), Some(&1));
+}
+
+#[test]
+fn a_compressed_book_reads_exactly_like_the_plain_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let compressed = dir.path().join("household.gnucash");
+    let mut encoder = flate2::write::GzEncoder::new(
+        std::fs::File::create(&compressed).unwrap(),
+        flate2::Compression::default(),
+    );
+    encoder
+        .write_all(&std::fs::read(fixture()).unwrap())
+        .unwrap();
+    encoder.finish().unwrap();
+
+    let plain = gnucash::read(&fixture()).unwrap();
+    let packed = gnucash::read(&compressed).unwrap();
+
+    assert_eq!(packed.format, Format::CompressedXml);
+    assert_eq!(packed.accounts, plain.accounts);
+    assert_eq!(packed.transactions, plain.transactions);
+    assert_eq!(packed.left_behind, plain.left_behind);
+}
+
+// ---------------------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn the_plan_keeps_every_figure_exact() {
+    let plan = planned(&fixture());
+    let balances = balances(&plan);
+
+    assert_eq!(balances["Assets:Checking"], 169_530);
+    // Ten shares, at the four places GnuCash keeps Acme in.
+    assert_eq!(balances["Assets:Brokerage"], 100_000);
+    // Thirty-three thirty-seconds of a unit, which needs five places.
+    assert_eq!(balances["Assets:Old Fund"], 103_125);
+    assert_eq!(balances["Assets:Euro account"], 10_000);
+    assert_eq!(balances["Equity:Opening Balances"], -100_000);
+    assert_eq!(balances["Income:Salary"], -250_000);
+    // The quantity GnuCash would have scrubbed to match the value.
+    assert_eq!(balances["Expenses:Groceries"], 5_420);
+    assert_eq!(balances["Expenses:Groceries (2)"], 1_200);
+    // 5.00 short, balanced the way GnuCash does it.
+    assert_eq!(balances["Imbalance-USD"], -500);
+    assert_eq!(balances["Liabilities:Visa"], -2_500);
+
+    let scales: HashMap<&str, u8> = plan
+        .commodities
+        .iter()
+        .map(|commodity| (commodity.code.as_str(), commodity.scale.places()))
+        .collect();
+    assert_eq!(
+        scales,
+        HashMap::from([("USD", 2), ("ACME", 4), ("Old_Fund", 5), ("EUR", 2)])
+    );
+    let base = plan
+        .commodities
+        .iter()
+        .find(|commodity| commodity.id == plan.base_currency)
+        .unwrap();
+    assert_eq!(base.code, "USD");
+}
+
+#[test]
+fn the_plan_keeps_gnucash_s_ids_and_reports_what_it_brought_across() {
+    let plan = planned(&fixture());
+
+    assert_eq!(plan.report.format, Format::Xml);
+    assert_eq!(
+        (
+            plan.report.commodities,
+            plan.report.accounts,
+            plan.report.transactions,
+            plan.report.splits
+        ),
+        (4, 20, 11, 23)
+    );
+    let opening = &plan.transactions[0].0;
+    assert_eq!(
+        opening.id.as_uuid(),
+        guid("e0000000000000000000000000000001")
+    );
+    assert_eq!(
+        opening.splits[0].id.as_uuid(),
+        guid("f0000000000000000000000000000101")
+    );
+    assert_eq!(opening.post_date, Date::constant(2025, 12, 31));
+    assert_eq!(opening.splits[0].reconcile, ReconcileState::Reconciled);
+    assert_eq!(plan.transactions[0].1.to_string(), "2026-01-02T09:15:00Z");
+
+    let frozen = plan
+        .transactions
+        .iter()
+        .find(|(transaction, _)| transaction.description == "Corner shop")
+        .unwrap();
+    assert_eq!(frozen.0.splits[0].reconcile, ReconcileState::Reconciled);
+    let noted = plan
+        .transactions
+        .iter()
+        .find(|(transaction, _)| transaction.description == "Cash withdrawal")
+        .unwrap();
+    assert_eq!(noted.0.notes, "For the market");
+    let pay = plan
+        .transactions
+        .iter()
+        .find(|(transaction, _)| transaction.number.as_deref() == Some("1001"))
+        .unwrap();
+    assert_eq!(pay.0.splits[0].reconcile, ReconcileState::Cleared);
+}
+
+#[test]
+fn the_plan_shapes_accounts_the_way_this_app_needs_them() {
+    let plan = planned(&fixture());
+    let by_name = |name: &str| {
+        plan.accounts
+            .iter()
+            .find(|(account, _)| account.name == name)
+            .unwrap_or_else(|| panic!("no account named {name}"))
+    };
+
+    let top: Vec<&str> = plan
+        .accounts
+        .iter()
+        .filter(|(account, _)| account.parent.is_none())
+        .map(|(account, _)| account.name.as_str())
+        .collect();
+    assert_eq!(
+        top,
+        [
+            "Assets",
+            "Equity",
+            "Expenses",
+            "Imbalance-USD",
+            "Income",
+            "Liabilities",
+            "Stray",
+            "Trading"
+        ]
+    );
+    // Children come straight after their parent, numbered accounts first.
+    let assets_children: Vec<&str> = plan
+        .accounts
+        .iter()
+        .filter(|(account, _)| account.parent == Some(by_name("Assets").0.id))
+        .map(|(account, _)| account.name.as_str())
+        .collect();
+    assert_eq!(
+        assets_children,
+        [
+            "Checking",
+            "Brokerage",
+            "Cash",
+            "Euro account",
+            "Joint- shared",
+            "Old Fund"
+        ]
+    );
+
+    let checking = &by_name("Checking").0;
+    assert_eq!(
+        checking.id.as_uuid(),
+        guid("a0000000000000000000000000000002")
+    );
+    assert_eq!(checking.code.as_deref(), Some("1010"));
+    assert_eq!(
+        (checking.description.as_str(), checking.notes.as_str()),
+        ("Everyday account", "Joint with Sam")
+    );
+    assert_eq!(by_name("Visa").0.kind, AccountKind::Liability);
+    assert_eq!(by_name("Trading").0.kind, AccountKind::Equity);
+    assert!(by_name("Cash").0.hidden);
+    assert!(by_name("Assets").0.placeholder);
+    // It holds a posting, so it can no longer be a placeholder.
+    assert!(!by_name("Liabilities").0.placeholder);
+}
+
+#[test]
+fn everything_adjusted_or_left_behind_is_in_the_report() {
+    let plan = planned(&fixture());
+
+    let counts: Vec<(&str, u64)> = plan
+        .report
+        .notes
+        .iter()
+        .map(|note| (note.code, note.count))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("import.budgets", 1),
+            ("import.business", 1),
+            ("import.commodity_renamed", 1),
+            ("import.imbalance", 1),
+            ("import.inexact_amount", 1),
+            ("import.lots", 1),
+            ("import.orphan_account", 1),
+            ("import.placeholder_cleared", 1),
+            ("import.prices", 2),
+            ("import.quantity_aligned", 1),
+            ("import.renamed_account", 2),
+            ("import.scheduled", 1),
+            ("import.templates", 1),
+            ("import.unknown_account", 1),
+            ("import.voided", 1),
+        ]
+    );
+    let business = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.business")
+        .unwrap();
+    assert_eq!(business.detail, "Customer 1");
+    let unknown = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.unknown_account")
+        .unwrap();
+    assert_eq!(unknown.detail, "Lost account");
+    assert_eq!(note(&plan, "import.extra_precision"), 0);
+}
+
+// ---------------------------------------------------------------------------------------
+// SQLite
+// ---------------------------------------------------------------------------------------
+
+/// A small book laid out as GnuCash's SQLite backend lays one out.
+fn sqlite_book(path: &Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE versions (table_name text(50) PRIMARY KEY NOT NULL, table_version integer NOT NULL);
+        CREATE TABLE books (guid text(32) PRIMARY KEY NOT NULL, root_account_guid text(32) NOT NULL,
+                            root_template_guid text(32) NOT NULL);
+        CREATE TABLE commodities (guid text(32) PRIMARY KEY NOT NULL, namespace text(2048) NOT NULL,
+                                  mnemonic text(2048) NOT NULL, fullname text(2048), cusip text(2048),
+                                  fraction integer NOT NULL, quote_flag integer NOT NULL,
+                                  quote_source text(2048), quote_tz text(2048));
+        CREATE TABLE accounts (guid text(32) PRIMARY KEY NOT NULL, name text(2048) NOT NULL,
+                               account_type text(2048) NOT NULL, commodity_guid text(32),
+                               commodity_scu integer NOT NULL, non_std_scu integer NOT NULL,
+                               parent_guid text(32), code text(2048), description text(2048),
+                               hidden integer, placeholder integer);
+        CREATE TABLE transactions (guid text(32) PRIMARY KEY NOT NULL, currency_guid text(32) NOT NULL,
+                                   num text(2048) NOT NULL, post_date text(19), enter_date text(19),
+                                   description text(2048));
+        CREATE TABLE splits (guid text(32) PRIMARY KEY NOT NULL, tx_guid text(32) NOT NULL,
+                             account_guid text(32) NOT NULL, memo text(2048) NOT NULL,
+                             action text(2048) NOT NULL, reconcile_state text(1) NOT NULL,
+                             reconcile_date text(19), value_num bigint NOT NULL,
+                             value_denom bigint NOT NULL, quantity_num bigint NOT NULL,
+                             quantity_denom bigint NOT NULL, lot_guid text(32));
+        CREATE TABLE slots (id integer PRIMARY KEY AUTOINCREMENT NOT NULL, obj_guid text(32) NOT NULL,
+                            name text(4096) NOT NULL, slot_type integer NOT NULL, int64_val bigint,
+                            string_val text(4096), double_val float8, timespec_val text(19),
+                            guid_val text(32), numeric_val_num bigint, numeric_val_denom bigint,
+                            gdate_val text(8));
+        CREATE TABLE prices (guid text(32) PRIMARY KEY NOT NULL, commodity_guid text(32) NOT NULL,
+                             currency_guid text(32) NOT NULL, date text(19) NOT NULL,
+                             source text(2048), type text(2048), value_num bigint NOT NULL,
+                             value_denom bigint NOT NULL);
+
+        INSERT INTO books VALUES ('b1000000000000000000000000000000', 'a1000000000000000000000000000000',
+                                  'a1000000000000000000000000000090');
+        INSERT INTO commodities VALUES ('c1000000000000000000000000000001', 'CURRENCY', 'GBP',
+                                        'Pound Sterling', '826', 100, 1, 'currency', '');
+        INSERT INTO accounts VALUES
+          ('a1000000000000000000000000000000', 'Root Account', 'ROOT', 'c1000000000000000000000000000001', 100, 0, NULL, '', '', 0, 0),
+          ('a1000000000000000000000000000001', 'Current account', 'BANK', 'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000000', '', 'Main', 0, 0),
+          ('a1000000000000000000000000000002', 'Rent', 'EXPENSE', 'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000000', '', '', 0, 0),
+          ('a1000000000000000000000000000090', 'Template Root', 'ROOT', NULL, 0, 0, NULL, '', '', 0, 0),
+          ('a1000000000000000000000000000091', 'template', 'BANK', 'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000090', '', '', 0, 0);
+        INSERT INTO transactions VALUES
+          ('e1000000000000000000000000000001', 'c1000000000000000000000000000001', '', '2026-01-05 10:59:00', '2026-01-05 12:00:00', 'January rent'),
+          ('e1000000000000000000000000000002', 'c1000000000000000000000000000001', '7', '20260206105900', '20260206120000', 'February rent'),
+          ('e1000000000000000000000000000090', 'c1000000000000000000000000000001', '', '2026-01-01 10:59:00', '2026-01-01 10:59:00', 'Rent template');
+        INSERT INTO splits VALUES
+          ('f1000000000000000000000000000011', 'e1000000000000000000000000000001', 'a1000000000000000000000000000002', '', '', 'n', NULL, 95000, 100, 95000, 100, NULL),
+          ('f1000000000000000000000000000012', 'e1000000000000000000000000000001', 'a1000000000000000000000000000001', 'Standing order', '', 'y', '2026-01-31 10:59:00', -95000, 100, -95000, 100, NULL),
+          ('f1000000000000000000000000000021', 'e1000000000000000000000000000002', 'a1000000000000000000000000000002', '', '', 'n', NULL, 95000, 100, 95000, 100, NULL),
+          ('f1000000000000000000000000000022', 'e1000000000000000000000000000002', 'a1000000000000000000000000000001', '', '', 'c', NULL, -95000, 100, -95000, 100, NULL),
+          ('f1000000000000000000000000000091', 'e1000000000000000000000000000090', 'a1000000000000000000000000000091', '', '', 'n', NULL, 0, 1, 0, 1, NULL);
+        INSERT INTO slots (obj_guid, name, slot_type, string_val, gdate_val) VALUES
+          ('a1000000000000000000000000000001', 'notes', 4, 'Joint account', NULL),
+          ('e1000000000000000000000000000001', 'date-posted', 10, NULL, '20260105'),
+          ('e1000000000000000000000000000002', 'notes', 4, 'Paid late', NULL);
+        INSERT INTO prices VALUES
+          ('91000000000000000000000000000001', 'c1000000000000000000000000000001', 'c1000000000000000000000000000001', '2026-01-01 10:59:00', 'user:price', 'last', 1, 1);
+        "#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sqlite_book_is_read_without_its_template_tree_and_without_being_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("household.gnucash");
+    sqlite_book(&path);
+    let before = std::fs::read(&path).unwrap();
+
+    let book = gnucash::read(&path).unwrap();
+
+    assert_eq!(book.format, Format::Sqlite);
+    let names: Vec<&str> = book
+        .accounts
+        .iter()
+        .map(|account| account.name.as_str())
+        .collect();
+    assert_eq!(names, ["Root Account", "Current account", "Rent"]);
+    assert_eq!(book.accounts[1].notes, "Joint account");
+    assert_eq!(book.accounts[1].description, "Main");
+    assert_eq!(book.transactions.len(), 2);
+    assert_eq!(book.left_behind.templates, 1);
+    assert_eq!(book.left_behind.prices, 1);
+    let january = &book.transactions[0];
+    assert_eq!(january.posted, Some(Date::constant(2026, 1, 5)));
+    assert_eq!(january.entered.unwrap().to_string(), "2026-01-05T12:00:00Z");
+    assert_eq!(january.splits[1].memo, "Standing order");
+    assert_eq!(january.splits[1].state, 'y');
+    let february = &book.transactions[1];
+    // The older, digits-only layout, at GnuCash's neutral posting time.
+    assert_eq!(february.posted, Some(Date::constant(2026, 2, 6)));
+    assert_eq!(february.notes, "Paid late");
+    assert_eq!(february.number, "7");
+
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the file must not be changed"
+    );
+
+    let plan = planned(&path);
+    let base = plan
+        .commodities
+        .iter()
+        .find(|commodity| commodity.id == plan.base_currency)
+        .unwrap();
+    assert_eq!(base.code, "GBP");
+    assert_eq!(balances(&plan)["Current account"], -190_000);
+    assert_eq!(note(&plan, "import.templates"), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Files that are not GnuCash books
+// ---------------------------------------------------------------------------------------
+
+fn written(dir: &Path, name: &str, contents: &[u8]) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+fn refusal(path: &Path) -> &'static str {
+    gnucash::read(path).unwrap_err().code()
+}
+
+#[test]
+fn files_that_are_not_gnucash_books_are_refused_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let text = written(dir.path(), "notes.txt", b"Shopping list: eggs, milk");
+    assert_eq!(refusal(&text), "import.not_gnucash");
+
+    let empty = written(dir.path(), "empty.gnucash", b"");
+    assert_eq!(refusal(&empty), "import.not_gnucash");
+
+    let other_xml = written(
+        dir.path(),
+        "feed.xml",
+        b"<?xml version=\"1.0\"?><rss><channel/></rss>",
+    );
+    assert_eq!(refusal(&other_xml), "import.not_gnucash");
+
+    let first = written(
+        dir.path(),
+        "old.gnucash",
+        b"<?xml version=\"1.0\"?><gnc><version>1</version></gnc>",
+    );
+    assert!(matches!(
+        gnucash::read(&first),
+        Err(ImportError::FirstFormat)
+    ));
+
+    let cut_short = written(
+        dir.path(),
+        "cut.gnucash",
+        b"<?xml version=\"1.0\"?><gnc-v2><gnc:book><gnc:account><act:name>Cash</act:name>",
+    );
+    assert_eq!(refusal(&cut_short), "import.damaged");
+
+    let other_database = dir.path().join("photos.db");
+    rusqlite::Connection::open(&other_database)
+        .unwrap()
+        .execute_batch("CREATE TABLE photos (id INTEGER PRIMARY KEY, path TEXT);")
+        .unwrap();
+    assert_eq!(refusal(&other_database), "import.not_gnucash");
+
+    assert_eq!(refusal(&dir.path().join("missing.gnucash")), "import.io");
+}

@@ -1,0 +1,223 @@
+// One account's register: its figures first, then a filter, then every transaction in it,
+// with a line at the bottom for the next one. The filter lives in the address, so a view
+// survives a reload and can be returned to.
+
+import { useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { Figure } from "../../components/Figure";
+import { Icon } from "../../components/Icon";
+import { Tile } from "../../components/Tile";
+import type { AccountView } from "../../engine";
+import { describeError, useT } from "../../i18n";
+import { useDebounced, useRegisterSummary } from "./data";
+import { RegisterTable, type RegisterTableHandle } from "./RegisterTable";
+import { TransactionDrawer } from "./TransactionDrawer";
+
+const route = getRouteApi("/account/$accountId");
+
+export function RegisterScreen() {
+  const { accountId } = route.useParams();
+  const search = route.useSearch();
+  const navigate = route.useNavigate();
+  const engine = useEngine();
+  const t = useT();
+  const typed = search.q ?? "";
+  // The engine is asked once typing pauses, not at every letter.
+  const filter = useDebounced(typed.trim(), 250);
+
+  const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
+  const summary = useRegisterSummary(accountId, filter);
+  const tableRef = useRef<RegisterTableHandle>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+
+  // What was just done is said once, and shown for a little while.
+  useEffect(() => {
+    if (announcement === "") {
+      return;
+    }
+    const timer = setTimeout(() => setAnnouncement(""), 10_000);
+    return () => clearTimeout(timer);
+  }, [announcement]);
+
+  // An undo or a redo, from here or anywhere, makes that note out of date.
+  useEffect(
+    () =>
+      engine.onChanged((change) => {
+        if (change.changeSet.kind !== "do") {
+          setAnnouncement("");
+        }
+      }),
+    [engine],
+  );
+
+  function setQuery(query: string) {
+    void navigate({
+      // Typing replaces the address rather than adding to history: Back should leave
+      // the screen, not undo the filter one letter at a time.
+      replace: true,
+      search: (previous) => {
+        const next = { ...previous };
+        if (query) {
+          next.q = query;
+        } else {
+          delete next.q;
+        }
+        return next;
+      },
+    });
+  }
+
+  const data = summary.data;
+  const view = data?.view;
+
+  return (
+    <>
+      <aside className="sidebar register-sidebar">
+        <div className="sidebar-head">
+          <h2>{t("register.sidebar.label")}</h2>
+        </div>
+        {accounts.data && <AccountList accounts={accounts.data.accounts} current={accountId} />}
+      </aside>
+
+      <main className="main">
+        <div className="page register-page">
+          <ProblemBanner />
+
+          {summary.isError ? (
+            <div className="banner banner-negative" role="alert">
+              <Icon name="error" />
+              <span>{describeError(t, summary.error)}</span>
+            </div>
+          ) : !data || !view ? (
+            <p className="sr-only" role="status">
+              {t("app.loading")}
+            </p>
+          ) : (
+            <>
+              <div className="page-head">
+                <div>
+                  <h1>{view.account.name}</h1>
+                  <p>
+                    {t("register.subtitle", {
+                      path: view.account.path,
+                      commodity: view.account.commodity.code,
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              <div className="tiles tiles-fit">
+                <Tile
+                  label={t("register.tile.balance")}
+                  amount={view.balance}
+                  commodity={view.account.commodity}
+                  note={t("register.tile.count", { count: view.totalCount })}
+                />
+                <Tile
+                  label={t("register.tile.cleared")}
+                  amount={view.cleared}
+                  commodity={view.account.commodity}
+                  note={t("register.tile.clearedSub")}
+                />
+                <Tile
+                  label={t("register.tile.reconciled")}
+                  amount={view.reconciled}
+                  commodity={view.account.commodity}
+                />
+              </div>
+
+              <div className="control-strip">
+                <input
+                  type="search"
+                  className="register-search"
+                  aria-label={t("register.search.label")}
+                  placeholder={t("register.search.placeholder")}
+                  value={typed}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                {data.filter && (
+                  <span className="label">
+                    {t("register.showing", { shown: view.matchCount, total: view.totalCount })}
+                  </span>
+                )}
+                {view.ignored.length > 0 && (
+                  <span className="status status-warning">
+                    <Icon name="warning" size={18} />
+                    {t("register.ignored", { terms: view.ignored.join(", ") })}
+                  </span>
+                )}
+                <span className="grow" />
+                <span className="register-note" role="status">
+                  {announcement}
+                </span>
+                {!view.account.placeholder && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => tableRef.current?.startNew()}
+                  >
+                    <Icon name="plus" />
+                    {t("register.new")}
+                  </button>
+                )}
+              </div>
+
+              <RegisterTable
+                // Each account starts afresh: its own new line, nothing open.
+                key={view.account.id}
+                ref={tableRef}
+                view={view}
+                filter={data.filter}
+                accounts={accounts.data?.accounts ?? []}
+                onAnnounce={setAnnouncement}
+                onShowTransaction={setShown}
+              />
+            </>
+          )}
+        </div>
+      </main>
+
+      <TransactionDrawer id={shown} onClose={() => setShown(null)} />
+    </>
+  );
+}
+
+/** Every account, as in the chart, each leading to its own register. */
+function AccountList(props: { accounts: readonly AccountView[]; current: string }) {
+  const t = useT();
+  const currentRef = useRef<HTMLAnchorElement>(null);
+
+  // In a long chart the open account may be far down the list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again when the account changes.
+  useEffect(() => {
+    currentRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [props.current]);
+
+  return (
+    <nav aria-label={t("register.sidebar.label")} className="account-list">
+      {props.accounts
+        .filter((account) => !account.hidden)
+        .map((account) => (
+          <Link
+            key={account.id}
+            ref={account.id === props.current ? currentRef : undefined}
+            to="/account/$accountId"
+            params={{ accountId: account.id }}
+            className="nav-item account-link"
+            data-depth={account.depth}
+            style={{ "--depth": account.depth } as CSSProperties}
+          >
+            <span className="account-link-name">{account.name}</span>
+            {!account.placeholder && (
+              <span className="num">
+                <Figure amount={account.balance} commodity={account.commodity} />
+              </span>
+            )}
+          </Link>
+        ))}
+    </nav>
+  );
+}

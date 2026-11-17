@@ -10,7 +10,11 @@ pub(crate) const APPLICATION_ID: i32 = 0x424F_4F4B;
 
 /// Forward-only migrations. Each entry takes the schema from the version before it to its
 /// own version. Released entries are never edited; a change is always a new entry.
-const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("migrations/0001_init.sql")),
+    (2, include_str!("migrations/0002_ledger.sql")),
+    (3, include_str!("migrations/0003_balances.sql")),
+];
 
 /// The schema version this build reads and writes.
 pub const SCHEMA_VERSION: i32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -85,10 +89,40 @@ pub(crate) fn row_json(prefix: &str, columns: &[String]) -> String {
     format!("json_object({})", pairs.join(", "))
 }
 
+/// What a change to a row of `table` is about, as SQL over the trigger's `NEW` or `OLD`
+/// row. A split's changes belong to its transaction, so a transaction's whole history
+/// shares one subject.
+fn subject_sql(table: &str, row: &str) -> String {
+    match table {
+        "txn" => format!("'txn:' || {row}.id"),
+        "split" => format!("'txn:' || {row}.txn_id"),
+        "account" => format!("'account:' || {row}.id"),
+        "commodity" => format!("'commodity:' || {row}.id"),
+        "book" => "'book'".to_owned(),
+        _ => "NULL".to_owned(),
+    }
+}
+
+/// Columns that never change once a row exists, beyond its id. A split belongs to one
+/// transaction for life: editing a transaction replaces its splits rather than moving them.
+const FIXED_COLUMNS: &[(&str, &str)] = &[("split", "txn_id")];
+
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {
     const CONTEXT: &str = "(SELECT change_set_id FROM change_context WHERE id = 1)";
     let new_row = row_json("NEW.", columns);
     let old_row = row_json("OLD.", columns);
+    let new_subject = subject_sql(table, "NEW");
+    let old_subject = subject_sql(table, "OLD");
+    let fixed: String = FIXED_COLUMNS
+        .iter()
+        .filter(|(fixed_table, _)| *fixed_table == table)
+        .map(|(_, column)| {
+            format!(
+                "\n    SELECT RAISE(ABORT, 'books: the {column} of a {table} row cannot change') \
+                 WHERE OLD.\"{column}\" IS NOT NEW.\"{column}\";"
+            )
+        })
+        .collect();
     format!(
         r#"
 DROP TRIGGER IF EXISTS {table}_change_insert;
@@ -98,24 +132,24 @@ DROP TRIGGER IF EXISTS {table}_change_delete;
 CREATE TRIGGER {table}_change_insert AFTER INSERT ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after)
-    VALUES ({CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'insert', NULL, {new_row});
+    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    VALUES ({CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'insert', NULL, {new_row}, {new_subject});
 END;
 
 CREATE TRIGGER {table}_change_update AFTER UPDATE ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
-    SELECT RAISE(ABORT, 'books: the id of a row cannot change') WHERE OLD.id IS NOT NEW.id;
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after)
-    SELECT {CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'update', {old_row}, {new_row}
+    SELECT RAISE(ABORT, 'books: the id of a row cannot change') WHERE OLD.id IS NOT NEW.id;{fixed}
+    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    SELECT {CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'update', {old_row}, {new_row}, {new_subject}
      WHERE {old_row} IS NOT {new_row};
 END;
 
 CREATE TRIGGER {table}_change_delete AFTER DELETE ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after)
-    VALUES ({CONTEXT}, '{table}', CAST(OLD.id AS TEXT), 'delete', {old_row}, NULL);
+    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    VALUES ({CONTEXT}, '{table}', CAST(OLD.id AS TEXT), 'delete', {old_row}, NULL, {old_subject});
 END;
 "#
     )
@@ -172,5 +206,74 @@ mod tests {
         for (index, (version, _)) in MIGRATIONS.iter().enumerate() {
             assert_eq!(*version, index as i32 + 1);
         }
+    }
+
+    /// A database at schema version 1, with one transaction's history recorded by hand.
+    fn version_one() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0].1).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO change_set (id, kind, command, detail, actor, device_id, hlc, created_at, hash)
+            VALUES ('s1', 'do', 'transaction.post', 'Shop', 'owner', 'd', '0', '2026-01-01T00:00:00Z', 'h');
+            INSERT INTO change (change_set_id, tbl, row_id, op, before, after)
+            VALUES ('s1', 'txn', 't1', 'insert', NULL, '{"id":"t1"}'),
+                   ('s1', 'split', 'p1', 'insert', NULL, '{"id":"p1","txn_id":"t1"}'),
+                   ('s1', 'split', 'p2', 'delete', '{"id":"p2","txn_id":"t1"}', NULL);
+            PRAGMA user_version = 1;
+            "#,
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn upgrading_from_version_one_files_every_recorded_change_under_its_transaction() {
+        let mut conn = version_one();
+        migrate(&mut conn).unwrap();
+
+        let subjects: Vec<String> = conn
+            .prepare("SELECT subject FROM change ORDER BY seq")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(subjects, ["txn:t1", "txn:t1", "txn:t1"]);
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_split_can_never_move_to_another_transaction() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO change_set (id, kind, command, actor, device_id, hlc, created_at)
+             VALUES ('s1', 'do', 'test', 'owner', 'd', '0', '2026-01-01T00:00:00Z');
+             UPDATE change_context SET change_set_id = 's1';
+             INSERT INTO commodity (id, kind, code, name, scale) VALUES ('c', 'currency', 'USD', 'US dollar', 2);
+             INSERT INTO account (id, name, kind, commodity_id) VALUES ('a', 'Cash', 'asset', 'c');
+             INSERT INTO txn (id, post_date, currency_id, entered_at)
+             VALUES ('t1', '2026-01-01', 'c', 'x'), ('t2', '2026-01-01', 'c', 'x');
+             INSERT INTO split (id, txn_id, account_id, position, value, quantity)
+             VALUES ('p1', 't1', 'a', 0, 0, 0);",
+        )
+        .unwrap();
+
+        let moved = conn.execute("UPDATE split SET txn_id = 't2' WHERE id = 'p1'", []);
+
+        let message = moved.unwrap_err().to_string();
+        assert!(message.contains("cannot change"), "{message}");
+        let subject: String = conn
+            .query_row(
+                "SELECT subject FROM change WHERE row_id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(subject, "txn:t1");
     }
 }

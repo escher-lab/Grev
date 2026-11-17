@@ -14,10 +14,17 @@ import type {
   CurrencyChoice,
   ErrorReport,
   HistoryView,
+  ImportOutcome,
   NewBookRequest,
   Outcome,
   Query,
+  RegisterQuery,
+  RegisterView,
   Session,
+  SuggestionsView,
+  SuggestQuery,
+  TransactionHistoryView,
+  TransactionView,
   VerifyView,
 } from "./bindings";
 
@@ -77,6 +84,8 @@ export interface Transport {
   openBook(): Promise<Session>;
   /** Lets the person pick where a new book goes, then creates it. */
   createBook(request: NewBookRequest): Promise<Session>;
+  /** Lets the person pick a GnuCash file and where the new book goes, then imports it. */
+  importBook(): Promise<ImportOutcome>;
   closeBook(): Promise<Session>;
 
   dispatch(command: Command): Promise<Outcome>;
@@ -117,6 +126,10 @@ export class Engine {
     return this.#transport.createBook(request);
   }
 
+  importBook(): Promise<ImportOutcome> {
+    return this.#transport.importBook();
+  }
+
   closeBook(): Promise<Session> {
     return this.#transport.closeBook();
   }
@@ -143,6 +156,25 @@ export class Engine {
 
   async verify(): Promise<VerifyView> {
     return answerOf(await this.#transport.query({ type: "verify" }), "verify");
+  }
+
+  async register(query: RegisterQuery): Promise<RegisterView> {
+    return answerOf(await this.#transport.query({ type: "register", ...query }), "register");
+  }
+
+  async transaction(id: string): Promise<TransactionView> {
+    return answerOf(await this.#transport.query({ type: "transaction", id }), "transaction");
+  }
+
+  async suggest(query: SuggestQuery): Promise<SuggestionsView> {
+    return answerOf(await this.#transport.query({ type: "suggest", ...query }), "suggest");
+  }
+
+  async transactionHistory(id: string): Promise<TransactionHistoryView> {
+    return answerOf(
+      await this.#transport.query({ type: "transactionHistory", id }),
+      "transactionHistory",
+    );
   }
 }
 
