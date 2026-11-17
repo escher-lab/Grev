@@ -1,6 +1,7 @@
 //! The store's promises, tested from the outside.
 
 use std::collections::HashMap;
+use std::fs;
 
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
@@ -1426,6 +1427,34 @@ fn damage_done_before_the_upgrade_is_still_reported_after_it() {
         let problems = store.verify().unwrap();
         assert!(problems.iter().any(expected), "{damage}\n{problems:?}");
     }
+}
+
+#[test]
+fn an_upgrade_that_frees_much_of_the_file_gives_the_space_back_to_the_disk() {
+    // A long history, as far as the size of the file goes: the book's first three changes
+    // recorded two thousand times over.
+    let dir = version_three_book(
+        "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+         INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+         SELECT c.change_set_id, c.tbl, c.row_id, c.op, c.before, c.after, c.subject
+           FROM change c, n
+          WHERE c.seq <= 3;",
+    );
+    let file = dir.path().join(Store::DATABASE_FILE);
+    let before = fs::metadata(&file).unwrap().len();
+
+    let store = Store::open(dir.path()).unwrap();
+
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    let free: i64 = conn
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    assert_eq!(free, 0);
+    assert!(fs::metadata(&file).unwrap().len() < before);
+    // The rewritten file passed through the write-ahead log, which is left empty.
+    let log = fs::metadata(dir.path().join("book.db-wal")).map_or(0, |log| log.len());
+    assert_eq!(log, 0);
+    drop(store);
 }
 
 #[test]

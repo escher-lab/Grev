@@ -49,6 +49,32 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     let restored = conn.pragma_update(None, "foreign_keys", enforced);
     migrated?;
     restored?;
+
+    // A new database has nothing to give back. For an upgraded book, compacting only
+    // returns space to the disk: the upgrade is already committed, so if compacting fails
+    // (another program has the book open, say) the book is left as it is, and reuses the
+    // free space as it grows.
+    if current > 0 {
+        let _ = compact(conn);
+    }
+    Ok(())
+}
+
+/// Gives free space inside the file back to the disk, if it is a tenth or more of the file.
+///
+/// An upgrade that rebuilds a table leaves the old table's pages free, and SQLite never
+/// shrinks a file by itself. The book would reuse them as it grows, so rewriting the whole
+/// file is only worth its cost when there is a fair amount to give back.
+fn compact(conn: &Connection) -> Result<(), StoreError> {
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    let free: i64 = conn.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+    if free * 10 < pages {
+        return Ok(());
+    }
+    conn.execute_batch("VACUUM")?;
+    // With write-ahead logging, the rewritten file passes through the log on its way back.
+    // Empty the log, rather than leave one as large as the book beside it.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     Ok(())
 }
 
