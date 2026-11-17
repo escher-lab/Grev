@@ -68,13 +68,21 @@ desktop build, WebView2):
 | Any page of 200 rows                  | about 4 ms                                |
 | Saving, then the register catching up | 5 ms, then 14 ms                          |
 | Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.5 ms |
-| A jump to the middle                  | filled in 28 ms                           |
-| A key typed, to the screen            | within one frame, at most 22 ms           |
+| A jump to the middle                  | filled in 30 ms                           |
+| A key typed, to the screen            | within two frames, at most 32 ms          |
 | A filter over all 100,000             | 7 to 14 ms                                |
 | Autocomplete                          | 1 to 6 ms, from the first letter          |
 
 Not yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to
 be shown. To measure again, see `tools/perf/measure-register.mjs`.
+
+Such a book takes 220 MB on disk, about 2.2 KB a transaction, and `books sample` writes
+it in about 14 s. More than half of it is the change history. To see where the bytes go,
+table by table and index by index:
+
+```
+cargo run --release -p books-store --example space -- ./big-book
+```
 
 ## Working on it
 

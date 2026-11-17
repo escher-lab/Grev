@@ -476,7 +476,7 @@ impl<'conn> Queries<'conn> {
             "SELECT DISTINCT c.subject
                FROM change_set s
               CROSS JOIN change c
-              WHERE s.seq > ?1 AND c.change_set_id = s.id
+              WHERE s.seq > ?1 AND c.change_set_seq = s.seq
               LIMIT ?2",
         )?;
         let subjects = statement
@@ -488,12 +488,25 @@ impl<'conn> Queries<'conn> {
     }
 
     pub fn change_set(&self, id: ChangeSetId) -> Result<Option<ChangeSetRecord>, StoreError> {
+        self.change_set_where("id = ?1", [id.to_string()])
+    }
+
+    /// The change set at a position in the history.
+    fn change_set_at(&self, seq: i64) -> Result<Option<ChangeSetRecord>, StoreError> {
+        self.change_set_where("seq = ?1", [seq])
+    }
+
+    fn change_set_where<P: rusqlite::Params>(
+        &self,
+        condition: &str,
+        params: P,
+    ) -> Result<Option<ChangeSetRecord>, StoreError> {
         let sql = format!(
-            "SELECT {} FROM change_set WHERE id = ?1",
+            "SELECT {} FROM change_set WHERE {condition}",
             StoredChangeSet::COLUMNS
         );
         self.conn
-            .query_row(&sql, [id.to_string()], StoredChangeSet::from_row)
+            .query_row(&sql, params, StoredChangeSet::from_row)
             .optional()?
             .map(StoredChangeSet::into_record)
             .transpose()
@@ -501,7 +514,15 @@ impl<'conn> Queries<'conn> {
 
     /// The rows a change set altered, in the order it altered them.
     pub fn changes_of(&self, id: ChangeSetId) -> Result<Vec<ChangeRecord>, StoreError> {
-        self.changes_where("change_set_id = ?1", [id.to_string()])
+        self.changes_where(
+            "change_set_seq = (SELECT seq FROM change_set WHERE id = ?1)",
+            [id.to_string()],
+        )
+    }
+
+    /// The rows altered by the change set at position `seq`, in the order it altered them.
+    pub(crate) fn changes_in_set(&self, seq: i64) -> Result<Vec<ChangeRecord>, StoreError> {
+        self.changes_where("change_set_seq = ?1", [seq])
     }
 
     /// Every recorded change after position `seq`, oldest first.
@@ -516,13 +537,13 @@ impl<'conn> Queries<'conn> {
         id: TransactionId,
     ) -> Result<Vec<SubjectChanges>, StoreError> {
         let mut statement = self.conn.prepare(
-            "SELECT change_set_id, seq, tbl, row_id, op, before, after
+            "SELECT change_set_seq, seq, tbl, row_id, op, before, after
                FROM change WHERE subject = ?1 ORDER BY seq",
         )?;
         let mut rows = statement.query([format!("txn:{id}")])?;
-        let mut grouped: Vec<(String, Vec<ChangeRecord>)> = Vec::new();
+        let mut grouped: Vec<(i64, Vec<ChangeRecord>)> = Vec::new();
         while let Some(row) = rows.next()? {
-            let set: String = row.get(0)?;
+            let set: i64 = row.get(0)?;
             let change = ChangeRecord {
                 seq: row.get(1)?,
                 table: row.get(2)?,
@@ -538,10 +559,9 @@ impl<'conn> Queries<'conn> {
         }
         grouped
             .into_iter()
-            .map(|(set, changes)| {
-                let id: ChangeSetId = parse(&set, "change set id")?;
-                let set = self.change_set(id)?.ok_or_else(|| {
-                    StoreError::corrupt(format!("change set {id} is missing from the history"))
+            .map(|(seq, changes)| {
+                let set = self.change_set_at(seq)?.ok_or_else(|| {
+                    StoreError::corrupt(format!("change set {seq} is missing from the history"))
                 })?;
                 Ok(SubjectChanges { set, changes })
             })
@@ -576,7 +596,7 @@ impl<'conn> Queries<'conn> {
     pub fn history(&self, limit: i64) -> Result<Vec<HistoryEntry>, StoreError> {
         let sql = format!(
             "SELECT {},
-                    (SELECT COUNT(*) FROM change c WHERE c.change_set_id = s.id),
+                    (SELECT COUNT(*) FROM change c WHERE c.change_set_seq = s.seq),
                     EXISTS (SELECT 1 FROM change_set r WHERE r.reverts = s.id)
                FROM change_set s
               ORDER BY s.seq DESC

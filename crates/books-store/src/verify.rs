@@ -175,8 +175,8 @@ impl Store {
             });
         }
 
-        let open: Option<String> = conn.query_row(
-            "SELECT change_set_id FROM change_context WHERE id = 1",
+        let open: Option<i64> = conn.query_row(
+            "SELECT change_set_seq FROM change_context WHERE id = 1",
             [],
             |row| row.get(0),
         )?;

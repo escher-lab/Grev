@@ -165,7 +165,7 @@ impl Store {
         let Some(target) = target else {
             return Ok(None);
         };
-        let changes = self.read().changes_of(target.id)?;
+        let changes = self.read().changes_in_set(target.seq)?;
         // The reversal carries the command and detail of what it reverses, so the history
         // can say "Undo: Groceries" without looking anything up.
         let new = NewChangeSet {
@@ -205,13 +205,13 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::from)?;
-        begin_change_set(&tx, new, kind, reverts)?;
+        let set = begin_change_set(&tx, new, kind, reverts)?;
 
         // If anything below fails, `tx` is dropped and the database rolls back, taking
         // the half-made change set with it.
         let value = work(&Writer { conn: &tx })?;
 
-        match finish_change_set(&tx, new.stamp.id)? {
+        match finish_change_set(&tx, set)? {
             None => {
                 drop(tx);
                 Ok(Committed {
@@ -279,12 +279,13 @@ fn configure(conn: &Connection, on_disk: bool) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Opens a change set and returns its position, by which its changes refer to it.
 fn begin_change_set(
     conn: &Connection,
     new: &NewChangeSet,
     kind: ChangeKind,
     reverts: Option<ChangeSetId>,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     let stamp = &new.stamp;
     let latest_hlc: Option<String> =
         conn.query_row("SELECT MAX(hlc) FROM change_set", [], |row| row.get(0))?;
@@ -302,13 +303,12 @@ fn begin_change_set(
         .optional()?
         .flatten();
 
-    let id = stamp.id.to_string();
     conn.execute(
         "INSERT INTO change_set
              (id, kind, reverts, command, detail, actor, device_id, hlc, created_at, prev_hash)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
-            id,
+            stamp.id.to_string(),
             kind.as_str(),
             reverts.map(|id| id.to_string()),
             new.command,
@@ -320,47 +320,49 @@ fn begin_change_set(
             prev_hash,
         ],
     )?;
+    // The set's position is its rowid.
+    let set = conn.last_insert_rowid();
     conn.execute(
-        "UPDATE change_context SET change_set_id = ?1 WHERE id = 1",
-        [&id],
+        "UPDATE change_context SET change_set_seq = ?1 WHERE id = 1",
+        [set],
     )?;
-    Ok(())
+    Ok(set)
 }
 
-/// Checks, seals and closes the open change set. `None` if it altered nothing.
-fn finish_change_set(conn: &Connection, id: ChangeSetId) -> Result<Option<Closed>, StoreError> {
-    let id_text = id.to_string();
+/// Checks, seals and closes the open change set, the one at position `set`. `None` if it
+/// altered nothing.
+fn finish_change_set(conn: &Connection, set: i64) -> Result<Option<Closed>, StoreError> {
     let changes: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM change WHERE change_set_id = ?1",
-        [&id_text],
+        "SELECT COUNT(*) FROM change WHERE change_set_seq = ?1",
+        [set],
         |row| row.get(0),
     )?;
     if changes == 0 {
         return Ok(None);
     }
 
-    check_touched_transactions(conn, &id_text)?;
+    check_touched_transactions(conn, set)?;
 
     let sql = format!(
-        "SELECT {} FROM change_set WHERE id = ?1",
+        "SELECT {} FROM change_set WHERE seq = ?1",
         StoredChangeSet::COLUMNS
     );
-    let stored = conn.query_row(&sql, [&id_text], StoredChangeSet::from_row)?;
+    let stored = conn.query_row(&sql, [set], StoredChangeSet::from_row)?;
     let hash = changes::seal_recorded(conn, &stored)?;
     conn.execute(
-        "UPDATE change_set SET hash = ?1 WHERE id = ?2",
-        params![hash, id_text],
+        "UPDATE change_set SET hash = ?1 WHERE seq = ?2",
+        params![hash, set],
     )?;
     conn.execute(
-        "UPDATE change_context SET change_set_id = NULL WHERE id = 1",
+        "UPDATE change_context SET change_set_seq = NULL WHERE id = 1",
         [],
     )?;
 
     let mut statement = conn.prepare_cached(
-        "SELECT tbl FROM change WHERE change_set_id = ?1 GROUP BY tbl ORDER BY MIN(seq)",
+        "SELECT tbl FROM change WHERE change_set_seq = ?1 GROUP BY tbl ORDER BY MIN(seq)",
     )?;
     let tables = statement
-        .query_map([&id_text], |row| row.get::<_, String>(0))?
+        .query_map([set], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
 
     let record = StoredChangeSet {
@@ -382,13 +384,13 @@ fn finish_change_set(conn: &Connection, id: ChangeSetId) -> Result<Option<Closed
 const TOUCHED_TRANSACTIONS: &str = "
     WITH touched (txn_id) AS (
         SELECT DISTINCT substr(subject, 5) FROM change
-         WHERE change_set_id = ?1 AND subject LIKE 'txn:%'
+         WHERE change_set_seq = ?1 AND subject LIKE 'txn:%'
     )";
 
 /// The last line of defence for the ledger's rules. It runs inside the write, sees the
 /// rows as they are about to be committed, and stops the commit if any transaction the
 /// change set touched breaks a rule. Nothing that writes through the store can skip it.
-fn check_touched_transactions(conn: &Connection, id: &str) -> Result<(), StoreError> {
+fn check_touched_transactions(conn: &Connection, set: i64) -> Result<(), StoreError> {
     let totals = format!(
         "{TOUCHED_TRANSACTIONS}
          SELECT t.txn_id,
@@ -399,7 +401,7 @@ fn check_touched_transactions(conn: &Connection, id: &str) -> Result<(), StoreEr
           ORDER BY t.txn_id"
     );
     let mut statement = conn.prepare(&totals)?;
-    let mut rows = statement.query([id])?;
+    let mut rows = statement.query([set])?;
     while let Some(row) = rows.next()? {
         let txn: String = row.get(0)?;
         let splits: i64 = row.get(1)?;
@@ -432,7 +434,7 @@ fn check_touched_transactions(conn: &Connection, id: &str) -> Result<(), StoreEr
           LIMIT 1"
     );
     let broken = conn
-        .query_row(&rules, [id], |row| {
+        .query_row(&rules, [set], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .optional()?;

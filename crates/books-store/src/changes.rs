@@ -294,20 +294,24 @@ pub(crate) fn seal(set: &StoredChangeSet, changes: &[ChangeRecord]) -> String {
 }
 
 /// The seal of a change set as recorded in the database, read one change at a time.
+///
+/// Which set a change belongs to is not itself sealed: a change that moved to another set
+/// would alter both sets' seals, and a set that moved would no longer follow on from the
+/// one before it.
 pub(crate) fn seal_recorded(
     conn: &Connection,
     set: &StoredChangeSet,
 ) -> Result<String, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM change WHERE change_set_id = ?1",
-        [&set.id],
+        "SELECT COUNT(*) FROM change WHERE change_set_seq = ?1",
+        [set.seq],
         |row| row.get(0),
     )?;
     let mut sealer = Sealer::new(set, count.unsigned_abs());
     let mut statement = conn.prepare_cached(
-        "SELECT tbl, row_id, op, before, after FROM change WHERE change_set_id = ?1 ORDER BY seq",
+        "SELECT tbl, row_id, op, before, after FROM change WHERE change_set_seq = ?1 ORDER BY seq",
     )?;
-    let mut rows = statement.query([&set.id])?;
+    let mut rows = statement.query([set.seq])?;
     while let Some(row) = rows.next()? {
         let table: String = row.get(0)?;
         let row_id: String = row.get(1)?;

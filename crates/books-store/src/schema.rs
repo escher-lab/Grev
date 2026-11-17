@@ -14,6 +14,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
     (2, include_str!("migrations/0002_ledger.sql")),
     (3, include_str!("migrations/0003_balances.sql")),
+    (4, include_str!("migrations/0004_lean_history.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -39,23 +40,48 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
         return Ok(());
     }
 
+    // A migration may rebuild a table, which SQLite does cleanly only with foreign keys
+    // off. It also keeps a book that was damaged before its upgrade upgradable, so that
+    // verify can still report the damage. The setting cannot change inside a transaction.
+    let enforced: bool = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let migrated = run_migrations(conn, current);
+    let restored = conn.pragma_update(None, "foreign_keys", enforced);
+    migrated?;
+    restored?;
+    Ok(())
+}
+
+fn run_migrations(conn: &mut Connection, current: i32) -> Result<(), StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // The change triggers name the tables they write to, so they come off while the
+    // migrations run, and are made again from the tables as they then stand.
+    drop_change_triggers(&tx)?;
     for (version, sql) in MIGRATIONS {
         if *version > current {
             tx.execute_batch(sql)?;
         }
     }
-    rebuild_change_triggers(&tx)?;
+    create_change_triggers(&tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
 }
 
-/// Drops and recreates the change triggers from the tables as they now stand.
+fn drop_change_triggers(conn: &Connection) -> Result<(), StoreError> {
+    for table in TRACKED_TABLES {
+        for op in ["insert", "update", "delete"] {
+            conn.execute_batch(&format!("DROP TRIGGER IF EXISTS {table}_change_{op};"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the change triggers from the tables as they now stand.
 ///
-/// Running this after every migration is what keeps the triggers in step with the
-/// tables: a migration that adds a column cannot forget to record it.
-fn rebuild_change_triggers(conn: &Connection) -> Result<(), StoreError> {
+/// Doing this after every migration is what keeps the triggers in step with the tables:
+/// a migration that adds a column cannot forget to record it.
+fn create_change_triggers(conn: &Connection) -> Result<(), StoreError> {
     for table in TRACKED_TABLES {
         let columns = column_names(conn, table)?;
         conn.execute_batch(&change_triggers_sql(table, &columns))?;
@@ -108,7 +134,7 @@ fn subject_sql(table: &str, row: &str) -> String {
 const FIXED_COLUMNS: &[(&str, &str)] = &[("split", "txn_id")];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {
-    const CONTEXT: &str = "(SELECT change_set_id FROM change_context WHERE id = 1)";
+    const CONTEXT: &str = "(SELECT change_set_seq FROM change_context WHERE id = 1)";
     let new_row = row_json("NEW.", columns);
     let old_row = row_json("OLD.", columns);
     let new_subject = subject_sql(table, "NEW");
@@ -125,14 +151,10 @@ fn change_triggers_sql(table: &str, columns: &[String]) -> String {
         .collect();
     format!(
         r#"
-DROP TRIGGER IF EXISTS {table}_change_insert;
-DROP TRIGGER IF EXISTS {table}_change_update;
-DROP TRIGGER IF EXISTS {table}_change_delete;
-
 CREATE TRIGGER {table}_change_insert AFTER INSERT ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    INSERT INTO change (change_set_seq, tbl, row_id, op, before, after, subject)
     VALUES ({CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'insert', NULL, {new_row}, {new_subject});
 END;
 
@@ -140,7 +162,7 @@ CREATE TRIGGER {table}_change_update AFTER UPDATE ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
     SELECT RAISE(ABORT, 'books: the id of a row cannot change') WHERE OLD.id IS NOT NEW.id;{fixed}
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    INSERT INTO change (change_set_seq, tbl, row_id, op, before, after, subject)
     SELECT {CONTEXT}, '{table}', CAST(NEW.id AS TEXT), 'update', {old_row}, {new_row}, {new_subject}
      WHERE {old_row} IS NOT {new_row};
 END;
@@ -148,7 +170,7 @@ END;
 CREATE TRIGGER {table}_change_delete AFTER DELETE ON "{table}"
 BEGIN
     SELECT RAISE(ABORT, '{NO_CHANGE_SET}') WHERE {CONTEXT} IS NULL;
-    INSERT INTO change (change_set_id, tbl, row_id, op, before, after, subject)
+    INSERT INTO change (change_set_seq, tbl, row_id, op, before, after, subject)
     VALUES ({CONTEXT}, '{table}', CAST(OLD.id AS TEXT), 'delete', {old_row}, NULL, {old_subject});
 END;
 "#
@@ -168,6 +190,36 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migrating_leaves_foreign_keys_enforced_as_it_found_them() {
+        for enforced in [true, false] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.pragma_update(None, "foreign_keys", enforced).unwrap();
+            migrate(&mut conn).unwrap();
+            let after: bool = conn
+                .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+                .unwrap();
+            assert_eq!(after, enforced);
+        }
+    }
+
+    #[test]
+    fn the_history_is_indexed_by_change_set_and_by_subject_alone() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        let indexes: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'change'
+                  ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(indexes, ["change_by_set", "change_by_subject"]);
     }
 
     #[test]
@@ -253,7 +305,7 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO change_set (id, kind, command, actor, device_id, hlc, created_at)
              VALUES ('s1', 'do', 'test', 'owner', 'd', '0', '2026-01-01T00:00:00Z');
-             UPDATE change_context SET change_set_id = 's1';
+             UPDATE change_context SET change_set_seq = (SELECT seq FROM change_set WHERE id = 's1');
              INSERT INTO commodity (id, kind, code, name, scale) VALUES ('c', 'currency', 'USD', 'US dollar', 2);
              INSERT INTO account (id, name, kind, commodity_id) VALUES ('a', 'Cash', 'asset', 'c');
              INSERT INTO txn (id, post_date, currency_id, entered_at)

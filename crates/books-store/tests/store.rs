@@ -7,10 +7,12 @@ use books_domain::{
     CommodityKind, Date, ReconcileState, Scale, Split, SplitId, Transaction, TransactionId,
 };
 use books_store::{
-    ChangeKind, ChangeOp, Committed, Direction, NewChangeSet, Problem, Stamp, Store, StoreError,
+    ChangeKind, ChangeOp, Committed, Direction, NewChangeSet, Problem, SCHEMA_VERSION, Stamp,
+    Store, StoreError, TRACKED_TABLES,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
+use rusqlite::types::Value;
 use uuid::Uuid;
 
 /// Hands out ids and timestamps in a fixed order, so every run of a test is the same run.
@@ -736,7 +738,7 @@ fn removing_a_change_set_from_the_middle_of_history_is_detected() {
     let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
     outsider
         .execute_batch(
-            "DELETE FROM change WHERE change_set_id = (SELECT id FROM change_set WHERE detail = 'Pay');
+            "DELETE FROM change WHERE change_set_seq = (SELECT seq FROM change_set WHERE detail = 'Pay');
              DELETE FROM change_set WHERE detail = 'Pay';",
         )
         .unwrap();
@@ -1254,4 +1256,208 @@ fn a_change_recorded_before_a_column_existed_can_still_be_undone() {
 
     assert!(book.undo());
     assert_eq!(book.stored(shop.id).description, "Shop");
+}
+
+// ---------------------------------------------------------------------------------------
+// Books written by earlier versions
+// ---------------------------------------------------------------------------------------
+
+/// A folder holding a small book that milestone 1's engine wrote, at schema version 3.
+/// `damage` runs on it first, as another program might, with foreign keys off.
+fn version_three_book(damage: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    // The dump lists the history before the change sets it refers to.
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    conn.execute_batch(include_str!("fixtures/book-v3.sql"))
+        .unwrap();
+    conn.execute_batch(damage).unwrap();
+    dir
+}
+
+/// Every row a query returns, each value as stored.
+fn rows(conn: &rusqlite::Connection, sql: &str) -> Vec<Vec<Value>> {
+    let mut statement = conn.prepare(sql).unwrap();
+    let width = statement.column_count();
+    statement
+        .query_map([], |row| (0..width).map(|index| row.get(index)).collect())
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn book_rows(conn: &rusqlite::Connection) -> Vec<Vec<Vec<Value>>> {
+    TRACKED_TABLES
+        .iter()
+        .map(|table| rows(conn, &format!("SELECT * FROM \"{table}\" ORDER BY id")))
+        .collect()
+}
+
+#[test]
+fn a_book_from_schema_version_three_upgrades_with_its_history_and_seals_intact() {
+    let dir = version_three_book("");
+    let file = dir.path().join(Store::DATABASE_FILE);
+    let (book, sets, changes) = {
+        let old = rusqlite::Connection::open(&file).unwrap();
+        (
+            book_rows(&old),
+            rows(&old, "SELECT * FROM change_set ORDER BY seq"),
+            rows(
+                &old,
+                "SELECT seq, change_set_id, tbl, row_id, op, before, after, subject
+                   FROM change ORDER BY seq",
+            ),
+        )
+    };
+    assert_eq!((sets.len(), changes.len()), (11, 52));
+
+    let mut store = Store::open(dir.path()).unwrap();
+
+    // Every seal still checks, and each device's chain still links up.
+    assert_eq!(store.verify().unwrap(), Vec::<Problem>::new());
+    let new = rusqlite::Connection::open(&file).unwrap();
+    let version: i32 = new
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    // The book and its change sets are untouched, and every change is where it was, in
+    // the same change set, now named by its position.
+    assert_eq!(book_rows(&new), book);
+    assert_eq!(rows(&new, "SELECT * FROM change_set ORDER BY seq"), sets);
+    assert_eq!(
+        rows(
+            &new,
+            "SELECT c.seq, s.id, c.tbl, c.row_id, c.op, c.before, c.after, c.subject
+               FROM change c JOIN change_set s ON s.seq = c.change_set_seq
+              ORDER BY c.seq",
+        ),
+        changes
+    );
+    assert_eq!(
+        rows(
+            &new,
+            "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'change'
+              ORDER BY name"
+        ),
+        [
+            [Value::Text("change_by_set".into())],
+            [Value::Text("change_by_subject".into())]
+        ]
+    );
+
+    // A transaction's history still groups its changes by the change set that made them.
+    let shop = store
+        .read()
+        .latest_by_description("Weekly shop", None, 1)
+        .unwrap()[0];
+    let commands: Vec<String> = store
+        .read()
+        .transaction_history(shop)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.set.command)
+        .collect();
+    assert_eq!(
+        commands,
+        ["transaction.post", "transaction.edit", "transaction.clear"]
+    );
+
+    // What was recorded before the upgrade can be undone and redone after it: first the
+    // second device's posting, then the clearing before it.
+    let mut clock = Clock::new();
+    let upgraded = store.content_digest().unwrap();
+    let undone = store.undo(&clock.stamp()).unwrap().unwrap();
+    assert_eq!(undone.target.detail, "Cinema");
+    let undone = store.undo(&clock.stamp()).unwrap().unwrap();
+    assert_eq!(undone.target.command, "transaction.clear");
+    assert_ne!(store.content_digest().unwrap(), upgraded);
+    assert!(store.redo(&clock.stamp()).unwrap().is_some());
+    assert!(store.redo(&clock.stamp()).unwrap().is_some());
+    assert_eq!(store.content_digest().unwrap(), upgraded);
+    assert_eq!(store.verify().unwrap(), Vec::<Problem>::new());
+
+    // New changes carry on the numbering rather than reusing any.
+    let first_new: i64 = new
+        .query_row(
+            "SELECT MIN(seq) FROM change WHERE change_set_seq > 11",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(first_new, 53);
+}
+
+/// Damage done to a book by another program, as SQL, and how verify should report it.
+type Damage = (&'static str, fn(&Problem) -> bool);
+
+#[test]
+fn damage_done_before_the_upgrade_is_still_reported_after_it() {
+    let reported_as: [Damage; 4] = [
+        // A recorded change, edited after the fact.
+        (
+            "UPDATE change SET after = replace(after, 'November pay', 'October pay')
+              WHERE tbl = 'txn' AND op = 'insert'",
+            |problem| matches!(problem, Problem::HistoryAltered { seq: 2 }),
+        ),
+        // A change set taken out of the middle of the history, with its changes.
+        (
+            "DELETE FROM change WHERE change_set_id =
+                 (SELECT id FROM change_set WHERE command = 'transaction.post' AND detail = 'Dinner');
+             DELETE FROM change_set WHERE command = 'transaction.post' AND detail = 'Dinner';",
+            |problem| matches!(problem, Problem::HistoryUnlinked { seq: 5 }),
+        ),
+        // The same, but leaving its changes behind with nothing to belong to.
+        (
+            "DELETE FROM change_set WHERE command = 'transaction.post' AND detail = 'Dinner';",
+            |problem| {
+                matches!(problem, Problem::BrokenReference { table, refers_to }
+                    if table == "change" && refers_to == "change_set")
+            },
+        ),
+        // A change set left open, naming one that does not exist.
+        (
+            "UPDATE change_context SET change_set_id = 'no such change set';",
+            |problem| matches!(problem, Problem::OpenChangeSet),
+        ),
+    ];
+    for (damage, expected) in reported_as {
+        let dir = version_three_book(damage);
+        let store = Store::open(dir.path()).unwrap();
+        let problems = store.verify().unwrap();
+        assert!(problems.iter().any(expected), "{damage}\n{problems:?}");
+    }
+}
+
+#[test]
+fn positions_of_changes_lost_before_the_upgrade_are_never_used_again() {
+    // The last change set taken away, changes and all, so the highest position in use
+    // falls from 52 to 49.
+    let dir = version_three_book(
+        "DELETE FROM change WHERE change_set_id = (SELECT id FROM change_set WHERE seq = 11);
+         DELETE FROM change_set WHERE seq = 11;",
+    );
+    let mut store = Store::open(dir.path()).unwrap();
+    let mut clock = Clock::new();
+    let shares = Commodity::new(
+        CommodityId::from_uuid(clock.uuid()),
+        CommodityKind::Security,
+        "ACME",
+        "Acme Corporation",
+        Scale::new(0).unwrap(),
+    )
+    .unwrap();
+    store
+        .write(&clock.change("commodity.create", "ACME"), |writer| {
+            writer.insert_commodity(&shares)
+        })
+        .unwrap();
+
+    let positions: Vec<i64> = store
+        .read()
+        .changes_since(49)
+        .unwrap()
+        .iter()
+        .map(|change| change.seq)
+        .collect();
+    assert_eq!(positions, [53]);
 }

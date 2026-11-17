@@ -59,7 +59,9 @@ async function run(expression) {
 }
 
 async function press(key) {
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key, unmodifiedText: key });
+  // Only a key that types a character carries text. WebView2 refuses "Escape" as text.
+  const typed = key.length === 1 ? { text: key, unmodifiedText: key } : {};
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key, ...typed });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key });
 }
 
