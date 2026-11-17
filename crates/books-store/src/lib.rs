@@ -1,0 +1,30 @@
+//! A book on disk.
+//!
+//! A book is a folder holding a SQLite database. This crate owns that database: its
+//! schema and migrations, every write to it, and the queries that read it.
+//!
+//! Three guarantees hold for every write, whatever asked for it:
+//!
+//! 1. **It is recorded.** Each write happens inside a change set, and database triggers
+//!    note every row altered, with the row as it was before and after. A write outside a
+//!    change set is refused by the database itself.
+//! 2. **It balances.** Before a change set commits, every transaction it touched is
+//!    checked: its values must sum to zero.
+//! 3. **It is reversible.** Because the before and after of every row are kept, any
+//!    change set can be undone, and the undo is itself a change set.
+
+mod changes;
+mod error;
+mod queries;
+mod schema;
+mod store;
+mod verify;
+
+pub use changes::{
+    ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp, Touched,
+};
+pub use error::StoreError;
+pub use queries::{AccountRow, BookRow, HistoryEntry, Queries};
+pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
+pub use store::{Committed, Reverted, Store, Writer};
+pub use verify::Problem;

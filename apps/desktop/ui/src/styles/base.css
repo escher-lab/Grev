@@ -1,0 +1,524 @@
+/* Nordic Light — base layer and components (second edition, 2026-10-16).
+ * Requires tokens.css to be loaded first.
+ *
+ * Three ideas run through it:
+ *  - Figure and ground: ink on paper, an ink bar over the page, and emphasis by contrast or
+ *    by the one accent, never by decoration.
+ *  - Shapes that tile: tiles share their dividing lines (.tiles), like a regular division of
+ *    the plane: no gaps, no floating cards, no shadows on things that sit on the page.
+ *  - Data first: figures in tiles, a control strip for what a page shows, dense tables with
+ *    an ink rule at the head.
+ */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.01em;
+}
+
+h1 { font-size: var(--text-2xl); }
+h2 { font-size: var(--text-xl); }
+h3 { font-size: var(--text-lg); }
+h4 { font-size: var(--text-base); }
+
+p { margin: 0 0 var(--space-4); max-width: var(--measure); }
+
+a { color: var(--accent); text-underline-offset: 0.15em; }
+a:hover { color: var(--accent-hover); }
+
+code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.9375em; }
+
+/* Figures line up in columns and never shift width as they change: the text face's own
+ * tabular figures, so money doesn't look like code. */
+.num, td.num, th.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Focus is never removed, only replaced. Mouse users don't see it; keyboard
+ * users always do. This is the single most important accessibility rule here. */
+:focus { outline: none; }
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* --- text roles ---------------------------------------------------------- */
+
+.muted { color: var(--muted); }
+.pos { color: var(--positive); }
+.neg { color: var(--negative); }
+
+/* A label names what's under it, in sentence case: no tracked capitals. */
+.label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--ink);
+}
+
+/* --- page header --------------------------------------------------------- */
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  margin-bottom: var(--space-6);
+}
+.page-head p { margin: var(--space-1) 0 0; color: var(--muted); }
+
+/* A group of tiles or rows under its name, with a count or note beside it. */
+.group-head { display: flex; align-items: baseline; gap: var(--space-3); margin: var(--space-8) 0 var(--space-3); }
+.group-head h2 { font-size: var(--text-lg); }
+.group-head .muted { font-size: var(--text-sm); }
+
+/* --- buttons -------------------------------------------------------------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-4);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+
+.btn:hover { background: var(--raised); color: var(--ink); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover { background: var(--raised); }
+
+.btn-danger { color: var(--negative); border-color: var(--negative); }
+.btn-danger:hover { background: var(--negative-soft); color: var(--negative); }
+
+.btn-sm { min-height: var(--control-h-sm); padding: 0 var(--space-3); font-size: var(--text-sm); }
+.btn-lg { min-height: var(--control-h-lg); padding: 0 var(--space-5); }
+
+/* An icon-only control still needs a full-size hit area. */
+.btn-icon { padding: 0; width: var(--control-h); min-width: var(--target-min); min-height: var(--target-min); }
+
+/* --- form controls --------------------------------------------------------- */
+
+.field { display: grid; gap: var(--space-1); }
+.field > label { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); }
+.field-hint { font-size: var(--text-sm); color: var(--muted); }
+.field-error { font-size: var(--text-sm); color: var(--negative); }
+
+input[type="text"], input[type="search"], input[type="email"], input[type="number"],
+input[type="date"], input[type="password"], input[type="url"], select, textarea {
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+textarea { padding: var(--space-2) var(--space-3); line-height: var(--leading-normal); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input:disabled, select:disabled, textarea:disabled { background: var(--raised); color: var(--muted); }
+
+/* A choice of a few, side by side: a period, a view. The chosen one takes the accent.
+ * Mark it with aria-pressed (buttons) or aria-checked (radios). */
+.segmented {
+  display: inline-flex;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.segmented > * {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(var(--control-h) - 2px);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-left: var(--border-width) solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segmented > :first-child { border-left: 0; }
+.segmented > :hover { background: var(--raised); color: var(--ink); }
+.segmented > [aria-pressed="true"],
+.segmented > [aria-checked="true"],
+.segmented > [aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+.segmented > :focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 0; }
+
+/* What a page shows, set in one strip above it: search, filters, a period, its actions. */
+.control-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--raised);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+}
+.control-strip .grow { flex: 1; }
+.control-strip .label { font-weight: var(--weight-normal); color: var(--muted); }
+
+/* --- tabs ---------------------------------------------------------------------- */
+
+/* A section's own pages, side by side, the current one underlined in the accent. */
+.tabs-line {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-6);
+  border-bottom: var(--border-width) solid var(--border);
+}
+.tabs-line > a,
+.tabs-line > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+.tabs-line > :hover { color: var(--ink); }
+.tabs-line > [aria-current="page"],
+.tabs-line > [aria-selected="true"] { color: var(--accent); font-weight: var(--weight-strong); }
+.tabs-line > [aria-current="page"]::after,
+.tabs-line > [aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+}
+
+/* --- containers ------------------------------------------------------------ */
+
+.card {
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+}
+
+.panel {
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+}
+
+.panel > h2, .panel > h3 { margin-bottom: var(--space-1); }
+.panel > .sub { margin: 0 0 var(--space-5); color: var(--muted); font-size: var(--text-sm); }
+
+/* --- figures: tiles that share their lines ---------------------------------- */
+
+/* A tile shows one figure: its name, the figure, a line about it, and perhaps a trend.
+ * In .tiles they fit together like a tessellation: each tile draws all four sides and
+ * overlaps its neighbours by one line, so every division is a single hairline and a short
+ * last row leaves no line running on into empty space. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  padding: 0 var(--border-width) var(--border-width) 0;
+}
+.tiles > * { border: var(--border-width) solid var(--border); margin: 0 calc(-1 * var(--border-width)) calc(-1 * var(--border-width)) 0; }
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+.tile .value {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.tile .sub { color: var(--muted); font-size: var(--text-sm); }
+.tile .spark { display: block; margin-top: var(--space-2); color: var(--accent); }
+a.tile:hover { background: var(--raised); color: var(--ink); }
+a.tile:hover .label { text-decoration: underline; text-underline-offset: 0.2em; }
+
+/* A thin bar for progress through something (lessons started, a goal). */
+.meter { height: 6px; margin-top: var(--space-3); background: var(--raised); border-radius: var(--radius-pill); overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); }
+
+/* --- dense data table -------------------------------------------------------- */
+
+.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--muted);
+  border-top: var(--rule-width) solid var(--ink);
+  border-bottom: var(--border-width) solid var(--border);
+  white-space: nowrap;
+}
+.table th.num { text-align: right; }
+
+.table td {
+  padding: var(--space-3);
+  border-bottom: var(--border-width) solid var(--border);
+  vertical-align: middle;
+}
+
+.table tbody tr:hover td { background: var(--raised); }
+.table tbody tr[aria-selected="true"] td { background: var(--accent-soft); }
+.table tr.total td { font-weight: var(--weight-strong); border-top: var(--border-width) solid var(--ink); }
+
+/* Rows in a virtualised list are fixed-height; keep this in sync with the
+ * row height the virtualiser is told to use, or scrolling will drift. */
+.table-row-h { height: 2.75rem; }
+
+/* --- pills and status --------------------------------------------------------- */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.125rem var(--space-2);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  color: var(--muted);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+/* Status ALWAYS carries an icon and a word. Warning and negative measure
+ * DeltaE 1.1 apart under deuteranopia: colour alone cannot distinguish them,
+ * and no usable dark warm hue does. Never ship a bare coloured dot. */
+.status { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.status-positive { color: var(--positive); }
+.status-negative { color: var(--negative); }
+.status-warning  { color: var(--warning); }
+
+.banner {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid;
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.banner-negative { background: var(--negative-soft); border-color: var(--negative); color: var(--negative); }
+.banner-warning  { background: var(--warning-soft);  border-color: var(--warning);  color: var(--warning); }
+.banner-positive { background: var(--positive-soft); border-color: var(--positive); color: var(--positive); }
+
+/* --- app shell ------------------------------------------------------------------ */
+
+/* Exactly the window's height, not at least it: the bars stay put and each panel scrolls inside. With only a
+ * minimum, a long list grows the page instead, and anything that scrolls itself (a virtual list) never engages. */
+.app { display: flex; flex-direction: column; height: 100vh; }
+
+/* The ink bar: the app's name and its sections, figure on ground. */
+.topbar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-5);
+  flex: none;
+  min-height: 3.5rem;
+  padding: 0 var(--space-5);
+  background: var(--bar);
+  color: var(--on-bar);
+}
+
+.shell { flex: 1; min-height: 0; display: flex; }
+
+.sidebar {
+  flex: none;
+  width: 18rem;
+  overflow-y: auto;
+  padding: 0 0 var(--space-6);
+  background: var(--surface);
+  border-right: var(--border-width) solid var(--border);
+}
+
+/* The head of a sidebar: the section's name and a line about it. */
+.sidebar-head { padding: var(--space-5) var(--space-5) var(--space-4); border-bottom: var(--border-width) solid var(--border); margin-bottom: var(--space-2); }
+.sidebar-head h2 { font-size: var(--text-xl); }
+.sidebar-head p { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--muted); }
+.sidebar h3 { margin: var(--space-4) var(--space-5) var(--space-2); font-size: var(--text-sm); color: var(--muted); }
+
+/* A list to choose from in a sidebar; the chosen one is marked in the accent. */
+.nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--target-min);
+  padding: 0 var(--space-5);
+  border-left: 3px solid transparent;
+  color: var(--ink);
+  text-decoration: none;
+}
+.nav-item:hover { background: var(--raised); color: var(--ink); }
+.nav-item[aria-current="page"], .nav-item[aria-current="true"] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+.nav-item .num, .nav-item .muted { color: var(--muted); font-weight: var(--weight-normal); }
+
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border-bottom: var(--border-width) solid var(--border);
+}
+
+/* --- drawer ----------------------------------------------------------------------- */
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--overlay);
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  width: 30rem;
+  max-width: 92vw;
+  height: 100%;
+  background: var(--surface);
+  border-left: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.drawer > header,
+.drawer > footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+}
+.drawer > header { justify-content: space-between; border-bottom: var(--border-width) solid var(--border); }
+.drawer > footer { border-top: var(--border-width) solid var(--border); }
+
+.drawer > .body {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  padding: var(--space-5);
+}
+
+/* --- empty and error states ---------------------------------------------------------- */
+
+.empty {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  padding: var(--space-12) var(--space-5);
+  text-align: center;
+  color: var(--muted);
+}
+.empty h3 { color: var(--ink); }
+
+/* Tumbling blocks: an old geometric pattern of cubes that tile the plane, the system's one
+ * ornament, drawn in hairline at low strength. Only where a page has nothing to show yet,
+ * never behind content. Its lines take --border-strong, so it suits both modes. */
+.pattern-blocks { position: relative; isolation: isolate; }
+.pattern-blocks::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--border-strong);
+  opacity: 0.22;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cg fill='none' stroke='%23000' stroke-width='1'%3E%3Cpath d='M14 0 28 8.08 14 16.17 0 8.08Z M0 8.08v16.17l14 8.08V16.17 M28 8.08v16.17l-14 8.08 M14 32.33V48.5 M0 24.25v16.17L14 48.5 M28 24.25v16.17L14 48.5'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 28px 48.5px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cg fill='none' stroke='%23000' stroke-width='1'%3E%3Cpath d='M14 0 28 8.08 14 16.17 0 8.08Z M0 8.08v16.17l14 8.08V16.17 M28 8.08v16.17l-14 8.08 M14 32.33V48.5 M0 24.25v16.17L14 48.5 M28 24.25v16.17L14 48.5'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 28px 48.5px;
+}

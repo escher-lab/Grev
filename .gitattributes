@@ -1,0 +1,7 @@
+# The same line endings on every platform, so generated files compare equal everywhere.
+* text=auto eol=lf
+
+*.ico binary
+*.icns binary
+*.png binary
+*.woff2 binary

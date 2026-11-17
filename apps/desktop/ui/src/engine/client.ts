@@ -1,0 +1,162 @@
+// The interface's one way of reaching the accounting engine.
+//
+// Screens never talk to the database and hold no accounting rules. They send commands
+// and ask queries through an `Engine`, and the engine answers. How the call travels is a
+// `Transport`: the desktop app's own bridge in the shipped app, or HTTP to `books serve`
+// when the interface runs in an ordinary browser for development and tests.
+
+import type {
+  AccountsView,
+  Answer,
+  BookChanged,
+  BookView,
+  Command,
+  CurrencyChoice,
+  ErrorReport,
+  HistoryView,
+  NewBookRequest,
+  Outcome,
+  Query,
+  Session,
+  VerifyView,
+} from "./bindings";
+
+/**
+ * The engine refused a request. It carries a stable code for the interface to turn into
+ * words, and the particulars to put in them. `message` is English, for logs and as a
+ * fallback when a code has no translation yet.
+ */
+export class EngineError extends Error {
+  readonly code: string;
+  readonly details: Readonly<Record<string, string>>;
+
+  constructor(report: ErrorReport) {
+    super(report.message);
+    this.name = "EngineError";
+    this.code = report.code;
+    this.details = report.details;
+  }
+}
+
+/** Anything thrown while reaching the engine, as an `EngineError`. */
+export function toEngineError(thrown: unknown): EngineError {
+  if (thrown instanceof EngineError) {
+    return thrown;
+  }
+  if (isErrorReport(thrown)) {
+    return new EngineError(thrown);
+  }
+  const message = thrown instanceof Error ? thrown.message : String(thrown);
+  return new EngineError({ code: "engine.unreachable", message, details: {} });
+}
+
+export function isErrorReport(value: unknown): value is ErrorReport {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const report = value as Record<string, unknown>;
+  return (
+    typeof report.code === "string" &&
+    typeof report.message === "string" &&
+    typeof report.details === "object" &&
+    report.details !== null
+  );
+}
+
+/** How calls reach the engine. */
+export interface Transport {
+  /**
+   * Whether this transport can open, create and close books. The desktop app can. The
+   * development server is started with one book and serves only that.
+   */
+  readonly canChooseBook: boolean;
+
+  session(): Promise<Session>;
+  currencies(): Promise<CurrencyChoice[]>;
+  /** Lets the person pick a book to open. Resolves unchanged if they cancel. */
+  openBook(): Promise<Session>;
+  /** Lets the person pick where a new book goes, then creates it. */
+  createBook(request: NewBookRequest): Promise<Session>;
+  closeBook(): Promise<Session>;
+
+  dispatch(command: Command): Promise<Outcome>;
+  query(query: Query): Promise<Answer>;
+
+  /**
+   * Calls `listener` after every change to the book, whichever window or program made
+   * it. Returns a function that stops listening.
+   */
+  onChanged(listener: (change: BookChanged) => void): () => void;
+}
+
+/** The engine, with a typed method for each question the interface asks. */
+export class Engine {
+  readonly #transport: Transport;
+
+  constructor(transport: Transport) {
+    this.#transport = transport;
+  }
+
+  get canChooseBook(): boolean {
+    return this.#transport.canChooseBook;
+  }
+
+  session(): Promise<Session> {
+    return this.#transport.session();
+  }
+
+  currencies(): Promise<CurrencyChoice[]> {
+    return this.#transport.currencies();
+  }
+
+  openBook(): Promise<Session> {
+    return this.#transport.openBook();
+  }
+
+  createBook(request: NewBookRequest): Promise<Session> {
+    return this.#transport.createBook(request);
+  }
+
+  closeBook(): Promise<Session> {
+    return this.#transport.closeBook();
+  }
+
+  dispatch(command: Command): Promise<Outcome> {
+    return this.#transport.dispatch(command);
+  }
+
+  onChanged(listener: (change: BookChanged) => void): () => void {
+    return this.#transport.onChanged(listener);
+  }
+
+  async book(): Promise<BookView> {
+    return answerOf(await this.#transport.query({ type: "book" }), "book");
+  }
+
+  async accounts(): Promise<AccountsView> {
+    return answerOf(await this.#transport.query({ type: "accounts" }), "accounts");
+  }
+
+  async history(limit: number): Promise<HistoryView> {
+    return answerOf(await this.#transport.query({ type: "history", limit }), "history");
+  }
+
+  async verify(): Promise<VerifyView> {
+    return answerOf(await this.#transport.query({ type: "verify" }), "verify");
+  }
+}
+
+/** The engine answers each query with the matching kind of answer. This holds it to that. */
+function answerOf<Kind extends Answer["type"]>(
+  answer: Answer,
+  kind: Kind,
+): Extract<Answer, { type: Kind }> {
+  if (answer.type !== kind) {
+    throw new EngineError({
+      code: "engine.mismatched_answer",
+      message: `The engine answered a ${kind} query with ${answer.type}.`,
+      details: {},
+    });
+  }
+  return answer as Extract<Answer, { type: Kind }>;
+}

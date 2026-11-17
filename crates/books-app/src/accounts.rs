@@ -1,0 +1,280 @@
+//! The chart of accounts held in memory for the length of one command or query:
+//! finding an account by what a person typed, and laying the chart out for display.
+
+use std::collections::HashMap;
+
+use books_domain::{AccountFacts, AccountId, Amount, AmountError, Commodity, CommodityId};
+use books_store::{AccountRow, Queries, StoreError};
+
+use crate::api::{AccountView, AccountsView, CommodityView, Totals};
+use crate::error::AppError;
+
+/// Far deeper than any real chart. Reaching it means the parent links form a loop.
+const MAX_DEPTH: usize = 64;
+
+pub(crate) struct AccountIndex {
+    rows: Vec<AccountRow>,
+    by_id: HashMap<AccountId, usize>,
+    /// Each account's children, in display order. The top level is under `None`.
+    children: HashMap<Option<AccountId>, Vec<usize>>,
+    /// Each account's full path, such as `Assets:Checking`, in step with `rows`.
+    paths: Vec<String>,
+    commodities: HashMap<CommodityId, Commodity>,
+}
+
+impl AccountIndex {
+    pub(crate) fn load(queries: Queries<'_>) -> Result<Self, AppError> {
+        let rows = queries.accounts()?;
+        let commodities = queries
+            .commodities()?
+            .into_iter()
+            .map(|commodity| (commodity.id, commodity))
+            .collect();
+
+        let by_id: HashMap<AccountId, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.account.id, index))
+            .collect();
+        let mut children: HashMap<Option<AccountId>, Vec<usize>> = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            children.entry(row.account.parent).or_default().push(index);
+        }
+
+        let mut paths = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let mut names = vec![row.account.name.as_str()];
+            let mut parent = row.account.parent;
+            while let Some(id) = parent {
+                let index = *by_id
+                    .get(&id)
+                    .ok_or_else(|| corrupt(format!("account {id} is missing")))?;
+                if names.len() >= MAX_DEPTH {
+                    return Err(corrupt(format!(
+                        "the parents of account {} form a loop",
+                        row.account.id
+                    )));
+                }
+                names.push(rows[index].account.name.as_str());
+                parent = rows[index].account.parent;
+            }
+            names.reverse();
+            paths.push(names.join(":"));
+        }
+
+        Ok(Self {
+            rows,
+            by_id,
+            children,
+            paths,
+            commodities,
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(crate) fn commodity(&self, id: CommodityId) -> Result<&Commodity, AppError> {
+        self.commodities
+            .get(&id)
+            .ok_or_else(|| corrupt(format!("commodity {id} is missing")))
+    }
+
+    pub(crate) fn facts(&self, id: AccountId) -> Option<AccountFacts> {
+        let row = &self.rows[*self.by_id.get(&id)?];
+        Some(AccountFacts {
+            commodity: row.account.commodity,
+            placeholder: row.account.placeholder,
+        })
+    }
+
+    /// The path a new account would have under `parent`.
+    pub(crate) fn path_under(&self, parent: Option<AccountId>, name: &str) -> String {
+        match parent.and_then(|id| self.by_id.get(&id)) {
+            Some(index) => format!("{}:{name}", self.paths[*index]),
+            None => name.to_owned(),
+        }
+    }
+
+    /// Whether `parent` already has a child with this name, ignoring case, so that a book
+    /// cannot end up with both `Cash` and `cash` side by side.
+    pub(crate) fn has_child_named(&self, parent: Option<AccountId>, name: &str) -> bool {
+        let wanted = name.to_lowercase();
+        self.children_of(parent)
+            .iter()
+            .any(|index| self.rows[*index].account.name.to_lowercase() == wanted)
+    }
+
+    /// Finds the account a reference names.
+    ///
+    /// A reference is an id, a full path, or the tail of a path that still picks out
+    /// exactly one account: `Groceries` or `Expenses:Groceries`. Case is ignored.
+    pub(crate) fn resolve(&self, reference: &str) -> Result<&AccountRow, AppError> {
+        let not_found = || AppError::AccountNotFound {
+            reference: reference.to_owned(),
+        };
+        if let Ok(id) = reference.parse::<AccountId>() {
+            return self
+                .by_id
+                .get(&id)
+                .map(|index| &self.rows[*index])
+                .ok_or_else(not_found);
+        }
+
+        let wanted = reference.trim().to_lowercase();
+        if wanted.is_empty() {
+            return Err(not_found());
+        }
+        let lowered: Vec<String> = self.paths.iter().map(|path| path.to_lowercase()).collect();
+        if let Some(index) = lowered.iter().position(|path| *path == wanted) {
+            return Ok(&self.rows[index]);
+        }
+
+        let tail = format!(":{wanted}");
+        let matches: Vec<usize> = (0..lowered.len())
+            .filter(|index| lowered[*index].ends_with(&tail))
+            .collect();
+        match matches.as_slice() {
+            [] => Err(not_found()),
+            [index] => Ok(&self.rows[*index]),
+            several => Err(AppError::AccountAmbiguous {
+                reference: reference.to_owned(),
+                candidates: several
+                    .iter()
+                    .map(|index| self.paths[*index].clone())
+                    .collect(),
+            }),
+        }
+    }
+
+    fn children_of(&self, parent: Option<AccountId>) -> &[usize] {
+        self.children
+            .get(&parent)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Every account with its depth, parents before their children.
+    fn preorder(&self) -> Vec<(usize, u32)> {
+        let mut order = Vec::with_capacity(self.rows.len());
+        let mut pending: Vec<(usize, u32)> = self
+            .children_of(None)
+            .iter()
+            .rev()
+            .map(|index| (*index, 0))
+            .collect();
+        while let Some((index, depth)) = pending.pop() {
+            order.push((index, depth));
+            let id = self.rows[index].account.id;
+            pending.extend(
+                self.children_of(Some(id))
+                    .iter()
+                    .rev()
+                    .map(|child| (*child, depth + 1)),
+            );
+        }
+        order
+    }
+
+    /// The chart laid out for display, with balances, subtotals and headline figures.
+    pub(crate) fn view(&self, base: &Commodity) -> Result<AccountsView, AppError> {
+        let order = self.preorder();
+
+        // Each account's balance including its sub-accounts, or None where a sub-account
+        // holds a different commodity and the figures cannot simply be added. Walking
+        // the preorder backwards reaches every child before its parent.
+        let mut subtotals: Vec<Option<i128>> = self
+            .rows
+            .iter()
+            .map(|row| Some(i128::from(row.balance.minor())))
+            .collect();
+        for (index, _) in order.iter().rev() {
+            let row = &self.rows[*index];
+            let Some(parent) = row.account.parent.and_then(|id| self.by_id.get(&id)) else {
+                continue;
+            };
+            let same_commodity = self.rows[*parent].account.commodity == row.account.commodity;
+            subtotals[*parent] = match (subtotals[*parent], subtotals[*index]) {
+                (Some(parent_total), Some(child_total)) if same_commodity => {
+                    Some(parent_total + child_total)
+                }
+                _ => None,
+            };
+        }
+
+        let mut accounts = Vec::with_capacity(order.len());
+        for (index, depth) in &order {
+            let row = &self.rows[*index];
+            let account = &row.account;
+            let commodity = self.commodity(account.commodity)?;
+            // The ledger stores debits as positive. People read income and debts as
+            // positive too, so credit-natured accounts are shown with the sign turned.
+            let sign = i128::from(account.kind.natural_sign());
+            let shown = |raw: i128| -> Result<String, AppError> {
+                Ok(amount(raw * sign)?.to_decimal(commodity.scale))
+            };
+            accounts.push(AccountView {
+                id: account.id.to_string(),
+                parent_id: account.parent.map(|parent| parent.to_string()),
+                name: account.name.clone(),
+                path: self.paths[*index].clone(),
+                code: account.code.clone(),
+                kind: account.kind.into(),
+                commodity: CommodityView::from(commodity),
+                placeholder: account.placeholder,
+                hidden: account.hidden,
+                depth: *depth,
+                has_children: !self.children_of(Some(account.id)).is_empty(),
+                balance: shown(i128::from(row.balance.minor()))?,
+                total: subtotals[*index].map(shown).transpose()?,
+            });
+        }
+
+        Ok(AccountsView {
+            accounts,
+            base_currency: CommodityView::from(base),
+            totals: self.totals(base)?,
+        })
+    }
+
+    fn totals(&self, base: &Commodity) -> Result<Totals, AppError> {
+        use books_domain::AccountKind::{Asset, Liability};
+
+        let mut assets = 0_i128;
+        let mut liabilities = 0_i128;
+        let mut left_out = 0_u32;
+        for row in &self.rows {
+            let balance = i128::from(row.balance.minor());
+            match row.account.kind {
+                Asset | Liability if row.account.commodity != base.id => {
+                    if balance != 0 {
+                        left_out += 1;
+                    }
+                }
+                Asset => assets += balance,
+                // A debt is stored as a credit, a negative number. Shown, it is positive.
+                Liability => liabilities -= balance,
+                _ => {}
+            }
+        }
+        let text =
+            |raw: i128| -> Result<String, AppError> { Ok(amount(raw)?.to_decimal(base.scale)) };
+        Ok(Totals {
+            assets: text(assets)?,
+            liabilities: text(liabilities)?,
+            net_worth: text(assets - liabilities)?,
+            accounts_left_out: left_out,
+        })
+    }
+}
+
+fn amount(raw: i128) -> Result<Amount, AppError> {
+    i64::try_from(raw)
+        .map(Amount::from_minor)
+        .map_err(|_| AmountError::Overflow.into())
+}
+
+fn corrupt(what: String) -> AppError {
+    StoreError::Corrupt { what }.into()
+}

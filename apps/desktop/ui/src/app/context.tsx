@@ -1,0 +1,77 @@
+// What every screen can reach: the engine, the names of its cached answers, and a place
+// to report a failure.
+
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import { Icon } from "../components/Icon";
+import type { Engine } from "../engine";
+import { describeError, useT } from "../i18n";
+
+const EngineContext = createContext<Engine | null>(null);
+
+export function EngineProvider({ engine, children }: { engine: Engine; children: ReactNode }) {
+  return <EngineContext.Provider value={engine}>{children}</EngineContext.Provider>;
+}
+
+export function useEngine(): Engine {
+  const engine = useContext(EngineContext);
+  if (!engine) {
+    throw new Error("useEngine was called outside an EngineProvider.");
+  }
+  return engine;
+}
+
+/**
+ * The names under which answers from the engine are cached. Everything that depends on
+ * the open book's contents sits under `book`, so one instruction refreshes all of it
+ * after a change.
+ */
+export const keys = {
+  session: ["session"],
+  currencies: ["currencies"],
+  book: ["book"],
+  bookInfo: ["book", "info"],
+  accounts: ["book", "accounts"],
+} as const;
+
+interface Problems {
+  current: unknown;
+  /** Shows a failure to the reader. A later one replaces it. */
+  report: (error: unknown) => void;
+  dismiss: () => void;
+}
+
+const ProblemsContext = createContext<Problems | null>(null);
+
+export function ProblemsProvider({ children }: { children: ReactNode }) {
+  const [current, setCurrent] = useState<unknown>(null);
+  const report = useCallback((error: unknown) => setCurrent(error), []);
+  const dismiss = useCallback(() => setCurrent(null), []);
+  const value = useMemo(() => ({ current, report, dismiss }), [current, report, dismiss]);
+  return <ProblemsContext.Provider value={value}>{children}</ProblemsContext.Provider>;
+}
+
+export function useProblems(): Problems {
+  const problems = useContext(ProblemsContext);
+  if (!problems) {
+    throw new Error("useProblems was called outside a ProblemsProvider.");
+  }
+  return problems;
+}
+
+/** The latest failure, in words, with a way to put it away. Nothing when there is none. */
+export function ProblemBanner() {
+  const { current, dismiss } = useProblems();
+  const t = useT();
+  if (current === null) {
+    return null;
+  }
+  return (
+    <div className="banner banner-negative problem" role="alert">
+      <Icon name="error" />
+      <span className="problem-text">{describeError(t, current)}</span>
+      <button type="button" className="btn btn-sm" onClick={dismiss}>
+        {t("error.dismiss")}
+      </button>
+    </div>
+  );
+}

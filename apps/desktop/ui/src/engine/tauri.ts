@@ -1,0 +1,52 @@
+// The engine inside the desktop app: calls go straight to the Rust code in the same
+// process, with no server and no port.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { BookChanged } from "./bindings";
+import { type Transport, toEngineError } from "./client";
+
+/** The event the shell sends to every window after a command alters the book. */
+const BOOK_CHANGED = "book-changed";
+
+export function tauriTransport(): Transport {
+  async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
+    try {
+      return await invoke<Result>(command, args);
+    } catch (thrown) {
+      // The shell rejects with the engine's own report: a code and its particulars.
+      throw toEngineError(thrown);
+    }
+  }
+
+  return {
+    canChooseBook: true,
+    session: () => call("session"),
+    currencies: () => call("currencies"),
+    openBook: () => call("open_book"),
+    createBook: (request) => call("create_book", { request }),
+    closeBook: () => call("close_book"),
+    dispatch: (command) => call("dispatch", { command }),
+    query: (query) => call("query", { query }),
+
+    onChanged(listener) {
+      // Subscribing is asynchronous. If the caller stops before it completes, stop as
+      // soon as it does.
+      let stopped = false;
+      let stop: (() => void) | undefined;
+      void listen<BookChanged>(BOOK_CHANGED, (event) => listener(event.payload)).then(
+        (unlisten) => {
+          if (stopped) {
+            unlisten();
+          } else {
+            stop = unlisten;
+          }
+        },
+      );
+      return () => {
+        stopped = true;
+        stop?.();
+      };
+    },
+  };
+}

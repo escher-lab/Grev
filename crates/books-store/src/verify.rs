@@ -1,0 +1,188 @@
+//! Checking a book for damage.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::changes::{self, StoredChangeSet};
+use crate::error::StoreError;
+use crate::queries::Queries;
+use crate::store::Store;
+
+/// Something wrong with a book. A healthy book has none.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Problem {
+    /// SQLite's own integrity check found damage in the file.
+    Damaged {
+        detail: String,
+    },
+    /// A row refers to another row that does not exist.
+    BrokenReference {
+        table: String,
+        refers_to: String,
+    },
+    Unbalanced {
+        txn: String,
+        imbalance: i64,
+    },
+    NoSplits {
+        txn: String,
+    },
+    /// A change set's contents no longer match its seal: the history has been altered.
+    HistoryAltered {
+        seq: i64,
+    },
+    /// A change set does not follow on from the one before it: history is missing or
+    /// has been reordered.
+    HistoryUnlinked {
+        seq: i64,
+    },
+    /// A change set was never sealed.
+    HistoryUnsealed {
+        seq: i64,
+    },
+    /// A change set was left open, which a finished write never does.
+    OpenChangeSet,
+}
+
+impl Problem {
+    /// A stable code for the interface to translate.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Problem::Damaged { .. } => "verify.damaged",
+            Problem::BrokenReference { .. } => "verify.broken_reference",
+            Problem::Unbalanced { .. } => "verify.unbalanced",
+            Problem::NoSplits { .. } => "verify.no_splits",
+            Problem::HistoryAltered { .. } => "verify.history_altered",
+            Problem::HistoryUnlinked { .. } => "verify.history_unlinked",
+            Problem::HistoryUnsealed { .. } => "verify.history_unsealed",
+            Problem::OpenChangeSet => "verify.open_change_set",
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::Damaged { detail } => write!(f, "the database file is damaged: {detail}"),
+            Problem::BrokenReference { table, refers_to } => {
+                write!(
+                    f,
+                    "a row in `{table}` refers to a missing row in `{refers_to}`"
+                )
+            }
+            Problem::Unbalanced { txn, imbalance } => {
+                write!(f, "transaction {txn} is out of balance by {imbalance}")
+            }
+            Problem::NoSplits { txn } => write!(f, "transaction {txn} has no splits"),
+            Problem::HistoryAltered { seq } => {
+                write!(f, "change set {seq} has been altered since it was recorded")
+            }
+            Problem::HistoryUnlinked { seq } => {
+                write!(
+                    f,
+                    "change set {seq} does not follow on from the one before it"
+                )
+            }
+            Problem::HistoryUnsealed { seq } => write!(f, "change set {seq} was never sealed"),
+            Problem::OpenChangeSet => write!(f, "a change set was left open"),
+        }
+    }
+}
+
+impl Store {
+    /// Checks the whole book: the file, its references, every transaction's balance, and
+    /// the seal on every change set. Returns everything it finds.
+    pub fn verify(&self) -> Result<Vec<Problem>, StoreError> {
+        let conn = self.conn();
+        let mut problems = Vec::new();
+
+        let mut statement = conn.prepare("PRAGMA integrity_check")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let detail: String = row.get(0)?;
+            if detail != "ok" {
+                problems.push(Problem::Damaged { detail });
+            }
+        }
+
+        let mut statement = conn.prepare("PRAGMA foreign_key_check")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::BrokenReference {
+                table: row.get(0)?,
+                refers_to: row.get(2)?,
+            });
+        }
+
+        let mut statement = conn.prepare(
+            "SELECT x.id, COUNT(s.id), COALESCE(SUM(s.value), 0)
+               FROM txn x
+               LEFT JOIN split s ON s.txn_id = x.id
+              GROUP BY x.id
+             HAVING COUNT(s.id) = 0 OR COALESCE(SUM(s.value), 0) <> 0
+              ORDER BY x.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let txn: String = row.get(0)?;
+            let splits: i64 = row.get(1)?;
+            if splits == 0 {
+                problems.push(Problem::NoSplits { txn });
+            } else {
+                problems.push(Problem::Unbalanced {
+                    txn,
+                    imbalance: row.get(2)?,
+                });
+            }
+        }
+
+        let open: Option<String> = conn.query_row(
+            "SELECT change_set_id FROM change_context WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        if open.is_some() {
+            problems.push(Problem::OpenChangeSet);
+        }
+
+        self.verify_history(&mut problems)?;
+        Ok(problems)
+    }
+
+    /// Recomputes every change set's seal and follows each device's chain from its start.
+    fn verify_history(&self, problems: &mut Vec<Problem>) -> Result<(), StoreError> {
+        let conn = self.conn();
+        let queries = Queries::new(conn);
+        let sql = format!(
+            "SELECT {} FROM change_set ORDER BY seq",
+            StoredChangeSet::COLUMNS
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let sets = statement
+            .query_map([], StoredChangeSet::from_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut latest_by_device: HashMap<String, Option<String>> = HashMap::new();
+        for set in sets {
+            let expected_prev = latest_by_device.get(&set.device_id).cloned().flatten();
+            if set.prev_hash != expected_prev {
+                problems.push(Problem::HistoryUnlinked { seq: set.seq });
+            }
+
+            match &set.hash {
+                None => problems.push(Problem::HistoryUnsealed { seq: set.seq }),
+                Some(hash) => {
+                    let id = set.id.parse().map_err(|_| {
+                        StoreError::corrupt(format!("change set {} has an unreadable id", set.seq))
+                    })?;
+                    let changes = queries.changes_of(id)?;
+                    if &changes::seal(&set, &changes) != hash {
+                        problems.push(Problem::HistoryAltered { seq: set.seq });
+                    }
+                }
+            }
+            latest_by_device.insert(set.device_id.clone(), set.hash.clone());
+        }
+        Ok(())
+    }
+}

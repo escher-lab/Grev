@@ -1,0 +1,30 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+// Where `books serve` listens. In development the interface runs in an ordinary browser
+// and reaches the engine through this proxy; in the desktop app it calls the engine
+// directly and the proxy is never used.
+const ENGINE = "http://127.0.0.1:4319";
+
+export default defineConfig({
+  plugins: [react()],
+  // The desktop shell prints its own progress; do not wipe it.
+  clearScreen: false,
+  server: {
+    port: 5173,
+    // The desktop shell is told this exact port, so never drift to another.
+    strictPort: true,
+    proxy: {
+      // changeOrigin rewrites the Host header to the engine's own address. The engine
+      // refuses requests addressed to any name that is not local.
+      "/api": { target: ENGINE, changeOrigin: true },
+    },
+  },
+  build: {
+    target: "es2023",
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+  },
+});

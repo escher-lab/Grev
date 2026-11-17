@@ -1,0 +1,111 @@
+//! Typed identifiers.
+//!
+//! Every record has a UUID, and each kind of record has its own Rust type for it, so an
+//! account id cannot be passed where a transaction id is expected. This crate only
+//! defines the types; ids are minted by the application layer, which owns the clock.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::ErrorCode;
+
+/// The text was not a UUID.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{text}` is not a valid id")]
+pub struct IdParseError {
+    pub text: String,
+}
+
+impl ErrorCode for IdParseError {
+    fn code(&self) -> &'static str {
+        "id.invalid"
+    }
+}
+
+macro_rules! typed_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            pub const fn from_uuid(uuid: Uuid) -> Self {
+                Self(uuid)
+            }
+
+            pub const fn as_uuid(&self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}", self.0.as_hyphenated())
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}({})", stringify!($name), self.0.as_hyphenated())
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = IdParseError;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(text)
+                    .map(Self)
+                    .map_err(|_| IdParseError { text: text.to_owned() })
+            }
+        }
+    };
+}
+
+typed_id!(
+    /// Identifies an account.
+    AccountId
+);
+typed_id!(
+    /// Identifies a commodity: a currency, a security, or anything else that is counted.
+    CommodityId
+);
+typed_id!(
+    /// Identifies a transaction.
+    TransactionId
+);
+typed_id!(
+    /// Identifies one split of a transaction.
+    SplitId
+);
+typed_id!(
+    /// Identifies a book. It stays the same on every device that holds a copy.
+    BookId
+);
+typed_id!(
+    /// Identifies one recorded change set: a single action and everything it altered.
+    ChangeSetId
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn displays_and_parses_as_a_lowercase_hyphenated_uuid() {
+        let text = "0193a5b2-7c4e-7d3a-9f10-2b6c8e4d1a57";
+        let id: AccountId = text.parse().unwrap();
+        assert_eq!(id.to_string(), text);
+    }
+
+    #[test]
+    fn rejects_text_that_is_not_a_uuid() {
+        let error = "checking".parse::<AccountId>().unwrap_err();
+        assert_eq!(error.text, "checking");
+        assert_eq!(error.code(), "id.invalid");
+    }
+}

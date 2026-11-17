@@ -1,0 +1,28 @@
+//! Pure accounting rules.
+//!
+//! Nothing in this crate reads a file, opens a database or asks what time it is. Every
+//! function is a calculation on values it is given, which is what lets the rules be tested
+//! exhaustively and reused unchanged by the desktop app, the command line and anything
+//! that comes later.
+
+pub mod account;
+pub mod amount;
+pub mod commodity;
+pub mod error;
+pub mod id;
+pub mod transaction;
+
+pub use account::{Account, AccountError, AccountKind};
+pub use amount::{Amount, AmountError, Scale};
+pub use commodity::{Commodity, CommodityError, CommodityKind};
+pub use error::ErrorCode;
+pub use id::{AccountId, BookId, ChangeSetId, CommodityId, IdParseError, SplitId, TransactionId};
+pub use transaction::{
+    AccountFacts, AccountLookup, ReconcileState, Split, Transaction, TransactionError,
+};
+
+/// A calendar date with no time of day and no time zone.
+///
+/// A transaction is posted on a date, not at an instant. Storing an instant instead is how
+/// a ledger ends up showing an entry on the wrong day after its owner changes time zone.
+pub type Date = jiff::civil::Date;

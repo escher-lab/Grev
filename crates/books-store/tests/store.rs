@@ -1,0 +1,835 @@
+//! The store's promises, tested from the outside.
+
+use std::collections::HashMap;
+
+use books_domain::{
+    Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
+    CommodityKind, Date, ReconcileState, Scale, Split, SplitId, Transaction, TransactionId,
+};
+use books_store::{
+    ChangeKind, ChangeOp, Committed, Direction, NewChangeSet, Problem, Stamp, Store, StoreError,
+};
+use jiff::Timestamp;
+use proptest::prelude::*;
+use uuid::Uuid;
+
+/// Hands out ids and timestamps in a fixed order, so every run of a test is the same run.
+struct Clock {
+    ticks: u128,
+}
+
+impl Clock {
+    fn new() -> Self {
+        Self { ticks: 0 }
+    }
+
+    fn uuid(&mut self) -> Uuid {
+        self.ticks += 1;
+        Uuid::from_u128(self.ticks)
+    }
+
+    fn now(&self) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + self.ticks as i64).unwrap()
+    }
+
+    fn stamp(&mut self) -> Stamp {
+        let id = ChangeSetId::from_uuid(self.uuid());
+        Stamp {
+            id,
+            at: self.now(),
+            actor: "tester".into(),
+            device_id: "device-a".into(),
+        }
+    }
+
+    fn change(&mut self, command: &str, detail: &str) -> NewChangeSet {
+        NewChangeSet {
+            stamp: self.stamp(),
+            command: command.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+/// A book with a small chart of accounts: four that hold dollars, one that holds shares,
+/// and a placeholder above the asset accounts.
+struct Fixture {
+    store: Store,
+    clock: Clock,
+    usd: CommodityId,
+    assets: AccountId,
+    checking: AccountId,
+    savings: AccountId,
+    brokerage: AccountId,
+    groceries: AccountId,
+    salary: AccountId,
+}
+
+fn fixture() -> Fixture {
+    fixture_in(Store::in_memory().unwrap())
+}
+
+fn fixture_in(mut store: Store) -> Fixture {
+    let mut clock = Clock::new();
+    let scale = |places| Scale::new(places).unwrap();
+    let usd = Commodity::new(
+        CommodityId::from_uuid(clock.uuid()),
+        CommodityKind::Currency,
+        "USD",
+        "US dollar",
+        scale(2),
+    )
+    .unwrap();
+    let shares = Commodity::new(
+        CommodityId::from_uuid(clock.uuid()),
+        CommodityKind::Security,
+        "ACME",
+        "Acme Corporation",
+        scale(0),
+    )
+    .unwrap();
+
+    let mut account = |name: &str, kind, parent, commodity, placeholder| Account {
+        id: AccountId::from_uuid(clock.uuid()),
+        parent,
+        name: name.into(),
+        code: None,
+        kind,
+        commodity,
+        placeholder,
+        hidden: false,
+    };
+    let assets = account("Assets", AccountKind::Asset, None, usd.id, true);
+    let checking = account(
+        "Checking",
+        AccountKind::Asset,
+        Some(assets.id),
+        usd.id,
+        false,
+    );
+    let savings = account(
+        "Savings",
+        AccountKind::Asset,
+        Some(assets.id),
+        usd.id,
+        false,
+    );
+    let brokerage = account(
+        "Brokerage",
+        AccountKind::Asset,
+        Some(assets.id),
+        shares.id,
+        false,
+    );
+    let groceries = account("Groceries", AccountKind::Expense, None, usd.id, false);
+    let salary = account("Salary", AccountKind::Income, None, usd.id, false);
+    let accounts = [
+        &assets, &checking, &savings, &brokerage, &groceries, &salary,
+    ];
+
+    let book = BookId::from_uuid(clock.uuid());
+    let created_at = clock.now();
+    store
+        .write(&clock.change("book.create", "Test book"), |writer| {
+            writer.insert_commodity(&usd)?;
+            writer.insert_commodity(&shares)?;
+            writer.insert_book(book, "Test book", usd.id, created_at)?;
+            for (position, account) in accounts.iter().enumerate() {
+                writer.insert_account(account, position as i64)?;
+            }
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+
+    Fixture {
+        store,
+        usd: usd.id,
+        assets: assets.id,
+        checking: checking.id,
+        savings: savings.id,
+        brokerage: brokerage.id,
+        groceries: groceries.id,
+        salary: salary.id,
+        clock,
+    }
+}
+
+impl Fixture {
+    /// Builds a transaction in dollars from (account, value, quantity) triples.
+    fn transaction(&mut self, description: &str, splits: &[(AccountId, i64, i64)]) -> Transaction {
+        Transaction {
+            id: TransactionId::from_uuid(self.clock.uuid()),
+            post_date: Date::constant(2026, 11, 16),
+            currency: self.usd,
+            description: description.into(),
+            number: None,
+            splits: splits
+                .iter()
+                .map(|(account, value, quantity)| Split {
+                    id: SplitId::from_uuid(self.clock.uuid()),
+                    account: *account,
+                    value: Amount::from_minor(*value),
+                    quantity: Amount::from_minor(*quantity),
+                    memo: String::new(),
+                    reconcile: ReconcileState::Unreconciled,
+                })
+                .collect(),
+        }
+    }
+
+    fn try_post(&mut self, transaction: &Transaction) -> Result<Committed<()>, StoreError> {
+        let new = self
+            .clock
+            .change("transaction.post", &transaction.description);
+        let entered_at = self.clock.now();
+        self.store.write(&new, |writer| {
+            writer.insert_transaction(transaction, entered_at)
+        })
+    }
+
+    /// Moves `amount` from one dollar account to another.
+    fn transfer(
+        &mut self,
+        description: &str,
+        from: AccountId,
+        to: AccountId,
+        amount: i64,
+    ) -> Transaction {
+        let transaction = self.transaction(
+            description,
+            &[(to, amount, amount), (from, -amount, -amount)],
+        );
+        self.try_post(&transaction).unwrap();
+        transaction
+    }
+
+    fn undo(&mut self) -> bool {
+        let stamp = self.clock.stamp();
+        self.store.undo(&stamp).unwrap().is_some()
+    }
+
+    fn redo(&mut self) -> bool {
+        let stamp = self.clock.stamp();
+        self.store.redo(&stamp).unwrap().is_some()
+    }
+
+    fn balance(&self, account: AccountId) -> i64 {
+        self.balances()[&account]
+    }
+
+    fn balances(&self) -> HashMap<AccountId, i64> {
+        self.store
+            .read()
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.account.id, row.balance.minor()))
+            .collect()
+    }
+
+    fn digest(&self) -> String {
+        self.store.content_digest().unwrap()
+    }
+
+    fn assert_healthy(&self) {
+        assert_eq!(self.store.verify().unwrap(), Vec::<Problem>::new());
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Books on disk
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_book_created_on_disk_can_be_opened_again_with_everything_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("household");
+
+    let (digest, checking) = {
+        let mut book = fixture_in(Store::create(&path).unwrap());
+        let (salary, checking) = (book.salary, book.checking);
+        book.transfer("Pay", salary, checking, 250_000);
+        (book.digest(), checking)
+    };
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.content_digest().unwrap(), digest);
+    assert_eq!(reopened.verify().unwrap(), Vec::<Problem>::new());
+    assert_eq!(reopened.read().book().unwrap().unwrap().name, "Test book");
+    let balance = reopened
+        .read()
+        .accounts()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.account.id == checking)
+        .unwrap()
+        .balance;
+    assert_eq!(balance, Amount::from_minor(250_000));
+}
+
+#[test]
+fn a_book_is_never_created_on_top_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Store::create(dir.path()).unwrap());
+    assert!(matches!(
+        Store::create(dir.path()),
+        Err(StoreError::AlreadyExists { .. })
+    ));
+}
+
+#[test]
+fn a_folder_or_database_that_is_not_a_book_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        Store::open(dir.path()),
+        Err(StoreError::NotABook { .. })
+    ));
+
+    // Some other application's SQLite file, sitting where a book's database would be.
+    let other = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    other
+        .execute_batch("CREATE TABLE notes (body TEXT);")
+        .unwrap();
+    drop(other);
+    assert!(matches!(
+        Store::open(dir.path()),
+        Err(StoreError::NotABook { .. })
+    ));
+}
+
+// ---------------------------------------------------------------------------------------
+// Every write is recorded
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn posting_a_transaction_records_one_change_set_with_a_change_for_every_row() {
+    let mut book = fixture();
+    let (salary, checking) = (book.salary, book.checking);
+    let transaction = book.transaction(
+        "Pay",
+        &[(checking, 250_000, 250_000), (salary, -250_000, -250_000)],
+    );
+
+    let committed = book.try_post(&transaction).unwrap();
+
+    let set = committed
+        .change_set
+        .expect("a write that alters rows is recorded");
+    assert_eq!(set.kind, ChangeKind::Do);
+    assert_eq!(set.command, "transaction.post");
+    assert_eq!(set.detail, "Pay");
+    assert_eq!(set.actor, "tester");
+
+    let changes = book.store.read().changes_of(set.id).unwrap();
+    let summary: Vec<(&str, ChangeOp)> = changes.iter().map(|c| (c.table.as_str(), c.op)).collect();
+    assert_eq!(
+        summary,
+        [
+            ("txn", ChangeOp::Insert),
+            ("split", ChangeOp::Insert),
+            ("split", ChangeOp::Insert)
+        ]
+    );
+    assert!(
+        changes
+            .iter()
+            .all(|change| change.before.is_none() && change.after.is_some())
+    );
+    assert_eq!(committed.touched.len(), 3);
+
+    assert_eq!(book.balance(checking), 250_000);
+    assert_eq!(book.balance(salary), -250_000);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_write_that_alters_nothing_leaves_no_change_set_behind() {
+    let mut book = fixture();
+    let before = book.store.read().history(100).unwrap().len();
+
+    let new = book.clock.change("nothing", "");
+    let committed = book.store.write(&new, |_| Ok::<_, StoreError>(42)).unwrap();
+
+    assert_eq!(committed.value, 42);
+    assert!(committed.change_set.is_none());
+    assert_eq!(book.store.read().history(100).unwrap().len(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_write_that_fails_part_way_leaves_nothing_behind() {
+    let mut book = fixture();
+    let digest = book.digest();
+    let history = book.store.read().history(100).unwrap().len();
+    let (salary, checking) = (book.salary, book.checking);
+    let transaction = book.transaction("Pay", &[(checking, 100, 100), (salary, -100, -100)]);
+
+    let new = book.clock.change("transaction.post", "Pay");
+    let entered_at = book.clock.now();
+    let result: Result<Committed<()>, StoreError> = book.store.write(&new, |writer| {
+        writer.insert_transaction(&transaction, entered_at)?;
+        Err(StoreError::Corrupt {
+            what: "something went wrong after the rows were written".into(),
+        })
+    });
+
+    assert!(result.is_err());
+    assert_eq!(book.digest(), digest);
+    assert_eq!(book.store.read().history(100).unwrap().len(), history);
+    book.assert_healthy();
+}
+
+#[test]
+fn the_database_itself_refuses_a_write_made_outside_a_change_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (salary, checking) = (book.salary, book.checking);
+    book.transfer("Pay", salary, checking, 250_000);
+    let digest = book.digest();
+
+    // Another program opens the same file and tries to edit the ledger directly.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    for sql in [
+        "UPDATE split SET value = value + 1, quantity = quantity + 1",
+        "DELETE FROM split",
+        "UPDATE account SET name = 'Hidden'",
+        "INSERT INTO commodity (id, kind, code, name, scale) VALUES ('x', 'other', 'X', 'X', 0)",
+    ] {
+        let error = outsider.execute(sql, []).unwrap_err().to_string();
+        assert!(error.contains("outside a change set"), "{sql}: {error}");
+    }
+    drop(outsider);
+
+    assert_eq!(book.digest(), digest);
+    book.assert_healthy();
+}
+
+// ---------------------------------------------------------------------------------------
+// Every write balances
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn an_unbalanced_transaction_is_stopped_at_the_commit_and_nothing_is_stored() {
+    let mut book = fixture();
+    let digest = book.digest();
+    let (groceries, checking) = (book.groceries, book.checking);
+    let lopsided = book.transaction(
+        "Shop",
+        &[(groceries, 5_420, 5_420), (checking, -5_400, -5_400)],
+    );
+
+    let error = book.try_post(&lopsided).unwrap_err();
+
+    assert!(
+        matches!(&error, StoreError::Unbalanced { txn, imbalance: 20 } if *txn == lopsided.id.to_string()),
+        "{error}"
+    );
+    assert_eq!(book.digest(), digest);
+    assert_eq!(book.store.read().transaction_count().unwrap(), 0);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_transaction_with_no_splits_is_stopped_at_the_commit() {
+    let mut book = fixture();
+    let empty = book.transaction("Nothing", &[]);
+    assert!(matches!(
+        book.try_post(&empty),
+        Err(StoreError::NoSplits { .. })
+    ));
+    book.assert_healthy();
+}
+
+#[test]
+fn a_split_cannot_be_posted_to_a_placeholder_account() {
+    let mut book = fixture();
+    let (assets, salary) = (book.assets, book.salary);
+    let transaction = book.transaction("Pay", &[(assets, 100, 100), (salary, -100, -100)]);
+    assert!(matches!(
+        book.try_post(&transaction),
+        Err(StoreError::BadSplit { .. })
+    ));
+    book.assert_healthy();
+}
+
+#[test]
+fn a_split_in_the_transaction_currency_must_carry_the_same_quantity_as_value() {
+    let mut book = fixture();
+    let (checking, salary) = (book.checking, book.salary);
+    let transaction = book.transaction("Pay", &[(checking, 100, 99), (salary, -100, -100)]);
+    assert!(matches!(
+        book.try_post(&transaction),
+        Err(StoreError::BadSplit { .. })
+    ));
+}
+
+#[test]
+fn buying_shares_holds_a_quantity_of_shares_and_a_value_in_dollars() {
+    let mut book = fixture();
+    let (brokerage, checking) = (book.brokerage, book.checking);
+    // Ten shares for 1,500.00.
+    let purchase = book.transaction(
+        "Buy ACME",
+        &[(brokerage, 150_000, 10), (checking, -150_000, -150_000)],
+    );
+
+    book.try_post(&purchase).unwrap();
+
+    assert_eq!(book.balance(brokerage), 10);
+    assert_eq!(book.balance(checking), -150_000);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_share_purchase_whose_value_and_quantity_disagree_in_sign_is_refused() {
+    let mut book = fixture();
+    let (brokerage, checking) = (book.brokerage, book.checking);
+    let purchase = book.transaction(
+        "Buy ACME",
+        &[(brokerage, 150_000, -10), (checking, -150_000, -150_000)],
+    );
+    assert!(matches!(
+        book.try_post(&purchase),
+        Err(StoreError::BadSplit { .. })
+    ));
+}
+
+// ---------------------------------------------------------------------------------------
+// Every write is reversible
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn undo_restores_the_book_exactly_and_redo_restores_it_again() {
+    let mut book = fixture();
+    let (salary, checking, groceries) = (book.salary, book.checking, book.groceries);
+    book.transfer("Pay", salary, checking, 250_000);
+    let after_pay = book.digest();
+    book.transfer("Shop", checking, groceries, 5_420);
+    let after_shop = book.digest();
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), after_pay);
+    assert_eq!(book.balance(groceries), 0);
+    assert_eq!(book.balance(checking), 250_000);
+
+    assert!(book.redo());
+    assert_eq!(book.digest(), after_shop);
+    assert_eq!(book.balance(groceries), 5_420);
+    assert_eq!(book.balance(checking), 244_580);
+    book.assert_healthy();
+}
+
+#[test]
+fn undo_is_itself_recorded_and_history_is_never_rewritten() {
+    let mut book = fixture();
+    let (salary, checking) = (book.salary, book.checking);
+    book.transfer("Pay", salary, checking, 250_000);
+    book.undo();
+    book.redo();
+
+    let history = book.store.read().history(10).unwrap();
+    let kinds: Vec<ChangeKind> = history.iter().map(|entry| entry.set.kind).collect();
+    // Newest first: the redo, the undo, the payment, and the book's creation.
+    assert_eq!(
+        kinds,
+        [
+            ChangeKind::Redo,
+            ChangeKind::Undo,
+            ChangeKind::Do,
+            ChangeKind::Do
+        ]
+    );
+
+    let (redo, undo, pay) = (&history[0], &history[1], &history[2]);
+    assert_eq!(undo.set.reverts, Some(pay.set.id));
+    assert_eq!(redo.set.reverts, Some(undo.set.id));
+    assert_eq!(
+        (redo.reverted, undo.reverted, pay.reverted),
+        (false, true, true)
+    );
+    // A reversal carries the description of what it reverses.
+    assert_eq!(undo.set.detail, "Pay");
+    assert_eq!(redo.set.command, "transaction.post");
+    assert_eq!(pay.changes, 3);
+    book.assert_healthy();
+}
+
+#[test]
+fn undo_walks_back_one_action_at_a_time_then_stops() {
+    let mut book = fixture();
+    let (salary, checking, savings) = (book.salary, book.checking, book.savings);
+    let empty = book.digest();
+    book.transfer("Pay", salary, checking, 250_000);
+    let one = book.digest();
+    book.transfer("Save", checking, savings, 50_000);
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), one);
+    assert!(book.undo());
+    assert_eq!(book.digest(), empty);
+
+    // The next undo reverses the book's own creation, and after that there is nothing left.
+    assert!(book.undo());
+    assert!(book.store.read().book().unwrap().is_none());
+    assert!(!book.undo());
+    book.assert_healthy();
+}
+
+#[test]
+fn a_new_action_empties_the_redo_stack() {
+    let mut book = fixture();
+    let (salary, checking, savings) = (book.salary, book.checking, book.savings);
+    book.transfer("Pay", salary, checking, 250_000);
+    book.undo();
+    book.transfer("Bonus", salary, savings, 10_000);
+
+    assert!(!book.redo(), "the undone payment can no longer be redone");
+    assert_eq!(book.balance(checking), 0);
+    assert_eq!(book.balance(savings), 10_000);
+
+    // Undo now reverses the bonus, and redo brings back the bonus, not the payment.
+    assert!(book.undo());
+    assert!(book.redo());
+    assert_eq!(book.balance(savings), 10_000);
+    assert_eq!(book.balance(checking), 0);
+    book.assert_healthy();
+}
+
+#[test]
+fn redo_replays_undone_actions_in_their_original_order() {
+    let mut book = fixture();
+    let (salary, checking, savings) = (book.salary, book.checking, book.savings);
+    book.transfer("Pay", salary, checking, 250_000);
+    let one = book.digest();
+    book.transfer("Save", checking, savings, 50_000);
+    let two = book.digest();
+
+    book.undo();
+    book.undo();
+    assert!(book.redo());
+    assert_eq!(book.digest(), one);
+    assert!(book.redo());
+    assert_eq!(book.digest(), two);
+    assert!(!book.redo());
+    book.assert_healthy();
+}
+
+// ---------------------------------------------------------------------------------------
+// The history is sealed
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn each_change_set_is_chained_to_the_one_before_it() {
+    let mut book = fixture();
+    let (salary, checking) = (book.salary, book.checking);
+    book.transfer("Pay", salary, checking, 250_000);
+    book.transfer("Bonus", salary, checking, 10_000);
+
+    let history = book.store.read().history(10).unwrap();
+    let (bonus, pay, create) = (&history[0].set, &history[1].set, &history[2].set);
+    assert_eq!(create.prev_hash, None);
+    assert_eq!(pay.prev_hash.as_deref(), Some(create.hash.as_str()));
+    assert_eq!(bonus.prev_hash.as_deref(), Some(pay.hash.as_str()));
+    assert!(create.hlc < pay.hlc && pay.hlc < bonus.hlc);
+}
+
+#[test]
+fn altering_recorded_history_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (salary, checking) = (book.salary, book.checking);
+    book.transfer("Pay", salary, checking, 250_000);
+    book.transfer("Bonus", salary, checking, 10_000);
+    book.assert_healthy();
+
+    // Someone edits the record of the payment after the fact.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    let edited = outsider
+        .execute(
+            "UPDATE change SET after = replace(after, '250000', '150000') WHERE tbl = 'split'",
+            [],
+        )
+        .unwrap();
+    assert!(edited > 0);
+    drop(outsider);
+
+    let problems = book.store.verify().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| matches!(problem, Problem::HistoryAltered { .. })),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn removing_a_change_set_from_the_middle_of_history_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (salary, checking) = (book.salary, book.checking);
+    book.transfer("Pay", salary, checking, 250_000);
+    book.transfer("Bonus", salary, checking, 10_000);
+
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    outsider
+        .execute_batch(
+            "DELETE FROM change WHERE change_set_id = (SELECT id FROM change_set WHERE detail = 'Pay');
+             DELETE FROM change_set WHERE detail = 'Pay';",
+        )
+        .unwrap();
+    drop(outsider);
+
+    let problems = book.store.verify().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| matches!(problem, Problem::HistoryUnlinked { .. })),
+        "{problems:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Properties: the promises hold for any sequence of actions
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Action {
+    Transfer { from: usize, to: usize, amount: i64 },
+    Undo,
+    Redo,
+}
+
+fn action() -> impl Strategy<Value = Action> {
+    prop_oneof![
+        4 => (0..4_usize, 0..4_usize, 1..10_000_000_i64)
+            .prop_map(|(from, to, amount)| Action::Transfer { from, to, amount }),
+        2 => Just(Action::Undo),
+        1 => Just(Action::Redo),
+    ]
+}
+
+/// What the balances should be, worked out without a database: a stack of transfers in
+/// effect and a stack of transfers undone.
+#[derive(Default)]
+struct Model {
+    done: Vec<(usize, usize, i64)>,
+    undone: Vec<(usize, usize, i64)>,
+}
+
+impl Model {
+    fn balances(&self) -> [i64; 4] {
+        let mut balances = [0; 4];
+        for (from, to, amount) in &self.done {
+            balances[*to] += amount;
+            balances[*from] -= amount;
+        }
+        balances
+    }
+}
+
+/// Runs a sequence of actions against a real store and the model side by side.
+fn run(book: &mut Fixture, actions: &[Action]) -> Result<Model, TestCaseError> {
+    let accounts = [book.checking, book.savings, book.groceries, book.salary];
+    let mut model = Model::default();
+    for action in actions {
+        match action {
+            Action::Transfer { from, to, amount } => {
+                book.transfer("Transfer", accounts[*from], accounts[*to], *amount);
+                model.done.push((*from, *to, *amount));
+                model.undone.clear();
+            }
+            // The model stops at the first transfer; the store could go on to undo the
+            // book's creation, which is not what this property is about.
+            Action::Undo => {
+                if let Some(transfer) = model.done.pop() {
+                    prop_assert!(book.undo());
+                    model.undone.push(transfer);
+                }
+            }
+            Action::Redo => {
+                let redone = book.redo();
+                match model.undone.pop() {
+                    Some(transfer) => {
+                        prop_assert!(redone);
+                        model.done.push(transfer);
+                    }
+                    None => prop_assert!(!redone),
+                }
+            }
+        }
+        let expected = model.balances();
+        let actual = book.balances();
+        for (index, account) in accounts.iter().enumerate() {
+            prop_assert_eq!(
+                actual[account],
+                expected[index],
+                "account {} after {:?}",
+                index,
+                action
+            );
+        }
+    }
+    Ok(model)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn balances_always_equal_the_sum_of_the_transfers_in_effect(
+        actions in proptest::collection::vec(action(), 0..30),
+    ) {
+        let mut book = fixture();
+        run(&mut book, &actions)?;
+        prop_assert_eq!(book.store.verify().unwrap(), Vec::<Problem>::new());
+    }
+
+    #[test]
+    fn undoing_everything_and_redoing_everything_returns_each_earlier_state_exactly(
+        transfers in proptest::collection::vec((0..4_usize, 0..4_usize, 1..10_000_000_i64), 1..12),
+    ) {
+        let mut book = fixture();
+        let accounts = [book.checking, book.savings, book.groceries, book.salary];
+        let mut digests = vec![book.digest()];
+        for (from, to, amount) in &transfers {
+            book.transfer("Transfer", accounts[*from], accounts[*to], *amount);
+            digests.push(book.digest());
+        }
+
+        for expected in digests.iter().rev().skip(1) {
+            prop_assert!(book.undo());
+            prop_assert_eq!(&book.digest(), expected);
+        }
+        for expected in digests.iter().skip(1) {
+            prop_assert!(book.redo());
+            prop_assert_eq!(&book.digest(), expected);
+        }
+        prop_assert!(!book.redo());
+        prop_assert_eq!(book.store.verify().unwrap(), Vec::<Problem>::new());
+    }
+
+    /// The proof that the history is complete: a second, empty book fed nothing but the
+    /// first book's recorded changes ends up holding exactly the same data. This is the
+    /// property that sync between devices will rest on.
+    #[test]
+    fn replaying_the_recorded_changes_onto_an_empty_book_rebuilds_it_exactly(
+        actions in proptest::collection::vec(action(), 0..30),
+    ) {
+        let mut original = fixture();
+        run(&mut original, &actions)?;
+        let changes = original.store.read().changes_since(0).unwrap();
+
+        let mut copy = Store::in_memory().unwrap();
+        let mut clock = Clock::new();
+        copy.write(&clock.change("history.replay", ""), |writer| {
+            for change in &changes {
+                writer.apply(change, Direction::Forward)?;
+            }
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+
+        prop_assert_eq!(copy.content_digest().unwrap(), original.digest());
+        prop_assert_eq!(copy.verify().unwrap(), Vec::<Problem>::new());
+    }
+}

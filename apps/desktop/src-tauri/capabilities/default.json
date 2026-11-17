@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the main window may ask of the shell: its own commands and events, nothing else. Folder pickers are opened by the shell itself, so the window needs no file access.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

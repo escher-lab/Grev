@@ -1,0 +1,24 @@
+//! The application service.
+//!
+//! Everything that wants something from a book asks here: the desktop app, the command
+//! line, and whatever comes later. There are two verbs. [`App::dispatch`] takes a
+//! [`Command`] and changes the book; [`App::query`] takes a [`Query`] and reads it.
+//!
+//! Commands, queries and their results are plain data that can be written as JSON, so
+//! the same calls travel unchanged over the desktop app's bridge or a local HTTP port.
+//! Their TypeScript definitions are generated from the Rust types in [`api`]; see
+//! [`typescript_bindings`].
+
+mod accounts;
+mod app;
+mod bindings;
+mod chart;
+mod environment;
+mod error;
+
+pub mod api;
+
+pub use app::{App, NewBook, commands, known_currencies};
+pub use bindings::typescript_bindings;
+pub use environment::{Environment, Identity, SystemEnvironment};
+pub use error::AppError;

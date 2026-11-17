@@ -1,0 +1,291 @@
+//! The `books` command, run as a person or a script would run it.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+/// A throwaway folder for one test: a place for a book, and a place for the settings the
+/// command would otherwise keep in the real user's profile.
+struct Sandbox {
+    dir: tempfile::TempDir,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn book(&self) -> String {
+        self.path("book")
+    }
+
+    fn path(&self, name: &str) -> String {
+        let path: PathBuf = self.dir.path().join(name);
+        path.to_str().unwrap().to_owned()
+    }
+
+    fn run(&self, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_books"))
+            .args(arguments)
+            .env("BOOKS_CONFIG_DIR", self.dir.path().join("settings"))
+            .output()
+            .unwrap()
+    }
+
+    /// Runs a command that is expected to succeed and returns what it printed.
+    fn ok(&self, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        assert!(
+            output.status.success(),
+            "`books {}` failed:\n{}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// A new book with one payment and one purchase in it.
+    fn with_two_transactions() -> Self {
+        let sandbox = Self::new();
+        let book = sandbox.book();
+        sandbox.ok(&["new", &book, "--name", "Household"]);
+        sandbox.ok(&[
+            "post",
+            &book,
+            "--date",
+            "2026-11-01",
+            "-d",
+            "November pay",
+            "-s",
+            "Checking=2500.00",
+            "-s",
+            "Salary=-2500.00",
+        ]);
+        sandbox.ok(&[
+            "post",
+            &book,
+            "--date",
+            "2026-11-14",
+            "-d",
+            "Weekly shop",
+            "-s",
+            "Groceries=54.20",
+            "-s",
+            "Checking=-54.20",
+        ]);
+        sandbox
+    }
+}
+
+fn line_for<'a>(text: &'a str, label: &str) -> &'a str {
+    text.lines()
+        .find(|line| line.trim_start().starts_with(label))
+        .unwrap_or_else(|| panic!("no line for `{label}` in:\n{text}"))
+}
+
+#[test]
+fn a_book_can_be_created_posted_to_and_read_back() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+
+    let created = sandbox.ok(&["new", &book, "--name", "Household", "--currency", "EUR"]);
+    assert!(
+        created.contains("Created the book `Household`") && created.contains("EUR, 21 accounts"),
+        "{created}"
+    );
+
+    let posted = sandbox.ok(&[
+        "post",
+        &book,
+        "--date",
+        "2026-11-01",
+        "-d",
+        "November pay",
+        "-s",
+        "Checking=2500.00",
+        "-s",
+        "Salary=-2500.00",
+    ]);
+    assert_eq!(posted, "Posted `November pay`.\n");
+
+    let accounts = sandbox.ok(&["accounts", &book]);
+    assert!(
+        line_for(&accounts, "Checking").ends_with("2500.00 EUR"),
+        "{accounts}"
+    );
+    assert!(
+        line_for(&accounts, "Salary").ends_with("2500.00 EUR"),
+        "{accounts}"
+    );
+    assert!(
+        line_for(&accounts, "Net worth").ends_with("2500.00 EUR"),
+        "{accounts}"
+    );
+
+    let info = sandbox.ok(&["info", &book]);
+    assert!(line_for(&info, "Transactions").ends_with('1'), "{info}");
+}
+
+#[test]
+fn undo_and_redo_round_trip_and_the_history_shows_all_of_it() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+
+    assert_eq!(
+        sandbox.ok(&["undo", &book]),
+        "Undone: Post transaction `Weekly shop`.\n"
+    );
+    assert!(line_for(&sandbox.ok(&["accounts", &book]), "Checking").ends_with("2500.00 USD"));
+
+    assert_eq!(
+        sandbox.ok(&["redo", &book]),
+        "Redone: Post transaction `Weekly shop`.\n"
+    );
+    assert!(line_for(&sandbox.ok(&["accounts", &book]), "Checking").ends_with("2445.80 USD"));
+    assert_eq!(sandbox.ok(&["redo", &book]), "There is nothing to redo.\n");
+
+    let history = sandbox.ok(&["history", &book]);
+    let actions: Vec<&str> = history
+        .lines()
+        .map(|line| line.split("UTC  ").nth(1).unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "Redo: Post transaction `Weekly shop`",
+            "Undo: Post transaction `Weekly shop`  (redone)",
+            "Post transaction `Weekly shop`  (undone)",
+            "Post transaction `November pay`",
+            "Create book `Household`",
+        ]
+    );
+
+    let verified = sandbox.ok(&["verify", &book]);
+    assert!(verified.starts_with("The book is healthy"), "{verified}");
+}
+
+#[test]
+fn a_refused_command_exits_with_an_error_that_names_its_code() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+
+    let refused = sandbox.run(&[
+        "post",
+        &book,
+        "-d",
+        "Lopsided",
+        "-s",
+        "Groceries=10.00",
+        "-s",
+        "Checking=-9.00",
+    ]);
+
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.starts_with("error[transaction.unbalanced]:"),
+        "{message}"
+    );
+    assert!(
+        message.contains("debits exceed credits by 1.00 USD"),
+        "{message}"
+    );
+    // Nothing was posted.
+    assert!(line_for(&sandbox.ok(&["accounts", &book]), "Groceries").ends_with("54.20 USD"));
+}
+
+#[test]
+fn a_folder_that_is_not_a_book_is_reported_as_such() {
+    let sandbox = Sandbox::new();
+    let empty = sandbox.path("empty");
+    std::fs::create_dir(&empty).unwrap();
+
+    let output = sandbox.run(&["accounts", &empty]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error[store.not_a_book]:"));
+}
+
+#[test]
+fn json_output_is_the_engine_s_own_answer() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+
+    let accounts: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["accounts", &book, "--json"])).unwrap();
+    assert_eq!(accounts["totals"]["netWorth"], "2445.80");
+    assert_eq!(accounts["accounts"][1]["path"], "Assets:Checking");
+
+    let undone: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["--json", "undo", &book])).unwrap();
+    assert_eq!(undone["result"]["type"], "undone");
+    assert_eq!(undone["result"]["detail"], "Weekly shop");
+
+    let refused = sandbox.run(&[
+        "--json",
+        "post",
+        &book,
+        "-d",
+        "Bad",
+        "-s",
+        "Nowhere=1.00",
+        "-s",
+        "Checking=-1.00",
+    ]);
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "account.not_found");
+}
+
+#[test]
+fn a_share_purchase_gives_a_quantity_and_what_it_cost() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    sandbox.ok(&[
+        "add-account",
+        &book,
+        "Euro account",
+        "--parent",
+        "Assets",
+        "--commodity",
+        "EUR",
+    ]);
+
+    let posted = sandbox.ok(&[
+        "post",
+        &book,
+        "-d",
+        "Buy euros",
+        "-s",
+        "Euro account=100.00@108.50",
+        "-s",
+        "Checking=-108.50",
+    ]);
+    assert_eq!(posted, "Posted `Buy euros`.\n");
+
+    let accounts = sandbox.ok(&["accounts", &book]);
+    assert!(
+        line_for(&accounts, "Euro account").ends_with("100.00 EUR"),
+        "{accounts}"
+    );
+    assert!(
+        line_for(&accounts, "Assets").ends_with("mixed currencies"),
+        "{accounts}"
+    );
+    assert!(
+        accounts.contains("1 account(s) in other currencies are left out"),
+        "{accounts}"
+    );
+}
+
+#[test]
+fn the_typescript_bindings_can_be_printed_or_written() {
+    let sandbox = Sandbox::new();
+    let printed = sandbox.ok(&["bindings"]);
+    assert!(printed.contains("export type Command ="));
+
+    let file = sandbox.path("generated/bindings.ts");
+    sandbox.ok(&["bindings", "--out", &file]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), printed);
+}

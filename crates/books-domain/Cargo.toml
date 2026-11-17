@@ -1,0 +1,18 @@
+[package]
+name = "books-domain"
+description = "Pure accounting rules: money, commodities, accounts and transactions. No files, no database, no clock."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

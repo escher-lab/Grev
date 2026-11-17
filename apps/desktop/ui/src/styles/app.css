@@ -1,0 +1,266 @@
+/* This app's own layout, written against the Nordic Light tokens.
+ *
+ * tokens.css and base.css are the design system, copied in unchanged. This file adds only
+ * what the design system has no component for. It names no colour of its own: every
+ * colour is a token. Sides are logical (inline, block) so that a right-to-left language
+ * mirrors the layout without further work.
+ */
+
+/* --- the ink bar -------------------------------------------------------------- */
+
+.topbar {
+  align-items: center;
+}
+
+.topbar-name {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+
+.topbar-sections {
+  display: flex;
+  align-self: stretch;
+  gap: var(--space-5);
+}
+
+/* A section in the bar. The current one is underlined in the bar's own ink. */
+.topbar-section {
+  display: inline-flex;
+  align-items: center;
+  border-block-end: 3px solid transparent;
+  /* The matching space above keeps the word centred in the bar. */
+  border-block-start: 3px solid transparent;
+  color: var(--on-bar-muted);
+  text-decoration: none;
+}
+.topbar-section:hover {
+  color: var(--on-bar);
+}
+.topbar-section[aria-current="page"] {
+  color: var(--on-bar);
+  border-block-end-color: var(--on-bar);
+}
+
+.topbar-grow {
+  flex: 1;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* An action on the ink bar: the bar's ink, no edge, a full-size hit area. */
+.bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--target-min);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--on-bar);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.bar-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--on-bar) 18%, transparent);
+}
+.bar-button:disabled {
+  color: var(--on-bar-muted);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.icon {
+  flex: none;
+}
+
+/* --- the page ------------------------------------------------------------------ */
+
+/* The part of a screen that scrolls. The bar and the sidebar stay where they are. */
+.page {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+
+/* A fixed handful of tiles shares the full width, where the design system's default
+ * leaves room for more to be added. */
+.tiles.tiles-fit {
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+}
+
+.page > .tiles,
+.page > .control-strip,
+.page > .banner,
+.page > .card {
+  margin-block-end: var(--space-5);
+}
+
+.problem {
+  align-items: center;
+}
+.problem-text {
+  flex: 1;
+}
+.banner > .icon {
+  margin-block-start: 0.0625rem;
+}
+.problem > .icon {
+  margin-block-start: 0;
+}
+
+/* --- the sidebar's choices --------------------------------------------------------- */
+
+/* The design system styles .nav-item for links. Here each one filters the page rather
+ * than leading elsewhere, so it is a button, and needs a button's defaults removed. */
+button.nav-item {
+  inline-size: 100%;
+  border-width: 0 0 0 3px;
+  border-style: solid;
+  border-color: transparent;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* --- the chart of accounts ----------------------------------------------------------- */
+
+.accounts-search {
+  min-inline-size: 18rem;
+}
+
+/* Rows are exactly the design system's row height. The padding that would otherwise set
+ * it is dropped, and the fold control fills the row instead. */
+.accounts-table td {
+  block-size: 2.75rem;
+  padding-block: 0;
+}
+.accounts-table th:last-child,
+.accounts-table td:last-child {
+  inline-size: 16rem;
+  padding-inline-end: var(--space-4);
+}
+
+.accounts-table td.account-cell {
+  padding-inline-start: calc(var(--depth, 0) * var(--space-6));
+}
+
+.account-cell-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.accounts-table tr[data-depth="0"] .account-name {
+  font-weight: var(--weight-strong);
+}
+
+.account-code {
+  margin-inline-start: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+/* Folds and unfolds a group. A full-size hit area, though the mark itself is small. */
+.tree-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--target-min);
+  block-size: var(--target-min);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tree-toggle:hover {
+  color: var(--accent);
+}
+.tree-toggle .icon {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.tree-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+/* Holds the place of the fold control, so every name starts on the same line. */
+.tree-spacer {
+  flex: none;
+  inline-size: var(--target-min);
+}
+
+/* --- no book open --------------------------------------------------------------------- */
+
+.welcome {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+}
+
+/* The words sit on plain paper. The pattern is around them, never behind them. */
+.welcome-card {
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  padding: 0;
+}
+
+.empty h1 {
+  color: var(--ink);
+}
+.empty p {
+  margin: 0;
+}
+.empty .banner {
+  text-align: start;
+  margin-block-start: var(--space-2);
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-block-start: var(--space-5);
+}
+
+/* --- forms ------------------------------------------------------------------------------ */
+
+/* React Aria wraps a dialog in a modal element. This lets the drawer inside it take the
+ * full height of the window. */
+.drawer-modal {
+  display: flex;
+  block-size: 100%;
+}
+
+.field > input,
+.field > select {
+  inline-size: 100%;
+}
+
+/* A tick box and its sentence, with a full-size hit area. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--target-min);
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  accent-color: var(--accent);
+}
+
+.drawer .field-hint {
+  margin: 0;
+}

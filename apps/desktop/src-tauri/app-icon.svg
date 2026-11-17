@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The app icon: one tumbling block, the design system's ornament, on paper.
+     Its three faces are the system's three colours: paper, ink and cobalt
+     (the ground, ink and accent tokens in tokens.css). Every size of icon in icons/
+     is generated from this file with: pnpm tauri icon src-tauri/app-icon.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Books</title>
+  <rect x="32" y="32" width="960" height="960" rx="176" fill="#ffffff"/>
+  <g stroke="#000000" stroke-width="30" stroke-linejoin="round">
+    <path d="M512 176 803 344 512 512 221 344Z" fill="#ffffff"/>
+    <path d="M221 344 512 512 512 848 221 680Z" fill="#000000"/>
+    <path d="M512 512 803 344 803 680 512 848Z" fill="#0b47c0"/>
+  </g>
+</svg>

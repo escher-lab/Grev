@@ -1,0 +1,23 @@
+[package]
+name = "books-app"
+description = "The application service: the one entry point through which every command and query reaches a book."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+books-domain = { workspace = true }
+books-store = { workspace = true }
+directories = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

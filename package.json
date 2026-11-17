@@ -1,0 +1,17 @@
+{
+  "name": "books",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev:ui": "pnpm --filter @books/ui dev",
+    "build:ui": "pnpm --filter @books/ui build",
+    "check:ui": "pnpm --filter @books/ui check",
+    "test:ui": "pnpm --filter @books/ui test",
+    "tauri": "pnpm --filter @books/desktop tauri",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.8"
+  }
+}

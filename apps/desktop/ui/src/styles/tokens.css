@@ -1,0 +1,220 @@
+/* Nordic Light — design tokens (second edition, 2026-10-16)
+ *
+ * Ink and paper, with one cobalt accent. Restrained and exact: Scandinavian in its economy,
+ * Escher in its structure (figure and ground, shapes that tile without gaps, precise line),
+ * Sigma Computing in how it shows data (figures first, dense tables, one accent for what's
+ * selected). Legibility is a hard requirement: AAA contrast for body text, no meaning
+ * carried by colour alone.
+ *
+ * Every colour pair here was measured, not chosen by eye. Figures in comments are WCAG
+ * contrast ratios. Re-measure before changing any value.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* --- surfaces ------------------------------------------------------- */
+  --ground: #ffffff;          /* the page: paper */
+  --surface: #ffffff;         /* tiles, rows and panels are paper on paper; lines divide them */
+  --raised: #f5f5f2;          /* chrome: control strips, wells, a selected area's backdrop */
+  --border: #e2e2dd;          /* hairlines that divide tiles and rows (decorative: 1.3) */
+  --border-strong: #8f8f88;   /* edges of controls: fields, buttons, switches (3.25 on paper) */
+  --overlay: rgba(0, 0, 0, 0.32);
+
+  /* The ink bar across the top: figure on ground. Black in both modes. */
+  --bar: #000000;
+  --on-bar: #ffffff;          /* 21.0 on the bar */
+  --on-bar-muted: #b4b4ae;    /* 10.0 on the bar */
+
+  /* --- ink ------------------------------------------------------------- */
+  --ink: #000000;             /* 21.0 on paper, 19.2 on raised: figure on ground */
+  --muted: #4f4f4a;           /* 8.24 on paper, 7.54 on raised: AAA */
+  --faint: #77776f;           /* placeholders and decoration only (4.51): never body text */
+
+  /* --- accent ---------------------------------------------------------- */
+  /* One cobalt, for what is interactive and what is selected: primary buttons, links, the
+   * current tab, a selected row, focus, and a chart's single series. Never decoration. */
+  --accent: #0b47c0;          /* 7.85 on paper, 7.18 on raised */
+  --accent-hover: #093a9e;    /* 9.95 on paper */
+  --accent-soft: #e9eefb;     /* selection backdrop; accent text on it: 6.76 */
+  --on-accent: #ffffff;       /* 7.85 on accent */
+
+  /* --- meaning ---------------------------------------------------------- */
+  /* Green and red mean money in and out, and status. Warning and negative measure
+   * DeltaE 1.1 apart under deuteranopia: status ALWAYS ships an icon and a word. */
+  --positive: #1b6a45;        /* 6.57 on paper */
+  --positive-soft: #e2efe7;
+  --negative: #a32c22;        /* 7.14 on paper */
+  --negative-soft: #f8e7e4;   /* negative text on it: 5.97 */
+  --warning: #7a5310;         /* 6.84 on paper */
+  --warning-soft: #f6eedc;    /* warning text on it: 5.92 */
+
+  /* --- chart series ----------------------------------------------------- */
+  /* A chart with ONE series uses --accent. Two or more use these slots, in order, never
+   * cycled: every adjacent pair clears the CVD and normal-vision floors in both modes.
+   * Slots 3 and 4 fall below 3:1 on paper: those charts carry direct labels or a table. */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #eda100;
+  --chart-5: #e87ba4;
+  --chart-6: #008300;
+  --chart-7: #4a3aa7;
+  --chart-8: #e34948;
+  --chart-grid: #e2e2dd;
+  --chart-axis: #77776f;
+
+  /* --- type ------------------------------------------------------------- */
+  /* One grotesk for everything, figures included (tabular), bundled with the app rather
+   * than fetched. Monospace is for code and file paths only. No serif in the interface;
+   * an app may use one for content that calls for it (a painting's title on its label). */
+  --font-sans: "Hanken Grotesk Variable", "Hanken Grotesk", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 16px base. 13px is the floor, unless the person asks for smaller (an app may scale the
+   * whole set). */
+  --text-caption: 0.8125rem;  /* 13px */
+  --text-sm: 0.875rem;        /* 14px */
+  --text-base: 1rem;          /* 16px */
+  --text-lg: 1.125rem;        /* 18px */
+  --text-xl: 1.3125rem;       /* 21px */
+  --text-2xl: 1.625rem;       /* 26px: page titles, figures in tiles */
+  --text-3xl: 2rem;           /* 32px */
+
+  --leading-tight: 1.2;
+  --leading-snug: 1.4;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.75;
+
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 650;
+
+  --measure: 68ch;            /* max line length for prose */
+
+  /* --- space (4px grid) --------------------------------------------------- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* --- shape and line ----------------------------------------------------- */
+  /* Precise, as if cut: small corners, hairlines, and one heavier rule in ink to head a
+   * table or a group. */
+  --radius-sm: 2px;
+  --radius: 4px;
+  --radius-lg: 6px;
+  --radius-pill: 999px;
+  --border-width: 1px;
+  --rule-width: 2px;          /* the ink rule over a table or a set of tools */
+
+  /* Depth only for what floats over the page: drawers, menus, dialogs. Never on tiles. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.06), 0 10px 24px rgba(0, 0, 0, 0.10);
+
+  /* --- controls ----------------------------------------------------------- */
+  --control-h-sm: 2rem;       /* 32px: dense toolbars only */
+  --control-h: 2.5rem;        /* 40px: default */
+  --control-h-lg: 3rem;       /* 48px */
+  --target-min: 44px;         /* minimum hit area for any standalone control */
+
+  /* Focus must be unmissable. This is an accessibility guarantee, not a style. */
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+
+  /* --- motion -------------------------------------------------------------- */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Dark is SELECTED, not inverted: a near-black ground, light ink and a lighter cobalt.
+ * Declared under both scopes so an explicit theme choice wins either way. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --ground: #161616;
+    --surface: #1c1c1c;
+    --raised: #262626;
+    --border: #333331;
+    --border-strong: #6a6a63;   /* 3.13 on surface */
+    --overlay: rgba(0, 0, 0, 0.55);
+
+    --ink: #f4f4f0;             /* 16.41 on ground, 15.46 on surface */
+    --muted: #b1b1aa;           /* 8.39 on ground, 7.90 on surface */
+    --faint: #7c7c76;
+
+    --accent: #8ab4ff;          /* 8.66 on ground, 8.16 on surface */
+    --accent-hover: #a8c7ff;
+    --accent-soft: #1a2740;     /* accent text on it: 7.14 */
+    --on-accent: #0a1630;       /* 8.59 on accent */
+
+    --positive: #77c79e;        /* 9.00 on ground */
+    --positive-soft: #1c2d24;
+    --negative: #f0928b;        /* 7.92 on ground */
+    --negative-soft: #33201d;
+    --warning: #d6a445;         /* 7.98 on ground */
+    --warning-soft: #2e2617;
+
+    --chart-1: #3987e5;
+    --chart-2: #d95926;
+    --chart-3: #199e70;
+    --chart-4: #c98500;
+    --chart-5: #d55181;
+    --chart-6: #008300;
+    --chart-7: #9085e9;
+    --chart-8: #e66767;
+    --chart-grid: #333331;
+    --chart-axis: #7c7c76;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.4), 0 10px 24px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ground: #161616;
+  --surface: #1c1c1c;
+  --raised: #262626;
+  --border: #333331;
+  --border-strong: #6a6a63;
+  --overlay: rgba(0, 0, 0, 0.55);
+
+  --ink: #f4f4f0;
+  --muted: #b1b1aa;
+  --faint: #7c7c76;
+
+  --accent: #8ab4ff;
+  --accent-hover: #a8c7ff;
+  --accent-soft: #1a2740;
+  --on-accent: #0a1630;
+
+  --positive: #77c79e;
+  --positive-soft: #1c2d24;
+  --negative: #f0928b;
+  --negative-soft: #33201d;
+  --warning: #d6a445;
+  --warning-soft: #2e2617;
+
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-6: #008300;
+  --chart-7: #9085e9;
+  --chart-8: #e66767;
+  --chart-grid: #333331;
+  --chart-axis: #7c7c76;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.4), 0 10px 24px rgba(0, 0, 0, 0.45);
+}
