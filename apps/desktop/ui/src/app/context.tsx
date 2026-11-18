@@ -37,6 +37,15 @@ export const keys = {
   transaction: (id: string) => ["book", "transaction", id] as const,
   transactionHistory: (id: string) => ["book", "transactionHistory", id] as const,
   suggest: (account: string, text: string) => ["book", "suggest", account, text] as const,
+  /** Everything about the inbox, so one instruction refreshes all of it. */
+  inbox: ["book", "inbox"],
+  /** One window of the inbox, for one account or all, one choice of lines, one filter. */
+  inboxRows: (account: string, show: string, filter: string) =>
+    ["book", "inbox", "rows", account, show, filter] as const,
+  inboxLine: (id: string) => ["book", "inbox", "line", id] as const,
+  statements: ["book", "statements"],
+  rules: ["book", "rules"],
+  testRule: (condition: string, from: string) => ["book", "testRule", condition, from] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

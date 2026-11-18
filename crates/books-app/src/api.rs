@@ -31,6 +31,27 @@ pub enum Command {
     DeleteTransaction(DeleteTransaction),
     /// Mark a transaction's splits in one account as cleared, or not.
     SetCleared(SetCleared),
+    /// Bring a bank statement's new lines into the inbox.
+    ImportStatement(ImportStatement),
+    /// Save a way of reading one bank's CSV files, new or changed.
+    SaveCsvLayout(SaveCsvLayout),
+    DeleteCsvLayout(LayoutRef),
+    /// Choose the account, and wording, a waiting line will be entered with.
+    ChooseForLine(ChooseForLine),
+    /// Enter waiting lines as their proposals say: as new transactions, as matches to
+    /// transactions already in the book, or as transfers.
+    EnterLines(EnterLines),
+    /// Match a waiting line to a transaction already in the book.
+    MatchLine(MatchLine),
+    /// Put waiting lines aside.
+    DismissLines(LineIds),
+    /// Bring lines put aside back to the inbox.
+    RestoreLines(LineIds),
+    CreateRule(RuleInput),
+    EditRule(EditRule),
+    /// Give a rule another place in the order rules are tried in.
+    MoveRule(MoveRule),
+    DeleteRule(RuleRef),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -199,10 +220,29 @@ pub enum CommandResult {
     TransactionEdited(Created),
     TransactionDeleted(Created),
     ClearedChanged(Created),
+    StatementImported(ImportedStatement),
+    LayoutSaved(Created),
+    LayoutDeleted(Created),
+    LineChosen(Created),
+    LinesEntered(Counted),
+    LineMatched(Created),
+    LinesDismissed(Counted),
+    LinesRestored(Counted),
+    RuleCreated(Created),
+    RuleEdited(Created),
+    RuleMoved(Created),
+    RuleDeleted(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
     NothingToRedo,
+}
+
+/// How many records a command acted on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Counted {
+    pub count: u32,
 }
 
 /// The record a command created or changed.
@@ -251,6 +291,17 @@ pub enum Query {
     Suggest(SuggestQuery),
     /// Everything ever done to one transaction.
     TransactionHistory(TransactionQuery),
+    /// What a statement file holds, and what importing it would bring in.
+    PreviewStatement(Box<PreviewStatement>),
+    /// Every imported statement, and the saved CSV layouts.
+    Statements,
+    /// One window of the inbox.
+    Inbox(InboxQuery),
+    /// One waiting line in full, with why it is proposed as it is.
+    InboxLine(LineQuery),
+    Rules,
+    /// How many lines and earlier transactions a rule's condition would match.
+    TestRule(TestRule),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -305,6 +356,12 @@ pub enum Answer {
     Transaction(TransactionView),
     Suggest(SuggestionsView),
     TransactionHistory(TransactionHistoryView),
+    PreviewStatement(StatementPreview),
+    Statements(StatementsView),
+    Inbox(InboxView),
+    InboxLine(InboxLineView),
+    Rules(RulesView),
+    TestRule(RuleTestView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -330,6 +387,8 @@ pub struct RegisterView {
     pub reconciled: String,
     /// Filter terms that could not be understood, and so were left out.
     pub ignored: Vec<String>,
+    /// How many lines from this account's bank statements wait in the inbox.
+    pub waiting: u32,
 }
 
 /// One transaction as an account's register shows it.
@@ -504,6 +563,8 @@ pub struct BookView {
     pub transaction_count: u32,
     pub created_at: String,
     pub undo: UndoState,
+    /// How many lines from bank statements wait in the inbox.
+    pub waiting_lines: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -713,6 +774,751 @@ pub struct ImportOutcome {
 }
 
 // ---------------------------------------------------------------------------------------
+// Bank statements
+// ---------------------------------------------------------------------------------------
+
+/// A statement file, as the interface read it from the person's disk.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementFile {
+    /// The file's name: kept with the statement, and a hint to its form.
+    pub file_name: String,
+    /// The file's bytes, in base64.
+    pub content: String,
+}
+
+/// How to read a statement file, where the file itself cannot say.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementReading {
+    /// For a CSV file, a saved layout to read it with.
+    #[serde(default)]
+    #[ts(optional)]
+    pub layout_id: Option<String>,
+    /// For a CSV file, a layout as the person set it out. Given with `layoutId`, it is
+    /// that saved layout as changed. With neither, a saved layout that recognises the file
+    /// is used, or one is proposed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub layout: Option<CsvLayoutView>,
+    /// For a QIF file whose dates could be read day first or month first, which.
+    #[serde(default)]
+    #[ts(optional)]
+    pub date_order: Option<DateOrder>,
+    /// The order the person writes dates in, for a file that leaves it open.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usual_date_order: Option<DateOrder>,
+    /// For a file holding several accounts' statements, which one, counting from 0.
+    #[serde(default)]
+    pub part: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewStatement {
+    pub file: StatementFile,
+    #[serde(default)]
+    pub reading: StatementReading,
+    /// The account to bring the lines into, by id or path. Leave out to have one proposed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportStatement {
+    pub file: StatementFile,
+    #[serde(default)]
+    pub reading: StatementReading,
+    /// The account to bring the lines into, by id or path.
+    pub account: String,
+}
+
+/// What importing a statement brought in.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedStatement {
+    /// The statement, or `null` when this very file was imported before and nothing new
+    /// came of it.
+    pub id: Option<String>,
+    /// New lines, now waiting in the inbox.
+    pub added: u32,
+    /// Lines the book already had.
+    pub already_imported: u32,
+    /// Lines that could not be read, or that have more decimal places than the account.
+    pub unreadable: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StatementFormat {
+    Ofx,
+    Qif,
+    Csv,
+    Camt,
+    Mt940,
+}
+
+/// The order of a date's parts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DateOrder {
+    Ymd,
+    Dmy,
+    Mdy,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DecimalMark {
+    Point,
+    Comma,
+}
+
+/// How to read one bank's CSV files. Columns count from 0.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvLayoutView {
+    pub version: u32,
+    /// A text encoding's label, such as `windows-1252`, or empty to work it out.
+    pub encoding: String,
+    /// What separates the columns: `,`, `;`, a tab or `|`.
+    pub delimiter: String,
+    /// Lines before the first row.
+    pub skip: u32,
+    /// Whether the first row names the columns.
+    pub header: bool,
+    pub date: Option<u32>,
+    pub date_order: DateOrder,
+    pub amount: AmountColumns,
+    pub decimal: DecimalMark,
+    /// Whether charges are written as positive figures.
+    pub negate: bool,
+    pub payee: Vec<u32>,
+    pub memo: Vec<u32>,
+    pub number: Option<u32>,
+    pub reference: Option<u32>,
+    pub balance: Option<u32>,
+}
+
+/// Where a CSV file keeps its amounts.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AmountColumns {
+    /// Not yet said.
+    Missing,
+    /// One column, negative for money out.
+    Signed(SignedAmount),
+    /// Money in and money out in columns of their own.
+    InOut(InOutAmounts),
+    /// One column of sizes, and another saying which way each went.
+    Marked(MarkedAmounts),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedAmount {
+    pub column: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InOutAmounts {
+    pub money_in: u32,
+    pub money_out: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkedAmounts {
+    pub column: u32,
+    pub marker: u32,
+    /// The marker values, such as `D` or `Debit`, that mean money out.
+    pub out: Vec<String>,
+}
+
+/// What a statement file holds, and what importing it would bring in.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementPreview {
+    pub format: StatementFormat,
+    /// How the bank names the account.
+    pub bank_account: Option<String>,
+    pub currency: Option<String>,
+    pub starts_on: Option<String>,
+    pub ends_on: Option<String>,
+    /// Balances the file states, as the account holder sees them, in the account's
+    /// commodity when there is one.
+    pub opening: Option<StatedBalance>,
+    pub closing: Option<StatedBalance>,
+    /// The account the lines would come into: the one asked for, or else the one this bank
+    /// account, or this CSV layout, went to last time.
+    pub account: Option<AccountRef>,
+    /// The first lines, as they would come in.
+    pub lines: Vec<PreviewLine>,
+    pub new_lines: u32,
+    pub already_imported: u32,
+    pub unreadable: u32,
+    pub problems: Vec<LineProblemView>,
+    /// Lines left out on purpose, counted.
+    pub notes: Vec<StatementNote>,
+    /// When the file holds several accounts' statements, each of them.
+    pub parts: Vec<StatementPart>,
+    /// For a file whose dates could be read day first or month first, how they were read.
+    pub date_order: Option<DateChoice>,
+    pub csv: Option<CsvPreview>,
+    /// When this very file was imported before.
+    pub imported_before: Option<ImportedBefore>,
+    /// Set when the file is in another currency than the account.
+    pub currency_mismatch: Option<CurrencyMismatch>,
+}
+
+/// An account, with what is needed to show it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRef {
+    pub id: String,
+    pub path: String,
+    pub kind: AccountKind,
+    pub commodity: CommodityView,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatedBalance {
+    pub amount: String,
+    pub date: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLine {
+    /// Which entry of the file it is, counting from 1.
+    pub entry: u32,
+    pub date: String,
+    pub payee: String,
+    pub memo: String,
+    /// Money in positive.
+    pub amount: String,
+    pub status: PreviewStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewStatus {
+    New,
+    AlreadyImported,
+    /// It has more decimal places than the account allows.
+    TooPrecise,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LineProblemView {
+    pub entry: u32,
+    /// `statement.line_date` or `statement.line_amount`.
+    pub code: String,
+    /// What was written where the date or amount should be.
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementNote {
+    /// Such as `statement.pending_left_out`.
+    pub code: String,
+    pub count: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementPart {
+    pub bank_account: Option<String>,
+    pub currency: Option<String>,
+    pub lines: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DateChoice {
+    pub order: DateOrder,
+    /// False when the dates could be read either way and this order was a guess.
+    pub certain: bool,
+}
+
+/// A CSV file as read through a layout.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvPreview {
+    pub layout: CsvLayoutView,
+    /// Whether the layout says where the dates and amounts are.
+    pub complete: bool,
+    /// The column names, or nothing when the file has no header row.
+    pub header: Vec<String>,
+    /// The first rows as written.
+    pub rows: Vec<Vec<String>>,
+    pub columns: u32,
+    pub total: u32,
+    /// The header row as a saved layout recognises it. Saved with a new layout.
+    pub signature: String,
+    /// The saved layout it was read with, if any.
+    pub saved: Option<SavedLayoutRef>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLayoutRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedBefore {
+    pub at: String,
+    pub account: AccountRef,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrencyMismatch {
+    /// The file's currency code.
+    pub file: String,
+    /// The account's commodity code.
+    pub account: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCsvLayout {
+    /// The layout to change. Leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub name: String,
+    /// The header row it recognises, as a preview gives it in `signature`.
+    pub signature: String,
+    pub layout: CsvLayoutView,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutRef {
+    pub id: String,
+}
+
+/// Every imported statement, newest first, and the saved CSV layouts.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementsView {
+    pub statements: Vec<StatementView>,
+    pub layouts: Vec<SavedLayoutView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementView {
+    pub id: String,
+    pub account: AccountRef,
+    pub format: StatementFormat,
+    pub file_name: String,
+    pub starts_on: Option<String>,
+    pub ends_on: Option<String>,
+    /// As the account holder sees them, in the account's commodity.
+    pub opening: Option<String>,
+    pub closing: Option<String>,
+    pub closing_date: Option<String>,
+    pub imported_at: String,
+    pub waiting: u32,
+    pub entered: u32,
+    pub matched: u32,
+    pub dismissed: u32,
+    /// Where the statement gives a closing balance: the book's own balance at that date,
+    /// and whether the two agree.
+    pub balance_check: Option<BalanceCheck>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BalanceCheck {
+    pub book: String,
+    pub agrees: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLayoutView {
+    pub id: String,
+    pub name: String,
+    /// The column names it recognises a file by.
+    pub columns: Vec<String>,
+    pub layout: CsvLayoutView,
+    /// How many statements have been read with it.
+    pub used: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// The inbox
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxShow {
+    /// Every waiting line.
+    #[default]
+    All,
+    /// Lines whose proposal is sure enough to enter without a look.
+    Ready,
+    /// Lines whose proposal is worth a look first.
+    Check,
+    /// Lines with nothing to go on, waiting for an account.
+    Choose,
+    /// Lines that look like ones already imported.
+    Duplicates,
+    /// Lines put aside.
+    Dismissed,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxQuery {
+    /// Only lines in this account, by id or path. Leave out for every account.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub show: InboxShow,
+    /// Which lines to list, in the filter language. `account:` looks at the proposed
+    /// account.
+    #[serde(default)]
+    pub filter: String,
+    pub offset: u32,
+    /// At most 1,000.
+    pub limit: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxView {
+    /// How many lines wait in the accounts asked about.
+    pub total_count: u32,
+    /// How many of those the choice of lines and the filter keep.
+    pub match_count: u32,
+    pub offset: u32,
+    pub rows: Vec<InboxRow>,
+    /// How many waiting lines there are of each kind, in the accounts asked about.
+    pub ready: u32,
+    pub check: u32,
+    pub choose: u32,
+    pub duplicates: u32,
+    pub dismissed: u32,
+    /// Every account with lines waiting, and how many.
+    pub accounts: Vec<InboxAccount>,
+    /// Filter terms that could not be understood, and so were left out.
+    pub ignored: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxAccount {
+    pub account: AccountRef,
+    pub waiting: u32,
+}
+
+/// One statement line as the inbox shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxRow {
+    pub line_id: String,
+    /// Its position among those the filter keeps, counting from 0.
+    pub index: u32,
+    /// The account whose statement it is on.
+    pub account: AccountRef,
+    pub date: String,
+    pub payee: String,
+    pub memo: String,
+    pub number: Option<String>,
+    /// In the account's commodity: money into the account positive.
+    pub amount: String,
+    /// What the transaction will be called.
+    pub description: String,
+    pub state: LineState,
+    pub level: ProposalLevel,
+    pub proposal: Proposal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LineState {
+    Waiting,
+    Entered,
+    Matched,
+    Dismissed,
+}
+
+/// How sure the inbox is of a line's proposal.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalLevel {
+    /// Sure enough to enter without a look: confidence 75 or more, a rule, or the
+    /// person's own choice.
+    Ready,
+    /// Worth a look first.
+    Check,
+    /// Nothing to go on: an account has to be chosen.
+    Choose,
+    /// It looks like a line already imported.
+    Duplicate,
+}
+
+/// What the inbox proposes doing with a line.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Proposal {
+    /// Enter it as a new transaction with this account on the other side.
+    Account(AccountProposal),
+    /// It is a transaction already in the book: link it, and mark it cleared.
+    Match(MatchProposal),
+    /// It is one side of a transfer whose other side waits in another account: enter one
+    /// transaction for both.
+    Transfer(TransferProposal),
+    /// It looks like a line already imported: put it aside.
+    Duplicate(DuplicateProposal),
+    /// Nothing to go on.
+    Nothing,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountProposal {
+    pub account: AccountRef,
+    pub source: ProposalSource,
+    /// From 0 to 100.
+    pub confidence: u32,
+    /// The rule's name, when a rule proposed it.
+    pub rule: Option<String>,
+    /// How many earlier transactions it was learned from.
+    pub examples: u32,
+}
+
+/// Where an account proposal came from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalSource {
+    /// The person chose it.
+    Chosen,
+    /// A rule.
+    Rule,
+    /// Earlier transactions like it.
+    Learned,
+    /// The statement file named a category.
+    Statement,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchProposal {
+    pub transaction_id: String,
+    pub date: String,
+    pub description: String,
+    pub confidence: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProposal {
+    /// The line on the other account's statement.
+    pub line_id: String,
+    pub account: AccountRef,
+    pub date: String,
+    pub confidence: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateProposal {
+    /// The line it looks like.
+    pub line_id: String,
+    pub file_name: String,
+    pub state: LineState,
+    pub confidence: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LineQuery {
+    pub id: String,
+}
+
+/// One line in full, with why the inbox proposes what it does.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxLineView {
+    pub row: InboxRow,
+    pub bank_id: Option<String>,
+    /// The bank's code for the kind of entry.
+    pub kind: Option<String>,
+    pub value_date: Option<String>,
+    /// A category the statement file named.
+    pub hint: Option<String>,
+    pub statement_id: String,
+    pub file_name: String,
+    pub imported_at: String,
+    /// The account it would be entered with, were it not a match, transfer or duplicate.
+    pub account: Option<AccountProposal>,
+    /// Transactions already in the book that it could be.
+    pub candidates: Vec<MatchProposal>,
+    /// The earlier transactions most like it, which the account was learned from.
+    pub examples: Vec<LearnedExample>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnedExample {
+    pub description: String,
+    pub account: AccountRef,
+    pub count: u32,
+    /// The latest of them.
+    pub date: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChooseForLine {
+    pub line: String,
+    /// The account to enter it with, by id or path. Leave out to go back to what the inbox
+    /// proposes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// What to call the transaction. Leave out to keep the proposed wording.
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EnterLines {
+    /// The lines to enter.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// Enter every ready line as well, in `account` or in every account.
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchLine {
+    pub line: String,
+    pub transaction: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LineIds {
+    pub lines: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Rules
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleInput {
+    /// A name to know it by. Leave empty to be known by its condition.
+    #[serde(default)]
+    pub name: String,
+    /// Which lines it applies to, in the filter language: words and "phrases" to find in
+    /// the payee, memo and number; `amount>`, `amount<` and `amount:`; `money:in` and
+    /// `money:out`.
+    pub condition: String,
+    /// Only lines in this account, by id or path. Leave out for lines in any account.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from_account: Option<String>,
+    /// The account to file a matching line under.
+    pub account: String,
+    /// What to call the transaction instead of the bank's wording.
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+    pub enabled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditRule {
+    pub id: String,
+    pub rule: RuleInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveRule {
+    pub id: String,
+    /// Its new place in the order, counting from 0.
+    pub position: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleRef {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RulesView {
+    /// In the order they are tried.
+    pub rules: Vec<RuleView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleView {
+    pub id: String,
+    pub position: u32,
+    pub name: String,
+    pub condition: String,
+    pub from_account: Option<AccountRef>,
+    pub account: AccountRef,
+    pub description: Option<String>,
+    pub enabled: bool,
+    /// How many waiting lines its condition matches.
+    pub waiting: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TestRule {
+    pub condition: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub from_account: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleTestView {
+    /// Waiting lines the condition matches.
+    pub waiting: u32,
+    /// Earlier transactions it matches.
+    pub earlier: u32,
+    /// A few of the waiting lines it matches, by payee.
+    pub examples: Vec<String>,
+    /// Terms that could not be understood.
+    pub ignored: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------------------
 
@@ -817,6 +1623,156 @@ impl From<books_domain::ReconcileState> for ReconcileState {
             books_domain::ReconcileState::Unreconciled => ReconcileState::Unreconciled,
             books_domain::ReconcileState::Cleared => ReconcileState::Cleared,
             books_domain::ReconcileState::Reconciled => ReconcileState::Reconciled,
+        }
+    }
+}
+
+impl From<books_store::LineState> for LineState {
+    fn from(state: books_store::LineState) -> Self {
+        match state {
+            books_store::LineState::Waiting => LineState::Waiting,
+            books_store::LineState::Entered => LineState::Entered,
+            books_store::LineState::Matched => LineState::Matched,
+            books_store::LineState::Dismissed => LineState::Dismissed,
+        }
+    }
+}
+
+impl From<books_import::statement::Format> for StatementFormat {
+    fn from(format: books_import::statement::Format) -> Self {
+        use books_import::statement::Format;
+        match format {
+            Format::Ofx => StatementFormat::Ofx,
+            Format::Qif => StatementFormat::Qif,
+            Format::Csv => StatementFormat::Csv,
+            Format::Camt => StatementFormat::Camt,
+            Format::Mt940 => StatementFormat::Mt940,
+        }
+    }
+}
+
+impl From<books_import::statement::DateOrder> for DateOrder {
+    fn from(order: books_import::statement::DateOrder) -> Self {
+        use books_import::statement::DateOrder as Read;
+        match order {
+            Read::Ymd => DateOrder::Ymd,
+            Read::Dmy => DateOrder::Dmy,
+            Read::Mdy => DateOrder::Mdy,
+        }
+    }
+}
+
+impl From<DateOrder> for books_import::statement::DateOrder {
+    fn from(order: DateOrder) -> Self {
+        use books_import::statement::DateOrder as Read;
+        match order {
+            DateOrder::Ymd => Read::Ymd,
+            DateOrder::Dmy => Read::Dmy,
+            DateOrder::Mdy => Read::Mdy,
+        }
+    }
+}
+
+impl From<books_import::statement::DecimalMark> for DecimalMark {
+    fn from(mark: books_import::statement::DecimalMark) -> Self {
+        match mark {
+            books_import::statement::DecimalMark::Point => DecimalMark::Point,
+            books_import::statement::DecimalMark::Comma => DecimalMark::Comma,
+        }
+    }
+}
+
+impl From<DecimalMark> for books_import::statement::DecimalMark {
+    fn from(mark: DecimalMark) -> Self {
+        match mark {
+            DecimalMark::Point => books_import::statement::DecimalMark::Point,
+            DecimalMark::Comma => books_import::statement::DecimalMark::Comma,
+        }
+    }
+}
+
+impl From<&books_import::statement::CsvLayout> for CsvLayoutView {
+    fn from(layout: &books_import::statement::CsvLayout) -> Self {
+        use books_import::statement::AmountColumns as Read;
+        CsvLayoutView {
+            version: layout.version,
+            encoding: layout.encoding.clone(),
+            delimiter: layout.delimiter.to_string(),
+            skip: layout.skip,
+            header: layout.header,
+            date: layout.date,
+            date_order: layout.date_order.into(),
+            amount: match &layout.amount {
+                Read::Missing => AmountColumns::Missing,
+                Read::Signed { column } => AmountColumns::Signed(SignedAmount { column: *column }),
+                Read::InOut {
+                    money_in,
+                    money_out,
+                } => AmountColumns::InOut(InOutAmounts {
+                    money_in: *money_in,
+                    money_out: *money_out,
+                }),
+                Read::Marked {
+                    column,
+                    marker,
+                    out,
+                } => AmountColumns::Marked(MarkedAmounts {
+                    column: *column,
+                    marker: *marker,
+                    out: out.clone(),
+                }),
+            },
+            decimal: layout.decimal.into(),
+            negate: layout.negate,
+            payee: layout.payee.clone(),
+            memo: layout.memo.clone(),
+            number: layout.number,
+            reference: layout.reference,
+            balance: layout.balance,
+        }
+    }
+}
+
+impl From<&CsvLayoutView> for books_import::statement::CsvLayout {
+    fn from(view: &CsvLayoutView) -> Self {
+        use books_import::statement::AmountColumns as Read;
+        books_import::statement::CsvLayout {
+            version: view.version,
+            encoding: view.encoding.clone(),
+            // Anything but one character falls back to a comma.
+            delimiter: {
+                let mut chars = view.delimiter.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(only), None) => only,
+                    _ => ',',
+                }
+            },
+            skip: view.skip,
+            header: view.header,
+            date: view.date,
+            date_order: view.date_order.into(),
+            amount: match &view.amount {
+                AmountColumns::Missing => Read::Missing,
+                AmountColumns::Signed(signed) => Read::Signed {
+                    column: signed.column,
+                },
+                AmountColumns::InOut(columns) => Read::InOut {
+                    money_in: columns.money_in,
+                    money_out: columns.money_out,
+                },
+                AmountColumns::Marked(marked) => Read::Marked {
+                    column: marked.column,
+                    marker: marked.marker,
+                    out: marked.out.clone(),
+                },
+            },
+            decimal: view.decimal.into(),
+            negate: view.negate,
+            payee: view.payee.clone(),
+            memo: view.memo.clone(),
+            number: view.number,
+            reference: view.reference,
+            balance: view.balance,
         }
     }
 }

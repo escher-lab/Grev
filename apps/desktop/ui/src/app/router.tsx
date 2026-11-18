@@ -13,6 +13,10 @@ import {
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { HistoryScreen } from "../screens/history/HistoryScreen";
+import { readInboxSearch } from "../screens/inbox/data";
+import { InboxScreen } from "../screens/inbox/InboxScreen";
+import { RulesScreen } from "../screens/inbox/RulesScreen";
+import { StatementsScreen } from "../screens/inbox/StatementsScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { Shell } from "./Shell";
@@ -34,13 +38,40 @@ const registerRoute = createRoute({
   component: RegisterScreen,
 });
 
+/** Lines from the bank waiting to be entered: one account or all, which lines, a filter. */
+const inboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inbox",
+  validateSearch: readInboxSearch,
+  component: InboxScreen,
+});
+
+const statementsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inbox/statements",
+  component: StatementsScreen,
+});
+
+const rulesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/inbox/rules",
+  component: RulesScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
   component: HistoryScreen,
 });
 
-const routeTree = rootRoute.addChildren([accountsRoute, registerRoute, historyRoute]);
+const routeTree = rootRoute.addChildren([
+  accountsRoute,
+  registerRoute,
+  inboxRoute,
+  statementsRoute,
+  rulesRoute,
+  historyRoute,
+]);
 
 export function createAppRouter() {
   return createRouter({ routeTree, history: createHashHistory() });

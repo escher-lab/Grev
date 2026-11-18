@@ -11,6 +11,8 @@
 //!   stands for its first day in `from:` and its last in `to:`, so `from:2026-03 to:2026-03`
 //!   is March.
 //! - **`state:cleared`**, **`state:reconciled`** and **`state:unreconciled`**.
+//! - **`money:in`** and **`money:out`** keep amounts that went into the account, or out of
+//!   it: debits and credits, as a bank account sees them.
 //!
 //! A term the filter cannot understand, such as `amount>lots`, is reported back and left
 //! out, rather than making the whole filter fail. A word with a colon that is not one of
@@ -48,6 +50,8 @@ pub(crate) struct Filter {
     from: Option<Date>,
     to: Option<Date>,
     states: Vec<ReconcileState>,
+    /// 1 for money in, -1 for money out.
+    directions: Vec<i64>,
     /// Terms that could not be understood.
     pub(crate) ignored: Vec<String>,
 }
@@ -60,6 +64,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) accounts: &'a [String],
     /// The size of the amount in the commodity's smallest unit, without its sign.
     pub(crate) magnitude: i64,
+    /// Which way the amount went: 1 into the account, -1 out of it, 0 for nothing.
+    pub(crate) direction: i64,
     pub(crate) date: Date,
     pub(crate) state: ReconcileState,
 }
@@ -82,6 +88,16 @@ impl Filter {
             && self.from.is_none()
             && self.to.is_none()
             && self.states.is_empty()
+            && self.directions.is_empty()
+    }
+
+    /// The `account:` terms, as written. They look at where money went, which a statement
+    /// line has not been given yet, so a rule cannot use them.
+    pub(crate) fn account_terms(&self) -> Vec<String> {
+        self.accounts
+            .iter()
+            .map(|account| format!("account:{account}"))
+            .collect()
     }
 
     pub(crate) fn matches(&self, candidate: &Candidate<'_>) -> bool {
@@ -101,6 +117,7 @@ impl Filter {
             && self.from.is_none_or(|from| candidate.date >= from)
             && self.to.is_none_or(|to| candidate.date <= to)
             && (self.states.is_empty() || self.states.contains(&candidate.state))
+            && (self.directions.is_empty() || self.directions.contains(&candidate.direction))
     }
 
     fn add(&mut self, token: &str, scale: Scale) {
@@ -112,13 +129,14 @@ impl Filter {
         let rest = &token[split_at..];
         let understood = match key.as_str() {
             "amount" => self.add_amount(rest, scale),
-            "account" | "from" | "to" | "state" => match rest.strip_prefix(':') {
+            "account" | "from" | "to" | "state" | "money" => match rest.strip_prefix(':') {
                 Some(value) => {
                     let value = unquote(value);
                     match key.as_str() {
                         "account" => self.add_account(value),
                         "from" => self.add_from(value),
                         "to" => self.add_to(value),
+                        "money" => self.add_direction(value),
                         _ => self.add_state(value),
                     }
                 }
@@ -195,6 +213,18 @@ impl Filter {
             }
             None => false,
         }
+    }
+
+    fn add_direction(&mut self, value: &str) -> bool {
+        let direction = match value.trim().to_lowercase().as_str() {
+            "in" => 1,
+            "out" => -1,
+            _ => return false,
+        };
+        if !self.directions.contains(&direction) {
+            self.directions.push(direction);
+        }
+        true
     }
 
     fn add_state(&mut self, value: &str) -> bool {
@@ -281,7 +311,8 @@ mod tests {
     struct Row {
         text: String,
         accounts: Vec<String>,
-        magnitude: i64,
+        /// Negative for money out.
+        cents: i64,
         date: Date,
         state: ReconcileState,
     }
@@ -290,7 +321,7 @@ mod tests {
         Row {
             text: text.to_lowercase(),
             accounts: vec![account.to_lowercase()],
-            magnitude: cents,
+            cents,
             date,
             state,
         }
@@ -300,7 +331,8 @@ mod tests {
         filter.matches(&Candidate {
             text: &row.text,
             accounts: &row.accounts,
-            magnitude: row.magnitude,
+            magnitude: row.cents.saturating_abs(),
+            direction: row.cents.signum(),
             date: row.date,
             state: row.state,
         })
@@ -310,10 +342,18 @@ mod tests {
         row(
             "Weekly shop at the Co-op",
             "Expenses:Dining out",
-            5_420,
+            -5_420,
             Date::constant(2026, 3, 14),
             ReconcileState::Cleared,
         )
+    }
+
+    #[test]
+    fn money_terms_keep_what_went_in_or_out() {
+        assert!(keeps(&parse("money:out"), &shop()));
+        assert!(!keeps(&parse("money:in"), &shop()));
+        assert!(keeps(&parse("money:in money:out"), &shop()));
+        assert_eq!(parse("money:sideways").ignored, ["money:sideways"]);
     }
 
     #[test]

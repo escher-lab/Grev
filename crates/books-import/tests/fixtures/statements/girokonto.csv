@@ -1,0 +1,8 @@
+Kontoinhaber;Ingrid Beispiel
+IBAN;DE39999999990012345678
+Zeitraum;01.11.2026 - 30.11.2026
+
+Buchungstag;Valuta;Auftraggeber/Empfänger;Verwendungszweck;Betrag;Währung
+03.11.2026;03.11.2026;Möbelhaus Nord;Rechnung 4471;-1.234,56;EUR
+15.11.2026;15.11.2026;Harbour Tools GmbH;Gehalt November;2.500,00;EUR
+20.11.2026;21.11.2026;Stadtwerke;Strom Abschlag;-86,00;EUR

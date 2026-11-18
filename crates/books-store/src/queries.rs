@@ -94,7 +94,7 @@ pub struct SubjectChanges {
 /// the writer, where it sees the write's own uncommitted rows.
 #[derive(Clone, Copy)]
 pub struct Queries<'conn> {
-    conn: &'conn Connection,
+    pub(crate) conn: &'conn Connection,
 }
 
 impl<'conn> Queries<'conn> {
@@ -705,7 +705,7 @@ fn escape_like(text: &str) -> String {
     escaped
 }
 
-fn parse<T: FromStr>(text: &str, what: &str) -> Result<T, StoreError> {
+pub(crate) fn parse<T: FromStr>(text: &str, what: &str) -> Result<T, StoreError> {
     text.parse()
         .map_err(|_| StoreError::corrupt(format!("`{text}` is not a valid {what}")))
 }

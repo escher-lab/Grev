@@ -19,8 +19,13 @@ mod error;
 mod filter;
 mod history;
 mod import;
+mod inbox;
+mod learn;
 mod register;
+mod rules;
 mod sample;
+mod sample_statement;
+mod statements;
 
 pub mod api;
 
@@ -29,3 +34,4 @@ pub use bindings::typescript_bindings;
 pub use environment::{Environment, Identity, SystemEnvironment};
 pub use error::AppError;
 pub use sample::SampleSpec;
+pub use sample_statement::{SampleFormat, SampleStatement, StatementSpec};

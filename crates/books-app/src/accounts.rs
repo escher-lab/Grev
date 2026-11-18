@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use books_domain::{AccountFacts, AccountId, Amount, AmountError, Commodity, CommodityId};
 use books_store::{AccountRow, Queries, StoreError};
 
-use crate::api::{AccountView, AccountsView, CommodityView, Totals};
+use crate::api::{AccountRef, AccountView, AccountsView, CommodityView, Totals};
 use crate::error::AppError;
 
 /// Far deeper than any real chart. Reaching it means the parent links form a loop.
@@ -104,6 +104,28 @@ impl AccountIndex {
             .get(id)
             .ok_or_else(|| corrupt(format!("account {id} is missing")))?;
         self.commodity(row.account.commodity)
+    }
+
+    /// An account as the interface shows it beside something else: its path, kind and
+    /// commodity.
+    pub(crate) fn account_ref(&self, id: AccountId) -> Result<AccountRef, AppError> {
+        let row = self
+            .get(id)
+            .ok_or_else(|| corrupt(format!("account {id} is missing")))?;
+        Ok(AccountRef {
+            id: id.to_string(),
+            path: self.path_of(id).unwrap_or_default().to_owned(),
+            kind: row.account.kind.into(),
+            commodity: CommodityView::from(self.commodity(row.account.commodity)?),
+        })
+    }
+
+    /// Whether an account is one money is spent on or earned from, rather than one that
+    /// holds or owes it.
+    pub(crate) fn is_category(&self, id: AccountId) -> bool {
+        use books_domain::AccountKind::{Expense, Income};
+        self.get(id)
+            .is_some_and(|row| matches!(row.account.kind, Income | Expense))
     }
 
     /// The path a new account would have under `parent`.

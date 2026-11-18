@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -109,9 +109,11 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
+
+export type Counted = { count: number, };
 
 export type Reversible = { 
 /**
@@ -133,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule;
 
 export type HistoryQuery = { 
 /**
@@ -172,7 +174,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -195,7 +197,11 @@ balance: string, cleared: string, reconciled: string,
 /**
  * Filter terms that could not be understood, and so were left out.
  */
-ignored: Array<string>, };
+ignored: Array<string>, 
+/**
+ * How many lines from this account's bank statements wait in the inbox.
+ */
+waiting: number, };
 
 export type RegisterRow = { transactionId: string, 
 /**
@@ -291,7 +297,11 @@ export type BookView = { id: string, name: string, baseCurrency: CommodityView,
 /**
  * The book's folder, or `null` for a book held in memory.
  */
-path: string | null, schemaVersion: number, accountCount: number, transactionCount: number, createdAt: string, undo: UndoState, };
+path: string | null, schemaVersion: number, accountCount: number, transactionCount: number, createdAt: string, undo: UndoState, 
+/**
+ * How many lines from bank statements wait in the inbox.
+ */
+waitingLines: number, };
 
 export type CommodityView = { id: string, kind: CommodityKind, code: string, 
 /**
@@ -333,6 +343,8 @@ balance: string,
  * different commodity and the figures cannot simply be added.
  */
 total: string | null, };
+
+export type AccountRef = { id: string, path: string, kind: AccountKind, commodity: CommodityView, };
 
 export type Totals = { assets: string, 
 /**
@@ -432,6 +444,478 @@ export type ImportOutcome = { session: Session,
  * `null` when the person closed the file or folder picker without choosing.
  */
 report: ImportReport | null, };
+
+export type StatementFile = { 
+/**
+ * The file's name: kept with the statement, and a hint to its form.
+ */
+fileName: string, 
+/**
+ * The file's bytes, in base64.
+ */
+content: string, };
+
+export type StatementReading = { 
+/**
+ * For a CSV file, a saved layout to read it with.
+ */
+layoutId?: string, 
+/**
+ * For a CSV file, a layout as the person set it out. Given with `layoutId`, it is
+ * that saved layout as changed. With neither, a saved layout that recognises the file
+ * is used, or one is proposed.
+ */
+layout?: CsvLayoutView, 
+/**
+ * For a QIF file whose dates could be read day first or month first, which.
+ */
+dateOrder?: DateOrder, 
+/**
+ * The order the person writes dates in, for a file that leaves it open.
+ */
+usualDateOrder?: DateOrder, 
+/**
+ * For a file holding several accounts' statements, which one, counting from 0.
+ */
+part: number, };
+
+export type PreviewStatement = { file: StatementFile, reading: StatementReading, 
+/**
+ * The account to bring the lines into, by id or path. Leave out to have one proposed.
+ */
+account?: string, };
+
+export type ImportStatement = { file: StatementFile, reading: StatementReading, 
+/**
+ * The account to bring the lines into, by id or path.
+ */
+account: string, };
+
+export type ImportedStatement = { 
+/**
+ * The statement, or `null` when this very file was imported before and nothing new
+ * came of it.
+ */
+id: string | null, 
+/**
+ * New lines, now waiting in the inbox.
+ */
+added: number, 
+/**
+ * Lines the book already had.
+ */
+alreadyImported: number, 
+/**
+ * Lines that could not be read, or that have more decimal places than the account.
+ */
+unreadable: number, };
+
+export type StatementFormat = "ofx" | "qif" | "csv" | "camt" | "mt940";
+
+export type DateOrder = "ymd" | "dmy" | "mdy";
+
+export type DecimalMark = "point" | "comma";
+
+export type CsvLayoutView = { version: number, 
+/**
+ * A text encoding's label, such as `windows-1252`, or empty to work it out.
+ */
+encoding: string, 
+/**
+ * What separates the columns: `,`, `;`, a tab or `|`.
+ */
+delimiter: string, 
+/**
+ * Lines before the first row.
+ */
+skip: number, 
+/**
+ * Whether the first row names the columns.
+ */
+header: boolean, date: number | null, dateOrder: DateOrder, amount: AmountColumns, decimal: DecimalMark, 
+/**
+ * Whether charges are written as positive figures.
+ */
+negate: boolean, payee: Array<number>, memo: Array<number>, number: number | null, reference: number | null, balance: number | null, };
+
+export type AmountColumns = { "type": "missing" } | { "type": "signed" } & SignedAmount | { "type": "inOut" } & InOutAmounts | { "type": "marked" } & MarkedAmounts;
+
+export type SignedAmount = { column: number, };
+
+export type InOutAmounts = { moneyIn: number, moneyOut: number, };
+
+export type MarkedAmounts = { column: number, marker: number, 
+/**
+ * The marker values, such as `D` or `Debit`, that mean money out.
+ */
+out: Array<string>, };
+
+export type StatementPreview = { format: StatementFormat, 
+/**
+ * How the bank names the account.
+ */
+bankAccount: string | null, currency: string | null, startsOn: string | null, endsOn: string | null, 
+/**
+ * Balances the file states, as the account holder sees them, in the account's
+ * commodity when there is one.
+ */
+opening: StatedBalance | null, closing: StatedBalance | null, 
+/**
+ * The account the lines would come into: the one asked for, or else the one this bank
+ * account, or this CSV layout, went to last time.
+ */
+account: AccountRef | null, 
+/**
+ * The first lines, as they would come in.
+ */
+lines: Array<PreviewLine>, newLines: number, alreadyImported: number, unreadable: number, problems: Array<LineProblemView>, 
+/**
+ * Lines left out on purpose, counted.
+ */
+notes: Array<StatementNote>, 
+/**
+ * When the file holds several accounts' statements, each of them.
+ */
+parts: Array<StatementPart>, 
+/**
+ * For a file whose dates could be read day first or month first, how they were read.
+ */
+dateOrder: DateChoice | null, csv: CsvPreview | null, 
+/**
+ * When this very file was imported before.
+ */
+importedBefore: ImportedBefore | null, 
+/**
+ * Set when the file is in another currency than the account.
+ */
+currencyMismatch: CurrencyMismatch | null, };
+
+export type StatedBalance = { amount: string, date: string | null, };
+
+export type PreviewLine = { 
+/**
+ * Which entry of the file it is, counting from 1.
+ */
+entry: number, date: string, payee: string, memo: string, 
+/**
+ * Money in positive.
+ */
+amount: string, status: PreviewStatus, };
+
+export type PreviewStatus = "new" | "already_imported" | "too_precise";
+
+export type LineProblemView = { entry: number, 
+/**
+ * `statement.line_date` or `statement.line_amount`.
+ */
+code: string, 
+/**
+ * What was written where the date or amount should be.
+ */
+text: string, };
+
+export type StatementNote = { 
+/**
+ * Such as `statement.pending_left_out`.
+ */
+code: string, count: number, };
+
+export type StatementPart = { bankAccount: string | null, currency: string | null, lines: number, };
+
+export type DateChoice = { order: DateOrder, 
+/**
+ * False when the dates could be read either way and this order was a guess.
+ */
+certain: boolean, };
+
+export type CsvPreview = { layout: CsvLayoutView, 
+/**
+ * Whether the layout says where the dates and amounts are.
+ */
+complete: boolean, 
+/**
+ * The column names, or nothing when the file has no header row.
+ */
+header: Array<string>, 
+/**
+ * The first rows as written.
+ */
+rows: Array<Array<string>>, columns: number, total: number, 
+/**
+ * The header row as a saved layout recognises it. Saved with a new layout.
+ */
+signature: string, 
+/**
+ * The saved layout it was read with, if any.
+ */
+saved: SavedLayoutRef | null, };
+
+export type SavedLayoutRef = { id: string, name: string, };
+
+export type ImportedBefore = { at: string, account: AccountRef, };
+
+export type CurrencyMismatch = { 
+/**
+ * The file's currency code.
+ */
+file: string, 
+/**
+ * The account's commodity code.
+ */
+account: string, };
+
+export type SaveCsvLayout = { 
+/**
+ * The layout to change. Leave out for a new one.
+ */
+id?: string, name: string, 
+/**
+ * The header row it recognises, as a preview gives it in `signature`.
+ */
+signature: string, layout: CsvLayoutView, };
+
+export type LayoutRef = { id: string, };
+
+export type StatementsView = { statements: Array<StatementView>, layouts: Array<SavedLayoutView>, };
+
+export type StatementView = { id: string, account: AccountRef, format: StatementFormat, fileName: string, startsOn: string | null, endsOn: string | null, 
+/**
+ * As the account holder sees them, in the account's commodity.
+ */
+opening: string | null, closing: string | null, closingDate: string | null, importedAt: string, waiting: number, entered: number, matched: number, dismissed: number, 
+/**
+ * Where the statement gives a closing balance: the book's own balance at that date,
+ * and whether the two agree.
+ */
+balanceCheck: BalanceCheck | null, };
+
+export type BalanceCheck = { book: string, agrees: boolean, };
+
+export type SavedLayoutView = { id: string, name: string, 
+/**
+ * The column names it recognises a file by.
+ */
+columns: Array<string>, layout: CsvLayoutView, 
+/**
+ * How many statements have been read with it.
+ */
+used: number, };
+
+export type InboxShow = "all" | "ready" | "check" | "choose" | "duplicates" | "dismissed";
+
+export type InboxQuery = { 
+/**
+ * Only lines in this account, by id or path. Leave out for every account.
+ */
+account?: string, show: InboxShow, 
+/**
+ * Which lines to list, in the filter language. `account:` looks at the proposed
+ * account.
+ */
+filter: string, offset: number, 
+/**
+ * At most 1,000.
+ */
+limit: number, };
+
+export type InboxView = { 
+/**
+ * How many lines wait in the accounts asked about.
+ */
+totalCount: number, 
+/**
+ * How many of those the choice of lines and the filter keep.
+ */
+matchCount: number, offset: number, rows: Array<InboxRow>, 
+/**
+ * How many waiting lines there are of each kind, in the accounts asked about.
+ */
+ready: number, check: number, choose: number, duplicates: number, dismissed: number, 
+/**
+ * Every account with lines waiting, and how many.
+ */
+accounts: Array<InboxAccount>, 
+/**
+ * Filter terms that could not be understood, and so were left out.
+ */
+ignored: Array<string>, };
+
+export type InboxAccount = { account: AccountRef, waiting: number, };
+
+export type InboxRow = { lineId: string, 
+/**
+ * Its position among those the filter keeps, counting from 0.
+ */
+index: number, 
+/**
+ * The account whose statement it is on.
+ */
+account: AccountRef, date: string, payee: string, memo: string, number: string | null, 
+/**
+ * In the account's commodity: money into the account positive.
+ */
+amount: string, 
+/**
+ * What the transaction will be called.
+ */
+description: string, state: LineState, level: ProposalLevel, proposal: Proposal, };
+
+export type LineState = "waiting" | "entered" | "matched" | "dismissed";
+
+export type ProposalLevel = "ready" | "check" | "choose" | "duplicate";
+
+export type Proposal = { "type": "account" } & AccountProposal | { "type": "match" } & MatchProposal | { "type": "transfer" } & TransferProposal | { "type": "duplicate" } & DuplicateProposal | { "type": "nothing" };
+
+export type AccountProposal = { account: AccountRef, source: ProposalSource, 
+/**
+ * From 0 to 100.
+ */
+confidence: number, 
+/**
+ * The rule's name, when a rule proposed it.
+ */
+rule: string | null, 
+/**
+ * How many earlier transactions it was learned from.
+ */
+examples: number, };
+
+export type ProposalSource = "chosen" | "rule" | "learned" | "statement";
+
+export type MatchProposal = { transactionId: string, date: string, description: string, confidence: number, };
+
+export type TransferProposal = { 
+/**
+ * The line on the other account's statement.
+ */
+lineId: string, account: AccountRef, date: string, confidence: number, };
+
+export type DuplicateProposal = { 
+/**
+ * The line it looks like.
+ */
+lineId: string, fileName: string, state: LineState, confidence: number, };
+
+export type LineQuery = { id: string, };
+
+export type InboxLineView = { row: InboxRow, bankId: string | null, 
+/**
+ * The bank's code for the kind of entry.
+ */
+kind: string | null, valueDate: string | null, 
+/**
+ * A category the statement file named.
+ */
+hint: string | null, statementId: string, fileName: string, importedAt: string, 
+/**
+ * The account it would be entered with, were it not a match, transfer or duplicate.
+ */
+account: AccountProposal | null, 
+/**
+ * Transactions already in the book that it could be.
+ */
+candidates: Array<MatchProposal>, 
+/**
+ * The earlier transactions most like it, which the account was learned from.
+ */
+examples: Array<LearnedExample>, };
+
+export type LearnedExample = { description: string, account: AccountRef, count: number, 
+/**
+ * The latest of them.
+ */
+date: string, };
+
+export type ChooseForLine = { line: string, 
+/**
+ * The account to enter it with, by id or path. Leave out to go back to what the inbox
+ * proposes.
+ */
+account?: string, 
+/**
+ * What to call the transaction. Leave out to keep the proposed wording.
+ */
+description?: string, };
+
+export type EnterLines = { 
+/**
+ * The lines to enter.
+ */
+lines: Array<string>, 
+/**
+ * Enter every ready line as well, in `account` or in every account.
+ */
+ready: boolean, account?: string, };
+
+export type MatchLine = { line: string, transaction: string, };
+
+export type LineIds = { lines: Array<string>, };
+
+export type RuleInput = { 
+/**
+ * A name to know it by. Leave empty to be known by its condition.
+ */
+name: string, 
+/**
+ * Which lines it applies to, in the filter language: words and "phrases" to find in
+ * the payee, memo and number; `amount>`, `amount<` and `amount:`; `money:in` and
+ * `money:out`.
+ */
+condition: string, 
+/**
+ * Only lines in this account, by id or path. Leave out for lines in any account.
+ */
+fromAccount?: string, 
+/**
+ * The account to file a matching line under.
+ */
+account: string, 
+/**
+ * What to call the transaction instead of the bank's wording.
+ */
+description?: string, enabled: boolean, };
+
+export type EditRule = { id: string, rule: RuleInput, };
+
+export type MoveRule = { id: string, 
+/**
+ * Its new place in the order, counting from 0.
+ */
+position: number, };
+
+export type RuleRef = { id: string, };
+
+export type RulesView = { 
+/**
+ * In the order they are tried.
+ */
+rules: Array<RuleView>, };
+
+export type RuleView = { id: string, position: number, name: string, condition: string, fromAccount: AccountRef | null, account: AccountRef, description: string | null, enabled: boolean, 
+/**
+ * How many waiting lines its condition matches.
+ */
+waiting: number, };
+
+export type TestRule = { condition: string, fromAccount?: string, };
+
+export type RuleTestView = { 
+/**
+ * Waiting lines the condition matches.
+ */
+waiting: number, 
+/**
+ * Earlier transactions it matches.
+ */
+earlier: number, 
+/**
+ * A few of the waiting lines it matches, by payee.
+ */
+examples: Array<string>, 
+/**
+ * Terms that could not be understood.
+ */
+ignored: Array<string>, };
 
 export type ErrorReport = { 
 /**

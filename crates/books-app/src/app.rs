@@ -18,6 +18,7 @@ use crate::api::{
 use crate::chart;
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
+use crate::inbox::InboxCache;
 use crate::register::RegisterCache;
 
 /// The stable codes recorded against each change set. The interface turns them into
@@ -33,10 +34,60 @@ pub mod commands {
     pub const TRANSACTION_DELETE: &str = "transaction.delete";
     pub const TRANSACTION_CLEAR: &str = "transaction.clear";
     pub const TRANSACTION_UNCLEAR: &str = "transaction.unclear";
+    pub const STATEMENT_IMPORT: &str = "statement.import";
+    pub const LAYOUT_SAVE: &str = "layout.save";
+    pub const LAYOUT_DELETE: &str = "layout.delete";
+    pub const INBOX_CHOOSE: &str = "inbox.choose";
+    /// One line entered; the detail is what it was called.
+    pub const INBOX_ENTER: &str = "inbox.enter";
+    /// Several lines entered at once; the detail is how many.
+    pub const INBOX_ENTER_MANY: &str = "inbox.enter_many";
+    pub const INBOX_MATCH: &str = "inbox.match";
+    pub const INBOX_DISMISS: &str = "inbox.dismiss";
+    pub const INBOX_DISMISS_MANY: &str = "inbox.dismiss_many";
+    pub const INBOX_RESTORE: &str = "inbox.restore";
+    pub const INBOX_RESTORE_MANY: &str = "inbox.restore_many";
+    pub const RULE_CREATE: &str = "rule.create";
+    pub const RULE_EDIT: &str = "rule.edit";
+    pub const RULE_MOVE: &str = "rule.move";
+    pub const RULE_DELETE: &str = "rule.delete";
 
     /// The actions that bring a book into being. They are never offered for undo:
     /// undoing one would leave a database with no book in it.
     pub(crate) const FOUNDING: &[&str] = &[BOOK_CREATE, BOOK_IMPORT];
+}
+
+/// What a recorded change was about, as far as anything worked out from the ledger is
+/// concerned.
+pub(crate) enum Subject<'a> {
+    /// A transaction and its splits, by the transaction's id.
+    Transaction(&'a str),
+    /// Something kept beside the ledger, such as a statement or a rule. It changes no
+    /// transaction and no account.
+    Aside,
+    /// The book's shape: an account, a commodity, the book itself. Anything worked out
+    /// from the ledger may now read differently.
+    Structure,
+}
+
+impl Subject<'_> {
+    pub(crate) fn of(subject: &str) -> Subject<'_> {
+        const ASIDE: &[&str] = &[
+            "statement:",
+            "rule:",
+            "layout:",
+            "reconciliation:",
+            "schedule:",
+            "budget:",
+        ];
+        if let Some(id) = subject.strip_prefix("txn:") {
+            Subject::Transaction(id)
+        } else if ASIDE.iter().any(|prefix| subject.starts_with(prefix)) {
+            Subject::Aside
+        } else {
+            Subject::Structure
+        }
+    }
 }
 
 /// What a new book starts with.
@@ -107,6 +158,9 @@ pub struct App {
     pub(crate) environment: Box<dyn Environment>,
     /// The register last asked for, kept until the book changes.
     pub(crate) register: RefCell<Option<RegisterCache>>,
+    /// The inbox's lines and proposals, and what it has learned from the book, kept and
+    /// caught up as the book changes.
+    pub(crate) inbox: RefCell<Option<InboxCache>>,
 }
 
 impl App {
@@ -120,6 +174,7 @@ impl App {
             identity,
             environment,
             register: RefCell::new(None),
+            inbox: RefCell::new(None),
         }
     }
 
@@ -179,6 +234,18 @@ impl App {
             Command::EditTransaction(request) => self.edit_transaction(request)?,
             Command::DeleteTransaction(request) => self.delete_transaction(request)?,
             Command::SetCleared(request) => self.set_cleared(request)?,
+            Command::ImportStatement(request) => self.import_statement(request)?,
+            Command::SaveCsvLayout(request) => self.save_csv_layout(request)?,
+            Command::DeleteCsvLayout(request) => self.delete_csv_layout(&request)?,
+            Command::ChooseForLine(request) => self.choose_for_line(request)?,
+            Command::EnterLines(request) => self.enter_lines(&request)?,
+            Command::MatchLine(request) => self.match_line(&request)?,
+            Command::DismissLines(request) => self.dismiss_lines(&request)?,
+            Command::RestoreLines(request) => self.restore_lines(&request)?,
+            Command::CreateRule(request) => self.create_rule(request)?,
+            Command::EditRule(request) => self.edit_rule(request)?,
+            Command::MoveRule(request) => self.move_rule(&request)?,
+            Command::DeleteRule(request) => self.delete_rule(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -206,6 +273,14 @@ impl App {
             Query::TransactionHistory(request) => {
                 Answer::TransactionHistory(self.transaction_history_view(&request.id)?)
             }
+            Query::PreviewStatement(request) => {
+                Answer::PreviewStatement(self.preview_statement(&request)?)
+            }
+            Query::Statements => Answer::Statements(self.statements_view()?),
+            Query::Inbox(request) => Answer::Inbox(self.inbox_view(&request)?),
+            Query::InboxLine(request) => Answer::InboxLine(self.inbox_line_view(&request.id)?),
+            Query::Rules => Answer::Rules(self.rules_view()?),
+            Query::TestRule(request) => Answer::TestRule(self.test_rule(&request)?),
         })
     }
 
@@ -223,6 +298,7 @@ impl App {
             transaction_count: count(self.store.read().transaction_count()?),
             created_at: book.created_at.to_string(),
             undo: self.undo_state()?,
+            waiting_lines: count(self.store.read().waiting_lines(None)?),
         })
     }
 
@@ -251,6 +327,12 @@ impl App {
             entries,
             undo: self.undo_state()?,
         })
+    }
+
+    /// A fingerprint of the book's contents, without its history: two copies hold the same
+    /// data exactly when their digests match.
+    pub fn content_digest(&self) -> Result<String, AppError> {
+        Ok(self.store.content_digest()?)
     }
 
     /// Checks the whole book for damage.

@@ -109,6 +109,15 @@ export function RegisterScreen() {
                 </div>
               </div>
 
+              {view.waiting > 0 && (
+                <p className="register-waiting">
+                  <Icon name="inbox" size={18} />
+                  <Link to="/inbox" search={{ account: view.account.id }}>
+                    {t("inbox.waitingNote", { count: view.waiting })}
+                  </Link>
+                </p>
+              )}
+
               <div className="tiles tiles-fit">
                 <Tile
                   label={t("register.tile.balance")}

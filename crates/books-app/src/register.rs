@@ -183,10 +183,15 @@ impl RegisterCache {
         };
         let mut changed = HashSet::with_capacity(subjects.len());
         for subject in &subjects {
-            let Some(id) = subject.strip_prefix("txn:") else {
-                return Ok(false);
-            };
-            changed.insert(id.parse::<TransactionId>()?);
+            match crate::app::Subject::of(subject) {
+                crate::app::Subject::Transaction(id) => {
+                    changed.insert(id.parse::<TransactionId>()?);
+                }
+                // Statements, the inbox, rules and the like do not change how a register
+                // reads.
+                crate::app::Subject::Aside => {}
+                crate::app::Subject::Structure => return Ok(false),
+            }
         }
 
         let queries = app.store.read();
@@ -245,6 +250,7 @@ impl RegisterCache {
                         text: &entry.text,
                         accounts: &entry.accounts,
                         magnitude: entry.stored.quantity.minor().saturating_abs(),
+                        direction: entry.stored.quantity.signum(),
                         date: entry.stored.post_date,
                         state: entry.stored.state,
                     })
@@ -332,6 +338,8 @@ impl App {
             cleared: amount(cache.cleared * sign)?.to_decimal(scale),
             reconciled: amount(cache.reconciled * sign)?.to_decimal(scale),
             ignored,
+            waiting: u32::try_from(self.store.read().waiting_lines(Some(row.account.id))?)
+                .unwrap_or(u32::MAX),
         })
     }
 
@@ -439,4 +447,121 @@ fn amount(raw: i128) -> Result<Amount, AppError> {
 
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use jiff::Timestamp;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::api::{
+        Command, CreateAccount, ImportStatement, NewSplit, PostTransaction, StatementFile,
+        StatementReading,
+    };
+    use crate::app::NewBook;
+    use crate::environment::{Environment, Identity};
+
+    #[derive(Default)]
+    struct Ticks(AtomicU64);
+
+    impl Environment for Ticks {
+        fn now(&self) -> Timestamp {
+            let tick = self.0.fetch_add(1, Ordering::Relaxed) + 1;
+            Timestamp::from_second(1_800_000_000 + tick as i64).unwrap()
+        }
+
+        fn new_uuid(&self) -> Uuid {
+            Uuid::from_u128(u128::from(self.0.fetch_add(1, Ordering::Relaxed) + 1))
+        }
+    }
+
+    fn split(account: &str, quantity: &str) -> NewSplit {
+        NewSplit {
+            id: None,
+            account: account.into(),
+            quantity: quantity.into(),
+            value: None,
+            memo: None,
+            action: None,
+        }
+    }
+
+    /// Whether the register's cache can catch up with the book as it now is, rather than
+    /// being worked out afresh.
+    fn catches_up(app: &App) -> bool {
+        let index = AccountIndex::load(app.store.read()).unwrap();
+        let row = index.resolve("Checking").unwrap().clone();
+        let latest = app.store.read().latest_change().unwrap();
+        let mut slot = app.register.borrow_mut();
+        let cache = slot.as_mut().expect("the register was asked for");
+        cache.catch_up(app, &index, &row, latest).unwrap()
+    }
+
+    #[test]
+    fn work_in_the_inbox_does_not_cost_the_register_its_cache() {
+        let book = NewBook {
+            name: "Household".into(),
+            currency: "USD".into(),
+            starter_accounts: true,
+        };
+        let identity = Identity {
+            device_id: "device-a".into(),
+            actor: "tester".into(),
+        };
+        let mut app = App::in_memory(&book, identity, Box::<Ticks>::default()).unwrap();
+        app.dispatch(Command::PostTransaction(PostTransaction {
+            date: "2026-11-01".into(),
+            description: "Shop".into(),
+            number: None,
+            currency: None,
+            notes: None,
+            splits: vec![split("Groceries", "5.00"), split("Checking", "-5.00")],
+        }))
+        .unwrap();
+        let query = RegisterQuery {
+            account: "Checking".into(),
+            filter: String::new(),
+            offset: 0,
+            limit: 10,
+        };
+        app.register_view(&query).unwrap();
+
+        let statement = "OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD\
+            <BANKACCTFROM><ACCTID>1</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT\
+            <DTPOSTED>20261102<TRNAMT>-3.00<FITID>F1<NAME>CAFE</STMTTRN></BANKTRANLIST>\
+            </STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>";
+        app.dispatch(Command::ImportStatement(ImportStatement {
+            file: StatementFile {
+                file_name: "a.ofx".into(),
+                content: STANDARD.encode(statement),
+            },
+            reading: StatementReading::default(),
+            account: "Checking".into(),
+        }))
+        .unwrap();
+        assert!(
+            catches_up(&app),
+            "a statement does not change how a register reads"
+        );
+
+        app.register_view(&query).unwrap();
+        app.dispatch(Command::CreateAccount(CreateAccount {
+            name: "Pets".into(),
+            parent: Some("Expenses".into()),
+            kind: None,
+            commodity: None,
+            code: None,
+            placeholder: false,
+        }))
+        .unwrap();
+        assert!(
+            !catches_up(&app),
+            "a new account may change how every row reads"
+        );
+    }
 }

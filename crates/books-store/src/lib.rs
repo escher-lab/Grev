@@ -17,6 +17,7 @@ mod changes;
 mod error;
 mod queries;
 mod schema;
+mod statements;
 mod store;
 mod verify;
 
@@ -29,5 +30,9 @@ pub use queries::{
     SubjectChanges,
 };
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
+pub use statements::{
+    CsvLayoutRow, LineCounts, LineState, OpenEntry, RuleRow, StatementLineRow, StatementRow,
+    TransactionWords,
+};
 pub use store::{Committed, Reverted, Store, Writer};
 pub use verify::Problem;

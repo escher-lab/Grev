@@ -12,7 +12,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -26,6 +26,10 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
+
+/// The largest request accepted: a statement file at the largest size the engine takes,
+/// once written as base64, and the rest of its command.
+const BODY_LIMIT: usize = 48 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Shared {
@@ -50,6 +54,9 @@ pub fn serve(app: App, port: u16) -> io::Result<()> {
             .route("/api/dispatch", post(dispatch))
             .route("/api/query", post(query))
             .route("/api/events", get(events))
+            // A statement file travels inside a command, as base64, so a request may be a
+            // good deal larger than the 2 MB a server accepts by default.
+            .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .layer(middleware::from_fn(local_requests_only))
             .with_state(shared);
 

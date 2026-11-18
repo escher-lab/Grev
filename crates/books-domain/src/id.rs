@@ -90,6 +90,22 @@ typed_id!(
     /// Identifies one recorded change set: a single action and everything it altered.
     ChangeSetId
 );
+typed_id!(
+    /// Identifies one imported bank statement.
+    StatementId
+);
+typed_id!(
+    /// Identifies one line of an imported statement.
+    StatementLineId
+);
+typed_id!(
+    /// Identifies a rule that files statement lines under an account.
+    RuleId
+);
+typed_id!(
+    /// Identifies a saved way of reading one bank's CSV files.
+    CsvLayoutId
+);
 
 #[cfg(test)]
 mod tests {

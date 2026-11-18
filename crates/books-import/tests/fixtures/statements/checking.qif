@@ -1,0 +1,39 @@
+!Type:Bank
+D11/ 1'26
+T2,400.00
+PPayroll Harbour Tools
+LSalary
+^
+D11/ 2'26
+T-850.00
+N1042
+PLandlord Lindqvist
+LHousing:Rent/Home
+^
+D11/ 3'26
+T-54.20
+PCorner Grocer
+MWeekly shop
+LGroceries
+C*
+^
+D11/ 5'26
+T-100.00
+NATM
+PCash withdrawal
+^
+D11/ 8'26
+T-500.00
+PTransfer
+L[Savings]
+^
+D11/14'26
+T-120.00
+PHillside Foods
+LGroceries
+SGroceries
+$-80.00
+SHousehold
+EBulbs and soap
+$-40.00
+^

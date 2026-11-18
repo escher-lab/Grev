@@ -15,14 +15,23 @@ import type {
   ErrorReport,
   HistoryView,
   ImportOutcome,
+  InboxLineView,
+  InboxQuery,
+  InboxView,
   NewBookRequest,
   Outcome,
+  PreviewStatement,
   Query,
   RegisterQuery,
   RegisterView,
+  RulesView,
+  RuleTestView,
   Session,
+  StatementPreview,
+  StatementsView,
   SuggestionsView,
   SuggestQuery,
+  TestRule,
   TransactionHistoryView,
   TransactionView,
   VerifyView,
@@ -175,6 +184,33 @@ export class Engine {
       await this.#transport.query({ type: "transactionHistory", id }),
       "transactionHistory",
     );
+  }
+
+  async previewStatement(request: PreviewStatement): Promise<StatementPreview> {
+    return answerOf(
+      await this.#transport.query({ type: "previewStatement", ...request }),
+      "previewStatement",
+    );
+  }
+
+  async statements(): Promise<StatementsView> {
+    return answerOf(await this.#transport.query({ type: "statements" }), "statements");
+  }
+
+  async inbox(query: InboxQuery): Promise<InboxView> {
+    return answerOf(await this.#transport.query({ type: "inbox", ...query }), "inbox");
+  }
+
+  async inboxLine(id: string): Promise<InboxLineView> {
+    return answerOf(await this.#transport.query({ type: "inboxLine", id }), "inboxLine");
+  }
+
+  async rules(): Promise<RulesView> {
+    return answerOf(await this.#transport.query({ type: "rules" }), "rules");
+  }
+
+  async testRule(request: TestRule): Promise<RuleTestView> {
+    return answerOf(await this.#transport.query({ type: "testRule", ...request }), "testRule");
   }
 }
 

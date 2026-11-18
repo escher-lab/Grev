@@ -692,3 +692,286 @@ input.cell-input {
   min-block-size: 1.5em;
   margin: var(--space-3) 0 0;
 }
+
+/* --- the inbox ----------------------------------------------------------------------------- */
+
+/* The actions at the right of a page's head. */
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.inbox-tabs {
+  margin-block-end: var(--space-5);
+}
+
+/* The choice of account is the sidebar's, until the window is too narrow for both the
+ * sidebar and the lines; then it moves into the control strip. */
+.inbox-account-choice {
+  display: none;
+}
+@media (max-width: 90rem) {
+  .inbox-sidebar {
+    display: none;
+  }
+  .inbox-account-choice {
+    display: block;
+    max-inline-size: 18rem;
+  }
+}
+
+/* The inbox's four counts sit in one row in the window the app opens in, leaving the
+ * height to the lines. */
+.inbox-page .tiles.tiles-fit {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+}
+
+/* A count beside a name: on a tab, and in the ink bar. */
+.tab-count,
+.topbar-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.75rem;
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.5rem;
+}
+.tab-count {
+  background: var(--raised);
+  color: var(--ink);
+}
+.topbar-count {
+  border: var(--border-width) solid var(--on-bar-muted);
+  color: var(--on-bar);
+}
+
+/* A segmented choice that is a fieldset: the fieldset's own spacing goes, and its legend,
+ * there for screen readers, does not count as the first segment. */
+fieldset.segmented {
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.segmented > legend + * {
+  border-left: 0;
+}
+
+/* Where the inbox's lines go. Description and account share what the fixed columns leave;
+ * at this width the table fits the window the app opens in, beside the inbox's sidebar. */
+.inbox-table {
+  min-inline-size: 56rem;
+}
+.inbox-table .col-select {
+  inline-size: 3rem;
+}
+.inbox-table .col-proposal {
+  inline-size: 12rem;
+}
+.inbox-table .col-action {
+  inline-size: 8rem;
+}
+
+/* The select box fills its cell, so the whole cell takes the click. */
+.inbox-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.75rem;
+  cursor: pointer;
+}
+.inbox-check input {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  accent-color: var(--accent);
+}
+
+/* A click on the account chooses another. While choosing, its list may reach past the row. */
+.inbox-account[data-action] {
+  cursor: pointer;
+}
+.inbox-row > td.inbox-account:focus-within {
+  overflow: visible;
+}
+
+/* How sure the inbox is, then why, on one line and centred on it. */
+.inbox-level,
+.inbox-reason {
+  vertical-align: middle;
+}
+.inbox-reason {
+  font-size: var(--text-sm);
+}
+
+.inbox-action {
+  text-align: end;
+}
+.inbox-action .btn {
+  padding-inline: var(--space-3);
+}
+
+/* --- bringing a statement in ---------------------------------------------------------------- */
+
+/* Where a file is dropped. Its edge is dashed until a file is held over it. */
+.dropzone {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  padding: var(--space-6) var(--space-5);
+  border: var(--border-width) dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  text-align: center;
+}
+.dropzone p {
+  margin: 0;
+}
+.dropzone-over {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.import-summary {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.import-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A figure in a list of details, where figures do not stand in a column. */
+.num-left {
+  font-variant-numeric: tabular-nums;
+}
+
+.import-lines {
+  white-space: nowrap;
+}
+.import-lines td.register-text {
+  max-inline-size: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layout-editor {
+  display: grid;
+  gap: var(--space-3);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--border-width) solid var(--border);
+}
+.layout-columns select {
+  inline-size: 100%;
+}
+/* A column's name heads its row, in the row's own type: only the table's head is ruled. */
+.layout-columns tbody th {
+  position: static;
+  border-top: 0;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+.layout-samples {
+  max-inline-size: 14rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Two to a row in the drawer, wide enough for a choice to show in full. */
+.layout-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.layout-options > .field > span:first-child {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+.layout-save {
+  display: flex;
+  gap: var(--space-2);
+}
+.layout-save input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* --- one line in full ------------------------------------------------------------------------- */
+
+.line-reference {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.line-candidate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* --- statements and rules ------------------------------------------------------------------ */
+
+/* A table wider than the window scrolls sideways within its own region. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* A statement's file name over its form, each kept whole: a name broken at its hyphens
+ * reads as two. A table too wide for the window scrolls within its region. */
+.statement-file {
+  display: block;
+  white-space: nowrap;
+}
+
+.statements-layouts {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-8);
+}
+.statements-layouts h2 {
+  font-size: var(--text-lg);
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.layout-rename {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rule-name {
+  display: block;
+  font-weight: var(--weight-strong);
+}
+.rule-condition {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+/* --- the register's note about the inbox ------------------------------------------------------ */
+
+.register-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}

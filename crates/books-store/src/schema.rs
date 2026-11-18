@@ -15,6 +15,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (2, include_str!("migrations/0002_ledger.sql")),
     (3, include_str!("migrations/0003_balances.sql")),
     (4, include_str!("migrations/0004_lean_history.sql")),
+    (5, include_str!("migrations/0005_statements.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -22,7 +23,17 @@ pub const SCHEMA_VERSION: i32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
 /// The tables whose rows make up the book, parents before children. Every write to one of
 /// them is recorded in the change history.
-pub const TRACKED_TABLES: &[&str] = &["commodity", "book", "account", "txn", "split"];
+pub const TRACKED_TABLES: &[&str] = &[
+    "commodity",
+    "book",
+    "account",
+    "txn",
+    "split",
+    "csv_layout",
+    "statement",
+    "statement_line",
+    "rule",
+];
 
 /// The message a change trigger raises when a write arrives with no change set open.
 pub(crate) const NO_CHANGE_SET: &str = "books: refused a write made outside a change set";
@@ -143,7 +154,7 @@ pub(crate) fn row_json(prefix: &str, columns: &[String]) -> String {
 
 /// What a change to a row of `table` is about, as SQL over the trigger's `NEW` or `OLD`
 /// row. A split's changes belong to its transaction, so a transaction's whole history
-/// shares one subject.
+/// shares one subject; a statement's lines likewise share their statement's.
 fn subject_sql(table: &str, row: &str) -> String {
     match table {
         "txn" => format!("'txn:' || {row}.id"),
@@ -151,13 +162,22 @@ fn subject_sql(table: &str, row: &str) -> String {
         "account" => format!("'account:' || {row}.id"),
         "commodity" => format!("'commodity:' || {row}.id"),
         "book" => "'book'".to_owned(),
+        "csv_layout" => format!("'layout:' || {row}.id"),
+        "statement" => format!("'statement:' || {row}.id"),
+        "statement_line" => format!("'statement:' || {row}.statement_id"),
+        "rule" => format!("'rule:' || {row}.id"),
         _ => "NULL".to_owned(),
     }
 }
 
 /// Columns that never change once a row exists, beyond its id. A split belongs to one
 /// transaction for life: editing a transaction replaces its splits rather than moving them.
-const FIXED_COLUMNS: &[(&str, &str)] = &[("split", "txn_id")];
+/// A statement's line belongs to that statement, and its account, for life.
+const FIXED_COLUMNS: &[(&str, &str)] = &[
+    ("split", "txn_id"),
+    ("statement_line", "statement_id"),
+    ("statement_line", "account_id"),
+];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {
     const CONTEXT: &str = "(SELECT change_set_seq FROM change_context WHERE id = 1)";

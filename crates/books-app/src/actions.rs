@@ -381,7 +381,7 @@ fn guard_reconciled(
 
 /// Checks the domain's rules, saying how far out an unbalanced transaction is in its own
 /// currency, which the domain does not know.
-fn validate(
+pub(crate) fn validate(
     transaction: &Transaction,
     index: &AccountIndex,
     currency: &Commodity,
@@ -403,14 +403,14 @@ fn validate(
         })
 }
 
-fn parse_date(text: &str) -> Result<Date, AppError> {
+pub(crate) fn parse_date(text: &str) -> Result<Date, AppError> {
     text.trim().parse().map_err(|_| AppError::InvalidDate {
         text: text.to_owned(),
     })
 }
 
 /// Trims optional text, and treats what is left empty as absent.
-fn tidy(text: Option<String>) -> Option<String> {
+pub(crate) fn tidy(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
 }

@@ -99,6 +99,14 @@ const SPENDING: &[(&str, &[&str], (i64, i64))] = &[
     ),
 ];
 
+/// Every shop a sample book's spending goes to.
+pub(crate) fn shops() -> Vec<&'static str> {
+    SPENDING
+        .iter()
+        .flat_map(|(_, shops, _)| shops.iter().copied())
+        .collect()
+}
+
 impl App {
     /// Makes a book of made-up transactions in `dir`, and opens it.
     pub fn create_sample(
@@ -311,10 +319,10 @@ fn plan_sample(
 
 /// SplitMix64: small, fast and the same everywhere, which is all a made-up book needs.
 /// Not for anything that must be unpredictable.
-struct Random(u64);
+pub(crate) struct Random(u64);
 
 impl Random {
-    fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -327,12 +335,12 @@ impl Random {
     }
 
     /// A whole number from 0 up to, but not including, `bound`.
-    fn below(&mut self, bound: u64) -> u64 {
+    pub(crate) fn below(&mut self, bound: u64) -> u64 {
         self.next() % bound.max(1)
     }
 
     /// A whole number from `low` to `high`, both included.
-    fn between(&mut self, low: i64, high: i64) -> i64 {
+    pub(crate) fn between(&mut self, low: i64, high: i64) -> i64 {
         let span = u64::try_from(high - low).unwrap_or(0) + 1;
         low + i64::try_from(self.below(span)).unwrap_or(0)
     }

@@ -78,6 +78,49 @@ pub enum AppError {
         "after importing, `{account}` did not hold the balance the file gives it, so the import was abandoned"
     )]
     ImportMismatch { account: String },
+
+    #[error(transparent)]
+    Statement(#[from] books_import::statement::StatementError),
+    #[error("the file is {size} bytes, more than the {limit} a statement may be")]
+    StatementTooLarge { size: usize, limit: usize },
+    #[error("the file's content did not arrive as base64")]
+    StatementEncoding,
+    #[error("the CSV layout does not yet say where the dates and amounts are")]
+    LayoutIncomplete,
+    #[error("the file is in {file}, but `{account}` holds {commodity}")]
+    CurrencyMismatch {
+        file: String,
+        account: String,
+        commodity: String,
+    },
+    #[error("`{account}` only groups other accounts, so nothing can be imported into it")]
+    ImportIntoPlaceholder { account: String },
+    #[error("there is no statement line {id}")]
+    LineNotFound { id: String },
+    #[error("the line from `{payee}` is no longer waiting in the inbox")]
+    LineNotWaiting { payee: String },
+    #[error("the line from `{payee}` is not one that was put aside")]
+    LineNotDismissed { payee: String },
+    #[error("the line from `{payee}` needs an account before it can be entered")]
+    NeedsAccount { payee: String },
+    #[error("`{account}` holds another commodity than the line's account")]
+    OtherCommodity { account: String },
+    #[error("a line cannot be entered against the account it came from")]
+    SameAccount,
+    #[error("that transaction does not move {amount} in `{account}`, as the line does")]
+    MatchAmount { account: String, amount: String },
+    #[error("that transaction is already matched to another line")]
+    MatchTaken,
+    #[error("there is no rule {id}")]
+    RuleNotFound { id: String },
+    #[error("a rule needs a condition")]
+    RuleConditionRequired,
+    #[error("these terms of the condition could not be understood: {}", terms.join(", "))]
+    RuleConditionUnclear { terms: Vec<String> },
+    #[error("there is no CSV layout {id}")]
+    LayoutNotFound { id: String },
+    #[error("a CSV layout needs a name")]
+    LayoutNameRequired,
 }
 
 impl ErrorCode for AppError {
@@ -107,6 +150,25 @@ impl ErrorCode for AppError {
             AppError::AccountNotInTransaction { .. } => "transaction.account_not_involved",
             AppError::Import(error) => error.code(),
             AppError::ImportMismatch { .. } => "import.balance_mismatch",
+            AppError::Statement(error) => error.code(),
+            AppError::StatementTooLarge { .. } => "statement.too_large",
+            AppError::StatementEncoding => "statement.not_base64",
+            AppError::LayoutIncomplete => "statement.layout_incomplete",
+            AppError::CurrencyMismatch { .. } => "statement.currency_mismatch",
+            AppError::ImportIntoPlaceholder { .. } => "statement.placeholder_account",
+            AppError::LineNotFound { .. } => "inbox.line_not_found",
+            AppError::LineNotWaiting { .. } => "inbox.not_waiting",
+            AppError::LineNotDismissed { .. } => "inbox.not_dismissed",
+            AppError::NeedsAccount { .. } => "inbox.needs_account",
+            AppError::OtherCommodity { .. } => "inbox.other_commodity",
+            AppError::SameAccount => "inbox.same_account",
+            AppError::MatchAmount { .. } => "inbox.match_amount",
+            AppError::MatchTaken => "inbox.match_taken",
+            AppError::RuleNotFound { .. } => "rule.not_found",
+            AppError::RuleConditionRequired => "rule.condition_required",
+            AppError::RuleConditionUnclear { .. } => "rule.condition_unclear",
+            AppError::LayoutNotFound { .. } => "layout.not_found",
+            AppError::LayoutNameRequired => "layout.name_required",
         }
     }
 }
@@ -159,6 +221,35 @@ impl AppError {
             AppError::Amount(AmountError::TooPrecise { text, allowed, .. }) => {
                 vec![("text", text.clone()), ("allowed", allowed.to_string())]
             }
+            AppError::StatementTooLarge { size, limit } => {
+                vec![("size", size.to_string()), ("limit", limit.to_string())]
+            }
+            AppError::CurrencyMismatch {
+                file,
+                account,
+                commodity,
+            } => vec![
+                ("file", file.clone()),
+                ("account", account.clone()),
+                ("commodity", commodity.clone()),
+            ],
+            AppError::ImportIntoPlaceholder { account } | AppError::OtherCommodity { account } => {
+                vec![("account", account.clone())]
+            }
+            AppError::LineNotWaiting { payee }
+            | AppError::LineNotDismissed { payee }
+            | AppError::NeedsAccount { payee } => vec![("payee", payee.clone())],
+            AppError::MatchAmount { account, amount } => {
+                vec![("account", account.clone()), ("amount", amount.clone())]
+            }
+            AppError::RuleConditionUnclear { terms } => vec![("terms", terms.join(", "))],
+            AppError::Statement(books_import::statement::StatementError::NoSuchPart {
+                part,
+                parts,
+            }) => vec![
+                ("part", (part + 1).to_string()),
+                ("parts", parts.to_string()),
+            ],
             _ => Vec::new(),
         };
         pairs

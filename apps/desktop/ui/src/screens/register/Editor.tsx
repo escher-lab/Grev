@@ -330,7 +330,8 @@ export function Editor(props: EditorProps) {
       // Wait for the register to have the change before the editor gives way to it.
       await queryClient.invalidateQueries({ queryKey: keys.book });
       setProblem(null);
-      const id = "id" in outcome.result ? outcome.result.id : (sent.transactionId ?? "");
+      const created = "id" in outcome.result ? outcome.result.id : null;
+      const id = created ?? sent.transactionId ?? "";
       props.onSaved({ id, description: sent.description.trim(), date: sent.date, isNew });
       return true;
     } catch (error) {

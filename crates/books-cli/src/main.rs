@@ -9,12 +9,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use base64::Engine as _;
 use books_app::api::{
     AccountKind, AccountsView, BookView, ChangeKind, Command, CommandResult, CreateAccount,
-    HistoryView, ImportReport, NewSplit, OtherSide, Outcome, PostTransaction, ReconcileState,
-    RegisterQuery, RegisterView, VerifyView,
+    EnterLines, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView,
+    NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel, ReconcileState,
+    RegisterQuery, RegisterView, StatementFile, StatementReading, VerifyView,
 };
-use books_app::{App, AppError, Identity, NewBook, SampleSpec, typescript_bindings};
+use books_app::{
+    App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
+};
 use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -140,6 +144,48 @@ enum Commands {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Bring a bank statement's new lines into the inbox: OFX, QFX, QIF, CSV, CAMT.053 or
+    /// MT940. Lines the book already has are left out.
+    ImportStatement {
+        dir: PathBuf,
+        /// The statement file.
+        file: PathBuf,
+        /// The account it belongs to, as a path such as `Assets:Checking`.
+        #[arg(long)]
+        account: String,
+        /// For a CSV file, a saved layout to read it with, by name.
+        #[arg(long)]
+        layout: Option<String>,
+    },
+    /// List the lines waiting in the inbox, with what is proposed for each.
+    Inbox {
+        dir: PathBuf,
+        /// Only lines in this account.
+        #[arg(long)]
+        account: Option<String>,
+        /// Then enter every line whose proposal is ready.
+        #[arg(long)]
+        enter_ready: bool,
+        /// The most lines to list.
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
+    /// Write a made-up statement for an account of a sample book, for trying the inbox:
+    /// some lines the book already has, some from shops it knows, some it has never seen.
+    SampleStatement {
+        /// The sample book.
+        dir: PathBuf,
+        /// Where to write the statement.
+        file: PathBuf,
+        #[arg(long, value_enum, default_value = "ofx")]
+        format: FormatArgument,
+        #[arg(long, default_value_t = 200)]
+        lines: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, default_value = "Assets:Checking")]
+        account: String,
+    },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
         /// The file to write. Prints to the terminal if left out.
@@ -153,6 +199,27 @@ enum Commands {
         #[arg(long, default_value_t = 4319)]
         port: u16,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FormatArgument {
+    Ofx,
+    Qif,
+    Csv,
+    Camt,
+    Mt940,
+}
+
+impl From<FormatArgument> for SampleFormat {
+    fn from(format: FormatArgument) -> Self {
+        match format {
+            FormatArgument::Ofx => SampleFormat::Ofx,
+            FormatArgument::Qif => SampleFormat::Qif,
+            FormatArgument::Csv => SampleFormat::Csv,
+            FormatArgument::Camt => SampleFormat::Camt,
+            FormatArgument::Mt940 => SampleFormat::Mt940,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -390,6 +457,115 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let view = app.register_view(&query(count.saturating_sub(*limit)))?;
             print(json, &view, || render_register(&view));
         }
+        Commands::ImportStatement {
+            dir,
+            file,
+            account,
+            layout,
+        } => {
+            let mut app = open(dir)?;
+            let bytes = std::fs::read(file)
+                .map_err(Failure::io(format!("could not read {}", file.display())))?;
+            let layout_id = match layout {
+                Some(name) => {
+                    let layouts = app.statements_view()?.layouts;
+                    let found = layouts
+                        .iter()
+                        .find(|saved| saved.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| {
+                            Failure::Engine(AppError::LayoutNotFound { id: name.clone() })
+                        })?;
+                    Some(found.id.clone())
+                }
+                None => None,
+            };
+            let file_name = file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let started = std::time::Instant::now();
+            let outcome = app.dispatch(Command::ImportStatement(ImportStatement {
+                file: StatementFile {
+                    file_name,
+                    content: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                },
+                reading: StatementReading {
+                    layout_id,
+                    ..StatementReading::default()
+                },
+                account: account.clone(),
+            }))?;
+            let seconds = started.elapsed().as_secs_f64();
+            print(json, &outcome, || {
+                format!("{}Took {seconds:.2} s.\n", render_outcome(&outcome))
+            });
+        }
+        Commands::Inbox {
+            dir,
+            account,
+            enter_ready,
+            limit,
+        } => {
+            let mut app = open(dir)?;
+            let started = std::time::Instant::now();
+            let view = app.inbox_view(&InboxQuery {
+                account: account.clone(),
+                show: InboxShow::All,
+                filter: String::new(),
+                offset: 0,
+                limit: *limit,
+            })?;
+            let seconds = started.elapsed().as_secs_f64();
+            print(json, &view, || {
+                format!("{}Worked out in {seconds:.2} s.\n", render_inbox(&view))
+            });
+            if *enter_ready {
+                let outcome = app.dispatch(Command::EnterLines(EnterLines {
+                    lines: Vec::new(),
+                    ready: true,
+                    account: account.clone(),
+                }))?;
+                print(json, &outcome, || render_outcome(&outcome));
+            }
+        }
+        Commands::SampleStatement {
+            dir,
+            file,
+            format,
+            lines,
+            seed,
+            account,
+        } => {
+            let app = open(dir)?;
+            let made = app.sample_statement(&StatementSpec {
+                format: (*format).into(),
+                lines: *lines,
+                seed: *seed,
+                account: account.clone(),
+                until: jiff::ZonedDateTime::now().date(),
+            })?;
+            std::fs::write(file, &made.bytes)
+                .map_err(Failure::io(format!("could not write {}", file.display())))?;
+            let report = SampleStatementReport {
+                lines: *lines,
+                matching: made.matching,
+                known: made.known,
+                unknown: made.unknown,
+                transfers: made.transfers,
+            };
+            print(json, &report, || {
+                format!(
+                    "Wrote {} with {} lines: {} for transactions already in the book, {} from \
+                     shops it knows, {} from places it has never seen, and {} transfers.\n",
+                    file.display(),
+                    report.lines,
+                    report.matching,
+                    report.known,
+                    report.unknown,
+                    report.transfers
+                )
+            });
+        }
         Commands::Bindings { out } => match out {
             Some(file) => {
                 if let Some(parent) = file
@@ -446,7 +622,6 @@ fn print<T: Serialize>(json: bool, value: &T, render: impl FnOnce() -> String) {
 // Text for people
 // ---------------------------------------------------------------------------------------
 
-/// The engine names actions by code. These are the words for them at a terminal.
 /// What `books sample` made, for `--json`.
 #[derive(Serialize)]
 struct SampleReport {
@@ -455,6 +630,49 @@ struct SampleReport {
     seconds: f64,
 }
 
+/// What `books sample-statement` made, for `--json`.
+#[derive(Serialize)]
+struct SampleStatementReport {
+    lines: u32,
+    matching: u32,
+    known: u32,
+    unknown: u32,
+    transfers: u32,
+}
+
+fn render_inbox(view: &InboxView) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} line(s) waiting: {} ready, {} to check, {} needing an account, {} possible duplicates.\n",
+        view.total_count, view.ready, view.check, view.choose, view.duplicates
+    );
+    for row in &view.rows {
+        let proposal = match &row.proposal {
+            Proposal::Account(proposed) => {
+                format!("{} ({}%)", proposed.account.path, proposed.confidence)
+            }
+            Proposal::Match(found) => format!("is `{}` of {}", found.description, found.date),
+            Proposal::Transfer(transfer) => format!("transfer with {}", transfer.account.path),
+            Proposal::Duplicate(duplicate) => format!("repeats a line of {}", duplicate.file_name),
+            Proposal::Nothing => "choose an account".to_owned(),
+        };
+        let level = match row.level {
+            ProposalLevel::Ready => "ready",
+            ProposalLevel::Check => "check",
+            ProposalLevel::Choose => "choose",
+            ProposalLevel::Duplicate => "duplicate?",
+        };
+        let _ = writeln!(
+            out,
+            "{}  {:>12}  {:<32}  {:<10}  {}",
+            row.date, row.amount, row.payee, level, proposal
+        );
+    }
+    out
+}
+
+/// The engine names actions by code. These are the words for them at a terminal.
 fn describe(command: &str) -> &str {
     match command {
         "book.create" => "Create book",
@@ -466,6 +684,21 @@ fn describe(command: &str) -> &str {
         "transaction.delete" => "Delete transaction",
         "transaction.clear" => "Mark cleared",
         "transaction.unclear" => "Mark not cleared",
+        "statement.import" => "Import statement",
+        "layout.save" => "Save CSV layout",
+        "layout.delete" => "Delete CSV layout",
+        "inbox.choose" => "Choose an account for",
+        "inbox.enter" => "Enter",
+        "inbox.enter_many" => "Enter lines from the inbox:",
+        "inbox.match" => "Match a line to",
+        "inbox.dismiss" => "Put aside",
+        "inbox.dismiss_many" => "Put aside lines from the inbox:",
+        "inbox.restore" => "Put back",
+        "inbox.restore_many" => "Put back lines in the inbox:",
+        "rule.create" => "Add rule",
+        "rule.edit" => "Change rule",
+        "rule.move" => "Move rule",
+        "rule.delete" => "Delete rule",
         other => other,
     }
 }
@@ -558,6 +791,41 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::TransactionEdited(_) => format!("Changed `{detail}`.\n"),
         CommandResult::TransactionDeleted(_) => format!("Deleted `{detail}`.\n"),
         CommandResult::ClearedChanged(_) => format!("Marked `{detail}`.\n"),
+        CommandResult::StatementImported(imported) => {
+            let mut text = match imported.id {
+                Some(_) => format!(
+                    "Imported `{detail}`: {} new line(s) now wait in the inbox.\n",
+                    imported.added
+                ),
+                None => "This file was imported before; nothing in it is new.\n".to_owned(),
+            };
+            if imported.already_imported > 0 && imported.id.is_some() {
+                let _ = writeln!(
+                    text,
+                    "{} line(s) the book already had were left out.",
+                    imported.already_imported
+                );
+            }
+            if imported.unreadable > 0 {
+                let _ = writeln!(text, "{} line(s) could not be read.", imported.unreadable);
+            }
+            text
+        }
+        CommandResult::LayoutSaved(_) => format!("Saved the CSV layout `{detail}`.\n"),
+        CommandResult::LayoutDeleted(_) => format!("Deleted the CSV layout `{detail}`.\n"),
+        CommandResult::LineChosen(_) => format!("Chose an account for `{detail}`.\n"),
+        CommandResult::LinesEntered(counted) => format!("Entered {} line(s).\n", counted.count),
+        CommandResult::LineMatched(_) => format!("Matched a line to `{detail}`.\n"),
+        CommandResult::LinesDismissed(counted) => {
+            format!("Put aside {} line(s).\n", counted.count)
+        }
+        CommandResult::LinesRestored(counted) => {
+            format!("Put back {} line(s).\n", counted.count)
+        }
+        CommandResult::RuleCreated(_) => format!("Added the rule `{detail}`.\n"),
+        CommandResult::RuleEdited(_) => format!("Changed the rule `{detail}`.\n"),
+        CommandResult::RuleMoved(_) => format!("Moved the rule `{detail}`.\n"),
+        CommandResult::RuleDeleted(_) => format!("Deleted the rule `{detail}`.\n"),
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",

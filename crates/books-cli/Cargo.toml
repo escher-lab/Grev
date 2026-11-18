@@ -19,6 +19,7 @@ default = ["dev-server"]
 dev-server = ["dep:axum", "dep:tokio", "dep:tokio-stream"]
 
 [dependencies]
+base64 = "0.23"
 books-app = { workspace = true }
 books-domain = { workspace = true }
 clap = { workspace = true }

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr>
+      <MsgId>DAILY-20261105</MsgId>
+      <CreDtTm>2026-11-06T05:00:00Z</CreDtTm>
+    </GrpHdr>
+    <Stmt>
+      <Id>20261104</Id>
+      <Acct>
+        <Id><IBAN>GB21TEST00000012345678</IBAN></Id>
+        <Ccy>GBP</Ccy>
+      </Acct>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>PRCD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="GBP">200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-11-03</Dt></Dt>
+      </Bal>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="GBP">176.60</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-11-04</Dt></Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>N-1</NtryRef>
+        <Amt Ccy="GBP">23.40</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><DtTm>2026-11-04T10:15:00Z</DtTm></BookgDt>
+        <ValDt><Dt>2026-11-04</Dt></ValDt>
+        <BkTxCd><Prtry><Cd>CARD</Cd></Prtry></BkTxCd>
+        <NtryDtls>
+          <TxDtls>
+            <RltdPties><Cdtr><Pty><Nm>Noodle Bar</Nm></Pty></Cdtr></RltdPties>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+    </Stmt>
+    <Stmt>
+      <Id>20261105</Id>
+      <Acct>
+        <Id><IBAN>GB21 TEST 0000 0012 3456 78</IBAN></Id>
+        <Ccy>GBP</Ccy>
+      </Acct>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>PRCD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="GBP">176.60</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-11-04</Dt></Dt>
+      </Bal>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="GBP">1376.60</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt><Dt>2026-11-05</Dt></Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>N-2</NtryRef>
+        <Amt Ccy="GBP">1200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-11-05</Dt></BookgDt>
+        <NtryDtls>
+          <TxDtls>
+            <Refs><AcctSvcrRef>TX-77</AcctSvcrRef></Refs>
+            <RltdPties><Dbtr><Pty><Nm>Harbour Tools Ltd</Nm></Pty></Dbtr></RltdPties>
+            <RmtInf><Strd><CdtrRefInf><Ref>SALARY NOV</Ref></CdtrRefInf></Strd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>

@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import type { ImportReport } from "../engine";
+import { readerLocale } from "../format/amount";
 import { useT } from "../i18n";
 import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
@@ -36,6 +37,8 @@ export function Shell() {
 
   // An account's register is part of the accounts section.
   const inAccounts = path === "/" || path.startsWith("/account/");
+  const inInbox = path === "/inbox" || path.startsWith("/inbox/");
+  const waiting = book.data?.waitingLines ?? 0;
 
   return (
     <div className="app">
@@ -49,6 +52,15 @@ export function Shell() {
             aria-current={inAccounts ? "page" : undefined}
           >
             {t("nav.accounts")}
+          </Link>
+          <Link to="/inbox" className="topbar-section" aria-current={inInbox ? "page" : undefined}>
+            {t("nav.inbox")}
+            {waiting > 0 && (
+              <span className="topbar-count">
+                <span aria-hidden="true">{waiting.toLocaleString(readerLocale())}</span>
+                <span className="sr-only">{t("nav.inbox.waiting", { count: waiting })}</span>
+              </span>
+            )}
           </Link>
           <Link to="/history" className="topbar-section">
             {t("nav.history")}

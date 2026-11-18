@@ -5,11 +5,13 @@ use std::fs;
 
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
-    CommodityKind, Date, ReconcileState, Scale, Split, SplitId, Transaction, TransactionId,
+    CommodityKind, CsvLayoutId, Date, ReconcileState, RuleId, Scale, Split, SplitId, StatementId,
+    StatementLineId, Transaction, TransactionId,
 };
 use books_store::{
-    ChangeKind, ChangeOp, Committed, Direction, NewChangeSet, Problem, SCHEMA_VERSION, Stamp,
-    Store, StoreError, TRACKED_TABLES,
+    ChangeKind, ChangeOp, Committed, CsvLayoutRow, Direction, LineState, NewChangeSet, Problem,
+    RuleRow, SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store, StoreError,
+    TRACKED_TABLES,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -1287,10 +1289,25 @@ fn rows(conn: &rusqlite::Connection, sql: &str) -> Vec<Vec<Value>> {
         .unwrap()
 }
 
+/// Every row of every table that makes up the book. A table that an earlier version did
+/// not have yet reads as empty, as it is just after the upgrade makes it.
 fn book_rows(conn: &rusqlite::Connection) -> Vec<Vec<Vec<Value>>> {
     TRACKED_TABLES
         .iter()
-        .map(|table| rows(conn, &format!("SELECT * FROM \"{table}\" ORDER BY id")))
+        .map(|table| {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if exists {
+                rows(conn, &format!("SELECT * FROM \"{table}\" ORDER BY id"))
+            } else {
+                Vec::new()
+            }
+        })
         .collect()
 }
 
@@ -1489,4 +1506,228 @@ fn positions_of_changes_lost_before_the_upgrade_are_never_used_again() {
         .map(|change| change.seq)
         .collect();
     assert_eq!(positions, [53]);
+}
+
+// ---------------------------------------------------------------------------------------
+// Statements, the inbox and rules
+// ---------------------------------------------------------------------------------------
+
+impl Fixture {
+    /// Imports a statement for an account: one change set holding the statement and a
+    /// line for each (amount, payee).
+    fn import(&mut self, account: AccountId, lines: &[(i64, &str)]) -> Vec<StatementLineRow> {
+        let statement = StatementRow {
+            id: StatementId::from_uuid(self.clock.uuid()),
+            account,
+            format: "ofx".into(),
+            file_name: "november.ofx".into(),
+            file_hash: "hash".into(),
+            bank_account: Some("000123".into()),
+            layout: None,
+            starts_on: Some(Date::constant(2026, 11, 1)),
+            ends_on: Some(Date::constant(2026, 11, 30)),
+            opening_balance: None,
+            closing_balance: Some(Amount::from_minor(1_000)),
+            closing_date: Some(Date::constant(2026, 11, 30)),
+            imported_at: self.clock.now(),
+            document_id: None,
+        };
+        let rows: Vec<StatementLineRow> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, (amount, payee))| StatementLineRow {
+                id: StatementLineId::from_uuid(self.clock.uuid()),
+                statement: statement.id,
+                account,
+                position: index as i64 + 1,
+                bank_id: Some(format!("FIT{index}")),
+                fingerprint: format!("print{index}"),
+                post_date: Date::constant(2026, 11, 16),
+                value_date: None,
+                amount: Amount::from_minor(*amount),
+                payee: (*payee).into(),
+                memo: String::new(),
+                number: None,
+                kind: None,
+                hint: None,
+                chosen_account: None,
+                description: None,
+                state: LineState::Waiting,
+                transaction: None,
+            })
+            .collect();
+        let new = self.clock.change("statement.import", "november.ofx");
+        self.store
+            .write(&new, |writer| {
+                writer.insert_statement(&statement)?;
+                for row in &rows {
+                    writer.insert_statement_line(row)?;
+                }
+                Ok::<_, StoreError>(())
+            })
+            .unwrap();
+        rows
+    }
+
+    fn line(&self, id: StatementLineId) -> StatementLineRow {
+        self.store.read().statement_line(id).unwrap().unwrap()
+    }
+}
+
+#[test]
+fn importing_entering_and_deleting_each_undo_exactly_and_in_a_safe_order() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let before = book.digest();
+    let lines = book.import(checking, &[(-5_420, "CORNER GROCER"), (-1_275, "CAFE")]);
+    let imported = book.digest();
+    let waiting = book
+        .store
+        .read()
+        .lines_in_state(LineState::Waiting, Some(checking))
+        .unwrap();
+    assert_eq!(waiting.len(), 2);
+
+    // Entering the first line: a transaction, and the line pointing at it.
+    let shop = book.transaction(
+        "Corner grocer",
+        &[(groceries, 5_420, 5_420), (checking, -5_420, -5_420)],
+    );
+    let new = book.clock.change("inbox.enter", "Corner grocer");
+    let entered_at = book.clock.now();
+    book.store
+        .write(&new, |writer| {
+            writer.insert_transaction(&shop, entered_at)?;
+            writer.settle_line(lines[0].id, LineState::Entered, Some(shop.id))
+        })
+        .unwrap();
+    let entered = book.digest();
+    assert_eq!(book.line(lines[0].id).transaction, Some(shop.id));
+    assert_eq!(
+        book.store.read().linked_transactions(checking).unwrap(),
+        [shop.id].into_iter().collect()
+    );
+
+    // Deleting the transaction puts the line back in the inbox, in the same change set.
+    let new = book.clock.change("transaction.delete", "Corner grocer");
+    book.store
+        .write(&new, |writer| writer.delete_transaction(shop.id))
+        .unwrap();
+    let line = book.line(lines[0].id);
+    assert_eq!((line.state, line.transaction), (LineState::Waiting, None));
+    book.assert_healthy();
+
+    // Undoing the delete brings the transaction back before the line points at it again.
+    assert!(book.undo());
+    assert_eq!(book.digest(), entered);
+    assert!(book.undo());
+    assert_eq!(book.digest(), imported);
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    assert!(book.redo());
+    assert!(book.redo());
+    assert_eq!(book.digest(), entered);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_line_points_at_a_transaction_exactly_when_it_was_entered_or_matched() {
+    let mut book = fixture();
+    let checking = book.checking;
+    let lines = book.import(checking, &[(-100, "A")]);
+    let new = book.clock.change("inbox.enter", "A");
+    let refused = book.store.write(&new, |writer| {
+        writer.settle_line(lines[0].id, LineState::Entered, None)
+    });
+    assert!(matches!(refused, Err(StoreError::Sqlite(_))), "{refused:?}");
+}
+
+#[test]
+fn open_entries_are_the_unreconciled_transactions_dated_in_range() {
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let pay = book.transfer("Pay", salary, checking, 250_000);
+    let new = book.clock.change("transaction.clear", "Pay");
+    book.store
+        .write(&new, |writer| {
+            writer.set_reconcile_state(pay.id, checking, ReconcileState::Reconciled)
+        })
+        .unwrap();
+
+    let november = (Date::constant(2026, 11, 1), Date::constant(2026, 11, 30));
+    let open = book
+        .store
+        .read()
+        .open_entries(checking, november.0, november.1)
+        .unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].transaction, shop.id);
+    assert_eq!(open[0].quantity, Amount::from_minor(-5_420));
+    assert_eq!(open[0].description, "Shop");
+
+    let december = (Date::constant(2026, 12, 1), Date::constant(2026, 12, 31));
+    let later = book
+        .store
+        .read()
+        .open_entries(checking, december.0, december.1)
+        .unwrap();
+    assert!(later.is_empty());
+    assert_eq!(
+        book.store.read().balance_on(checking, november.1).unwrap(),
+        Amount::from_minor(250_000 - 5_420)
+    );
+}
+
+#[test]
+fn rules_and_csv_layouts_are_part_of_the_book() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let before = book.digest();
+    let rule = RuleRow {
+        id: RuleId::from_uuid(book.clock.uuid()),
+        position: 0,
+        name: "Corner grocer".into(),
+        condition: "\"corner grocer\"".into(),
+        from_account: Some(checking),
+        account: groceries,
+        description: Some("Corner grocer".into()),
+        enabled: true,
+    };
+    let layout = CsvLayoutRow {
+        id: CsvLayoutId::from_uuid(book.clock.uuid()),
+        name: "Fjordline".into(),
+        header: "date\u{1f}amount".into(),
+        layout: "{}".into(),
+    };
+    let new = book.clock.change("rule.create", "Corner grocer");
+    book.store
+        .write(&new, |writer| {
+            writer.insert_rule(&rule)?;
+            writer.insert_csv_layout(&layout)
+        })
+        .unwrap();
+    assert_eq!(
+        book.store.read().rules().unwrap(),
+        std::slice::from_ref(&rule)
+    );
+    assert_eq!(
+        book.store.read().csv_layouts().unwrap(),
+        std::slice::from_ref(&layout)
+    );
+
+    let changed = RuleRow {
+        enabled: false,
+        ..rule.clone()
+    };
+    let new = book.clock.change("rule.edit", "Corner grocer");
+    book.store
+        .write(&new, |writer| writer.update_rule(&changed))
+        .unwrap();
+    assert!(!book.store.read().rule(rule.id).unwrap().unwrap().enabled);
+
+    assert!(book.undo());
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
 }

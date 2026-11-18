@@ -7,6 +7,7 @@
 
 import type {
   AccountKind,
+  AccountRef,
   AccountsView,
   AccountView,
   Answer,
@@ -32,6 +33,7 @@ import type {
 } from "../engine";
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
+import { fakeInbox } from "./fakeInbox";
 
 export const USD: CommodityView = {
   id: "usd",
@@ -100,6 +102,7 @@ export const BOOK: BookView = {
   transactionCount: 3,
   createdAt: "2026-11-16T10:00:00Z",
   undo: { undo: SHOP, redo: null },
+  waitingLines: 4,
 };
 
 const CURRENCIES: CurrencyChoice[] = [
@@ -257,7 +260,19 @@ function registerOf(
     cleared: canonical(cleared, 2),
     reconciled: canonical(reconciled, 2),
     ignored: [],
+    waiting: 0,
   };
+}
+
+/** An account as other answers name it. */
+export function refOf(path: string): AccountRef {
+  const found = ACCOUNTS.accounts.find((candidate) => candidate.id === path);
+  if (!found) {
+    throw report("account.not_found", `\`${path}\` does not name an account`, {
+      reference: path,
+    });
+  }
+  return { id: found.id, path: found.path, kind: found.kind, commodity: found.commodity };
 }
 
 function viewOf(transaction: FakeTransaction): TransactionView {
@@ -318,10 +333,13 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
   let undo: UndoState = BOOK.undo;
   let transactions = ledger();
   let posted = 0;
+  const inbox = fakeInbox(refOf);
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
-  const session = (): Session => ({ book: book && { ...book, undo } });
+  const session = (): Session => ({
+    book: book && { ...book, undo, waitingLines: inbox.waiting() },
+  });
   const done = (result: Outcome["result"]): Outcome => ({
     result,
     changeSet: null,
@@ -498,6 +516,13 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
         }
         case "createAccount":
           return done({ type: "accountCreated", id: command.name });
+        default: {
+          const result = inbox.dispatch(command);
+          if (!result) {
+            throw new Error(`The stand-in engine does not do ${command.type}.`);
+          }
+          return done(result);
+        }
       }
     },
     query: async (query: Query): Promise<Answer> => {
@@ -506,7 +531,7 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
       }
       switch (query.type) {
         case "book":
-          return { type: "book", ...book, undo };
+          return { type: "book", ...book, undo, waitingLines: inbox.waiting() };
         case "accounts":
           return { type: "accounts", ...ACCOUNTS };
         case "history":
@@ -517,6 +542,7 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
           return {
             type: "register",
             ...registerOf(transactions, query.account, query.filter, query.offset, query.limit),
+            waiting: inbox.waiting(query.account),
           };
         case "transaction":
           return { type: "transaction", ...viewOf(find(query.id)) };
@@ -532,6 +558,13 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
         }
         case "transactionHistory":
           return { type: "transactionHistory", ...transactionHistory(query.id) };
+        default: {
+          const answer = inbox.query(query);
+          if (!answer) {
+            throw new Error(`The stand-in engine does not answer ${query.type}.`);
+          }
+          return answer;
+        }
       }
     },
     onChanged: (listener) => {

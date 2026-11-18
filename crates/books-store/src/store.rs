@@ -275,6 +275,11 @@ fn configure(conn: &Connection, on_disk: bool) -> Result<(), StoreError> {
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
         // A committed change survives a power cut. A ledger should not trade that for speed.
         conn.pragma_update(None, "synchronous", "FULL")?;
+        // SQLite keeps 2 MB of the file in memory by default. A large write, such as
+        // entering thousands of lines from the inbox, adds to indexes spread across a book
+        // of hundreds of megabytes, and with so little kept it reads the same pages over
+        // and over. 64 MB keeps the busy part of even a large book at hand.
+        conn.pragma_update(None, "cache_size", -64 * 1024)?;
     }
     Ok(())
 }
@@ -453,7 +458,7 @@ fn check_touched_transactions(conn: &Connection, set: i64) -> Result<(), StoreEr
 
 /// The handle a write uses to alter the book. It exists only while a change set is open.
 pub struct Writer<'tx> {
-    conn: &'tx Connection,
+    pub(crate) conn: &'tx Connection,
 }
 
 impl Writer<'_> {
@@ -615,9 +620,13 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Removes a transaction and all its splits.
+    /// Removes a transaction and all its splits. Statement lines entered as it, or matched
+    /// to it, go back to the inbox.
     pub fn delete_transaction(&self, id: TransactionId) -> Result<(), StoreError> {
         let id = id.to_string();
+        // First, so that no line is left pointing at a transaction that is gone, and so that
+        // undo, which replays in reverse, brings the transaction back before relinking them.
+        self.release_lines(&id)?;
         self.conn
             .prepare_cached("DELETE FROM split WHERE txn_id = ?1")?
             .execute([&id])?;
@@ -642,10 +651,13 @@ impl Writer<'_> {
         account: AccountId,
         state: ReconcileState,
     ) -> Result<usize, StoreError> {
+        // The transaction's own splits are read, not every split in the account: `+` keeps
+        // SQLite off the account's indexes, which in a busy account cover a hundred
+        // thousand rows.
         Ok(self
             .conn
             .prepare_cached(
-                "UPDATE split SET reconcile = ?3 WHERE txn_id = ?1 AND account_id = ?2",
+                "UPDATE split SET reconcile = ?3 WHERE txn_id = ?1 AND +account_id = ?2",
             )?
             .execute(params![
                 transaction.to_string(),
