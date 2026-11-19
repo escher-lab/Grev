@@ -1147,3 +1147,94 @@ fieldset.segmented {
 .shell-banner > span {
   flex: 1;
 }
+
+/* --- budgets ---------------------------------------------------------------------------------- */
+
+/* A month is chosen as a date is: the design system's field, at the reading size. */
+input[type="month"] {
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.budgets-strip {
+  margin-block-end: var(--space-4);
+}
+.budgets-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.budgets-name {
+  font-weight: var(--weight-strong);
+}
+/* The period shown, between the ways to the one before and the one after. */
+.budgets-period {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.budgets-period-label {
+  min-inline-size: 11rem;
+  text-align: center;
+  font-weight: var(--weight-strong);
+}
+
+/* Each account's name heads its row, indented below the account above it, in the row's own
+ * type: only the table's head is ruled. Groups are set in the strong weight. */
+.budgets-table tbody th.budget-account {
+  position: static;
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-normal);
+  padding-inline-start: calc(var(--space-3) + var(--depth, 0) * var(--space-5));
+}
+.budgets-table tr[data-group] th.budget-account {
+  font-weight: var(--weight-strong);
+}
+.budgets-table tbody tr:hover th.budget-account {
+  background: var(--raised);
+}
+.budget-progress {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 11rem;
+}
+.budget-meter {
+  margin-top: 0;
+}
+.budget-meter > i.budget-meter-over {
+  background: var(--negative);
+}
+
+.budget-form .budget-pattern {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.budget-hint {
+  display: block;
+}
+/* A choice in a drawer's field is as wide as its choices, not the drawer. */
+.budget-form .segmented {
+  justify-self: start;
+}
+.plan-amount {
+  inline-size: 10rem;
+  text-align: end;
+}
+/* Period by period: a field for each, as many to a row as fit. */
+.plan-periods {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.plan-periods .plan-amount {
+  inline-size: 100%;
+}

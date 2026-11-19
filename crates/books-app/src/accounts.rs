@@ -194,6 +194,15 @@ impl AccountIndex {
             .unwrap_or_default()
     }
 
+    /// Every account with its depth, parents before their children, siblings in display
+    /// order.
+    pub(crate) fn in_order(&self) -> Vec<(&AccountRow, u32)> {
+        self.preorder()
+            .into_iter()
+            .map(|(index, depth)| (&self.rows[index], depth))
+            .collect()
+    }
+
     /// Every account with its depth, parents before their children.
     fn preorder(&self) -> Vec<(usize, u32)> {
         let mut order = Vec::with_capacity(self.rows.len());

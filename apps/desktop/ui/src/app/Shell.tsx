@@ -139,6 +139,9 @@ export function Shell() {
               </span>
             )}
           </Link>
+          <Link to="/budgets" className="topbar-section">
+            {t("nav.budgets")}
+          </Link>
           <Link to="/history" className="topbar-section">
             {t("nav.history")}
           </Link>

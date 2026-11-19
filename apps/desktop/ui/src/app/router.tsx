@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
+import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
 import { HistoryScreen } from "../screens/history/HistoryScreen";
 import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
@@ -80,6 +81,25 @@ const schedulesRoute = createRoute({
   component: SchedulesScreen,
 });
 
+/** Budgets. The address names the budget, the period and whether its year is shown. */
+const budgetsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/budgets",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { budget?: string; period?: number; span?: "year" } => {
+    const period = Number(search.period);
+    return {
+      ...(typeof search.budget === "string" && search.budget !== ""
+        ? { budget: search.budget }
+        : {}),
+      ...(search.period !== undefined && Number.isInteger(period) && period >= 0 ? { period } : {}),
+      ...(search.span === "year" ? { span: "year" as const } : {}),
+    };
+  },
+  component: BudgetsScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -94,6 +114,7 @@ const routeTree = rootRoute.addChildren([
   statementsRoute,
   rulesRoute,
   schedulesRoute,
+  budgetsRoute,
   historyRoute,
 ]);
 

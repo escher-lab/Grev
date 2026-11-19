@@ -4,6 +4,7 @@
 
 const PATHS = {
   chevron: "M9 6l6 6-6 6",
+  chevronLeft: "M15 6l-6 6 6 6",
   undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
   redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
   close: "M6 6l12 12M18 6L6 18",

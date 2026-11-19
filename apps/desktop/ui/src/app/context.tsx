@@ -53,6 +53,10 @@ export const keys = {
   schedules: (today: string) => ["book", "schedules", today] as const,
   /** The first dates a way of repeating gives. */
   scheduleDates: (pattern: string) => ["scheduleDates", pattern] as const,
+  budgets: ["book", "budgets"],
+  /** One budget against what happened: a period, or the year it falls in, as of a day. */
+  budget: (id: string, period: number, span: string, today: string) =>
+    ["book", "budget", id, period, span, today] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

@@ -389,3 +389,41 @@ fn importing_into_a_folder_that_already_holds_a_book_is_refused() {
         line_for(&sandbox.ok(&["accounts", &sandbox.book()]), "Checking").ends_with("2445.80 USD")
     );
 }
+
+#[test]
+fn a_budget_is_made_from_last_year_and_set_against_what_happened() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+
+    // The twelve months before December hold one pay of 2500 and one shop of 54.20.
+    let made = sandbox.ok(&[
+        "budgets",
+        &book,
+        "--create",
+        "Next year",
+        "--start",
+        "2026-12",
+        "--from-last-year",
+        "--today",
+        "2026-12-05",
+    ]);
+    assert!(made.starts_with("Added the budget `Next year`."), "{made}");
+    assert!(line_for(&made, "Salary").contains("208.00"), "{made}");
+    assert!(line_for(&made, "Groceries").contains("5.00"), "{made}");
+
+    let listed = sandbox.ok(&["budgets", &book]);
+    assert!(
+        line_for(&listed, "Next year").contains("12 month(s) from 2026-12-01 to 2027-11-30"),
+        "{listed}"
+    );
+    let year = sandbox.ok(&[
+        "budgets",
+        &book,
+        "--budget",
+        "next year",
+        "--year",
+        "--today",
+        "2026-12-05",
+    ]);
+    assert!(line_for(&year, "Groceries").contains("60.00"), "{year}");
+}

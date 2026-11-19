@@ -68,6 +68,11 @@ pub enum Command {
     SkipScheduled(ScheduledDates),
     /// Enter every date that is due of every schedule entered automatically.
     EnterDueSchedules(ScheduleDay),
+    CreateBudget(BudgetInput),
+    EditBudget(EditBudget),
+    DeleteBudget(BudgetRef),
+    /// Set what a budget plans for one account, or take the account out of it.
+    SetBudgetAmounts(SetBudgetAmounts),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -257,6 +262,10 @@ pub enum CommandResult {
     ScheduledEntered(Counted),
     ScheduledSkipped(Counted),
     DueSchedulesEntered(Counted),
+    BudgetCreated(Created),
+    BudgetEdited(Created),
+    BudgetDeleted(Created),
+    BudgetAmountsSet(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -334,6 +343,10 @@ pub enum Query {
     Schedules(ScheduleDay),
     /// The first dates a way of repeating gives, for trying one out.
     ScheduleDates(ScheduleDatesQuery),
+    /// Every budget.
+    Budgets,
+    /// A budget set against what actually happened.
+    Budget(BudgetQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -397,6 +410,8 @@ pub enum Answer {
     Reconcile(ReconcileView),
     Schedules(SchedulesView),
     ScheduleDates(ScheduleDatesView),
+    Budgets(BudgetsView),
+    Budget(Box<BudgetView>),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -790,6 +805,8 @@ pub struct ImportReport {
     pub splits: u32,
     /// Scheduled transactions brought across, to repeat as they did.
     pub schedules: u32,
+    /// Budgets brought across.
+    pub budgets: u32,
     /// How many accounts' balances were checked, once written, against the file.
     pub balances_checked: u32,
     pub notes: Vec<ImportNote>,
@@ -1915,6 +1932,184 @@ pub struct DueDate {
     pub date: String,
     /// Whether it is entered without asking.
     pub automatic: bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------------------
+
+/// How long each period of a budget is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetPeriodKind {
+    Month,
+    Quarter,
+    Year,
+}
+
+/// How much of a budget to show at once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetSpan {
+    /// One period.
+    #[default]
+    Period,
+    /// Every period of the year it falls in.
+    Year,
+}
+
+/// Which way an account's money is planned to move.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetFlow {
+    /// Money earned: more than planned is good.
+    Income,
+    /// Money spent, or moved to any other kind of account: more than planned is over.
+    Spending,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetInput {
+    pub name: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    pub period: BudgetPeriodKind,
+    /// The first month, as YYYY-MM, or its first day, as YYYY-MM-01.
+    pub starts_on: String,
+    /// How many periods, from 1 to 240.
+    pub periods: u16,
+    /// Begin with each income and expense account's average over the twelve months before
+    /// the first period, rounded to whole units. Only for a new budget.
+    #[serde(default)]
+    pub from_last_year: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditBudget {
+    pub id: String,
+    /// What it plans for periods it no longer has goes.
+    pub budget: BudgetInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetRef {
+    pub id: String,
+}
+
+/// What a budget plans for one account, period by period.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBudgetAmounts {
+    pub budget: String,
+    /// By id or path.
+    pub account: String,
+    /// One for each of the budget's periods, in order, in the account's commodity and
+    /// signed as a person reads them: positive for income expected or spending planned.
+    /// Leave empty to take the account out of the budget.
+    pub amounts: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetsView {
+    /// By name.
+    pub budgets: Vec<BudgetSummary>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetSummary {
+    pub id: String,
+    pub name: String,
+    pub notes: String,
+    pub period: BudgetPeriodKind,
+    /// The first day of its first period.
+    pub starts_on: String,
+    pub periods: u16,
+    /// The last day of its last period.
+    pub ends_on: String,
+    /// How many accounts it plans for.
+    pub lines: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetQuery {
+    pub id: String,
+    /// The period to show, counting from 0. Leave out for the one today falls in, or the
+    /// nearest to it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub period: Option<u16>,
+    #[serde(default)]
+    pub span: BudgetSpan,
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// A budget set against what actually happened, for one period or one year of them.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetView {
+    pub budget: BudgetSummary,
+    /// The day it was worked out for.
+    pub today: String,
+    /// The period today falls in, where the budget covers today.
+    pub current: Option<u16>,
+    pub span: BudgetSpan,
+    /// The periods shown, counting from 0: one, or every period of a year.
+    pub first: u16,
+    pub last: u16,
+    /// The first and last day they cover.
+    pub from: String,
+    pub to: String,
+    pub base_currency: CommodityView,
+    /// Income and spending planned and actual, in the base currency, signed as a person
+    /// reads them.
+    pub income: BudgetFigures,
+    pub spending: BudgetFigures,
+    /// How many income and expense accounts hold another commodity, and so are left out of
+    /// those figures.
+    pub left_out: u32,
+    /// Every account the budget plans for, and every income and expense account with
+    /// something in the dates shown, with the accounts above them. Parents before children.
+    pub rows: Vec<BudgetRowView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetFigures {
+    pub budget: String,
+    pub actual: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetRowView {
+    pub account: AccountRef,
+    /// 0 for a top-level account.
+    pub depth: u32,
+    /// Whether rows for accounts below it follow.
+    pub has_children: bool,
+    /// Whether the budget plans for this account itself.
+    pub planned: bool,
+    pub flow: BudgetFlow,
+    /// Planned and actual over the periods shown, with the rows below it, signed as a
+    /// person reads them. `null` where a row below holds another commodity, so that the
+    /// figures cannot simply be added.
+    pub budget: Option<String>,
+    pub actual: Option<String>,
+    /// Planned less actual.
+    pub left: Option<String>,
+    /// What the budget plans for this account itself, for each of its periods, signed as
+    /// a person reads them. Empty where it plans nothing for it.
+    pub amounts: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------------------

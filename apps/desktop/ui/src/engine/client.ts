@@ -10,6 +10,9 @@ import type {
   Answer,
   BookChanged,
   BookView,
+  BudgetQuery,
+  BudgetsView,
+  BudgetView,
   Command,
   CurrencyChoice,
   ErrorReport,
@@ -232,6 +235,14 @@ export class Engine {
       await this.#transport.query({ type: "scheduleDates", ...request }),
       "scheduleDates",
     );
+  }
+
+  async budgets(): Promise<BudgetsView> {
+    return answerOf(await this.#transport.query({ type: "budgets" }), "budgets");
+  }
+
+  async budget(request: BudgetQuery): Promise<BudgetView> {
+    return answerOf(await this.#transport.query({ type: "budget", ...request }), "budget");
   }
 }
 

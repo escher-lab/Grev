@@ -4,7 +4,10 @@ use std::path::Path;
 
 use books_domain::BookId;
 use books_import::ImportPlan;
-use books_store::{ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store, StoreError};
+use books_store::{
+    BudgetAmountRow, BudgetLineRow, BudgetRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store,
+    StoreError,
+};
 
 use crate::api::{ImportNote, ImportReport};
 use crate::app::{App, commands, remove_half_made_book};
@@ -100,6 +103,31 @@ impl App {
                         .collect(),
                 })?;
             }
+            for budget in &plan.budgets {
+                writer.insert_budget(&BudgetRow {
+                    id: budget.id,
+                    name: budget.name.clone(),
+                    notes: budget.notes.clone(),
+                    periods: budget.periods,
+                    lines: budget
+                        .lines
+                        .iter()
+                        .map(|line| BudgetLineRow {
+                            id: line.id,
+                            account: line.account,
+                            amounts: line
+                                .amounts
+                                .iter()
+                                .map(|amount| BudgetAmountRow {
+                                    id: amount.id,
+                                    period: amount.period,
+                                    amount: amount.amount,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })?;
+            }
             Ok::<_, StoreError>(())
         })?;
 
@@ -128,6 +156,7 @@ impl App {
             transactions: count(report.transactions),
             splits: count(report.splits),
             schedules: count(report.schedules),
+            budgets: count(report.budgets),
             balances_checked: count(accounts.len() as u64),
             notes: report
                 .notes

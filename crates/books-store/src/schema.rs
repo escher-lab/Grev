@@ -18,6 +18,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (5, include_str!("migrations/0005_statements.sql")),
     (6, include_str!("migrations/0006_reconciliation.sql")),
     (7, include_str!("migrations/0007_schedules.sql")),
+    (8, include_str!("migrations/0008_budgets.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -39,6 +40,9 @@ pub const TRACKED_TABLES: &[&str] = &[
     "reconciled_split",
     "schedule",
     "schedule_split",
+    "budget",
+    "budget_line",
+    "budget_amount",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -177,6 +181,8 @@ fn subject_sql(table: &str, row: &str) -> String {
         "reconciled_split" => format!("'reconciliation:' || {row}.reconciliation_id"),
         "schedule" => format!("'schedule:' || {row}.id"),
         "schedule_split" => format!("'schedule:' || {row}.schedule_id"),
+        "budget" => format!("'budget:' || {row}.id"),
+        "budget_line" | "budget_amount" => format!("'budget:' || {row}.budget_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -184,7 +190,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// Columns that never change once a row exists, beyond its id. A split belongs to one
 /// transaction for life: editing a transaction replaces its splits rather than moving them.
 /// A statement's line belongs to that statement, and its account, for life; a
-/// reconciliation to its account, and a reconciled split's link to its reconciliation.
+/// reconciliation to its account, and a reconciled split's link to its reconciliation. A
+/// budget's line plans for one account in one budget, and each of its amounts belongs to it.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -192,6 +199,10 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("reconciliation", "account_id"),
     ("reconciled_split", "reconciliation_id"),
     ("schedule_split", "schedule_id"),
+    ("budget_line", "budget_id"),
+    ("budget_line", "account_id"),
+    ("budget_amount", "budget_id"),
+    ("budget_amount", "line_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use books_domain::{
-    AccountError, AmountError, CommodityError, ErrorCode, IdParseError, RecurrenceError,
-    TransactionError,
+    AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError,
+    RecurrenceError, TransactionError,
 };
 use books_store::StoreError;
 
@@ -24,6 +24,8 @@ pub enum AppError {
     Id(#[from] IdParseError),
     #[error(transparent)]
     Recurrence(#[from] RecurrenceError),
+    #[error(transparent)]
+    Budget(#[from] BudgetError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -168,6 +170,14 @@ pub enum AppError {
         description: String,
         expected: usize,
     },
+    #[error("there is no budget {id}")]
+    BudgetNotFound { id: String },
+    #[error("a budget needs a name")]
+    BudgetNameRequired,
+    #[error("`{text}` is not a month; write it as YYYY-MM")]
+    BudgetMonth { text: String },
+    #[error("the budget has {expected} periods, so it takes {expected} amounts or none")]
+    BudgetAmounts { expected: u16 },
 }
 
 impl ErrorCode for AppError {
@@ -180,6 +190,7 @@ impl ErrorCode for AppError {
             AppError::Transaction(error) => error.code(),
             AppError::Id(error) => error.code(),
             AppError::Recurrence(error) => error.code(),
+            AppError::Budget(error) => error.code(),
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
@@ -233,6 +244,10 @@ impl ErrorCode for AppError {
             AppError::ScheduleNotNext { .. } => "schedule.not_next",
             AppError::ScheduleEnded { .. } => "schedule.ended",
             AppError::ScheduleAmounts { .. } => "schedule.amounts",
+            AppError::BudgetNotFound { .. } => "budget.not_found",
+            AppError::BudgetNameRequired => "budget.name_required",
+            AppError::BudgetMonth { .. } => "budget.month",
+            AppError::BudgetAmounts { .. } => "budget.amounts",
         }
     }
 }
@@ -338,6 +353,10 @@ impl AppError {
                 ("description", description.clone()),
                 ("expected", expected.to_string()),
             ],
+            AppError::BudgetMonth { text } => vec![("text", text.clone())],
+            AppError::BudgetAmounts { expected } => vec![("expected", expected.to_string())],
+            AppError::Budget(BudgetError::Start { start }) => vec![("start", start.to_string())],
+            AppError::Budget(BudgetError::Periods { count }) => vec![("count", count.to_string())],
             AppError::Recurrence(RecurrenceError::MonthDay { day }) => {
                 vec![("day", day.to_string())]
             }

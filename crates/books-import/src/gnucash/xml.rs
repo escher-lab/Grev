@@ -1,8 +1,8 @@
 //! GnuCash's XML file format, plain or compressed.
 //!
 //! The file is read as a stream. Each commodity, account, transaction, scheduled
-//! transaction and template is gathered into a small tree of its own, read, and dropped;
-//! prices are only counted. So a book of any size is read in little memory.
+//! transaction, template and budget is gathered into a small tree of its own, read, and
+//! dropped; prices are only counted. So a book of any size is read in little memory.
 //!
 //! GnuCash matches elements by their prefixed names, `trn:split` and the like, and always
 //! writes the same prefixes. This reader does the same.
@@ -15,8 +15,9 @@ use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcCommodity, GcRecurrence, GcSchedule, GcSplit, GcTemplate,
-    GcTemplateSplit, GcTransaction, GnuCashBook, Rational, calendar_date, written_time,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcRecurrence,
+    GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
+    calendar_date, written_time,
 };
 use crate::error::ImportError;
 
@@ -165,13 +166,12 @@ pub(super) fn read(
                 } else if holds_records(&path_names) {
                     match name.as_str() {
                         "gnc:commodity" | "gnc:account" | "gnc:transaction"
-                        | "gnc:schedxaction" => {
+                        | "gnc:schedxaction" | "gnc:budget" | "book:slots" => {
                             building.push(Node::new(&start));
                         }
                         "gnc:pricedb" => counting = Some(Counting { depth, count: 0 }),
                         "gnc:template-transactions" => templates = Some(depth),
-                        "gnc:budget" => book.left_behind.budgets += 1,
-                        "gnc:book" | "gnc:count-data" | "book:id" | "book:slots" => {}
+                        "gnc:book" | "gnc:count-data" | "book:id" => {}
                         other => {
                             let left = &mut book.left_behind;
                             match other.strip_prefix("gnc:Gnc") {
@@ -370,15 +370,7 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 .map(|schedule| {
                     schedule
                         .children_named("gnc:recurrence")
-                        .map(|recurrence| GcRecurrence {
-                            multiplier: recurrence.trimmed("recurrence:mult").parse().unwrap_or(1),
-                            period: recurrence.trimmed("recurrence:period_type"),
-                            start: recurrence
-                                .child("recurrence:start")
-                                .and_then(|start| start.child("gdate"))
-                                .and_then(|date| calendar_date(&date.text)),
-                            weekend: recurrence.trimmed("recurrence:weekend_adj"),
-                        })
+                        .map(recurrence)
                         .collect()
                 })
                 .unwrap_or_default();
@@ -397,9 +389,78 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 template_account: node.trimmed("sx:templ-acct"),
             });
         }
+        "gnc:budget" => {
+            // The amounts are kept in a frame of slots for each account, by its guid, holding
+            // a slot for each period, by its number. Notes on them sit apart, under `notes`.
+            let mut amounts = Vec::new();
+            if let Some(slots) = node.child("bgt:slots") {
+                for slot in slots.children_named("slot") {
+                    let account = slot.trimmed("slot:key");
+                    let Some(frame) = slot
+                        .child("slot:value")
+                        .filter(|value| value.kind.as_deref() == Some("frame"))
+                    else {
+                        continue;
+                    };
+                    if account == "notes" {
+                        continue;
+                    }
+                    for period in frame.children_named("slot") {
+                        let (Ok(number), Some(amount)) = (
+                            period.trimmed("slot:key").parse::<i64>(),
+                            period
+                                .child("slot:value")
+                                .and_then(|value| Rational::parse(&value.text)),
+                        ) else {
+                            continue;
+                        };
+                        amounts.push(GcBudgetAmount {
+                            account: account.clone(),
+                            period: number,
+                            amount,
+                        });
+                    }
+                }
+            }
+            book.budgets.push(GcBudget {
+                guid: node.trimmed("bgt:id"),
+                name: node.text_of("bgt:name"),
+                description: node.text_of("bgt:description"),
+                periods: node.trimmed("bgt:num-periods").parse().unwrap_or(0),
+                recurrence: node.child("bgt:recurrence").map(recurrence),
+                amounts,
+            });
+        }
+        "book:slots" => {
+            // The features a book uses are listed in a frame of slots, each by its name.
+            let features = node
+                .children_named("slot")
+                .find(|slot| slot.trimmed("slot:key") == "features")
+                .and_then(|slot| slot.child("slot:value"));
+            if let Some(features) = features {
+                book.features.extend(
+                    features
+                        .children_named("slot")
+                        .map(|feature| feature.trimmed("slot:key")),
+                );
+            }
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// How something repeats: a scheduled transaction, or a budget's periods.
+fn recurrence(node: &Node) -> GcRecurrence {
+    GcRecurrence {
+        multiplier: node.trimmed("recurrence:mult").parse().unwrap_or(1),
+        period: node.trimmed("recurrence:period_type"),
+        start: node
+            .child("recurrence:start")
+            .and_then(|start| start.child("gdate"))
+            .and_then(|date| calendar_date(&date.text)),
+        weekend: node.trimmed("recurrence:weekend_adj"),
+    }
 }
 
 /// Reads one template transaction into the book. Each split names, in a frame of slots,

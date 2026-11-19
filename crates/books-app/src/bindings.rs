@@ -174,6 +174,20 @@ pub fn typescript_bindings() -> String {
         api::ScheduleView,
         api::ScheduleSplitView,
         api::DueDate,
+        // Budgets
+        api::BudgetPeriodKind,
+        api::BudgetSpan,
+        api::BudgetFlow,
+        api::BudgetInput,
+        api::EditBudget,
+        api::BudgetRef,
+        api::SetBudgetAmounts,
+        api::BudgetsView,
+        api::BudgetSummary,
+        api::BudgetQuery,
+        api::BudgetView,
+        api::BudgetFigures,
+        api::BudgetRowView,
         api::ErrorReport,
     );
 
@@ -202,6 +216,7 @@ mod tests {
             "RuleView",
             "ReconcileView",
             "SchedulesView",
+            "BudgetView",
         ] {
             assert!(
                 bindings.contains(&format!("export type {name} =")),

@@ -2075,3 +2075,152 @@ fn a_schedule_reads_back_as_written_and_each_change_to_it_undoes_exactly() {
     assert_eq!(book.digest(), before);
     book.assert_healthy();
 }
+
+// ---------------------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_budget_reads_back_as_written_and_each_change_to_it_undoes_exactly() {
+    use books_domain::{BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod, Periods};
+    use books_store::{BudgetAmountRow, BudgetLineRow, BudgetRow};
+
+    let mut book = fixture();
+    let (groceries, salary) = (book.groceries, book.salary);
+    let before = book.digest();
+    let periods = Periods::new(Date::constant(2027, 1, 1), BudgetPeriod::Month, 12).unwrap();
+    let mut amount = |period, minor| BudgetAmountRow {
+        id: BudgetAmountId::from_uuid(book.clock.uuid()),
+        period,
+        amount: Amount::from_minor(minor),
+    };
+    let food = BudgetLineRow {
+        id: BudgetLineId::from_uuid(Uuid::from_u128(900)),
+        account: groceries,
+        amounts: vec![amount(0, 60_000), amount(1, 55_000)],
+    };
+    let pay = BudgetLineRow {
+        id: BudgetLineId::from_uuid(Uuid::from_u128(901)),
+        account: salary,
+        amounts: vec![amount(0, -385_000)],
+    };
+    let budget = BudgetRow {
+        id: BudgetId::from_uuid(book.clock.uuid()),
+        name: "2027".into(),
+        notes: String::new(),
+        periods,
+        lines: vec![food.clone(), pay.clone()],
+    };
+    let new = book.clock.change("budget.create", "2027");
+    book.store
+        .write(&new, |writer| writer.insert_budget(&budget))
+        .unwrap();
+    let created = book.digest();
+    assert_eq!(
+        book.store.read().budget(budget.id).unwrap().as_ref(),
+        Some(&budget)
+    );
+    assert_eq!(budget.line_for(groceries).unwrap().amount_for(1), 55_000);
+    assert_eq!(budget.line_for(groceries).unwrap().amount_for(2), 0);
+
+    // One amount changed, one gone, one new; the salary line taken out.
+    let changed = BudgetLineRow {
+        amounts: vec![
+            BudgetAmountRow {
+                amount: Amount::from_minor(65_000),
+                ..food.amounts[0].clone()
+            },
+            BudgetAmountRow {
+                id: BudgetAmountId::from_uuid(book.clock.uuid()),
+                period: 5,
+                amount: Amount::from_minor(70_000),
+            },
+        ],
+        ..food.clone()
+    };
+    let new = book.clock.change("budget.set", "Groceries");
+    book.store
+        .write(&new, |writer| {
+            writer.save_budget_line(budget.id, &changed)?;
+            writer.delete_budget_line(pay.id)
+        })
+        .unwrap();
+    let stored = book.store.read().budget(budget.id).unwrap().unwrap();
+    assert_eq!(stored.lines, vec![changed.clone()]);
+
+    // Shortened to three months: what was planned for June goes.
+    let shorter = BudgetRow {
+        name: "Early 2027".into(),
+        periods: Periods::new(Date::constant(2027, 1, 1), BudgetPeriod::Month, 3).unwrap(),
+        lines: vec![BudgetLineRow {
+            amounts: vec![changed.amounts[0].clone()],
+            ..changed.clone()
+        }],
+        ..budget.clone()
+    };
+    let new = book.clock.change("budget.edit", "Early 2027");
+    book.store
+        .write(&new, |writer| writer.update_budget(&shorter))
+        .unwrap();
+    assert_eq!(
+        book.store.read().budgets().unwrap(),
+        std::slice::from_ref(&shorter)
+    );
+
+    let new = book.clock.change("budget.delete", "Early 2027");
+    book.store
+        .write(&new, |writer| writer.delete_budget(budget.id))
+        .unwrap();
+    assert!(book.store.read().budgets().unwrap().is_empty());
+    book.assert_healthy();
+
+    assert!(book.undo());
+    assert!(book.undo());
+    assert!(book.undo());
+    assert_eq!(book.digest(), created);
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn what_accounts_did_is_added_up_between_two_dates() {
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let on = |book: &mut Fixture, date: Date, splits: &[(AccountId, i64, i64)]| {
+        let mut transaction = book.transaction("Shop", splits);
+        transaction.post_date = date;
+        book.try_post(&transaction).unwrap();
+    };
+    on(
+        &mut book,
+        Date::constant(2027, 1, 31),
+        &[(groceries, 4_000, 4_000), (checking, -4_000, -4_000)],
+    );
+    on(
+        &mut book,
+        Date::constant(2027, 2, 1),
+        &[(groceries, 2_500, 2_500), (checking, -2_500, -2_500)],
+    );
+    on(
+        &mut book,
+        Date::constant(2027, 2, 28),
+        &[(checking, 385_000, 385_000), (salary, -385_000, -385_000)],
+    );
+
+    let february = book
+        .store
+        .read()
+        .flows(Date::constant(2027, 2, 1), Date::constant(2027, 2, 28))
+        .unwrap();
+    assert_eq!(february.get(&groceries), Some(&2_500));
+    assert_eq!(february.get(&salary), Some(&-385_000));
+    assert_eq!(february.get(&checking), Some(&382_500));
+    let january = book
+        .store
+        .read()
+        .flows(Date::constant(2027, 1, 1), Date::constant(2027, 1, 31))
+        .unwrap();
+    assert_eq!(january.len(), 2);
+    assert_eq!(january[&groceries], 4_000);
+}

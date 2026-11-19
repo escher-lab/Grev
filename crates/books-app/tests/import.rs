@@ -269,3 +269,54 @@ fn a_gnucash_book_s_schedules_come_across_ready_to_go_on() {
     let verified = app.verify_view().unwrap();
     assert!(verified.healthy, "{:?}", verified.problems);
 }
+
+#[test]
+fn a_gnucash_book_s_budgets_come_across_and_set_against_its_transactions() {
+    use books_app::api::{BudgetQuery, BudgetSpan};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/budgeted.gnucash");
+    let (app, report) = App::import_gnucash_with(
+        &dir.path().join("budgeted"),
+        &file,
+        identity(),
+        Box::<TestEnvironment>::default(),
+    )
+    .unwrap();
+    assert_eq!(report.budgets, 3);
+
+    let budgets = app.budgets_view().unwrap().budgets;
+    let names: Vec<&str> = budgets.iter().map(|budget| budget.name.as_str()).collect();
+    assert_eq!(names, ["2026", "Quarterly", "Yearly"]);
+    let year = &budgets[0];
+    assert_eq!((year.lines, year.ends_on.as_str()), (3, "2026-12-31"));
+
+    // January: the shopping in the file set against what was planned for it.
+    let january = app
+        .budget_view(&BudgetQuery {
+            id: year.id.clone(),
+            period: Some(0),
+            span: BudgetSpan::Period,
+            today: Some("2026-11-18".into()),
+        })
+        .unwrap();
+    let groceries = january
+        .rows
+        .iter()
+        .find(|row| row.account.path == "Expenses:Groceries")
+        .unwrap();
+    assert_eq!(
+        (
+            groceries.budget.as_deref(),
+            groceries.actual.as_deref(),
+            groceries.left.as_deref()
+        ),
+        (Some("600.00"), Some("54.20"), Some("545.80"))
+    );
+    // Pay planned reads as a positive figure, as income does everywhere in the app.
+    assert_eq!(january.income.budget, "3850.00");
+    assert_eq!(january.spending.budget, "2050.00");
+    let verified = app.verify_view().unwrap();
+    assert!(verified.healthy, "{:?}", verified.problems);
+}

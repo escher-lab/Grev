@@ -7,6 +7,7 @@
 
 pub mod account;
 pub mod amount;
+pub mod budget;
 pub mod commodity;
 pub mod error;
 pub mod id;
@@ -15,11 +16,13 @@ pub mod transaction;
 
 pub use account::{Account, AccountError, AccountKind};
 pub use amount::{Amount, AmountError, Scale};
+pub use budget::{BudgetError, BudgetPeriod, Periods};
 pub use commodity::{Commodity, CommodityError, CommodityKind};
 pub use error::ErrorCode;
 pub use id::{
-    AccountId, BookId, ChangeSetId, CommodityId, CsvLayoutId, IdParseError, ReconciliationId,
-    RuleId, ScheduleId, ScheduleSplitId, SplitId, StatementId, StatementLineId, TransactionId,
+    AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
+    CsvLayoutId, IdParseError, ReconciliationId, RuleId, ScheduleId, ScheduleSplitId, SplitId,
+    StatementId, StatementLineId, TransactionId,
 };
 pub use recurrence::{MonthDay, Recurrence, RecurrenceError, Repeat, Weekend};
 pub use transaction::{

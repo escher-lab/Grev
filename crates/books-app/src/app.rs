@@ -65,6 +65,12 @@ pub mod commands {
     pub const SCHEDULE_SKIP_MANY: &str = "schedule.skip_many";
     /// Dates entered without asking because they fell due; the detail is how many.
     pub const SCHEDULE_ENTER_DUE: &str = "schedule.enter_due";
+    /// The detail of each is the budget's name.
+    pub const BUDGET_CREATE: &str = "budget.create";
+    pub const BUDGET_EDIT: &str = "budget.edit";
+    pub const BUDGET_DELETE: &str = "budget.delete";
+    /// What a budget plans for one account set; the detail is the account's path.
+    pub const BUDGET_SET: &str = "budget.set";
 
     /// The actions that bring a book into being. They are never offered for undo:
     /// undoing one would leave a database with no book in it.
@@ -269,6 +275,10 @@ impl App {
             Command::EnterScheduled(request) => self.enter_scheduled(&request)?,
             Command::SkipScheduled(request) => self.skip_scheduled(&request)?,
             Command::EnterDueSchedules(request) => self.enter_due_schedules(&request)?,
+            Command::CreateBudget(request) => self.create_budget(&request)?,
+            Command::EditBudget(request) => self.edit_budget(&request)?,
+            Command::DeleteBudget(request) => self.delete_budget(&request)?,
+            Command::SetBudgetAmounts(request) => self.set_budget_amounts(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -307,6 +317,8 @@ impl App {
             Query::Reconcile(request) => Answer::Reconcile(self.reconcile_view(&request)?),
             Query::Schedules(request) => Answer::Schedules(self.schedules_view(&request)?),
             Query::ScheduleDates(request) => Answer::ScheduleDates(self.schedule_dates(&request)?),
+            Query::Budgets => Answer::Budgets(self.budgets_view()?),
+            Query::Budget(request) => Answer::Budget(Box::new(self.budget_view(&request)?)),
         })
     }
 

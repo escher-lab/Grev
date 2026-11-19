@@ -139,7 +139,7 @@ fn an_xml_book_is_read_whole_except_for_templates() {
     assert_eq!(left.prices, 2);
     // Read whole, for the plan to bring across where it can.
     assert_eq!((book.schedules.len(), book.templates.len()), (1, 1));
-    assert_eq!((left.budgets, left.lots), (1, 1));
+    assert_eq!((book.budgets.len(), left.lots), (1, 1));
     assert_eq!(left.business.get("Customer"), Some(&1));
 }
 
@@ -703,4 +703,148 @@ fn a_sqlite_book_s_scheduled_transactions_come_across_with_their_amounts() {
     assert_eq!(amounts, [95_000, -95_000]);
     assert_eq!(note(&plan, "import.templates"), 0);
     assert_eq!(note(&plan, "import.scheduled"), 0);
+}
+
+// ---------------------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------------------
+
+fn budgeted_fixture() -> PathBuf {
+    fixture().with_file_name("budgeted.gnucash")
+}
+
+#[test]
+fn budgets_come_across_where_books_can_plan_by_their_periods() {
+    use books_domain::{AccountId, BudgetId, BudgetPeriod};
+
+    let book = gnucash::read(&budgeted_fixture()).unwrap();
+    assert_eq!(book.budgets.len(), 5);
+    assert_eq!(book.features, ["Use natural signs in budget amounts"]);
+
+    let plan = planned(&budgeted_fixture());
+    let names: Vec<&str> = plan
+        .budgets
+        .iter()
+        .map(|budget| budget.name.as_str())
+        .collect();
+    assert_eq!(names, ["2026", "Quarterly", "Yearly"]);
+    assert_eq!(plan.report.budgets, 3);
+
+    let year = &plan.budgets[0];
+    assert_eq!(
+        year.id,
+        BudgetId::from_uuid(guid("63000000000000000000000000000001"))
+    );
+    assert_eq!(year.notes, "What the household means to spend this year");
+    assert_eq!(
+        (
+            year.periods.period(),
+            year.periods.count(),
+            year.periods.start()
+        ),
+        (BudgetPeriod::Month, 12, Date::constant(2026, 1, 1))
+    );
+    let amounts = |account: &str| -> Vec<(u16, i64)> {
+        let account = AccountId::from_uuid(guid(account));
+        year.lines
+            .iter()
+            .find(|line| line.account == account)
+            .unwrap()
+            .amounts
+            .iter()
+            .map(|amount| (amount.period, amount.amount.minor()))
+            .collect()
+    };
+    // The amount for a period past the last is no longer part of the budget.
+    assert_eq!(
+        amounts("a3000000000000000000000000000004"),
+        [(0, 60_000), (1, 60_000), (2, 60_000), (11, 90_000)]
+    );
+    // The book keeps budget amounts with the ledger's signs: pay planned is a credit.
+    assert_eq!(
+        amounts("a3000000000000000000000000000008"),
+        [(0, -385_000), (1, -385_000), (2, -385_000)]
+    );
+    assert_eq!(year.lines.len(), 3);
+
+    assert_eq!(plan.budgets[1].periods.period(), BudgetPeriod::Quarter);
+    let yearly = &plan.budgets[2];
+    assert_eq!(
+        (yearly.periods.period(), yearly.periods.end()),
+        (BudgetPeriod::Year, Date::constant(2027, 12, 31))
+    );
+
+    let left = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.budgets")
+        .unwrap();
+    assert_eq!(left.count, 2);
+    for expected in [
+        "Weekly: its periods are not months, quarters or years",
+        "Mid-month: its periods are not months, quarters or years",
+    ] {
+        assert!(left.detail.contains(expected), "{}", left.detail);
+    }
+    // The amount for an account the book does not have.
+    assert_eq!(note(&plan, "import.budget_amounts"), 1);
+    assert_eq!(note(&plan, "import.budget_signs"), 0);
+}
+
+#[test]
+fn a_sqlite_book_s_budgets_come_across_with_older_signs_turned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("budgeted.gnucash");
+    sqlite_book(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE budgets (guid text(32) PRIMARY KEY NOT NULL, name text(2048) NOT NULL,
+                              description text(2048), num_periods integer NOT NULL);
+        CREATE TABLE budget_amounts (id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                     budget_guid text(32) NOT NULL,
+                                     account_guid text(32) NOT NULL, period_num integer NOT NULL,
+                                     amount_num bigint NOT NULL, amount_denom bigint NOT NULL);
+        CREATE TABLE recurrences (id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                  obj_guid text(32) NOT NULL, recurrence_mult integer NOT NULL,
+                                  recurrence_period_type text(2048) NOT NULL,
+                                  recurrence_period_start text(8) NOT NULL,
+                                  recurrence_weekend_adjust text(2048) NOT NULL);
+        INSERT INTO accounts VALUES ('a1000000000000000000000000000003', 'Salary', 'INCOME',
+            'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000000', '', '', 0, 0);
+        INSERT INTO budgets VALUES ('61000000000000000000000000000001', 'Household', NULL, 12);
+        INSERT INTO recurrences (obj_guid, recurrence_mult, recurrence_period_type,
+                                 recurrence_period_start, recurrence_weekend_adjust)
+        VALUES ('61000000000000000000000000000001', 1, 'month', '20260101', 'none');
+        -- Saved before GnuCash kept the ledger's signs: the pay is positive, as it was shown.
+        -- February's rent is finer than a penny.
+        INSERT INTO budget_amounts (budget_guid, account_guid, period_num, amount_num,
+                                    amount_denom) VALUES
+          ('61000000000000000000000000000001', 'a1000000000000000000000000000002', 0, 95000, 100),
+          ('61000000000000000000000000000001', 'a1000000000000000000000000000003', 0, 250000, 100),
+          ('61000000000000000000000000000001', 'a1000000000000000000000000000002', 1, 95005, 1000);
+        "#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let book = gnucash::read(&path).unwrap();
+    assert!(book.features.is_empty());
+    let plan = planned(&path);
+    assert_eq!(plan.budgets.len(), 1);
+    let household = &plan.budgets[0];
+    assert_eq!(household.name, "Household");
+    let amounts: Vec<(u16, i64)> = household
+        .lines
+        .iter()
+        .flat_map(|line| {
+            line.amounts
+                .iter()
+                .map(|amount| (amount.period, amount.amount.minor()))
+        })
+        .collect();
+    assert_eq!(amounts, [(0, 95_000), (1, 9_501), (0, -250_000)]);
+    assert_eq!(note(&plan, "import.budget_signs"), 1);
+    assert_eq!(note(&plan, "import.budget_rounded"), 1);
 }

@@ -13,6 +13,7 @@ mod accounts;
 mod actions;
 mod app;
 mod bindings;
+mod budgets;
 mod chart;
 mod environment;
 mod error;

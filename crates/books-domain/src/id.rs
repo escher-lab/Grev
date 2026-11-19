@@ -118,6 +118,18 @@ typed_id!(
     /// Identifies one split of a schedule's transaction.
     ScheduleSplitId
 );
+typed_id!(
+    /// Identifies a budget.
+    BudgetId
+);
+typed_id!(
+    /// Identifies an account a budget plans for.
+    BudgetLineId
+);
+typed_id!(
+    /// Identifies what a budget plans for one account in one period.
+    BudgetAmountId
+);
 
 #[cfg(test)]
 mod tests {

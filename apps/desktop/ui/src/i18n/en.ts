@@ -18,6 +18,7 @@ export const english = {
   "nav.inbox.waiting": "{count, plural, one {# line waiting} other {# lines waiting}}",
   "nav.schedules": "Schedules",
   "nav.schedules.due": "{count, plural, one {# date due} other {# dates due}}",
+  "nav.budgets": "Budgets",
   "nav.history": "History",
   "book.close": "Close book",
 
@@ -66,6 +67,10 @@ export const english = {
   "action.schedule.skip": "Skip a date of “{detail}”",
   "action.schedule.skip_many": "Skip {detail} scheduled dates",
   "action.schedule.enter_due": "Enter {detail} scheduled dates that were due",
+  "action.budget.create": "Add the budget “{detail}”",
+  "action.budget.edit": "Change the budget “{detail}”",
+  "action.budget.delete": "Delete the budget “{detail}”",
+  "action.budget.set": "Change the budget for {detail}",
   "action.unknown": "{command}",
 
   // The register: one account's transactions.
@@ -574,6 +579,95 @@ export const english = {
   "schedule.deleted": "Deleted the schedule “{description}”",
   "history.repeat": "Repeat this",
 
+  // Budgets: what is planned for each account, set against what happened.
+  "budgets.title": "Budgets",
+  "budgets.subtitle": "What you plan to earn and spend, set against what you do",
+  "budgets.new": "New budget",
+  "budgets.change": "Change budget",
+  "budgets.plan": "Plan an account",
+  "budgets.empty.title": "No budgets yet",
+  "budgets.empty.body":
+    "A budget plans what each account should bring in or cost, month by month, and shows how close you keep to it.",
+  "budgets.choose": "Budget",
+  "budgets.previous":
+    "{unit, select, month {Previous month} quarter {Previous quarter} other {Previous year}}",
+  "budgets.next": "{unit, select, month {Next month} quarter {Next quarter} other {Next year}}",
+  "budgets.thisPeriod":
+    "{unit, select, month {This month} quarter {This quarter} other {This year}}",
+  "budgets.view": "How much to show",
+  "budgets.view.period": "{unit, select, month {Month} quarter {Quarter} other {Year}}",
+  "budgets.view.year": "Year",
+  "budgets.span": "{from} – {to}",
+  "budgets.spanInYear": "{from} – {to} {year}",
+  "budgets.tile.income": "Income",
+  "budgets.tile.spending": "Spending",
+  "budgets.tile.of": "of {amount} planned",
+  "budgets.tile.left": "Left to spend",
+  "budgets.tile.left.under": "Spending planned, less spending so far",
+  "budgets.tile.left.over": "More has been spent than planned",
+  "budgets.leftOut":
+    "{count, plural, one {# account in another currency is} other {# accounts in other currencies are}} left out of these figures.",
+  "budgets.accounts": "By account",
+  "budgets.caption": "What is planned and what happened in {span}, by account",
+  "budgets.rows.empty": "Nothing is planned for {span}, and nothing has happened in it yet.",
+  "budgets.column.account": "Account",
+  "budgets.column.budget": "Budget",
+  "budgets.column.actual": "Actual",
+  "budgets.column.left": "Left",
+  "budgets.column.progress": "Progress",
+  "budgets.column.actions": "Actions",
+  "budgets.mixed": "Mixed currencies",
+  "budgets.status.onTrack": "On track",
+  "budgets.status.over": "Over by {amount}",
+  "budgets.status.reached": "Reached",
+  "budgets.status.toCome": "{amount} to come",
+  "budgets.status.short": "Short by {amount}",
+  "budgets.status.unplanned": "Not planned",
+  "budgets.planFor": "Plan for {account}",
+  "budgets.changeFor": "Change the plan for {account}",
+  "budgets.saved": "Saved the plan for {account}",
+  "budgets.removed": "Took {account} out of the budget",
+  "budgets.savedBudget": "Saved the budget “{name}”",
+  "budgets.deletedBudget": "Deleted the budget “{name}”",
+  "budget.title.new": "New budget",
+  "budget.title.edit": "Change budget",
+  "budget.close": "Close",
+  "budget.name": "Name",
+  "budget.period": "Each period is",
+  "budget.period.option": "{unit, select, month {A month} quarter {A quarter} other {A year}}",
+  "budget.period.fixed": "A budget keeps the length of its periods once made.",
+  "budget.start": "First month",
+  "budget.count":
+    "{unit, select, month {How many months} quarter {How many quarters} other {How many years}}",
+  "budget.fromLastYear": "Start from the twelve months before",
+  "budget.fromLastYear.hint":
+    "Each income and expense account begins with its average over the twelve months before the first, rounded to whole units.",
+  "budget.save": "Save budget",
+  "budget.cancel": "Cancel",
+  "budget.delete": "Delete budget",
+  "budget.confirm.title": "Delete this budget?",
+  "budget.confirm.body":
+    "What it plans goes with it. Your transactions stay as they are. Undo brings it back.",
+  "plan.title.new": "Plan an account",
+  "plan.title.edit": "Plan for {account}",
+  "plan.close": "Close",
+  "plan.account": "Account",
+  "plan.account.choose": "Choose an account",
+  "plan.account.required": "Choose the account to plan for.",
+  "plan.how": "How much",
+  "plan.same":
+    "{unit, select, month {The same each month} quarter {The same each quarter} other {The same each year}}",
+  "plan.each":
+    "{unit, select, month {Month by month} quarter {Quarter by quarter} other {Year by year}}",
+  "plan.amount": "{unit, select, month {Each month} quarter {Each quarter} other {Each year}}",
+  "plan.amountFor": "Amount for {period}",
+  "plan.hint.income": "What you expect it to bring in.",
+  "plan.hint.spending": "What you mean to spend.",
+  "plan.invalid": "Write each amount as a figure, such as 400 or 1,450.00.",
+  "plan.save": "Save",
+  "plan.cancel": "Cancel",
+  "plan.remove": "Take it out of the budget",
+
   // Reconciling an account against a statement.
   "register.reconcile": "Reconcile",
   "reconcile.title": "Reconcile {account}",
@@ -712,8 +806,16 @@ export const english = {
     "{count, plural, one {# scheduled transaction} other {# scheduled transactions}} Books cannot repeat yet",
   "import.note.templates":
     "{count, plural, one {# template} other {# templates}} that belong to no scheduled transaction",
+  "import.budgets":
+    "{count, plural, one {# budget} other {# budgets}} came across, to set against what you do.",
   "import.note.budgets":
-    "{count, plural, one {# budget} other {# budgets}}, not brought across yet",
+    "{count, plural, one {# budget} other {# budgets}} Books cannot plan by yet",
+  "import.note.budget_amounts":
+    "{count, plural, one {# budget amount} other {# budget amounts}} for accounts or periods not in the book, not brought across",
+  "import.note.budget_rounded":
+    "{count, plural, one {# budget amount} other {# budget amounts}} rounded to the currency’s smallest unit",
+  "import.note.budget_signs":
+    "{count, plural, one {# budget} other {# budgets}} saved before GnuCash 3.8, with income and debts read as positive, as GnuCash then showed them",
   "import.note.lots":
     "{count, plural, one {# lot} other {# lots}}, not brought across; gains will be worked out from trades",
   "import.note.business":
@@ -892,6 +994,12 @@ export const english = {
   "error.schedule.no_times": "It has to happen at least once.",
   "error.reconcile.other_commodity":
     "{account} holds another currency than the account being reconciled.",
+  "error.budget.not_found": "That budget is no longer in the book.",
+  "error.budget.name_required": "Give the budget a name.",
+  "error.budget.month": "“{text}” is not a month.",
+  "error.budget.start": "A budget’s first period begins on the first of a month.",
+  "error.budget.periods": "A budget has from 1 to 240 periods.",
+  "error.budget.amounts": "The budget has {expected} periods, so it takes an amount for each.",
   "error.shell.no_book": "No book is open.",
 } as const;
 

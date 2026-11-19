@@ -11,9 +11,9 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcCommodity, GcRecurrence, GcSchedule, GcSplit, GcTemplate,
-    GcTemplateSplit, GcTransaction, GnuCashBook, Rational, calendar_date, posting_date,
-    stored_time,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcRecurrence,
+    GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
+    calendar_date, posting_date, stored_time,
 };
 use crate::error::ImportError;
 
@@ -212,13 +212,26 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             })?;
         Ok(rows.unsigned_abs())
     };
+    let mut recurrences = if tables.contains("recurrences") {
+        recurrences_by_owner(&conn)?
+    } else {
+        HashMap::new()
+    };
     if tables.contains("schedxactions") {
-        book.schedules = schedules(&conn, tables.contains("recurrences"))?;
+        book.schedules = schedules(&conn, &mut recurrences)?;
     }
+    if tables.contains("budgets") {
+        book.budgets = budgets(&conn, tables.contains("budget_amounts"), &mut recurrences)?;
+    }
+    // The features a book uses are slots in a frame named `features`, each by its name.
+    book.features = conn
+        .prepare("SELECT name FROM slots WHERE name LIKE 'features/%' ORDER BY id")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|name| name.map(|name| name.trim_start_matches("features/").to_owned()))
+        .collect::<Result<_, _>>()?;
 
     let left = &mut book.left_behind;
     left.prices = count("prices")?;
-    left.budgets = count("budgets")?;
     left.lots = count("lots")?;
     for (table, kind) in BUSINESS_TABLES {
         let rows = count(table)?;
@@ -250,28 +263,86 @@ fn template_accounts(accounts: &[GcAccount], template_root: Option<&str>) -> Has
     }
 }
 
-/// Every scheduled transaction, with how it repeats.
-fn schedules(conn: &Connection, with_recurrences: bool) -> Result<Vec<GcSchedule>, ImportError> {
+/// How each scheduled transaction repeats and each budget's periods fall, by the guid of
+/// the one it belongs to.
+fn recurrences_by_owner(
+    conn: &Connection,
+) -> Result<HashMap<String, Vec<GcRecurrence>>, ImportError> {
     let mut recurrences: HashMap<String, Vec<GcRecurrence>> = HashMap::new();
-    if with_recurrences {
+    let mut statement = conn.prepare(
+        "SELECT obj_guid, recurrence_mult, recurrence_period_type, recurrence_period_start,
+                recurrence_weekend_adjust
+           FROM recurrences ORDER BY id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let owner: String = row.get(0)?;
+        let start: Option<String> = row.get(3)?;
+        recurrences.entry(owner).or_default().push(GcRecurrence {
+            multiplier: row.get::<_, Option<i64>>(1)?.unwrap_or(1),
+            period: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            start: start.as_deref().and_then(calendar_date),
+            weekend: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        });
+    }
+    Ok(recurrences)
+}
+
+/// Every budget, with how its periods fall and everything it plans.
+fn budgets(
+    conn: &Connection,
+    with_amounts: bool,
+    recurrences: &mut HashMap<String, Vec<GcRecurrence>>,
+) -> Result<Vec<GcBudget>, ImportError> {
+    let mut amounts: HashMap<String, Vec<GcBudgetAmount>> = HashMap::new();
+    if with_amounts {
         let mut statement = conn.prepare(
-            "SELECT obj_guid, recurrence_mult, recurrence_period_type, recurrence_period_start,
-                    recurrence_weekend_adjust
-               FROM recurrences ORDER BY id",
+            "SELECT budget_guid, account_guid, period_num, amount_num, amount_denom
+               FROM budget_amounts ORDER BY id",
         )?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            let owner: String = row.get(0)?;
-            let start: Option<String> = row.get(3)?;
-            recurrences.entry(owner).or_default().push(GcRecurrence {
-                multiplier: row.get::<_, Option<i64>>(1)?.unwrap_or(1),
-                period: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                start: start.as_deref().and_then(calendar_date),
-                weekend: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            let budget: String = row.get(0)?;
+            let (Some(num), Some(den)) =
+                (row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?)
+            else {
+                continue;
+            };
+            if den <= 0 {
+                continue;
+            }
+            amounts.entry(budget).or_default().push(GcBudgetAmount {
+                account: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                period: row.get::<_, Option<i64>>(2)?.unwrap_or(-1),
+                amount: Rational { num, den },
             });
         }
     }
 
+    let mut statement = conn.prepare("SELECT guid, name, description, num_periods FROM budgets")?;
+    let mut rows = statement.query([])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let guid: String = row.get(0)?;
+        found.push(GcBudget {
+            name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            description: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            periods: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+            recurrence: recurrences
+                .remove(&guid)
+                .and_then(|mut found| (!found.is_empty()).then(|| found.remove(0))),
+            amounts: amounts.remove(&guid).unwrap_or_default(),
+            guid,
+        });
+    }
+    Ok(found)
+}
+
+/// Every scheduled transaction, with how it repeats.
+fn schedules(
+    conn: &Connection,
+    recurrences: &mut HashMap<String, Vec<GcRecurrence>>,
+) -> Result<Vec<GcSchedule>, ImportError> {
     let mut statement = conn.prepare(
         "SELECT guid, name, enabled, start_date, end_date, last_occur, num_occur, rem_occur,
                 auto_create, adv_creation, template_act_guid

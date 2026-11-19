@@ -190,11 +190,37 @@ pub struct GcTemplateSplit {
     pub credit: Option<Rational>,
 }
 
+/// A budget: how many periods it has, how they fall, and what it plans for each account.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcBudget {
+    pub guid: String,
+    pub name: String,
+    pub description: String,
+    pub periods: i64,
+    /// How its periods fall: every so many months from a first date, and the like.
+    pub recurrence: Option<GcRecurrence>,
+    pub amounts: Vec<GcBudgetAmount>,
+}
+
+/// What a budget plans for one account in one period.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcBudgetAmount {
+    /// The account's guid.
+    pub account: String,
+    /// Counting from 0.
+    pub period: i64,
+    pub amount: Rational,
+}
+
+/// The name GnuCash lists among a book's features once its budget amounts are kept with
+/// the ledger's own signs, income negative. Books saved by GnuCash before 3.8 lack it; their
+/// amounts are as GnuCash showed them, income positive.
+pub const NATURAL_BUDGET_SIGNS: &str = "Use natural signs in budget amounts";
+
 /// What the file held that this version does not bring across, counted.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LeftBehind {
     pub prices: u64,
-    pub budgets: u64,
     pub lots: u64,
     /// Customers, vendors, invoices and the like, by GnuCash's name for each.
     pub business: BTreeMap<String, u64>,
@@ -214,6 +240,9 @@ pub struct GnuCashBook {
     pub transactions: Vec<GcTransaction>,
     pub schedules: Vec<GcSchedule>,
     pub templates: Vec<GcTemplate>,
+    pub budgets: Vec<GcBudget>,
+    /// The features the book says it uses, by GnuCash's name for each.
+    pub features: Vec<String>,
     pub left_behind: LeftBehind,
 }
 
@@ -226,6 +255,8 @@ impl GnuCashBook {
             transactions: Vec::new(),
             schedules: Vec::new(),
             templates: Vec::new(),
+            budgets: Vec::new(),
+            features: Vec::new(),
             left_behind: LeftBehind::default(),
         }
     }
@@ -312,6 +343,20 @@ impl Rational {
             return None;
         }
         i64::try_from(scaled / den).ok()
+    }
+
+    /// The fraction as the nearest whole number of `10^-places` units, halves away from
+    /// nought, or `None` if that does not fit.
+    pub fn to_minor_rounded(self, places: u8) -> Option<i64> {
+        let scaled = i128::from(self.num).checked_mul(10_i128.checked_pow(u32::from(places))?)?;
+        let den = i128::from(self.den);
+        let half = den / 2;
+        let rounded = if scaled >= 0 {
+            (scaled + half) / den
+        } else {
+            -((-scaled + half) / den)
+        };
+        i64::try_from(rounded).ok()
     }
 }
 

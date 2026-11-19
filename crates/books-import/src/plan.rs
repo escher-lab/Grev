@@ -17,17 +17,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use books_domain::commodity::known_currency;
 use books_domain::recurrence::End;
 use books_domain::{
-    Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, MonthDay,
-    ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId, Split, SplitId,
-    Transaction, TransactionId, Weekend,
+    Account, AccountId, AccountKind, Amount, BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod,
+    Commodity, CommodityId, CommodityKind, MonthDay, Periods, ReconcileState, Recurrence, Repeat,
+    Scale, ScheduleId, ScheduleSplitId, Split, SplitId, Transaction, TransactionId, Weekend,
 };
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
 use crate::error::ImportError;
 use crate::gnucash::{
-    CommodityRef, Format, GcAccount, GcSchedule, GcTemplate, GcTemplateSplit, GcTransaction,
-    GnuCashBook, Rational, decimal_places,
+    CommodityRef, Format, GcAccount, GcBudget, GcSchedule, GcTemplate, GcTemplateSplit,
+    GcTransaction, GnuCashBook, NATURAL_BUDGET_SIGNS, Rational, decimal_places,
 };
 
 /// The most decimal places an amount can have.
@@ -48,7 +48,37 @@ pub struct ImportPlan {
     pub expected_balances: HashMap<AccountId, i64>,
     /// GnuCash's scheduled transactions that Books can repeat.
     pub schedules: Vec<PlannedSchedule>,
+    /// GnuCash's budgets that Books can plan by.
+    pub budgets: Vec<PlannedBudget>,
     pub report: ImportReport,
+}
+
+/// A GnuCash budget as one of this app's budgets.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedBudget {
+    pub id: BudgetId,
+    pub name: String,
+    pub notes: String,
+    pub periods: Periods,
+    pub lines: Vec<PlannedBudgetLine>,
+}
+
+/// What a budget plans for one account.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedBudgetLine {
+    pub id: BudgetLineId,
+    pub account: AccountId,
+    /// By period. A period with nothing planned is left out.
+    pub amounts: Vec<PlannedBudgetAmount>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedBudgetAmount {
+    pub id: BudgetAmountId,
+    /// Counting from 0.
+    pub period: u16,
+    /// In the account's commodity, debits positive.
+    pub amount: Amount,
 }
 
 /// A GnuCash scheduled transaction as one of this app's schedules.
@@ -87,6 +117,7 @@ pub struct ImportReport {
     pub transactions: u64,
     pub splits: u64,
     pub schedules: u64,
+    pub budgets: u64,
     pub notes: Vec<ImportNote>,
 }
 
@@ -127,6 +158,7 @@ pub fn plan(
     planner.plan_accounts(book, base);
     let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
     let schedules = planner.plan_schedules(book);
+    let budgets = planner.plan_budgets(book);
     planner.clear_busy_placeholders(&balances);
     planner.note_left_behind(book);
 
@@ -141,6 +173,7 @@ pub fn plan(
         transactions: transactions.len() as u64,
         splits,
         schedules: schedules.len() as u64,
+        budgets: budgets.len() as u64,
         notes: planner.notes.finish(),
     };
     Ok(ImportPlan {
@@ -151,6 +184,7 @@ pub fn plan(
         transactions,
         expected_balances: balances,
         schedules,
+        budgets,
         report,
     })
 }
@@ -933,10 +967,165 @@ impl Planner<'_> {
         })
     }
 
+    // -----------------------------------------------------------------------------------
+    // Budgets
+    // -----------------------------------------------------------------------------------
+
+    /// Every budget Books can plan by. Each it cannot is noted with why.
+    fn plan_budgets(&mut self, book: &GnuCashBook) -> Vec<PlannedBudget> {
+        let natural = book
+            .features
+            .iter()
+            .any(|feature| feature == NATURAL_BUDGET_SIGNS);
+        let kinds: HashMap<AccountId, AccountKind> = self
+            .drafts
+            .iter()
+            .map(|draft| (draft.account.id, draft.account.kind))
+            .collect();
+        let mut planned = Vec::new();
+        let mut left: Vec<String> = Vec::new();
+        let mut turned = 0_u64;
+        for budget in &book.budgets {
+            match self.plan_budget(budget, natural, &kinds) {
+                Ok((found, reversed)) => {
+                    if reversed {
+                        turned += 1;
+                    }
+                    planned.push(found);
+                }
+                Err(reason) => {
+                    let name = Some(budget.name.trim())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(budget.guid.as_str());
+                    left.push(format!("{name}: {reason}"));
+                }
+            }
+        }
+        if !left.is_empty() {
+            self.notes
+                .count_with("import.budgets", left.len() as u64, left.join("; "));
+        }
+        self.notes.count("import.budget_signs", turned);
+        planned
+    }
+
+    /// One budget, and whether any of its amounts had their sign turned, as one saved before
+    /// GnuCash kept the ledger's signs.
+    fn plan_budget(
+        &mut self,
+        source: &GcBudget,
+        natural: bool,
+        kinds: &HashMap<AccountId, AccountKind>,
+    ) -> Result<(PlannedBudget, bool), &'static str> {
+        const PERIODS: &str = "its periods are not months, quarters or years from the first of a month, which Books cannot plan by yet";
+        let recurrence = source
+            .recurrence
+            .as_ref()
+            .ok_or("it does not say how long its periods are")?;
+        let start = recurrence.start.ok_or("its periods have no first date")?;
+        let period = match (recurrence.period.as_str(), recurrence.multiplier) {
+            ("month", 1) => BudgetPeriod::Month,
+            ("month", 3) => BudgetPeriod::Quarter,
+            ("month", 12) | ("year", 1) => BudgetPeriod::Year,
+            _ => return Err(PERIODS),
+        };
+        if start.day() != 1 {
+            return Err(PERIODS);
+        }
+        let count = u32::try_from(source.periods)
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or("it has no periods")?;
+        let periods = Periods::new(start, period, count)
+            .map_err(|_| "it has more periods than the 240 Books can plan for")?;
+
+        // What it plans, by account in the order the file lists them, debits positive.
+        let mut lines: Vec<(AccountId, Vec<(u16, i64)>)> = Vec::new();
+        let mut reversed = false;
+        for amount in &source.amounts {
+            let (Some(&(account, commodity)), Ok(number)) = (
+                self.account_ids.get(&amount.account),
+                u16::try_from(amount.period),
+            ) else {
+                self.notes.add("import.budget_amounts", &source.name);
+                continue;
+            };
+            // Amounts for periods past the last are kept by GnuCash after a budget is
+            // shortened, but are no longer part of it.
+            if number >= periods.count() {
+                continue;
+            }
+            let places = self.commodities[commodity].places();
+            let Some(minor) = amount.amount.to_minor_rounded(places) else {
+                self.notes.add("import.budget_amounts", &source.name);
+                continue;
+            };
+            if amount.amount.to_minor(places).is_none() {
+                self.notes.add("import.budget_rounded", &source.name);
+            }
+            let sign = kinds.get(&account).map_or(1, |kind| kind.natural_sign());
+            let minor = if natural || sign > 0 {
+                minor
+            } else {
+                // Saved before GnuCash kept the ledger's signs: income and debts were kept as
+                // GnuCash showed them, positive.
+                if minor != 0 {
+                    reversed = true;
+                }
+                -minor
+            };
+            if minor == 0 {
+                continue;
+            }
+            match lines.iter_mut().find(|(found, _)| *found == account) {
+                Some((_, amounts)) => {
+                    if let Some(existing) = amounts.iter_mut().find(|(at, _)| *at == number) {
+                        existing.1 = minor;
+                    } else {
+                        amounts.push((number, minor));
+                    }
+                }
+                None => lines.push((account, vec![(number, minor)])),
+            }
+        }
+
+        let id = BudgetId::from_uuid(self.ids.for_guid(&source.guid));
+        let lines = lines
+            .into_iter()
+            .map(|(account, mut amounts)| {
+                amounts.sort_by_key(|(period, _)| *period);
+                PlannedBudgetLine {
+                    id: BudgetLineId::from_uuid(self.ids.fresh()),
+                    account,
+                    amounts: amounts
+                        .into_iter()
+                        .map(|(period, minor)| PlannedBudgetAmount {
+                            id: BudgetAmountId::from_uuid(self.ids.fresh()),
+                            period,
+                            amount: Amount::from_minor(minor),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Ok((
+            PlannedBudget {
+                id,
+                name: Some(source.name.trim())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Budget")
+                    .to_owned(),
+                notes: source.description.trim().to_owned(),
+                periods,
+                lines,
+            },
+            reversed,
+        ))
+    }
+
     fn note_left_behind(&mut self, book: &GnuCashBook) {
         let left = &book.left_behind;
         self.notes.count("import.prices", left.prices);
-        self.notes.count("import.budgets", left.budgets);
         self.notes.count("import.lots", left.lots);
         let business: u64 = left.business.values().sum();
         if business > 0 {

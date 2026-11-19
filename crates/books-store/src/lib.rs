@@ -13,6 +13,7 @@
 //! 3. **It is reversible.** Because the before and after of every row are kept, any
 //!    change set can be undone, and the undo is itself a change set.
 
+mod budgets;
 mod changes;
 mod error;
 mod queries;
@@ -23,6 +24,7 @@ mod statements;
 mod store;
 mod verify;
 
+pub use budgets::{BudgetAmountRow, BudgetLineRow, BudgetRow};
 pub use changes::{
     ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
 };

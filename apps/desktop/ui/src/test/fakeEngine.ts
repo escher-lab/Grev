@@ -34,6 +34,7 @@ import type {
 } from "../engine";
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
+import { fakeBudgets } from "./fakeBudgets";
 import { fakeInbox } from "./fakeInbox";
 import { fakeSchedules } from "./fakeSchedules";
 
@@ -382,6 +383,7 @@ export const IMPORTED: ImportOutcome["report"] = {
   transactions: 3,
   splits: 6,
   schedules: 0,
+  budgets: 0,
   balancesChecked: 9,
   notes: [
     { code: "import.prices", count: 12, detail: "" },
@@ -405,6 +407,8 @@ export function fakeEngine(
     canChooseBook?: boolean;
     /** How many dates of automatic schedules are due when the book opens. */
     dueOnOpen?: number;
+    /** Whether the book has its budget for 2026. */
+    budgets?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -416,6 +420,7 @@ export function fakeEngine(
     reconciliations.some((reconciliation) => reconciliation.statement === statement),
   );
   const schedules = fakeSchedules(refOf, USD);
+  const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
@@ -684,7 +689,8 @@ export function fakeEngine(
           return done({ type: "dueSchedulesEntered", count });
         }
         default: {
-          const result = inbox.dispatch(command) ?? schedules.dispatch(command);
+          const result =
+            inbox.dispatch(command) ?? schedules.dispatch(command) ?? budgets.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
           }
@@ -742,7 +748,7 @@ export function fakeEngine(
           return { type: "reconcile", ...view, statement: offered };
         }
         default: {
-          const answer = inbox.query(query) ?? schedules.query(query);
+          const answer = inbox.query(query) ?? schedules.query(query) ?? budgets.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);
           }

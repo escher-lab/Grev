@@ -11,9 +11,10 @@ use std::process::ExitCode;
 
 use base64::Engine as _;
 use books_app::api::{
-    AccountKind, AccountsView, BookView, ChangeKind, Command, CommandResult, CreateAccount,
-    EnterLines, FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery,
-    InboxShow, InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
+    AccountKind, AccountsView, BookView, BudgetInput, BudgetPeriodKind, BudgetQuery, BudgetSpan,
+    BudgetView, BudgetsView, ChangeKind, Command, CommandResult, CreateAccount, EnterLines,
+    FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
+    InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
     ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery, RegisterView,
     RepeatView, ScheduleDay, SchedulesView, StatementFile, StatementReading, VerifyView,
 };
@@ -217,6 +218,39 @@ enum Commands {
         #[arg(long)]
         today: Option<String>,
     },
+    /// List the budgets, or show one set against what actually happened. With --create,
+    /// first make a new one, starting from last year's figures with --from-last-year.
+    Budgets {
+        dir: PathBuf,
+        /// The budget to show, by name or id.
+        #[arg(long, conflicts_with = "create")]
+        budget: Option<String>,
+        /// The period to show, counting from 1. Defaults to the one today falls in.
+        #[arg(long)]
+        period: Option<u16>,
+        /// Show every period of the year the period falls in.
+        #[arg(long)]
+        year: bool,
+        /// Count from this day, as YYYY-MM-DD, instead of today.
+        #[arg(long)]
+        today: Option<String>,
+        /// Make a new budget with this name, then show it.
+        #[arg(long)]
+        create: Option<String>,
+        /// The new budget's first month, as YYYY-MM.
+        #[arg(long, requires = "create")]
+        start: Option<String>,
+        /// How long each of the new budget's periods is.
+        #[arg(long, value_enum, default_value = "month")]
+        every: PeriodArgument,
+        /// How many periods the new budget has.
+        #[arg(long, default_value_t = 12)]
+        periods: u16,
+        /// Begin the new budget with each income and expense account's average over the
+        /// twelve months before its first period.
+        #[arg(long, requires = "create")]
+        from_last_year: bool,
+    },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
         /// The file to write. Prints to the terminal if left out.
@@ -249,6 +283,23 @@ impl From<FormatArgument> for SampleFormat {
             FormatArgument::Csv => SampleFormat::Csv,
             FormatArgument::Camt => SampleFormat::Camt,
             FormatArgument::Mt940 => SampleFormat::Mt940,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PeriodArgument {
+    Month,
+    Quarter,
+    Year,
+}
+
+impl From<PeriodArgument> for BudgetPeriodKind {
+    fn from(period: PeriodArgument) -> Self {
+        match period {
+            PeriodArgument::Month => BudgetPeriodKind::Month,
+            PeriodArgument::Quarter => BudgetPeriodKind::Quarter,
+            PeriodArgument::Year => BudgetPeriodKind::Year,
         }
     }
 }
@@ -644,6 +695,76 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let view = app.schedules_view(&day)?;
             print(json, &view, || render_schedules(&view));
         }
+        Commands::Budgets {
+            dir,
+            budget,
+            period,
+            year,
+            today,
+            create,
+            start,
+            every,
+            periods,
+            from_last_year,
+        } => {
+            let mut app = open(dir)?;
+            let chosen = match (create, budget) {
+                (Some(name), _) => {
+                    let start = start
+                        .clone()
+                        .ok_or_else(|| Failure::usage("give the first month with --start"))?;
+                    let outcome = app.dispatch(Command::CreateBudget(BudgetInput {
+                        name: name.clone(),
+                        notes: None,
+                        period: (*every).into(),
+                        starts_on: start,
+                        periods: *periods,
+                        from_last_year: *from_last_year,
+                    }))?;
+                    if !json {
+                        print!("{}", render_outcome(&outcome));
+                    }
+                    match &outcome.result {
+                        CommandResult::BudgetCreated(created) => Some(created.id.clone()),
+                        _ => None,
+                    }
+                }
+                (None, Some(wanted)) => {
+                    let wanted = wanted.trim().to_lowercase();
+                    let found = app
+                        .budgets_view()?
+                        .budgets
+                        .into_iter()
+                        .find(|budget| budget.id == wanted || budget.name.to_lowercase() == wanted)
+                        .ok_or_else(|| Failure::usage("no budget has that name or id"))?;
+                    Some(found.id)
+                }
+                (None, None) => None,
+            };
+            match chosen {
+                Some(id) => {
+                    let started = std::time::Instant::now();
+                    let view = app.budget_view(&BudgetQuery {
+                        id,
+                        period: period.map(|period| period.saturating_sub(1)),
+                        span: if *year {
+                            BudgetSpan::Year
+                        } else {
+                            BudgetSpan::Period
+                        },
+                        today: today.clone(),
+                    })?;
+                    let seconds = started.elapsed().as_secs_f64();
+                    print(json, &view, || {
+                        format!("{}\nWorked out in {seconds:.3} s.\n", render_budget(&view))
+                    });
+                }
+                None => {
+                    let view = app.budgets_view()?;
+                    print(json, &view, || render_budgets(&view));
+                }
+            }
+        }
         Commands::SampleStatement {
             dir,
             file,
@@ -899,6 +1020,107 @@ fn render_inbox(view: &InboxView) -> String {
     out
 }
 
+fn render_budgets(view: &BudgetsView) -> String {
+    if view.budgets.is_empty() {
+        return "No budgets yet.\n".to_owned();
+    }
+    let mut out = String::new();
+    for budget in &view.budgets {
+        let _ = writeln!(
+            out,
+            "  {:<24}  {} {}(s) from {} to {}, planning for {} account(s)",
+            budget.name,
+            budget.periods,
+            period_word(budget.period),
+            budget.starts_on,
+            budget.ends_on,
+            budget.lines
+        );
+    }
+    out
+}
+
+fn period_word(period: BudgetPeriodKind) -> &'static str {
+    match period {
+        BudgetPeriodKind::Month => "month",
+        BudgetPeriodKind::Quarter => "quarter",
+        BudgetPeriodKind::Year => "year",
+    }
+}
+
+fn render_budget(view: &BudgetView) -> String {
+    let mut out = String::new();
+    let code = &view.base_currency.code;
+    let shown = if view.first == view.last {
+        format!("{} {}", period_word(view.budget.period), view.first + 1)
+    } else {
+        format!(
+            "{}s {} to {}",
+            period_word(view.budget.period),
+            view.first + 1,
+            view.last + 1
+        )
+    };
+    let _ = writeln!(
+        out,
+        "{}: {shown}, {} to {}.\n",
+        view.budget.name, view.from, view.to
+    );
+    let _ = writeln!(
+        out,
+        "Income    {} of {} {code} planned",
+        view.income.actual, view.income.budget
+    );
+    let _ = writeln!(
+        out,
+        "Spending  {} of {} {code} planned\n",
+        view.spending.actual, view.spending.budget
+    );
+    let rows: Vec<(String, String, String, String)> = view
+        .rows
+        .iter()
+        .map(|row| {
+            let name = format!(
+                "{}{}",
+                "  ".repeat(row.depth as usize),
+                row.account.path.rsplit(':').next().unwrap_or_default()
+            );
+            let figure = |value: &Option<String>| value.clone().unwrap_or_else(|| "mixed".into());
+            (
+                name,
+                figure(&row.budget),
+                figure(&row.actual),
+                figure(&row.left),
+            )
+        })
+        .collect();
+    let name_width = widest(rows.iter().map(|row| row.0.as_str()).chain(["Account"]));
+    let figure_width = widest(
+        rows.iter()
+            .flat_map(|row| [row.1.as_str(), row.2.as_str(), row.3.as_str()])
+            .chain(["Budget", "Actual", "Left"]),
+    );
+    let _ = writeln!(
+        out,
+        "{:<name_width$}  {:>figure_width$}  {:>figure_width$}  {:>figure_width$}",
+        "Account", "Budget", "Actual", "Left"
+    );
+    for (name, budget, actual, left) in &rows {
+        let _ = writeln!(
+            out,
+            "{name:<name_width$}  {budget:>figure_width$}  {actual:>figure_width$}  {left:>figure_width$}"
+        );
+    }
+    if view.left_out > 0 {
+        let _ = writeln!(
+            out,
+            "\n{} account(s) in other currencies are left out of the income and spending figures.",
+            view.left_out
+        );
+    }
+    out
+}
+
 /// The engine names actions by code. These are the words for them at a terminal.
 fn describe(command: &str) -> &str {
     match command {
@@ -937,6 +1159,10 @@ fn describe(command: &str) -> &str {
         "schedule.skip" => "Skip scheduled",
         "schedule.skip_many" => "Skip scheduled dates:",
         "schedule.enter_due" => "Enter scheduled dates that were due:",
+        "budget.create" => "Add budget",
+        "budget.edit" => "Change budget",
+        "budget.delete" => "Delete budget",
+        "budget.set" => "Change the budget for",
         other => other,
     }
 }
@@ -1085,6 +1311,10 @@ fn render_outcome(outcome: &Outcome) -> String {
             0 => "Nothing that is entered without asking was due.\n".to_owned(),
             count => format!("Entered {count} scheduled date(s) that were due.\n"),
         },
+        CommandResult::BudgetCreated(_) => format!("Added the budget `{detail}`.\n"),
+        CommandResult::BudgetEdited(_) => format!("Changed the budget `{detail}`.\n"),
+        CommandResult::BudgetDeleted(_) => format!("Deleted the budget `{detail}`.\n"),
+        CommandResult::BudgetAmountsSet(_) => format!("Changed the budget for `{detail}`.\n"),
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -1150,6 +1380,9 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
             report.schedules
         );
     }
+    if report.budgets > 0 {
+        let _ = writeln!(out, "{} budget(s) came across.", report.budgets);
+    }
     let _ = writeln!(
         out,
         "All {} accounts hold exactly the balances the file gives them.",
@@ -1189,7 +1422,12 @@ fn describe_note(code: &str) -> &str {
         "import.prices" => "prices, not imported yet",
         "import.scheduled" => "scheduled transactions Books cannot repeat yet",
         "import.templates" => "templates that belong to no scheduled transaction",
-        "import.budgets" => "budgets, not imported yet",
+        "import.budgets" => "budgets Books cannot plan by yet",
+        "import.budget_amounts" => "budget amounts for accounts or periods not in the book",
+        "import.budget_rounded" => "budget amounts rounded to the commodity's smallest unit",
+        "import.budget_signs" => {
+            "budgets saved before GnuCash 3.8, their income and debts read as positive figures"
+        }
         "import.lots" => "lots, not imported yet; gains will be worked out from trades",
         "import.business" => "business records, not imported yet",
         "import.other" => "other records, not imported",
