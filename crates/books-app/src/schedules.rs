@@ -245,8 +245,10 @@ impl App {
         }
 
         let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
-        let detail = match (items.len(), order.as_slice()) {
-            (1, [only]) => schedules[only].description.clone(),
+        let detail = match (how, items.len(), order.as_slice()) {
+            // Dates entered because they fell due are counted, however few they are.
+            (Settle::EnterDue, _, _) => count.to_string(),
+            (_, 1, [only]) => schedules[only].description.clone(),
             _ => count.to_string(),
         };
         let command = match (how, items.len()) {

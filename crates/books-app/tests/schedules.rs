@@ -268,6 +268,26 @@ fn automatic_schedules_are_entered_when_due_all_in_one_step() {
 }
 
 #[test]
+fn dates_entered_because_they_fell_due_are_recorded_as_a_count_even_one() {
+    let mut app = book();
+    create(
+        &mut app,
+        rent(monthly(Some(1)), ScheduleEntryKind::Automatic),
+    )
+    .unwrap();
+    let outcome = app
+        .dispatch(Command::EnterDueSchedules(ScheduleDay {
+            today: Some("2027-01-05".into()),
+        }))
+        .unwrap();
+    let recorded = outcome.change_set.unwrap();
+    assert_eq!(
+        (recorded.command.as_str(), recorded.detail.as_str()),
+        ("schedule.enter_due", "1")
+    );
+}
+
+#[test]
 fn days_ahead_bring_a_date_due_early_and_a_count_ends_it() {
     let mut app = book();
     let mut input = rent(

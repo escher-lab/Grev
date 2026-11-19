@@ -193,6 +193,7 @@ enum Commands {
     /// --finish, reconcile every cleared split dated up to the statement date.
     Reconcile {
         dir: PathBuf,
+        /// The account to reconcile, as a path such as `Assets:Checking`.
         #[arg(long)]
         account: String,
         /// The date on the statement, as YYYY-MM-DD. Defaults to the imported statement's.
@@ -212,6 +213,7 @@ enum Commands {
     /// dates of every schedule entered without asking, as the app does when a book opens.
     Schedules {
         dir: PathBuf,
+        /// First enter the due dates of every schedule entered without asking.
         #[arg(long)]
         enter_due: bool,
         /// Count from this day, as YYYY-MM-DD, instead of today.

@@ -66,7 +66,8 @@ export const english = {
   "action.schedule.enter_many": "Enter {detail} scheduled dates",
   "action.schedule.skip": "Skip a date of “{detail}”",
   "action.schedule.skip_many": "Skip {detail} scheduled dates",
-  "action.schedule.enter_due": "Enter {detail} scheduled dates that were due",
+  "action.schedule.enter_due":
+    "{detail, plural, one {Enter {detail} scheduled date that was due} other {Enter {detail} scheduled dates that were due}}",
   "action.budget.create": "Add the budget “{detail}”",
   "action.budget.edit": "Change the budget “{detail}”",
   "action.budget.delete": "Delete the budget “{detail}”",
