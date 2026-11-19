@@ -146,6 +146,16 @@ pub fn typescript_bindings() -> String {
         api::RuleView,
         api::TestRule,
         api::RuleTestView,
+        // Reconciliation
+        api::FinishReconciliation,
+        api::ReconcileAdjustment,
+        api::SaveReconciliation,
+        api::ReconciliationRef,
+        api::ReconcileQuery,
+        api::ReconcileView,
+        api::ReconcileEntry,
+        api::StatementToReconcile,
+        api::ReconciliationView,
         api::ErrorReport,
     );
 
@@ -172,6 +182,7 @@ mod tests {
             "InboxView",
             "StatementPreview",
             "RuleView",
+            "ReconcileView",
         ] {
             assert!(
                 bindings.contains(&format!("export type {name} =")),

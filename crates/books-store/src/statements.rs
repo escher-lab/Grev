@@ -476,7 +476,7 @@ impl Queries<'_> {
             .pop())
     }
 
-    fn statements_where<P: rusqlite::Params>(
+    pub(crate) fn statements_where<P: rusqlite::Params>(
         &self,
         condition: &str,
         params: P,

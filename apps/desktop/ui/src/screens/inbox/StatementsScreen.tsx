@@ -95,6 +95,7 @@ function StatementTable({ statements, t }: { statements: StatementView[]; t: Tra
               {t("statements.column.closing")}
             </th>
             <th scope="col">{t("statements.column.check")}</th>
+            <th scope="col">{t("statements.column.reconciled")}</th>
           </tr>
         </thead>
         <tbody>
@@ -140,6 +141,25 @@ function StatementTable({ statements, t }: { statements: StatementView[]; t: Tra
               </td>
               <td>
                 <BalanceCheck statement={statement} t={t} locale={locale} />
+              </td>
+              <td>
+                {statement.reconciled ? (
+                  <span className="status status-positive">
+                    <Icon name="checkCircle" size={18} />
+                    {t("statements.reconciled")}
+                  </span>
+                ) : statement.reconcilable ? (
+                  <Link
+                    to="/account/$accountId/reconcile"
+                    params={{ accountId: statement.account.id }}
+                    search={{ statement: statement.id }}
+                    className="btn"
+                  >
+                    {t("statements.reconcile")}
+                  </Link>
+                ) : (
+                  <span className="muted">{t("statements.notReconciled")}</span>
+                )}
               </td>
             </tr>
           ))}

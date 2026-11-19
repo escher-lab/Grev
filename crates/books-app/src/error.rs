@@ -121,6 +121,29 @@ pub enum AppError {
     LayoutNotFound { id: String },
     #[error("a CSV layout needs a name")]
     LayoutNameRequired,
+    #[error("the statement and what is ticked differ by {difference} {commodity}")]
+    NotBalanced {
+        /// Signed the way a person reads the account's balance: positive when the statement
+        /// shows more than what is ticked comes to.
+        difference: String,
+        commodity: String,
+    },
+    #[error("the statement date is before the latest reconciliation, on {latest}")]
+    ReconcileBeforeLatest { latest: String },
+    #[error("there is no split {id}")]
+    SplitNotFound { id: String },
+    #[error("a split ticked is not in `{account}`")]
+    SplitElsewhere { account: String },
+    #[error("a split ticked was reconciled already")]
+    SplitReconciledAlready,
+    #[error("there is no reconciliation {id}")]
+    ReconciliationNotFound { id: String },
+    #[error("only an account's latest reconciliation can be reopened; that is the one on {latest}")]
+    NotLatestReconciliation { latest: String },
+    #[error("the difference cannot be posted to the account being reconciled")]
+    AdjustmentSameAccount,
+    #[error("`{account}` holds another commodity than the account being reconciled")]
+    AdjustmentOtherCommodity { account: String },
 }
 
 impl ErrorCode for AppError {
@@ -169,6 +192,15 @@ impl ErrorCode for AppError {
             AppError::RuleConditionUnclear { .. } => "rule.condition_unclear",
             AppError::LayoutNotFound { .. } => "layout.not_found",
             AppError::LayoutNameRequired => "layout.name_required",
+            AppError::NotBalanced { .. } => "reconcile.not_balanced",
+            AppError::ReconcileBeforeLatest { .. } => "reconcile.before_latest",
+            AppError::SplitNotFound { .. } => "reconcile.split_not_found",
+            AppError::SplitElsewhere { .. } => "reconcile.split_elsewhere",
+            AppError::SplitReconciledAlready => "reconcile.reconciled_already",
+            AppError::ReconciliationNotFound { .. } => "reconcile.not_found",
+            AppError::NotLatestReconciliation { .. } => "reconcile.not_latest",
+            AppError::AdjustmentSameAccount => "reconcile.same_account",
+            AppError::AdjustmentOtherCommodity { .. } => "reconcile.other_commodity",
         }
     }
 }
@@ -243,6 +275,19 @@ impl AppError {
                 vec![("account", account.clone()), ("amount", amount.clone())]
             }
             AppError::RuleConditionUnclear { terms } => vec![("terms", terms.join(", "))],
+            AppError::NotBalanced {
+                difference,
+                commodity,
+            } => vec![
+                ("difference", difference.clone()),
+                ("commodity", commodity.clone()),
+            ],
+            AppError::ReconcileBeforeLatest { latest }
+            | AppError::NotLatestReconciliation { latest } => vec![("latest", latest.clone())],
+            AppError::SplitElsewhere { account }
+            | AppError::AdjustmentOtherCommodity { account } => {
+                vec![("account", account.clone())]
+            }
             AppError::Statement(books_import::statement::StatementError::NoSuchPart {
                 part,
                 parts,

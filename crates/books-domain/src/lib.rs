@@ -17,8 +17,8 @@ pub use amount::{Amount, AmountError, Scale};
 pub use commodity::{Commodity, CommodityError, CommodityKind};
 pub use error::ErrorCode;
 pub use id::{
-    AccountId, BookId, ChangeSetId, CommodityId, CsvLayoutId, IdParseError, RuleId, SplitId,
-    StatementId, StatementLineId, TransactionId,
+    AccountId, BookId, ChangeSetId, CommodityId, CsvLayoutId, IdParseError, ReconciliationId,
+    RuleId, SplitId, StatementId, StatementLineId, TransactionId,
 };
 pub use transaction::{
     AccountFacts, AccountLookup, ReconcileState, Split, Transaction, TransactionError,

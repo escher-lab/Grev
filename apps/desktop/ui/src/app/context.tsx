@@ -46,6 +46,9 @@ export const keys = {
   statements: ["book", "statements"],
   rules: ["book", "rules"],
   testRule: (condition: string, from: string) => ["book", "testRule", condition, from] as const,
+  /** Reconciling one account, against one statement or the one proposed. */
+  reconcile: (account: string, statement: string) =>
+    ["book", "reconcile", account, statement] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

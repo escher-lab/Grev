@@ -975,3 +975,89 @@ fieldset.segmented {
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
 }
+
+/* --- reconciling ------------------------------------------------------------------------------ */
+
+/* A field in the control strip, its name beside it. */
+.strip-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.reconcile-closing {
+  inline-size: 10rem;
+  text-align: end;
+}
+.reconcile-problem {
+  margin: 0 0 var(--space-4);
+}
+/* The status line takes no room until it has something to say. */
+.reconcile-problem:empty {
+  margin: 0;
+}
+
+/* The transactions take the height they need, so the reconciliations below stay in view;
+ * a long list scrolls within its own region, which never shrinks below a few rows. */
+.reconcile-scroll {
+  flex: 0 1 auto;
+  min-block-size: 9rem;
+}
+
+.reconcile-table .col-tick {
+  inline-size: 3rem;
+}
+.reconcile-row {
+  cursor: pointer;
+}
+.reconcile-tick {
+  text-align: center;
+}
+/* The row takes the click; the box only shows whether it is ticked. */
+.reconcile-tick input {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  accent-color: var(--accent);
+  pointer-events: none;
+}
+
+/* The heading between the transactions up to the statement's date and those after it.
+ * Only the table's own head is ruled and stays in view. */
+.reconcile-table .reconcile-heading > th {
+  position: static;
+  box-sizing: border-box;
+  block-size: 2.75rem;
+  padding-inline: var(--space-2);
+  border-top: 0;
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.reconcile-past {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-8);
+}
+.reconcile-past h2 {
+  font-size: var(--text-lg);
+}
+
+/* A status in a tile sits where the line about its figure goes. */
+.tile > .status {
+  margin-block-start: var(--space-1);
+}
+
+.adjustment-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* A banner that offers something: its words, then the action at its end. */
+.inbox-offer {
+  align-items: center;
+}
+.inbox-offer > span {
+  flex: 1;
+}
+.inbox-offer > .btn {
+  flex: none;
+}

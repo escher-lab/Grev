@@ -53,6 +53,9 @@ export const english = {
   "action.rule.edit": "Change the rule “{detail}”",
   "action.rule.move": "Move the rule “{detail}”",
   "action.rule.delete": "Delete the rule “{detail}”",
+  "action.reconcile.finish": "Reconcile {detail}",
+  "action.reconcile.save": "Keep the reconciliation ticks for {detail}",
+  "action.reconcile.reopen": "Reopen the latest reconciliation of {detail}",
   "action.unknown": "{command}",
 
   // The register: one account's transactions.
@@ -189,6 +192,9 @@ export const english = {
   "inbox.chosen": "Chose {account} for “{payee}”",
   "inbox.account.label": "Account for the line from {payee}",
   "inbox.account.list": "Accounts",
+  "inbox.reconcileOffer":
+    "Everything from {file} is in the book. Reconcile {account} to its closing balance of {amount}?",
+  "inbox.reconcileOffer.action": "Reconcile",
   "inbox.waitingNote":
     "{count, plural, one {# line from the bank is} other {# lines from the bank are}} waiting in the inbox",
   "level.ready": "Ready",
@@ -362,6 +368,10 @@ export const english = {
   "statements.column.lines": "Lines",
   "statements.column.closing": "Closing balance",
   "statements.column.check": "Balance check",
+  "statements.column.reconciled": "Reconciled",
+  "statements.reconciled": "Reconciled",
+  "statements.reconcile": "Reconcile to it",
+  "statements.notReconciled": "Not yet",
   "statements.lines":
     "{waiting, number} waiting, {done, number} entered, {dismissed, number} put aside",
   "statements.check.agrees": "Agrees",
@@ -439,6 +449,74 @@ export const english = {
   "rule.confirm.body":
     "Lines it would have filed are proposed from what the inbox has learned instead.",
   "rule.saved": "Saved the rule “{rule}”",
+
+  // Reconciling an account against a statement.
+  "register.reconcile": "Reconcile",
+  "reconcile.title": "Reconcile {account}",
+  "reconcile.backToRegister": "Back to the register",
+  "reconcile.date": "Statement date",
+  "reconcile.closing": "Closing balance",
+  "reconcile.closing.invalid": "Write the closing balance as a figure.",
+  "reconcile.fromStatement": "From {file}",
+  "reconcile.typeIt": "Type the date and closing balance from your statement.",
+  "reconcile.tile.opening": "Reconciled so far",
+  "reconcile.tile.opening.sub": "Where the last reconciliation left it",
+  "reconcile.tile.ticked": "Ticked",
+  "reconcile.tile.ticked.sub":
+    "{count, plural, =0 {Nothing ticked yet} one {# transaction} other {# transactions}}",
+  "reconcile.tile.statement": "Statement balance",
+  "reconcile.tile.statement.sub": "On {date}",
+  "reconcile.tile.statement.none": "Not given yet",
+  "reconcile.tile.difference": "Difference",
+  "reconcile.balanced": "Balanced",
+  "reconcile.outBy": "Out by {amount}",
+  "reconcile.tickAll": "Tick all to the date",
+  "reconcile.untickAll": "Untick all",
+  "reconcile.finish": "Finish",
+  "reconcile.save": "Save for later",
+  "reconcile.adjust": "Add an adjustment",
+  "reconcile.caption": "Transactions not yet reconciled",
+  "reconcile.column.tick": "Ticked",
+  "reconcile.after": "After the statement date",
+  "reconcile.tick": "Tick “{description}”, {date}",
+  "reconcile.keys": "Up and down move between transactions. Space ticks or unticks one.",
+  "reconcile.empty.title": "Everything is reconciled",
+  "reconcile.empty.body": "Every transaction in this account has been reconciled.",
+  "reconcile.finished": "Reconciled {account} to {amount}",
+  "reconcile.savedTicks":
+    "{count, plural, =0 {The ticks were already as saved} one {Kept the ticks: # transaction changed} other {Kept the ticks: # transactions changed}}",
+  "reconcile.reopened": "Reopened the reconciliation of {date}",
+  "reconcile.past": "Reconciliations",
+  "reconcile.past.caption": "Reconciliations of this account, latest first",
+  "reconcile.past.empty": "This account has not been reconciled in Books yet.",
+  "reconcile.past.date": "Statement date",
+  "reconcile.past.from": "From",
+  "reconcile.past.to": "To",
+  "reconcile.past.splits": "Transactions",
+  "reconcile.past.statement": "Statement",
+  "reconcile.past.finished": "Finished",
+  "reconcile.past.state": "Status",
+  "reconcile.past.typed": "Typed in",
+  "reconcile.past.ok": "Adds up",
+  "reconcile.past.changed": "Changed since",
+  "reconcile.reopen": "Reopen",
+  "reconcile.reopen.title": "Reopen the reconciliation of {date}?",
+  "reconcile.reopen.body":
+    "Its transactions go back to cleared, ready to be reconciled again. Undo brings it back.",
+  "reconcile.leave.title": "Leave without saving the ticks?",
+  "reconcile.leave.body":
+    "The transactions you ticked or unticked here stay as they were before you came.",
+  "reconcile.leave.confirm": "Leave",
+  "reconcile.leave.stay": "Stay",
+  "reconcile.adjustment.title": "Add an adjustment",
+  "reconcile.adjustment.body":
+    "Post the difference of {amount} to an account you choose, dated {date}, and finish.",
+  "reconcile.adjustment.account": "Post the difference to",
+  "reconcile.adjustment.account.none": "Choose an account",
+  "reconcile.adjustment.description": "Describe it as",
+  "reconcile.adjustment.default": "Balance adjustment",
+  "reconcile.adjustment.confirm": "Add and finish",
+  "reconcile.adjustment.cancel": "Cancel",
 
   "confirm.reconciled.title": "Change a reconciled transaction?",
   "confirm.reconciled.body":
@@ -663,6 +741,19 @@ export const english = {
   "error.rule.condition_unclear": "These can’t be understood: {terms}.",
   "error.layout.not_found": "That CSV layout is no longer in the book.",
   "error.layout.name_required": "Give the layout a name.",
+  "error.reconcile.not_balanced":
+    "The statement and the ticked transactions differ by {difference} {commodity}.",
+  "error.reconcile.before_latest":
+    "The statement date is before the latest reconciliation, on {latest}.",
+  "error.reconcile.split_not_found": "A transaction ticked is no longer in the book.",
+  "error.reconcile.split_elsewhere": "A transaction ticked is not in {account}.",
+  "error.reconcile.reconciled_already": "A transaction ticked has been reconciled already.",
+  "error.reconcile.not_found": "That reconciliation is no longer in the book.",
+  "error.reconcile.not_latest":
+    "Only the latest reconciliation can be reopened: the one on {latest}.",
+  "error.reconcile.same_account": "The difference can’t be posted to the account being reconciled.",
+  "error.reconcile.other_commodity":
+    "{account} holds another currency than the account being reconciled.",
   "error.shell.no_book": "No book is open.",
 } as const;
 

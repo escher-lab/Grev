@@ -23,6 +23,7 @@ import type {
   Outcome,
   Query,
   ReconcileState,
+  ReconcileView,
   RegisterRow,
   RegisterView,
   Session,
@@ -264,6 +265,72 @@ function registerOf(
   };
 }
 
+interface FakeReconciliation {
+  id: string;
+  account: string;
+  statementDate: string;
+  opening: string;
+  closing: string;
+  splits: string[];
+  statement: string | null;
+}
+
+/** What reconciling an account needs, from the stand-in's ledger. */
+function reconcileOf(
+  transactions: FakeTransaction[],
+  reconciliations: FakeReconciliation[],
+  accountId: string,
+  _statement: string | undefined,
+): ReconcileView {
+  const account = ACCOUNTS.accounts.find((candidate) => candidate.id === accountId);
+  if (!account) {
+    throw report("account.not_found", `\`${accountId}\` does not name an account`, {
+      reference: accountId,
+    });
+  }
+  const here = [...transactions]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .flatMap((transaction) =>
+      transaction.splits
+        .filter((split) => split.account === accountId)
+        .map((split) => ({ transaction, split })),
+    );
+  const opening = here
+    .filter(({ split }) => split.state === "reconciled")
+    .reduce((sum, { split }) => sum + minor(split.quantity), 0n);
+  const mine = reconciliations.filter((reconciliation) => reconciliation.account === accountId);
+  return {
+    account,
+    opening: canonical(opening, 2),
+    entries: here
+      .filter(({ split }) => split.state !== "reconciled")
+      .map(({ transaction, split }) => ({
+        splitId: split.id,
+        transactionId: transaction.id,
+        date: transaction.date,
+        number: transaction.number,
+        description: transaction.description,
+        memo: split.memo,
+        amount: split.quantity,
+        cleared: split.state === "cleared",
+      })),
+    statement: null,
+    latestDate: mine[0]?.statementDate ?? null,
+    reconciliations: mine.map((reconciliation, index) => ({
+      id: reconciliation.id,
+      statementDate: reconciliation.statementDate,
+      opening: reconciliation.opening,
+      closing: reconciliation.closing,
+      splits: reconciliation.splits.length,
+      finishedAt: "2026-11-18T12:00:00Z",
+      finishedBy: "Sam on DESK",
+      statementFile: reconciliation.statement ? "checking.ofx" : null,
+      changed: false,
+      latest: index === 0,
+    })),
+  };
+}
+
 /** An account as other answers name it. */
 export function refOf(path: string): AccountRef {
   const found = ACCOUNTS.accounts.find((candidate) => candidate.id === path);
@@ -333,7 +400,10 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
   let undo: UndoState = BOOK.undo;
   let transactions = ledger();
   let posted = 0;
-  const inbox = fakeInbox(refOf);
+  let reconciliations: FakeReconciliation[] = [];
+  const inbox = fakeInbox(refOf, (statement) =>
+    reconciliations.some((reconciliation) => reconciliation.statement === statement),
+  );
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
@@ -516,6 +586,76 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
         }
         case "createAccount":
           return done({ type: "accountCreated", id: command.name });
+        case "finishReconciliation": {
+          const view = reconcileOf(transactions, reconciliations, command.account, undefined);
+          const ticked = view.entries.filter((entry) => command.splits.includes(entry.splitId));
+          const total = ticked.reduce(
+            (sum, entry) => sum + minor(entry.amount),
+            minor(view.opening),
+          );
+          const difference = minor(command.closing) - total;
+          if (difference !== 0n && !command.adjustment) {
+            throw report("reconcile.not_balanced", "the statement and the ticked differ", {
+              difference: canonical(difference, 2),
+              commodity: "USD",
+            });
+          }
+          for (const transaction of transactions) {
+            for (const split of transaction.splits) {
+              if (command.splits.includes(split.id)) {
+                split.state = "reconciled";
+              }
+            }
+          }
+          const id = `reconciliation-${reconciliations.length + 1}`;
+          reconciliations = [
+            {
+              id,
+              account: command.account,
+              statementDate: command.statementDate,
+              opening: view.opening,
+              closing: command.closing,
+              splits: [...command.splits],
+              statement: command.statement ?? null,
+            },
+            ...reconciliations,
+          ];
+          return done({ type: "reconciliationFinished", id });
+        }
+        case "saveReconciliation": {
+          let count = 0;
+          for (const transaction of transactions) {
+            for (const split of transaction.splits) {
+              const wanted = command.cleared.includes(split.id)
+                ? "cleared"
+                : command.uncleared.includes(split.id)
+                  ? "unreconciled"
+                  : null;
+              if (wanted && split.state !== wanted) {
+                split.state = wanted;
+                count += 1;
+              }
+            }
+          }
+          return done({ type: "reconciliationSaved", count });
+        }
+        case "reopenReconciliation": {
+          const [latest, ...rest] = reconciliations;
+          if (!latest || latest.id !== command.id) {
+            throw report("reconcile.not_latest", "only the latest can be reopened", {
+              latest: latest?.statementDate ?? "",
+            });
+          }
+          for (const transaction of transactions) {
+            for (const split of transaction.splits) {
+              if (latest.splits.includes(split.id)) {
+                split.state = "cleared";
+              }
+            }
+          }
+          reconciliations = rest;
+          return done({ type: "reconciliationReopened", id: command.id });
+        }
         default: {
           const result = inbox.dispatch(command);
           if (!result) {
@@ -558,6 +698,15 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
         }
         case "transactionHistory":
           return { type: "transactionHistory", ...transactionHistory(query.id) };
+        case "reconcile": {
+          const view = reconcileOf(transactions, reconciliations, query.account, query.statement);
+          const offered =
+            query.account === "Assets:Checking" &&
+            !reconciliations.some((reconciliation) => reconciliation.statement === "s1")
+              ? inbox.toReconcile()
+              : null;
+          return { type: "reconcile", ...view, statement: offered };
+        }
         default: {
           const answer = inbox.query(query);
           if (!answer) {

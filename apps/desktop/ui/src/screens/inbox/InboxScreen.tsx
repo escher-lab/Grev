@@ -3,11 +3,12 @@
 // address, so a view survives a reload and can be returned to.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { AccountView, Command, InboxRow, InboxShow, Outcome } from "../../engine";
+import { formatAmount, readerLocale } from "../../format/amount";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { useDebounced } from "../register/data";
 import { conditionFor, SHOWS, useInboxSummary } from "./data";
@@ -178,6 +179,30 @@ export function InboxScreen() {
         <div className="page register-page inbox-page">
           <ProblemBanner />
           <InboxHead onImport={() => setImporting(true)} />
+
+          {view?.reconcile.map((offer) => (
+            <div key={offer.id} className="banner banner-positive inbox-offer">
+              <Icon name="checkCircle" />
+              <span>
+                {t("inbox.reconcileOffer", {
+                  file: offer.fileName,
+                  account: offer.account.path,
+                  amount: formatAmount(offer.closing, offer.account.commodity, {
+                    locale: readerLocale(),
+                    withSymbol: true,
+                  }).text,
+                })}
+              </span>
+              <Link
+                to="/account/$accountId/reconcile"
+                params={{ accountId: offer.account.id }}
+                search={{ statement: offer.id }}
+                className="btn"
+              >
+                {t("inbox.reconcileOffer.action")}
+              </Link>
+            </div>
+          ))}
 
           {summary.isError ? (
             <div className="banner banner-negative" role="alert">

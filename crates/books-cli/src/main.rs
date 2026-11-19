@@ -12,9 +12,10 @@ use std::process::ExitCode;
 use base64::Engine as _;
 use books_app::api::{
     AccountKind, AccountsView, BookView, ChangeKind, Command, CommandResult, CreateAccount,
-    EnterLines, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView,
-    NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel, ReconcileState,
-    RegisterQuery, RegisterView, StatementFile, StatementReading, VerifyView,
+    EnterLines, FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery,
+    InboxShow, InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
+    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery, RegisterView,
+    StatementFile, StatementReading, VerifyView,
 };
 use books_app::{
     App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
@@ -186,6 +187,26 @@ enum Commands {
         #[arg(long, default_value = "Assets:Checking")]
         account: String,
     },
+    /// Show where an account stands against its statements: what is reconciled, what is
+    /// cleared, the statement to reconcile against, and the reconciliations before. With
+    /// --finish, reconcile every cleared split dated up to the statement date.
+    Reconcile {
+        dir: PathBuf,
+        #[arg(long)]
+        account: String,
+        /// The date on the statement, as YYYY-MM-DD. Defaults to the imported statement's.
+        #[arg(long)]
+        statement_date: Option<String>,
+        /// The statement's closing balance. Defaults to the imported statement's.
+        #[arg(long, allow_hyphen_values = true)]
+        closing: Option<String>,
+        /// Reconcile the cleared splits dated up to the statement date.
+        #[arg(long, conflicts_with = "reopen")]
+        finish: bool,
+        /// Take back the account's latest reconciliation.
+        #[arg(long)]
+        reopen: bool,
+    },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
         /// The file to write. Prints to the terminal if left out.
@@ -272,6 +293,8 @@ enum Failure {
     Engine(AppError),
     /// A file or folder could not be used.
     Io { what: String, source: io::Error },
+    /// The command line left out something the command needs.
+    Usage(String),
 }
 
 impl From<AppError> for Failure {
@@ -286,10 +309,15 @@ impl Failure {
         move |source| Failure::Io { what, source }
     }
 
+    fn usage(what: &str) -> Failure {
+        Failure::Usage(what.to_owned())
+    }
+
     fn report(&self, json: bool) {
         let (code, message) = match self {
             Failure::Engine(error) => (error.code(), error.to_string()),
             Failure::Io { what, source } => ("cli.io", format!("{what}: {source}")),
+            Failure::Usage(message) => ("cli.usage", message.clone()),
         };
         if json {
             let body = serde_json::json!({ "error": { "code": code, "message": message } });
@@ -528,6 +556,68 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 print(json, &outcome, || render_outcome(&outcome));
             }
         }
+        Commands::Reconcile {
+            dir,
+            account,
+            statement_date,
+            closing,
+            finish,
+            reopen,
+        } => {
+            let mut app = open(dir)?;
+            let started = std::time::Instant::now();
+            let view = app.reconcile_view(&ReconcileQuery {
+                account: account.clone(),
+                statement: None,
+            })?;
+            let seconds = started.elapsed().as_secs_f64();
+            if *reopen {
+                let latest = view
+                    .reconciliations
+                    .first()
+                    .ok_or_else(|| Failure::usage("the account has no reconciliation to reopen"))?;
+                let outcome = app.dispatch(Command::ReopenReconciliation(ReconciliationRef {
+                    id: latest.id.clone(),
+                }))?;
+                print(json, &outcome, || render_outcome(&outcome));
+            } else if *finish {
+                let offered = view.statement.as_ref();
+                let date = statement_date
+                    .clone()
+                    .or_else(|| offered.map(|statement| statement.date.clone()))
+                    .ok_or_else(|| {
+                        Failure::usage("give the statement date with --statement-date")
+                    })?;
+                let closing = closing
+                    .clone()
+                    .or_else(|| offered.map(|statement| statement.closing.clone()))
+                    .ok_or_else(|| Failure::usage("give the closing balance with --closing"))?;
+                let splits = view
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.cleared && entry.date <= date)
+                    .map(|entry| entry.split_id.clone())
+                    .collect();
+                let outcome =
+                    app.dispatch(Command::FinishReconciliation(FinishReconciliation {
+                        account: account.clone(),
+                        statement_date: date,
+                        closing,
+                        splits,
+                        statement: offered.map(|statement| statement.id.clone()),
+                        adjustment: None,
+                    }))?;
+                print(json, &outcome, || render_outcome(&outcome));
+            } else {
+                print(json, &view, || {
+                    format!(
+                        "{}Worked out in {seconds:.3} s.
+",
+                        render_reconcile(&view)
+                    )
+                });
+            }
+        }
         Commands::SampleStatement {
             dir,
             file,
@@ -640,6 +730,50 @@ struct SampleStatementReport {
     transfers: u32,
 }
 
+fn render_reconcile(view: &ReconcileView) -> String {
+    let mut out = String::new();
+    let cleared = view.entries.iter().filter(|entry| entry.cleared).count();
+    let _ = writeln!(
+        out,
+        "{}: reconciled balance {}; {} split(s) not reconciled, {} of them cleared.",
+        view.account.path,
+        view.opening,
+        view.entries.len(),
+        cleared
+    );
+    match &view.statement {
+        Some(statement) => {
+            let _ = writeln!(
+                out,
+                "To reconcile against: {}, closing at {} on {}.",
+                statement.file_name, statement.closing, statement.date
+            );
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "No imported statement is waiting to be reconciled against."
+            );
+        }
+    }
+    for reconciliation in &view.reconciliations {
+        let _ = writeln!(
+            out,
+            "  {}  {} to {}  {} split(s){}",
+            reconciliation.statement_date,
+            reconciliation.opening,
+            reconciliation.closing,
+            reconciliation.splits,
+            if reconciliation.changed {
+                "  changed since"
+            } else {
+                ""
+            }
+        );
+    }
+    out
+}
+
 fn render_inbox(view: &InboxView) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -699,6 +833,9 @@ fn describe(command: &str) -> &str {
         "rule.edit" => "Change rule",
         "rule.move" => "Move rule",
         "rule.delete" => "Delete rule",
+        "reconcile.finish" => "Reconcile",
+        "reconcile.save" => "Keep reconciliation ticks for",
+        "reconcile.reopen" => "Reopen the latest reconciliation of",
         other => other,
     }
 }
@@ -826,6 +963,14 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::RuleEdited(_) => format!("Changed the rule `{detail}`.\n"),
         CommandResult::RuleMoved(_) => format!("Moved the rule `{detail}`.\n"),
         CommandResult::RuleDeleted(_) => format!("Deleted the rule `{detail}`.\n"),
+        CommandResult::ReconciliationFinished(_) => format!("Reconciled `{detail}`.\n"),
+        CommandResult::ReconciliationSaved(counted) => format!(
+            "Kept the ticks for `{detail}`: {} split(s) changed.\n",
+            counted.count
+        ),
+        CommandResult::ReconciliationReopened(_) => {
+            format!("Reopened the latest reconciliation of `{detail}`.\n")
+        }
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",

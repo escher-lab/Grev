@@ -588,10 +588,13 @@ impl Writer<'_> {
             .map(|split| split.id.to_string())
             .collect();
 
+        // A split that goes, or stops being reconciled, first leaves the reconciliation that
+        // covered it, so that undo puts the split back before linking it again.
         let mut delete = self
             .conn
             .prepare_cached("DELETE FROM split WHERE id = ?1")?;
         for gone in existing.difference(&kept) {
+            self.unlink_split(gone)?;
             delete.execute([gone])?;
         }
 
@@ -603,6 +606,9 @@ impl Writer<'_> {
         for (position, split) in transaction.splits.iter().enumerate() {
             let split_id = split.id.to_string();
             if existing.contains(&split_id) {
+                if split.reconcile != ReconcileState::Reconciled {
+                    self.unlink_split(&split_id)?;
+                }
                 update.execute(params![
                     split_id,
                     split.account.to_string(),
@@ -621,12 +627,14 @@ impl Writer<'_> {
     }
 
     /// Removes a transaction and all its splits. Statement lines entered as it, or matched
-    /// to it, go back to the inbox.
+    /// to it, go back to the inbox, and its splits leave any reconciliation that covered them.
     pub fn delete_transaction(&self, id: TransactionId) -> Result<(), StoreError> {
         let id = id.to_string();
-        // First, so that no line is left pointing at a transaction that is gone, and so that
-        // undo, which replays in reverse, brings the transaction back before relinking them.
+        // First, so that no line or link is left pointing at a transaction that is gone, and
+        // so that undo, which replays in reverse, brings the transaction back before
+        // relinking them.
         self.release_lines(&id)?;
+        self.unlink_splits_of(&id)?;
         self.conn
             .prepare_cached("DELETE FROM split WHERE txn_id = ?1")?
             .execute([&id])?;
@@ -651,6 +659,15 @@ impl Writer<'_> {
         account: AccountId,
         state: ReconcileState,
     ) -> Result<usize, StoreError> {
+        // A split that stops being reconciled leaves the reconciliation that covered it.
+        if state != ReconcileState::Reconciled {
+            self.conn
+                .prepare_cached(
+                    "DELETE FROM reconciled_split
+                      WHERE id IN (SELECT id FROM split WHERE txn_id = ?1 AND +account_id = ?2)",
+                )?
+                .execute(params![transaction.to_string(), account.to_string()])?;
+        }
         // The transaction's own splits are read, not every split in the account: `+` keeps
         // SQLite off the account's indexes, which in a busy account cover a hundred
         // thousand rows.

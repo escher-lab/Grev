@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -109,7 +109,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -135,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery;
 
 export type HistoryQuery = { 
 /**
@@ -174,7 +174,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -687,7 +687,16 @@ opening: string | null, closing: string | null, closingDate: string | null, impo
  * Where the statement gives a closing balance: the book's own balance at that date,
  * and whether the two agree.
  */
-balanceCheck: BalanceCheck | null, };
+balanceCheck: BalanceCheck | null, 
+/**
+ * Whether the account has been reconciled against it.
+ */
+reconciled: boolean, 
+/**
+ * Whether it can be reconciled against now: it gives a closing balance, has not been
+ * reconciled against, and closes after the account's latest reconciliation.
+ */
+reconcilable: boolean, };
 
 export type BalanceCheck = { book: string, agrees: boolean, };
 
@@ -738,7 +747,12 @@ accounts: Array<InboxAccount>,
 /**
  * Filter terms that could not be understood, and so were left out.
  */
-ignored: Array<string>, };
+ignored: Array<string>, 
+/**
+ * Statements whose lines have all been dealt with, ready to reconcile against: the
+ * latest for each account, in the accounts asked about.
+ */
+reconcile: Array<StatementToReconcile>, };
 
 export type InboxAccount = { account: AccountRef, waiting: number, };
 
@@ -916,6 +930,131 @@ examples: Array<string>,
  * Terms that could not be understood.
  */
 ignored: Array<string>, };
+
+export type FinishReconciliation = { 
+/**
+ * The account, by id or path.
+ */
+account: string, 
+/**
+ * The date on the statement, as YYYY-MM-DD.
+ */
+statementDate: string, 
+/**
+ * The statement's closing balance, signed the way a person reads it.
+ */
+closing: string, 
+/**
+ * The splits the statement shows, by id.
+ */
+splits: Array<string>, 
+/**
+ * The imported statement it is done against.
+ */
+statement?: string, 
+/**
+ * Where to post what still differs. Leave out to finish only when nothing does.
+ */
+adjustment?: ReconcileAdjustment, };
+
+export type ReconcileAdjustment = { 
+/**
+ * The account the difference goes to, by id or path.
+ */
+account: string, 
+/**
+ * What to call it. Leave out for the usual wording.
+ */
+description?: string, };
+
+export type SaveReconciliation = { 
+/**
+ * The account, by id or path.
+ */
+account: string, 
+/**
+ * Splits to mark cleared, by id.
+ */
+cleared: Array<string>, 
+/**
+ * Splits to mark not cleared, by id.
+ */
+uncleared: Array<string>, };
+
+export type ReconciliationRef = { id: string, };
+
+export type ReconcileQuery = { 
+/**
+ * The account, by id or path.
+ */
+account: string, 
+/**
+ * An imported statement to reconcile against. Leave out for the latest one that can
+ * be.
+ */
+statement?: string, };
+
+export type ReconcileView = { account: AccountView, 
+/**
+ * What the splits reconciled so far add up to, signed the way a person reads it.
+ */
+opening: string, 
+/**
+ * Every split in the account not yet reconciled, oldest first.
+ */
+entries: Array<ReconcileEntry>, 
+/**
+ * The statement to reconcile against: the one asked for, or else the latest imported
+ * one that can be.
+ */
+statement: StatementToReconcile | null, 
+/**
+ * The latest reconciliation's statement date. The next cannot be dated before it.
+ */
+latestDate: string | null, 
+/**
+ * The account's reconciliations, latest first.
+ */
+reconciliations: Array<ReconciliationView>, };
+
+export type ReconcileEntry = { splitId: string, transactionId: string, date: string, number: string | null, description: string, memo: string, 
+/**
+ * What it did to the account, in the account's commodity, debits positive.
+ */
+amount: string, cleared: boolean, };
+
+export type StatementToReconcile = { id: string, account: AccountRef, fileName: string, 
+/**
+ * Its closing balance, signed the way a person reads it.
+ */
+closing: string, 
+/**
+ * The date of the closing balance.
+ */
+date: string, };
+
+export type ReconciliationView = { id: string, statementDate: string, 
+/**
+ * The balances it went from and to, signed the way a person reads them.
+ */
+opening: string, closing: string, 
+/**
+ * How many splits it covered.
+ */
+splits: number, finishedAt: string, finishedBy: string, 
+/**
+ * The file of the statement it was done against.
+ */
+statementFile: string | null, 
+/**
+ * A split it covered has since been changed, deleted or taken out of reconciled, so it
+ * no longer adds up.
+ */
+changed: boolean, 
+/**
+ * Whether it is the account's latest: the one that can be reopened.
+ */
+latest: boolean, };
 
 export type ErrorReport = { 
 /**

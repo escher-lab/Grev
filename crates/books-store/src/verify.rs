@@ -47,6 +47,10 @@ pub enum Problem {
         kept: i64,
         actual: i64,
     },
+    /// A reconciliation still counts a split that is not reconciled, or not in its account.
+    ReconciledSplitAstray {
+        split: String,
+    },
 }
 
 impl Problem {
@@ -62,6 +66,7 @@ impl Problem {
             Problem::HistoryUnsealed { .. } => "verify.history_unsealed",
             Problem::OpenChangeSet => "verify.open_change_set",
             Problem::BalanceOutOfStep { .. } => "verify.balance_out_of_step",
+            Problem::ReconciledSplitAstray { .. } => "verify.reconciled_split_astray",
         }
     }
 }
@@ -98,6 +103,10 @@ impl fmt::Display for Problem {
             } => write!(
                 f,
                 "account {account} is kept at a balance of {kept}, but its splits sum to {actual}"
+            ),
+            Problem::ReconciledSplitAstray { split } => write!(
+                f,
+                "split {split} is counted by a reconciliation but is not reconciled in its account"
             ),
         }
     }
@@ -173,6 +182,20 @@ impl Store {
                 kept: row.get(1)?,
                 actual: row.get(2)?,
             });
+        }
+
+        // Every split a reconciliation counts is reconciled, in the reconciliation's account.
+        let mut statement = conn.prepare(
+            "SELECT l.id
+               FROM reconciled_split l
+               JOIN reconciliation r ON r.id = l.reconciliation_id
+               LEFT JOIN split s ON s.id = l.id
+              WHERE s.id IS NULL OR s.reconcile <> 'y' OR s.account_id <> r.account_id
+              ORDER BY l.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::ReconciledSplitAstray { split: row.get(0)? });
         }
 
         let open: Option<i64> = conn.query_row(

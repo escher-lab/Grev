@@ -16,6 +16,7 @@
 mod changes;
 mod error;
 mod queries;
+mod reconciliations;
 mod schema;
 mod statements;
 mod store;
@@ -28,6 +29,9 @@ pub use error::StoreError;
 pub use queries::{
     AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
     SubjectChanges,
+};
+pub use reconciliations::{
+    ReconciliationRow, ReconciliationSummary, SplitState, UnreconciledSplit,
 };
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
 pub use statements::{

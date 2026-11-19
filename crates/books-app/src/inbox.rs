@@ -572,6 +572,13 @@ impl App {
             .store
             .read()
             .lines_in_state(LineState::Dismissed, scope)?;
+        // Statements ready to reconcile against, for the first window only: later ones are
+        // the same list of lines further down.
+        let reconcile = if query.offset == 0 {
+            self.statements_done(&index, scope)?
+        } else {
+            Vec::new()
+        };
 
         self.with_inbox(&index, |cache| {
             let in_scope: Vec<&Waiting> = cache
@@ -668,6 +675,7 @@ impl App {
                 dismissed: count(dismissed.len()),
                 accounts,
                 ignored: filter.ignored.clone(),
+                reconcile,
             })
         })
     }

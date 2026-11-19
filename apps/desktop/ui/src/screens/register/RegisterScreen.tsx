@@ -107,6 +107,18 @@ export function RegisterScreen() {
                     })}
                   </p>
                 </div>
+                {!view.account.placeholder && (
+                  <div className="page-actions">
+                    <Link
+                      to="/account/$accountId/reconcile"
+                      params={{ accountId: view.account.id }}
+                      className="btn"
+                    >
+                      <Icon name="checkCircle" />
+                      {t("register.reconcile")}
+                    </Link>
+                  </div>
+                )}
               </div>
 
               {view.waiting > 0 && (

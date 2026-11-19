@@ -20,6 +20,7 @@ import type {
   StatementFile,
   StatementPreview,
   StatementReading,
+  StatementToReconcile,
   StatementView,
 } from "../engine";
 
@@ -71,9 +72,15 @@ export interface FakeInbox {
   query: (query: Query) => Answer | null;
   /** How many lines wait, in one account or all. */
   waiting: (account?: string) => number;
+  /** The statement for Checking, as one to reconcile against. */
+  toReconcile: () => StatementToReconcile;
 }
 
-export function fakeInbox(refOf: (path: string) => AccountRef): FakeInbox {
+export function fakeInbox(
+  refOf: (path: string) => AccountRef,
+  /** Whether a reconciliation was done against the statement. */
+  isReconciled: (statement: string) => boolean,
+): FakeInbox {
   const ruled = (account: string, rule: string): Proposal => ({
     type: "account",
     account: refOf(account),
@@ -184,16 +191,26 @@ export function fakeInbox(refOf: (path: string) => AccountRef): FakeInbox {
       startsOn: "2026-11-14",
       endsOn: "2026-11-18",
       opening: "1634.20",
-      closing: "4011.60",
+      closing: "1500.00",
       closingDate: "2026-11-18",
       importedAt: "2026-11-18T09:00:00Z",
       waiting: count("waiting"),
       entered: count("entered"),
       matched: count("matched"),
       dismissed: count("dismissed"),
-      balanceCheck: { book: "1500.00", agrees: false },
+      balanceCheck: { book: "1554.20", agrees: false },
+      reconciled: isReconciled("s1"),
+      reconcilable: !isReconciled("s1"),
     };
   };
+
+  const toReconcile = (): StatementToReconcile => ({
+    id: "s1",
+    account: refOf("Assets:Checking"),
+    fileName: "checking.ofx",
+    closing: "1500.00",
+    date: "2026-11-18",
+  });
 
   const words = (filter: string) =>
     filter
@@ -258,6 +275,13 @@ export function fakeInbox(refOf: (path: string) => AccountRef): FakeInbox {
         waiting: count,
       })),
       ignored: [],
+      // Once every line of the statement is dealt with, it is offered for reconciling.
+      reconcile:
+        !isReconciled("s1") &&
+        !lines.some((candidate) => candidate.id.startsWith("l") && candidate.state === "waiting") &&
+        (!query.account || query.account === "Assets:Checking")
+          ? [toReconcile()]
+          : [],
     };
   }
 
@@ -386,6 +410,7 @@ export function fakeInbox(refOf: (path: string) => AccountRef): FakeInbox {
   };
 
   return {
+    toReconcile,
     waiting: (account) =>
       lines.filter(
         (candidate) => candidate.state === "waiting" && (!account || candidate.account === account),

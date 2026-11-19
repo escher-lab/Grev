@@ -22,6 +22,8 @@ import type {
   Outcome,
   PreviewStatement,
   Query,
+  ReconcileQuery,
+  ReconcileView,
   RegisterQuery,
   RegisterView,
   RulesView,
@@ -211,6 +213,10 @@ export class Engine {
 
   async testRule(request: TestRule): Promise<RuleTestView> {
     return answerOf(await this.#transport.query({ type: "testRule", ...request }), "testRule");
+  }
+
+  async reconcile(request: ReconcileQuery): Promise<ReconcileView> {
+    return answerOf(await this.#transport.query({ type: "reconcile", ...request }), "reconcile");
   }
 }
 

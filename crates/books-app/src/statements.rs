@@ -6,7 +6,7 @@
 //! place among identical lines in its file, so that two identical coffees on one day are
 //! two lines, and the same file brought in again adds nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -493,6 +493,12 @@ impl App {
         let index = AccountIndex::load(self.store.read())?;
         let read = self.store.read();
         let found = read.statements()?;
+        let reconciled = read.reconciled_statements()?;
+        let reconcilable: HashSet<StatementId> = read
+            .statements_to_reconcile(None, false)?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
         let mut used: HashMap<CsvLayoutId, u32> = HashMap::new();
         let mut statements = Vec::with_capacity(found.len());
         for (row, counts) in found {
@@ -516,6 +522,8 @@ impl App {
                 _ => None,
             };
             statements.push(StatementView {
+                reconciled: reconciled.contains(&row.id),
+                reconcilable: reconcilable.contains(&row.id),
                 id: row.id.to_string(),
                 account: index.account_ref(row.account)?,
                 format: Format::from_stored(&row.format)

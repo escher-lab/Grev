@@ -16,6 +16,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (3, include_str!("migrations/0003_balances.sql")),
     (4, include_str!("migrations/0004_lean_history.sql")),
     (5, include_str!("migrations/0005_statements.sql")),
+    (6, include_str!("migrations/0006_reconciliation.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -33,6 +34,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "statement",
     "statement_line",
     "rule",
+    "reconciliation",
+    "reconciled_split",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -154,7 +157,8 @@ pub(crate) fn row_json(prefix: &str, columns: &[String]) -> String {
 
 /// What a change to a row of `table` is about, as SQL over the trigger's `NEW` or `OLD`
 /// row. A split's changes belong to its transaction, so a transaction's whole history
-/// shares one subject; a statement's lines likewise share their statement's.
+/// shares one subject; a statement's lines likewise share their statement's, and the links
+/// a reconciliation keeps to its splits share the reconciliation's.
 fn subject_sql(table: &str, row: &str) -> String {
     match table {
         "txn" => format!("'txn:' || {row}.id"),
@@ -166,17 +170,22 @@ fn subject_sql(table: &str, row: &str) -> String {
         "statement" => format!("'statement:' || {row}.id"),
         "statement_line" => format!("'statement:' || {row}.statement_id"),
         "rule" => format!("'rule:' || {row}.id"),
+        "reconciliation" => format!("'reconciliation:' || {row}.id"),
+        "reconciled_split" => format!("'reconciliation:' || {row}.reconciliation_id"),
         _ => "NULL".to_owned(),
     }
 }
 
 /// Columns that never change once a row exists, beyond its id. A split belongs to one
 /// transaction for life: editing a transaction replaces its splits rather than moving them.
-/// A statement's line belongs to that statement, and its account, for life.
+/// A statement's line belongs to that statement, and its account, for life; a
+/// reconciliation to its account, and a reconciled split's link to its reconciliation.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
     ("statement_line", "account_id"),
+    ("reconciliation", "account_id"),
+    ("reconciled_split", "reconciliation_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

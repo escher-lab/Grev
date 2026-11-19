@@ -52,6 +52,12 @@ pub enum Command {
     /// Give a rule another place in the order rules are tried in.
     MoveRule(MoveRule),
     DeleteRule(RuleRef),
+    /// Reconcile an account against a statement: the splits it shows become reconciled.
+    FinishReconciliation(FinishReconciliation),
+    /// Keep a reconciliation's ticks for later: those ticked cleared, the rest not.
+    SaveReconciliation(SaveReconciliation),
+    /// Take back an account's latest reconciliation.
+    ReopenReconciliation(ReconciliationRef),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -232,6 +238,9 @@ pub enum CommandResult {
     RuleEdited(Created),
     RuleMoved(Created),
     RuleDeleted(Created),
+    ReconciliationFinished(Created),
+    ReconciliationSaved(Counted),
+    ReconciliationReopened(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -302,6 +311,9 @@ pub enum Query {
     Rules,
     /// How many lines and earlier transactions a rule's condition would match.
     TestRule(TestRule),
+    /// What reconciling an account needs: where it stands, what can be ticked, the
+    /// statement to work against, and the reconciliations before.
+    Reconcile(ReconcileQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -362,6 +374,7 @@ pub enum Answer {
     InboxLine(InboxLineView),
     Rules(RulesView),
     TestRule(RuleTestView),
+    Reconcile(ReconcileView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1138,6 +1151,11 @@ pub struct StatementView {
     /// Where the statement gives a closing balance: the book's own balance at that date,
     /// and whether the two agree.
     pub balance_check: Option<BalanceCheck>,
+    /// Whether the account has been reconciled against it.
+    pub reconciled: bool,
+    /// Whether it can be reconciled against now: it gives a closing balance, has not been
+    /// reconciled against, and closes after the account's latest reconciliation.
+    pub reconcilable: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -1218,6 +1236,9 @@ pub struct InboxView {
     pub accounts: Vec<InboxAccount>,
     /// Filter terms that could not be understood, and so were left out.
     pub ignored: Vec<String>,
+    /// Statements whose lines have all been dealt with, ready to reconcile against: the
+    /// latest for each account, in the accounts asked about.
+    pub reconcile: Vec<StatementToReconcile>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -1516,6 +1537,139 @@ pub struct RuleTestView {
     pub examples: Vec<String>,
     /// Terms that could not be understood.
     pub ignored: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Reconciliation
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishReconciliation {
+    /// The account, by id or path.
+    pub account: String,
+    /// The date on the statement, as YYYY-MM-DD.
+    pub statement_date: String,
+    /// The statement's closing balance, signed the way a person reads it.
+    pub closing: String,
+    /// The splits the statement shows, by id.
+    pub splits: Vec<String>,
+    /// The imported statement it is done against.
+    #[serde(default)]
+    #[ts(optional)]
+    pub statement: Option<String>,
+    /// Where to post what still differs. Leave out to finish only when nothing does.
+    #[serde(default)]
+    #[ts(optional)]
+    pub adjustment: Option<ReconcileAdjustment>,
+}
+
+/// A transaction that makes up the difference between the book and the statement.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileAdjustment {
+    /// The account the difference goes to, by id or path.
+    pub account: String,
+    /// What to call it. Leave out for the usual wording.
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveReconciliation {
+    /// The account, by id or path.
+    pub account: String,
+    /// Splits to mark cleared, by id.
+    pub cleared: Vec<String>,
+    /// Splits to mark not cleared, by id.
+    pub uncleared: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationRef {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileQuery {
+    /// The account, by id or path.
+    pub account: String,
+    /// An imported statement to reconcile against. Leave out for the latest one that can
+    /// be.
+    #[serde(default)]
+    #[ts(optional)]
+    pub statement: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileView {
+    pub account: AccountView,
+    /// What the splits reconciled so far add up to, signed the way a person reads it.
+    pub opening: String,
+    /// Every split in the account not yet reconciled, oldest first.
+    pub entries: Vec<ReconcileEntry>,
+    /// The statement to reconcile against: the one asked for, or else the latest imported
+    /// one that can be.
+    pub statement: Option<StatementToReconcile>,
+    /// The latest reconciliation's statement date. The next cannot be dated before it.
+    pub latest_date: Option<String>,
+    /// The account's reconciliations, latest first.
+    pub reconciliations: Vec<ReconciliationView>,
+}
+
+/// A split that can be ticked.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileEntry {
+    pub split_id: String,
+    pub transaction_id: String,
+    pub date: String,
+    pub number: Option<String>,
+    pub description: String,
+    pub memo: String,
+    /// What it did to the account, in the account's commodity, debits positive.
+    pub amount: String,
+    pub cleared: bool,
+}
+
+/// An imported statement that an account can be reconciled against.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementToReconcile {
+    pub id: String,
+    pub account: AccountRef,
+    pub file_name: String,
+    /// Its closing balance, signed the way a person reads it.
+    pub closing: String,
+    /// The date of the closing balance.
+    pub date: String,
+}
+
+/// A reconciliation done.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationView {
+    pub id: String,
+    pub statement_date: String,
+    /// The balances it went from and to, signed the way a person reads them.
+    pub opening: String,
+    pub closing: String,
+    /// How many splits it covered.
+    pub splits: u32,
+    pub finished_at: String,
+    pub finished_by: String,
+    /// The file of the statement it was done against.
+    pub statement_file: Option<String>,
+    /// A split it covered has since been changed, deleted or taken out of reconciled, so it
+    /// no longer adds up.
+    pub changed: bool,
+    /// Whether it is the account's latest: the one that can be reopened.
+    pub latest: bool,
 }
 
 // ---------------------------------------------------------------------------------------

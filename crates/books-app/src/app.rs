@@ -51,6 +51,10 @@ pub mod commands {
     pub const RULE_EDIT: &str = "rule.edit";
     pub const RULE_MOVE: &str = "rule.move";
     pub const RULE_DELETE: &str = "rule.delete";
+    /// The detail of each is the account's path.
+    pub const RECONCILE_FINISH: &str = "reconcile.finish";
+    pub const RECONCILE_SAVE: &str = "reconcile.save";
+    pub const RECONCILE_REOPEN: &str = "reconcile.reopen";
 
     /// The actions that bring a book into being. They are never offered for undo:
     /// undoing one would leave a database with no book in it.
@@ -246,6 +250,9 @@ impl App {
             Command::EditRule(request) => self.edit_rule(request)?,
             Command::MoveRule(request) => self.move_rule(&request)?,
             Command::DeleteRule(request) => self.delete_rule(&request)?,
+            Command::FinishReconciliation(request) => self.finish_reconciliation(&request)?,
+            Command::SaveReconciliation(request) => self.save_reconciliation(&request)?,
+            Command::ReopenReconciliation(request) => self.reopen_reconciliation(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -281,6 +288,7 @@ impl App {
             Query::InboxLine(request) => Answer::InboxLine(self.inbox_line_view(&request.id)?),
             Query::Rules => Answer::Rules(self.rules_view()?),
             Query::TestRule(request) => Answer::TestRule(self.test_rule(&request)?),
+            Query::Reconcile(request) => Answer::Reconcile(self.reconcile_view(&request)?),
         })
     }
 

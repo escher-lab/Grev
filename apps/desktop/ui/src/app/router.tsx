@@ -17,6 +17,7 @@ import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
 import { RulesScreen } from "../screens/inbox/RulesScreen";
 import { StatementsScreen } from "../screens/inbox/StatementsScreen";
+import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { Shell } from "./Shell";
@@ -36,6 +37,17 @@ const registerRoute = createRoute({
   path: "/account/$accountId",
   validateSearch: readRegisterSearch,
   component: RegisterScreen,
+});
+
+/** Reconciling one account, against an imported statement if the address names one. */
+const reconcileRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account/$accountId/reconcile",
+  validateSearch: (search: Record<string, unknown>): { statement?: string } =>
+    typeof search.statement === "string" && search.statement !== ""
+      ? { statement: search.statement }
+      : {},
+  component: ReconcileScreen,
 });
 
 /** Lines from the bank waiting to be entered: one account or all, which lines, a filter. */
@@ -67,6 +79,7 @@ const historyRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   accountsRoute,
   registerRoute,
+  reconcileRoute,
   inboxRoute,
   statementsRoute,
   rulesRoute,

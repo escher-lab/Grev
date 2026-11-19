@@ -106,6 +106,10 @@ typed_id!(
     /// Identifies a saved way of reading one bank's CSV files.
     CsvLayoutId
 );
+typed_id!(
+    /// Identifies one reconciliation of an account against a statement.
+    ReconciliationId
+);
 
 #[cfg(test)]
 mod tests {

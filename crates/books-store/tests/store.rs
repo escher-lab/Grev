@@ -5,13 +5,13 @@ use std::fs;
 
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
-    CommodityKind, CsvLayoutId, Date, ReconcileState, RuleId, Scale, Split, SplitId, StatementId,
-    StatementLineId, Transaction, TransactionId,
+    CommodityKind, CsvLayoutId, Date, ReconcileState, ReconciliationId, RuleId, Scale, Split,
+    SplitId, StatementId, StatementLineId, Transaction, TransactionId,
 };
 use books_store::{
     ChangeKind, ChangeOp, Committed, CsvLayoutRow, Direction, LineState, NewChangeSet, Problem,
-    RuleRow, SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store, StoreError,
-    TRACKED_TABLES,
+    ReconciliationRow, RuleRow, SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store,
+    StoreError, TRACKED_TABLES,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -1730,4 +1730,225 @@ fn rules_and_csv_layouts_are_part_of_the_book() {
     assert!(book.undo());
     assert_eq!(book.digest(), before);
     book.assert_healthy();
+}
+
+// ---------------------------------------------------------------------------------------
+// Reconciliation
+// ---------------------------------------------------------------------------------------
+
+impl Fixture {
+    /// Reconciles `splits` of `account` against a statement closing at `closing`.
+    fn reconcile(
+        &mut self,
+        account: AccountId,
+        closing: i64,
+        splits: &[SplitId],
+    ) -> ReconciliationId {
+        let id = ReconciliationId::from_uuid(self.clock.uuid());
+        let opening = self.store.read().reconciled_balance(account).unwrap();
+        let row = ReconciliationRow {
+            id,
+            account,
+            statement_date: Date::constant(2026, 11, 30),
+            opening_balance: opening,
+            closing_balance: Amount::from_minor(closing),
+            splits: splits.len() as i64,
+            statement: None,
+            document_id: None,
+            finished_by: "tester".into(),
+            finished_at: self.clock.now(),
+        };
+        let new = self.clock.change("reconcile.finish", "Checking");
+        self.store
+            .write(&new, |writer| {
+                writer.insert_reconciliation(&row)?;
+                for split in splits {
+                    writer.reconcile_split(*split, id)?;
+                }
+                Ok::<_, StoreError>(())
+            })
+            .unwrap();
+        id
+    }
+
+    fn split_in(transaction: &Transaction, account: AccountId) -> SplitId {
+        transaction
+            .splits
+            .iter()
+            .find(|split| split.account == account)
+            .expect("a split in the account")
+            .id
+    }
+
+    /// Whether the account's latest reconciliation no longer adds up.
+    fn reconciliation_changed(&self, account: AccountId) -> bool {
+        self.store.read().reconciliations(account).unwrap()[0].changed()
+    }
+}
+
+#[test]
+fn finishing_and_reopening_a_reconciliation_each_undo_exactly() {
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let pay = book.transfer("Pay", salary, checking, 250_000);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let before = book.digest();
+
+    let covered = [
+        Fixture::split_in(&pay, checking),
+        Fixture::split_in(&shop, checking),
+    ];
+    let id = book.reconcile(checking, 244_580, &covered);
+    let finished = book.digest();
+    {
+        let read = book.store.read();
+        assert_eq!(
+            read.reconciled_balance(checking).unwrap(),
+            Amount::from_minor(244_580)
+        );
+        assert!(read.unreconciled_splits(checking).unwrap().is_empty());
+        let summaries = read.reconciliations(checking).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].covered, 2);
+        assert!(!summaries[0].changed());
+        assert_eq!(
+            read.latest_reconciliation(checking)
+                .unwrap()
+                .map(|row| row.id),
+            Some(id)
+        );
+    }
+    book.assert_healthy();
+
+    // Reopening sends its splits back to cleared and takes the record away.
+    let new = book.clock.change("reconcile.reopen", "Checking");
+    let reopened = book
+        .store
+        .write(&new, |writer| writer.delete_reconciliation(id))
+        .unwrap();
+    assert_eq!(reopened.value, 2);
+    {
+        let read = book.store.read();
+        assert_eq!(
+            read.reconciled_balance(checking).unwrap(),
+            Amount::from_minor(0)
+        );
+        let states: Vec<ReconcileState> = read
+            .unreconciled_splits(checking)
+            .unwrap()
+            .iter()
+            .map(|split| split.state)
+            .collect();
+        assert_eq!(states, [ReconcileState::Cleared, ReconcileState::Cleared]);
+        assert!(read.reconciliations(checking).unwrap().is_empty());
+    }
+    book.assert_healthy();
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), finished);
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    assert!(book.redo());
+    assert_eq!(book.digest(), finished);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_reconciled_split_deleted_or_unreconciled_leaves_its_reconciliation_and_undo_restores_it() {
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let pay = book.transfer("Pay", salary, checking, 250_000);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let covered = [
+        Fixture::split_in(&pay, checking),
+        Fixture::split_in(&shop, checking),
+    ];
+    book.reconcile(checking, 244_580, &covered);
+    let reconciled = book.digest();
+    assert!(!book.reconciliation_changed(checking));
+
+    // Deleting a transaction it covered takes the split out of it first.
+    let new = book.clock.change("transaction.delete", "Shop");
+    book.store
+        .write(&new, |writer| writer.delete_transaction(shop.id))
+        .unwrap();
+    book.assert_healthy();
+    assert!(book.reconciliation_changed(checking));
+    assert_eq!(
+        book.store.read().reconciliations(checking).unwrap()[0].covered,
+        1
+    );
+    assert!(book.undo());
+    assert_eq!(book.digest(), reconciled);
+    assert!(!book.reconciliation_changed(checking));
+
+    // So does editing a split back to not reconciled.
+    let mut edited = book.stored(pay.id);
+    for split in &mut edited.splits {
+        if split.account == checking {
+            split.reconcile = ReconcileState::Unreconciled;
+        }
+    }
+    book.try_edit(&edited).unwrap();
+    book.assert_healthy();
+    assert!(book.reconciliation_changed(checking));
+    assert!(book.undo());
+    assert_eq!(book.digest(), reconciled);
+
+    // And clearing it from a register row.
+    let new = book.clock.change("transaction.clear", "Pay");
+    book.store
+        .write(&new, |writer| {
+            writer.set_reconcile_state(pay.id, checking, ReconcileState::Cleared)
+        })
+        .unwrap();
+    book.assert_healthy();
+    assert!(book.reconciliation_changed(checking));
+    assert!(book.undo());
+    assert_eq!(book.digest(), reconciled);
+
+    // Changing a covered amount keeps the split in, and shows the reconciliation changed.
+    let mut edited = book.stored(shop.id);
+    for split in &mut edited.splits {
+        split.value = Amount::from_minor(split.value.minor() * 2);
+        split.quantity = Amount::from_minor(split.quantity.minor() * 2);
+    }
+    book.try_edit(&edited).unwrap();
+    book.assert_healthy();
+    assert!(book.reconciliation_changed(checking));
+    assert!(book.undo());
+    assert_eq!(book.digest(), reconciled);
+    book.assert_healthy();
+}
+
+#[test]
+fn a_reconciliation_that_counts_a_split_not_reconciled_is_found_by_verify() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (checking, salary) = (book.checking, book.salary);
+    let pay = book.transfer("Pay", salary, checking, 250_000);
+    let split = Fixture::split_in(&pay, checking);
+    book.reconcile(checking, 250_000, &[split]);
+    book.assert_healthy();
+
+    // Someone unmarks the split behind the store's back.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    outsider
+        .execute("DROP TRIGGER split_change_update", [])
+        .unwrap();
+    outsider
+        .execute(
+            "UPDATE split SET reconcile = 'n' WHERE id = ?1",
+            [split.to_string()],
+        )
+        .unwrap();
+    drop(outsider);
+
+    let problems = book.store.verify().unwrap();
+    assert!(
+        problems.contains(&Problem::ReconciledSplitAstray {
+            split: split.to_string()
+        }),
+        "{problems:?}"
+    );
 }
