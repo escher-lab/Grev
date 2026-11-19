@@ -1952,3 +1952,126 @@ fn a_reconciliation_that_counts_a_split_not_reconciled_is_found_by_verify() {
         "{problems:?}"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Schedules
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_schedule_reads_back_as_written_and_each_change_to_it_undoes_exactly() {
+    use books_domain::recurrence::End;
+    use books_domain::{MonthDay, Recurrence, Repeat, ScheduleId, ScheduleSplitId, Weekend};
+    use books_store::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
+
+    let mut book = fixture();
+    let (checking, groceries, savings) = (book.checking, book.groceries, book.savings);
+    let before = book.digest();
+    let recurrence = Recurrence::new(
+        Date::constant(2027, 1, 31),
+        Repeat::Months {
+            interval: 1,
+            day: MonthDay::Day(31),
+        },
+        Weekend::Before,
+        End::After(12),
+    )
+    .unwrap();
+    let mut split = |account, amount| ScheduleSplitRow {
+        id: ScheduleSplitId::from_uuid(book.clock.uuid()),
+        account,
+        amount: Amount::from_minor(amount),
+        memo: String::new(),
+    };
+    let first = split(groceries, 12_000);
+    let second = split(checking, -12_000);
+    let schedule = ScheduleRow {
+        id: ScheduleId::from_uuid(book.clock.uuid()),
+        description: "Veg box".into(),
+        number: None,
+        notes: String::new(),
+        currency: book.usd,
+        recurrence,
+        done: 0,
+        entry: ScheduleEntry::Ask,
+        days_ahead: 3,
+        enabled: true,
+        splits: vec![first.clone(), second.clone()],
+    };
+    let new = book.clock.change("schedule.create", "Veg box");
+    book.store
+        .write(&new, |writer| writer.insert_schedule(&schedule))
+        .unwrap();
+    let created = book.digest();
+    assert_eq!(
+        book.store.read().schedule(schedule.id).unwrap().as_ref(),
+        Some(&schedule)
+    );
+    assert_eq!(schedule.next(), Some(Date::constant(2027, 1, 29)));
+
+    // Moved on twice: the 31st of January was a Sunday, moved to the Friday before.
+    let advanced = ScheduleRow {
+        done: 2,
+        ..schedule.clone()
+    };
+    let new = book.clock.change("schedule.skip", "Veg box");
+    book.store
+        .write(&new, |writer| {
+            writer.advance_schedule(schedule.id, &advanced)
+        })
+        .unwrap();
+    assert_eq!(
+        book.store
+            .read()
+            .schedule(schedule.id)
+            .unwrap()
+            .unwrap()
+            .next(),
+        Some(Date::constant(2027, 3, 31))
+    );
+
+    // Edited: one split changed, one gone, one new.
+    let third = ScheduleSplitRow {
+        id: ScheduleSplitId::from_uuid(book.clock.uuid()),
+        account: savings,
+        amount: Amount::from_minor(-12_500),
+        memo: "From savings".into(),
+    };
+    let edited = ScheduleRow {
+        description: "Bigger veg box".into(),
+        splits: vec![
+            ScheduleSplitRow {
+                amount: Amount::from_minor(12_500),
+                ..first.clone()
+            },
+            third,
+        ],
+        ..advanced.clone()
+    };
+    let new = book.clock.change("schedule.edit", "Bigger veg box");
+    book.store
+        .write(&new, |writer| writer.update_schedule(&edited))
+        .unwrap();
+    assert_eq!(
+        book.store.read().schedule(schedule.id).unwrap().as_ref(),
+        Some(&edited)
+    );
+    assert_eq!(
+        book.store.read().schedules().unwrap(),
+        std::slice::from_ref(&edited)
+    );
+
+    let new = book.clock.change("schedule.delete", "Bigger veg box");
+    book.store
+        .write(&new, |writer| writer.delete_schedule(schedule.id))
+        .unwrap();
+    assert!(book.store.read().schedules().unwrap().is_empty());
+    book.assert_healthy();
+
+    assert!(book.undo());
+    assert!(book.undo());
+    assert!(book.undo());
+    assert_eq!(book.digest(), created);
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}

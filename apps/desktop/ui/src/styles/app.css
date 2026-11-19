@@ -1061,3 +1061,89 @@ fieldset.segmented {
 .inbox-offer > .btn {
   flex: none;
 }
+
+/* --- schedules -------------------------------------------------------------------------------- */
+
+.schedules-note {
+  margin: 0 0 var(--space-4);
+}
+.schedules-note:empty {
+  margin: 0;
+}
+
+.schedules-section {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-6);
+}
+.schedules-section h2 {
+  font-size: var(--text-lg);
+}
+.schedules-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.schedule-name {
+  display: block;
+}
+.schedule-amount {
+  inline-size: 8rem;
+  text-align: end;
+}
+
+/* The editor: where the money comes from and goes, then how it repeats. */
+.schedule-side {
+  display: grid;
+  gap: var(--space-2);
+}
+.schedule-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.schedule-row select {
+  flex: 1;
+  min-inline-size: 0;
+}
+.schedule-add {
+  justify-self: start;
+}
+.schedule-pattern {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.schedule-interval {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.schedule-interval input {
+  inline-size: 6rem;
+}
+.schedule-dates {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  background: var(--raised);
+  border-radius: var(--radius);
+}
+.schedule-dates p {
+  margin: 0;
+}
+
+/* A message across the top of every screen: what was entered when the book opened. */
+.shell-banner {
+  flex: none;
+  align-items: center;
+  margin: 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+.shell-banner > span {
+  flex: 1;
+}

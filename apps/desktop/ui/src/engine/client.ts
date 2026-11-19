@@ -28,6 +28,10 @@ import type {
   RegisterView,
   RulesView,
   RuleTestView,
+  ScheduleDatesQuery,
+  ScheduleDatesView,
+  ScheduleDay,
+  SchedulesView,
   Session,
   StatementPreview,
   StatementsView,
@@ -217,6 +221,17 @@ export class Engine {
 
   async reconcile(request: ReconcileQuery): Promise<ReconcileView> {
     return answerOf(await this.#transport.query({ type: "reconcile", ...request }), "reconcile");
+  }
+
+  async schedules(day: ScheduleDay): Promise<SchedulesView> {
+    return answerOf(await this.#transport.query({ type: "schedules", ...day }), "schedules");
+  }
+
+  async scheduleDates(request: ScheduleDatesQuery): Promise<ScheduleDatesView> {
+    return answerOf(
+      await this.#transport.query({ type: "scheduleDates", ...request }),
+      "scheduleDates",
+    );
   }
 }
 

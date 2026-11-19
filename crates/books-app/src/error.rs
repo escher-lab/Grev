@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use books_domain::{
-    AccountError, AmountError, CommodityError, ErrorCode, IdParseError, TransactionError,
+    AccountError, AmountError, CommodityError, ErrorCode, IdParseError, RecurrenceError,
+    TransactionError,
 };
 use books_store::StoreError;
 
@@ -21,6 +22,8 @@ pub enum AppError {
     Transaction(#[from] TransactionError),
     #[error(transparent)]
     Id(#[from] IdParseError),
+    #[error(transparent)]
+    Recurrence(#[from] RecurrenceError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -144,6 +147,27 @@ pub enum AppError {
     AdjustmentSameAccount,
     #[error("`{account}` holds another commodity than the account being reconciled")]
     AdjustmentOtherCommodity { account: String },
+    #[error("there is no schedule {id}")]
+    ScheduleNotFound { id: String },
+    #[error("a schedule needs a description")]
+    ScheduleDescriptionRequired,
+    #[error("a schedule needs at least two splits")]
+    ScheduleSplitsRequired,
+    #[error("`{account}` holds another commodity than the schedule's currency")]
+    ScheduleOtherCommodity { account: String },
+    #[error("the next date of `{description}` is {next}, not {date}")]
+    ScheduleNotNext {
+        description: String,
+        date: String,
+        next: String,
+    },
+    #[error("`{description}` has ended; it has no more dates")]
+    ScheduleEnded { description: String },
+    #[error("`{description}` has {expected} splits, so it takes {expected} amounts")]
+    ScheduleAmounts {
+        description: String,
+        expected: usize,
+    },
 }
 
 impl ErrorCode for AppError {
@@ -155,6 +179,7 @@ impl ErrorCode for AppError {
             AppError::Commodity(error) => error.code(),
             AppError::Transaction(error) => error.code(),
             AppError::Id(error) => error.code(),
+            AppError::Recurrence(error) => error.code(),
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
@@ -201,6 +226,13 @@ impl ErrorCode for AppError {
             AppError::NotLatestReconciliation { .. } => "reconcile.not_latest",
             AppError::AdjustmentSameAccount => "reconcile.same_account",
             AppError::AdjustmentOtherCommodity { .. } => "reconcile.other_commodity",
+            AppError::ScheduleNotFound { .. } => "schedule.not_found",
+            AppError::ScheduleDescriptionRequired => "schedule.description_required",
+            AppError::ScheduleSplitsRequired => "schedule.splits_required",
+            AppError::ScheduleOtherCommodity { .. } => "schedule.other_commodity",
+            AppError::ScheduleNotNext { .. } => "schedule.not_next",
+            AppError::ScheduleEnded { .. } => "schedule.ended",
+            AppError::ScheduleAmounts { .. } => "schedule.amounts",
         }
     }
 }
@@ -285,8 +317,32 @@ impl AppError {
             AppError::ReconcileBeforeLatest { latest }
             | AppError::NotLatestReconciliation { latest } => vec![("latest", latest.clone())],
             AppError::SplitElsewhere { account }
-            | AppError::AdjustmentOtherCommodity { account } => {
+            | AppError::AdjustmentOtherCommodity { account }
+            | AppError::ScheduleOtherCommodity { account } => {
                 vec![("account", account.clone())]
+            }
+            AppError::ScheduleNotNext {
+                description,
+                date,
+                next,
+            } => vec![
+                ("description", description.clone()),
+                ("date", date.clone()),
+                ("next", next.clone()),
+            ],
+            AppError::ScheduleEnded { description } => vec![("description", description.clone())],
+            AppError::ScheduleAmounts {
+                description,
+                expected,
+            } => vec![
+                ("description", description.clone()),
+                ("expected", expected.to_string()),
+            ],
+            AppError::Recurrence(RecurrenceError::MonthDay { day }) => {
+                vec![("day", day.to_string())]
+            }
+            AppError::Recurrence(RecurrenceError::EndsBeforeStart { start, end }) => {
+                vec![("start", start.to_string()), ("end", end.to_string())]
             }
             AppError::Statement(books_import::statement::StatementError::NoSuchPart {
                 part,

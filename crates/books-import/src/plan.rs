@@ -15,15 +15,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use books_domain::commodity::known_currency;
+use books_domain::recurrence::End;
 use books_domain::{
-    Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, ReconcileState,
-    Scale, Split, SplitId, Transaction, TransactionId,
+    Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, MonthDay,
+    ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId, Split, SplitId,
+    Transaction, TransactionId, Weekend,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
 use crate::error::ImportError;
-use crate::gnucash::{CommodityRef, Format, GcAccount, GcTransaction, GnuCashBook, decimal_places};
+use crate::gnucash::{
+    CommodityRef, Format, GcAccount, GcSchedule, GcTemplate, GcTemplateSplit, GcTransaction,
+    GnuCashBook, Rational, decimal_places,
+};
 
 /// The most decimal places an amount can have.
 const MAX_PLACES: u8 = Scale::MAX_PLACES;
@@ -41,7 +46,36 @@ pub struct ImportPlan {
     /// What each account's own balance must be once everything is written, debits
     /// positive. Checked after writing.
     pub expected_balances: HashMap<AccountId, i64>,
+    /// GnuCash's scheduled transactions that Books can repeat.
+    pub schedules: Vec<PlannedSchedule>,
     pub report: ImportReport,
+}
+
+/// A GnuCash scheduled transaction as one of this app's schedules.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedSchedule {
+    pub id: ScheduleId,
+    pub description: String,
+    pub number: Option<String>,
+    pub notes: String,
+    pub currency: CommodityId,
+    pub recurrence: Recurrence,
+    /// How many of its dates GnuCash had already made.
+    pub done: u32,
+    /// Entered without asking.
+    pub automatic: bool,
+    pub days_ahead: u16,
+    pub enabled: bool,
+    pub splits: Vec<PlannedScheduleSplit>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedScheduleSplit {
+    pub id: ScheduleSplitId,
+    pub account: AccountId,
+    /// In the schedule's currency, debits positive.
+    pub amount: Amount,
+    pub memo: String,
 }
 
 /// What was brought across, and everything that was adjusted or left behind.
@@ -52,6 +86,7 @@ pub struct ImportReport {
     pub accounts: u64,
     pub transactions: u64,
     pub splits: u64,
+    pub schedules: u64,
     pub notes: Vec<ImportNote>,
 }
 
@@ -91,6 +126,7 @@ pub fn plan(
     let base = planner.base_currency(book)?;
     planner.plan_accounts(book, base);
     let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
+    let schedules = planner.plan_schedules(book);
     planner.clear_busy_placeholders(&balances);
     planner.note_left_behind(book);
 
@@ -104,6 +140,7 @@ pub fn plan(
         accounts: accounts.len() as u64,
         transactions: transactions.len() as u64,
         splits,
+        schedules: schedules.len() as u64,
         notes: planner.notes.finish(),
     };
     Ok(ImportPlan {
@@ -113,6 +150,7 @@ pub fn plan(
         accounts,
         transactions,
         expected_balances: balances,
+        schedules,
         report,
     })
 }
@@ -199,6 +237,27 @@ impl Planner<'_> {
                 ) {
                     let commodity = self.commodity(reference);
                     self.need(commodity, places);
+                }
+            }
+        }
+        self.need_for_templates(book);
+    }
+
+    /// The places template amounts need, in currencies the book already has.
+    fn need_for_templates(&mut self, book: &GnuCashBook) {
+        for template in &book.templates {
+            let Some(currency) = template
+                .currency
+                .as_ref()
+                .and_then(|currency| self.commodity_index.get(&currency.normalized()).copied())
+            else {
+                continue;
+            };
+            for split in &template.splits {
+                for amount in [split.debit, split.credit].into_iter().flatten() {
+                    if let Some(places) = amount.places() {
+                        self.need(currency, places);
+                    }
                 }
             }
         }
@@ -702,12 +761,181 @@ impl Planner<'_> {
         }))
     }
 
+    // -----------------------------------------------------------------------------------
+    // Scheduled transactions
+    // -----------------------------------------------------------------------------------
+
+    /// Every scheduled transaction Books can repeat. Each it cannot is noted with why.
+    fn plan_schedules(&mut self, book: &GnuCashBook) -> Vec<PlannedSchedule> {
+        let mut planned = Vec::new();
+        let mut left: Vec<String> = Vec::new();
+        for schedule in &book.schedules {
+            match self.plan_schedule(book, schedule) {
+                Ok(found) => planned.push(found),
+                Err(reason) => {
+                    let name = Some(schedule.name.trim())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(schedule.guid.as_str());
+                    left.push(format!("{name}: {reason}"));
+                }
+            }
+        }
+        if !left.is_empty() {
+            self.notes
+                .count_with("import.scheduled", left.len() as u64, left.join("; "));
+        }
+        // Templates that belong to no scheduled transaction at all.
+        let orphans = book
+            .templates
+            .iter()
+            .filter(|template| {
+                !book
+                    .schedules
+                    .iter()
+                    .any(|schedule| owns(schedule, template))
+            })
+            .count();
+        self.notes.count("import.templates", orphans as u64);
+        planned
+    }
+
+    fn plan_schedule(
+        &mut self,
+        book: &GnuCashBook,
+        source: &GcSchedule,
+    ) -> Result<PlannedSchedule, &'static str> {
+        const PATTERN: &str =
+            "it repeats in a way Books cannot yet, such as on the second Tuesday of each month";
+        let [recurrence] = source.recurrences.as_slice() else {
+            return Err(if source.recurrences.is_empty() {
+                "it has no pattern to repeat"
+            } else {
+                "it repeats in several ways at once, as twice a month does"
+            });
+        };
+        let interval = u16::try_from(recurrence.multiplier)
+            .ok()
+            .filter(|interval| *interval >= 1)
+            .ok_or(PATTERN)?;
+        let start = recurrence
+            .start
+            .or(source.start)
+            .ok_or("it has no first date")?;
+        let repeat = match recurrence.period.as_str() {
+            "once" => Repeat::Once,
+            "day" => Repeat::Days { interval },
+            "week" => Repeat::Weeks { interval },
+            "month" => Repeat::Months {
+                interval,
+                day: MonthDay::Day(start.day().unsigned_abs()),
+            },
+            "end of month" => Repeat::Months {
+                interval,
+                day: MonthDay::Last,
+            },
+            "year" => Repeat::Years { interval },
+            _ => return Err(PATTERN),
+        };
+        let weekend = match recurrence.weekend.as_str() {
+            "back" => Weekend::Before,
+            "forward" => Weekend::After,
+            _ => Weekend::Keep,
+        };
+        let end = match (source.occurrences, source.end) {
+            (Some(count), _) => End::After(u32::try_from(count).map_err(|_| PATTERN)?),
+            (None, Some(date)) => End::On(date),
+            (None, None) => End::Never,
+        };
+        let pattern = Recurrence::new(start, repeat, weekend, end).map_err(|_| PATTERN)?;
+
+        // How far GnuCash had got: every date up to the last it made is done, and so is any
+        // before the scheduled transaction's own first date.
+        let mut done = source.last.map_or(0, |last| pattern.count_through(last));
+        if let Some(before) = source
+            .start
+            .filter(|begin| *begin > start)
+            .and_then(|begin| begin.checked_sub(1.day()).ok())
+        {
+            done = done.max(pattern.count_through(before));
+        }
+        if let (Some(count), Some(remaining)) = (source.occurrences, source.remaining)
+            && let Ok(made) = u32::try_from(count - remaining)
+        {
+            done = done.max(made);
+        }
+
+        let templates: Vec<&GcTemplate> = book
+            .templates
+            .iter()
+            .filter(|template| owns(source, template))
+            .collect();
+        let [template] = templates.as_slice() else {
+            return Err(if templates.is_empty() {
+                "it has no transaction to repeat"
+            } else {
+                "it makes several transactions at once"
+            });
+        };
+        let currency = template
+            .currency
+            .as_ref()
+            .and_then(|currency| self.commodity_index.get(&currency.normalized()).copied())
+            .ok_or("its currency is not one the book has")?;
+        let places = self.commodities[currency].places();
+
+        let mut splits = Vec::with_capacity(template.splits.len());
+        let mut total = 0_i128;
+        for split in &template.splits {
+            let guid = split.account.as_deref().ok_or("a split names no account")?;
+            let (account, commodity) = self
+                .account_ids
+                .get(guid)
+                .copied()
+                .ok_or("a split's account is not in the book")?;
+            if commodity != currency {
+                return Err("a split's account holds another currency");
+            }
+            let minor = template_amount(split)?
+                .to_minor(places)
+                .ok_or("an amount is finer than its currency allows")?;
+            total += i128::from(minor);
+            splits.push(PlannedScheduleSplit {
+                id: ScheduleSplitId::from_uuid(self.ids.for_guid(&split.guid)),
+                account,
+                amount: Amount::from_minor(minor),
+                memo: split.memo.trim().to_owned(),
+            });
+        }
+        if splits.len() < 2 {
+            return Err("it has fewer than two splits");
+        }
+        if total != 0 {
+            return Err("its splits do not balance");
+        }
+
+        // The transaction's own wording is what each date is entered as.
+        let description = Some(template.description.trim())
+            .filter(|description| !description.is_empty())
+            .unwrap_or(source.name.trim())
+            .to_owned();
+        Ok(PlannedSchedule {
+            id: ScheduleId::from_uuid(self.ids.for_guid(&source.guid)),
+            description,
+            number: Some(template.number.trim().to_owned()).filter(|number| !number.is_empty()),
+            notes: template.notes.clone(),
+            currency: self.commodities[currency].id,
+            recurrence: pattern,
+            done,
+            automatic: source.auto_create,
+            days_ahead: u16::try_from(source.advance_days.clamp(0, 366)).unwrap_or(0),
+            enabled: source.enabled,
+            splits,
+        })
+    }
+
     fn note_left_behind(&mut self, book: &GnuCashBook) {
         let left = &book.left_behind;
         self.notes.count("import.prices", left.prices);
-        self.notes
-            .count("import.scheduled", left.scheduled_transactions);
-        self.notes.count("import.templates", left.templates);
         self.notes.count("import.budgets", left.budgets);
         self.notes.count("import.lots", left.lots);
         let business: u64 = left.business.values().sum();
@@ -729,6 +957,35 @@ impl Planner<'_> {
             self.notes.count("import.new_ids", self.ids.reissued);
         }
     }
+}
+
+/// Whether a template is the one a scheduled transaction is made from: its splits post to
+/// the scheduled transaction's template account.
+fn owns(schedule: &GcSchedule, template: &GcTemplate) -> bool {
+    !schedule.template_account.is_empty()
+        && template
+            .splits
+            .iter()
+            .any(|split| split.template_account == schedule.template_account)
+}
+
+/// What a template split comes to, debits positive. A side written as a formula with
+/// variables, such as `bill * 1.2`, cannot be brought across.
+fn template_amount(split: &GcTemplateSplit) -> Result<Rational, &'static str> {
+    const ZERO: Rational = Rational { num: 0, den: 1 };
+    let side = |formula: &str, saved: Option<Rational>| {
+        let formula = formula.trim();
+        if formula.is_empty() {
+            return Ok(saved.unwrap_or(ZERO));
+        }
+        // GnuCash saves what a plain figure comes to; older files only have the figure.
+        let written =
+            Rational::from_figure(formula).ok_or("its amounts are worked out by a formula")?;
+        Ok(saved.unwrap_or(written))
+    };
+    let debit = side(&split.debit_formula, split.debit)?;
+    let credit = side(&split.credit_formula, split.credit)?;
+    debit.minus(credit).ok_or("an amount is too large")
 }
 
 /// A commodity code this book accepts: no spaces, at most 32 characters.

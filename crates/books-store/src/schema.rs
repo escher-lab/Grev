@@ -17,6 +17,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (4, include_str!("migrations/0004_lean_history.sql")),
     (5, include_str!("migrations/0005_statements.sql")),
     (6, include_str!("migrations/0006_reconciliation.sql")),
+    (7, include_str!("migrations/0007_schedules.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -36,6 +37,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "rule",
     "reconciliation",
     "reconciled_split",
+    "schedule",
+    "schedule_split",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -172,6 +175,8 @@ fn subject_sql(table: &str, row: &str) -> String {
         "rule" => format!("'rule:' || {row}.id"),
         "reconciliation" => format!("'reconciliation:' || {row}.id"),
         "reconciled_split" => format!("'reconciliation:' || {row}.reconciliation_id"),
+        "schedule" => format!("'schedule:' || {row}.id"),
+        "schedule_split" => format!("'schedule:' || {row}.schedule_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -186,6 +191,7 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("statement_line", "account_id"),
     ("reconciliation", "account_id"),
     ("reconciled_split", "reconciliation_id"),
+    ("schedule_split", "schedule_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

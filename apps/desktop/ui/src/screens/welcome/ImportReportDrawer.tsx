@@ -45,6 +45,9 @@ export function ImportReportDrawer(props: { report: ImportReport | null; onClose
                     transactions: report.transactions,
                   })}
                 </p>
+                {report.schedules > 0 && (
+                  <p>{t("import.schedules", { count: report.schedules })}</p>
+                )}
                 <div className="banner banner-positive">
                   <Icon name="check" />
                   <span>{t("import.checked", { count: report.balancesChecked })}</span>

@@ -1,8 +1,8 @@
 //! GnuCash's XML file format, plain or compressed.
 //!
-//! The file is read as a stream. Each commodity, account and transaction is gathered into
-//! a small tree of its own, read, and dropped; prices and templates are only counted. So a
-//! book of any size is read in little memory.
+//! The file is read as a stream. Each commodity, account, transaction, scheduled
+//! transaction and template is gathered into a small tree of its own, read, and dropped;
+//! prices are only counted. So a book of any size is read in little memory.
 //!
 //! GnuCash matches elements by their prefixed names, `trn:split` and the like, and always
 //! writes the same prefixes. This reader does the same.
@@ -15,8 +15,8 @@ use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcCommodity, GcSplit, GcTransaction, GnuCashBook, Rational,
-    calendar_date, written_time,
+    CommodityRef, Format, GcAccount, GcCommodity, GcRecurrence, GcSchedule, GcSplit, GcTemplate,
+    GcTemplateSplit, GcTransaction, GnuCashBook, Rational, calendar_date, written_time,
 };
 use crate::error::ImportError;
 
@@ -79,6 +79,16 @@ impl Node {
         (!code.is_empty()).then_some(CommodityRef { space, code })
     }
 
+    /// The value of a top-level slot that holds a frame of further slots.
+    fn frame(&self, slots: &str, key: &str) -> Option<&Node> {
+        let slots = self.child(slots)?;
+        let slot = slots
+            .children_named("slot")
+            .find(|slot| slot.trimmed("slot:key") == key)?;
+        let value = slot.child("slot:value")?;
+        (value.kind.as_deref() == Some("frame")).then_some(value)
+    }
+
     /// The value of a top-level slot, as text: a string or number as written, or a
     /// calendar date's `YYYY-MM-DD`.
     fn slot(&self, slots: &str, key: &str) -> Option<String> {
@@ -95,19 +105,10 @@ impl Node {
     }
 }
 
-/// What a record that is only counted adds to.
-#[derive(Clone, Copy)]
-enum Tally {
-    Prices,
-    Templates,
-}
-
+/// The prices, which are only counted.
 struct Counting {
-    /// The depth of the record being counted.
+    /// The depth of the price database.
     depth: usize,
-    /// The name of the elements inside it that are counted.
-    child: &'static str,
-    tally: Tally,
     count: u64,
 }
 
@@ -124,6 +125,8 @@ pub(super) fn read(
     let mut path_names: Vec<String> = Vec::new();
     let mut building: Vec<Node> = Vec::new();
     let mut counting: Option<Counting> = None;
+    // The depth of the template transactions' element, while inside it.
+    let mut templates: Option<usize> = None;
     let mut saw_root = false;
 
     loop {
@@ -149,32 +152,24 @@ pub(super) fn read(
                     }
                 } else if !building.is_empty() {
                     building.push(Node::new(&start));
+                } else if templates.is_some_and(|at| depth == at + 1) {
+                    // Template accounts are only where templates post. The transactions are
+                    // what scheduled transactions are made from.
+                    if name == "gnc:transaction" {
+                        building.push(Node::new(&start));
+                    }
                 } else if let Some(counting) = &mut counting {
-                    if depth == counting.depth + 1 && name == counting.child {
+                    if depth == counting.depth + 1 && name == "price" {
                         counting.count += 1;
                     }
                 } else if holds_records(&path_names) {
                     match name.as_str() {
-                        "gnc:commodity" | "gnc:account" | "gnc:transaction" => {
+                        "gnc:commodity" | "gnc:account" | "gnc:transaction"
+                        | "gnc:schedxaction" => {
                             building.push(Node::new(&start));
                         }
-                        "gnc:pricedb" => {
-                            counting = Some(Counting {
-                                depth,
-                                child: "price",
-                                tally: Tally::Prices,
-                                count: 0,
-                            });
-                        }
-                        "gnc:template-transactions" => {
-                            counting = Some(Counting {
-                                depth,
-                                child: "gnc:transaction",
-                                tally: Tally::Templates,
-                                count: 0,
-                            });
-                        }
-                        "gnc:schedxaction" => book.left_behind.scheduled_transactions += 1,
+                        "gnc:pricedb" => counting = Some(Counting { depth, count: 0 }),
+                        "gnc:template-transactions" => templates = Some(depth),
                         "gnc:budget" => book.left_behind.budgets += 1,
                         "gnc:book" | "gnc:count-data" | "book:id" | "book:slots" => {}
                         other => {
@@ -195,17 +190,17 @@ pub(super) fn read(
                 if let Some(node) = building.pop() {
                     match building.last_mut() {
                         Some(parent) => parent.children.push(node),
+                        None if templates.is_some() => take_template(&mut book, &node),
                         None => take(&mut book, &node)?,
                     }
+                } else if templates == Some(path_names.len()) {
+                    templates = None;
                 } else if counting
                     .as_ref()
                     .is_some_and(|counting| counting.depth == path_names.len())
                     && let Some(done) = counting.take()
                 {
-                    match done.tally {
-                        Tally::Prices => book.left_behind.prices += done.count,
-                        Tally::Templates => book.left_behind.templates += done.count,
-                    }
+                    book.left_behind.prices += done.count;
                 }
             }
             Event::Text(text) => {
@@ -364,7 +359,94 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 splits,
             });
         }
+        "gnc:schedxaction" => {
+            let date = |name: &str| {
+                node.child(name)
+                    .and_then(|element| element.child("gdate"))
+                    .and_then(|date| calendar_date(&date.text))
+            };
+            let recurrences = node
+                .child("sx:schedule")
+                .map(|schedule| {
+                    schedule
+                        .children_named("gnc:recurrence")
+                        .map(|recurrence| GcRecurrence {
+                            multiplier: recurrence.trimmed("recurrence:mult").parse().unwrap_or(1),
+                            period: recurrence.trimmed("recurrence:period_type"),
+                            start: recurrence
+                                .child("recurrence:start")
+                                .and_then(|start| start.child("gdate"))
+                                .and_then(|date| calendar_date(&date.text)),
+                            weekend: recurrence.trimmed("recurrence:weekend_adj"),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            book.schedules.push(GcSchedule {
+                guid: node.trimmed("sx:id"),
+                name: node.text_of("sx:name"),
+                enabled: node.trimmed("sx:enabled") != "n",
+                auto_create: node.trimmed("sx:autoCreate") == "y",
+                advance_days: node.trimmed("sx:advanceCreateDays").parse().unwrap_or(0),
+                start: date("sx:start"),
+                last: date("sx:last"),
+                end: date("sx:end"),
+                occurrences: node.trimmed("sx:num-occur").parse().ok(),
+                remaining: node.trimmed("sx:rem-occur").parse().ok(),
+                recurrences,
+                template_account: node.trimmed("sx:templ-acct"),
+            });
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// Reads one template transaction into the book. Each split names, in a frame of slots,
+/// the account it stands for and what each side comes to.
+fn take_template(book: &mut GnuCashBook, node: &Node) {
+    if node.name != "gnc:transaction" {
+        return;
+    }
+    let splits = node
+        .child("trn:splits")
+        .map(|splits| {
+            splits
+                .children_named("trn:split")
+                .map(|split| {
+                    let frame = split.frame("split:slots", "sched-xaction");
+                    let value = |key: &str| {
+                        frame
+                            .and_then(|frame| {
+                                frame
+                                    .children_named("slot")
+                                    .find(|slot| slot.trimmed("slot:key") == key)
+                            })
+                            .and_then(|slot| slot.child("slot:value"))
+                            .map(|value| value.text.clone())
+                            .unwrap_or_default()
+                    };
+                    GcTemplateSplit {
+                        guid: split.trimmed("split:id"),
+                        template_account: split.trimmed("split:account"),
+                        account: Some(value("account").trim().to_owned())
+                            .filter(|account| !account.is_empty()),
+                        memo: split.text_of("split:memo"),
+                        debit_formula: value("debit-formula"),
+                        credit_formula: value("credit-formula"),
+                        debit: Rational::parse(&value("debit-numeric")),
+                        credit: Rational::parse(&value("credit-numeric")),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    book.templates.push(GcTemplate {
+        guid: node.trimmed("trn:id"),
+        currency: node.commodity_ref("trn:currency"),
+        number: node.text_of("trn:num"),
+        description: node.text_of("trn:description"),
+        notes: node.slot("trn:slots", "notes").unwrap_or_default(),
+        splits,
+    });
 }

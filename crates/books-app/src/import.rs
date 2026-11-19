@@ -4,7 +4,7 @@ use std::path::Path;
 
 use books_domain::BookId;
 use books_import::ImportPlan;
-use books_store::{Store, StoreError};
+use books_store::{ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store, StoreError};
 
 use crate::api::{ImportNote, ImportReport};
 use crate::app::{App, commands, remove_half_made_book};
@@ -72,6 +72,34 @@ impl App {
             for (transaction, entered_at) in &plan.transactions {
                 writer.insert_transaction(transaction, *entered_at)?;
             }
+            for schedule in &plan.schedules {
+                writer.insert_schedule(&ScheduleRow {
+                    id: schedule.id,
+                    description: schedule.description.clone(),
+                    number: schedule.number.clone(),
+                    notes: schedule.notes.clone(),
+                    currency: schedule.currency,
+                    recurrence: schedule.recurrence,
+                    done: schedule.done,
+                    entry: if schedule.automatic {
+                        ScheduleEntry::Automatic
+                    } else {
+                        ScheduleEntry::Ask
+                    },
+                    days_ahead: schedule.days_ahead,
+                    enabled: schedule.enabled,
+                    splits: schedule
+                        .splits
+                        .iter()
+                        .map(|split| ScheduleSplitRow {
+                            id: split.id,
+                            account: split.account,
+                            amount: split.amount,
+                            memo: split.memo.clone(),
+                        })
+                        .collect(),
+                })?;
+            }
             Ok::<_, StoreError>(())
         })?;
 
@@ -99,6 +127,7 @@ impl App {
             accounts: count(report.accounts),
             transactions: count(report.transactions),
             splits: count(report.splits),
+            schedules: count(report.schedules),
             balances_checked: count(accounts.len() as u64),
             notes: report
                 .notes

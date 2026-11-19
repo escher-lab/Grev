@@ -11,13 +11,15 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcCommodity, GcSplit, GcTransaction, GnuCashBook, Rational,
-    calendar_date, posting_date, stored_time,
+    CommodityRef, Format, GcAccount, GcCommodity, GcRecurrence, GcSchedule, GcSplit, GcTemplate,
+    GcTemplateSplit, GcTransaction, GnuCashBook, Rational, calendar_date, posting_date,
+    stored_time,
 };
 use crate::error::ImportError;
 
 /// GnuCash's numbers for the kinds of value a slot holds.
 const SLOT_STRING: i64 = 4;
+const SLOT_FRAME: i64 = 9;
 const SLOT_GDATE: i64 = 10;
 
 /// Tables holding business records, which this version does not bring across.
@@ -138,6 +140,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
 
     let posted_dates = date_slots(&conn, "date-posted")?;
     let void_reasons = string_slots(&conn, "void-reason")?;
+    let template_slots = template_slots(&conn)?;
 
     let mut statement = conn.prepare(
         "SELECT guid, currency_guid, num, post_date, enter_date, description FROM transactions",
@@ -146,14 +149,36 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
     while let Some(row) = rows.next()? {
         let guid: String = row.get(0)?;
         let splits = splits_by_txn.remove(&guid).unwrap_or_default();
+        let currency: Option<String> = row.get(1)?;
         if splits
             .iter()
             .any(|split| templates.contains(&split.account))
         {
-            book.left_behind.templates += 1;
+            book.templates.push(GcTemplate {
+                notes: notes.get(&guid).cloned().unwrap_or_default(),
+                currency: currency.and_then(|guid| commodities.get(&guid).cloned()),
+                number: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                description: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                splits: splits
+                    .iter()
+                    .map(|split| {
+                        let slots = template_slots.get(&split.guid).cloned().unwrap_or_default();
+                        GcTemplateSplit {
+                            guid: split.guid.clone(),
+                            template_account: split.account.clone(),
+                            account: slots.account,
+                            memo: split.memo.clone(),
+                            debit_formula: slots.debit_formula,
+                            credit_formula: slots.credit_formula,
+                            debit: slots.debit,
+                            credit: slots.credit,
+                        }
+                    })
+                    .collect(),
+                guid,
+            });
             continue;
         }
-        let currency: Option<String> = row.get(1)?;
         let posted_text: Option<String> = row.get(3)?;
         let entered_text: Option<String> = row.get(4)?;
         let posted = posted_dates.get(&guid).copied().or_else(|| {
@@ -187,9 +212,12 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             })?;
         Ok(rows.unsigned_abs())
     };
+    if tables.contains("schedxactions") {
+        book.schedules = schedules(&conn, tables.contains("recurrences"))?;
+    }
+
     let left = &mut book.left_behind;
     left.prices = count("prices")?;
-    left.scheduled_transactions = count("schedxactions")?;
     left.budgets = count("budgets")?;
     left.lots = count("lots")?;
     for (table, kind) in BUSINESS_TABLES {
@@ -220,6 +248,118 @@ fn template_accounts(accounts: &[GcAccount], template_root: Option<&str>) -> Has
             return templates;
         }
     }
+}
+
+/// Every scheduled transaction, with how it repeats.
+fn schedules(conn: &Connection, with_recurrences: bool) -> Result<Vec<GcSchedule>, ImportError> {
+    let mut recurrences: HashMap<String, Vec<GcRecurrence>> = HashMap::new();
+    if with_recurrences {
+        let mut statement = conn.prepare(
+            "SELECT obj_guid, recurrence_mult, recurrence_period_type, recurrence_period_start,
+                    recurrence_weekend_adjust
+               FROM recurrences ORDER BY id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let owner: String = row.get(0)?;
+            let start: Option<String> = row.get(3)?;
+            recurrences.entry(owner).or_default().push(GcRecurrence {
+                multiplier: row.get::<_, Option<i64>>(1)?.unwrap_or(1),
+                period: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                start: start.as_deref().and_then(calendar_date),
+                weekend: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            });
+        }
+    }
+
+    let mut statement = conn.prepare(
+        "SELECT guid, name, enabled, start_date, end_date, last_occur, num_occur, rem_occur,
+                auto_create, adv_creation, template_act_guid
+           FROM schedxactions",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let guid: String = row.get(0)?;
+        let date = |column: usize| -> Result<Option<books_domain::Date>, rusqlite::Error> {
+            Ok(row
+                .get::<_, Option<String>>(column)?
+                .as_deref()
+                .and_then(calendar_date))
+        };
+        // GnuCash writes nought for a schedule that does not end after a count.
+        let occurrences = row.get::<_, Option<i64>>(6)?.filter(|count| *count > 0);
+        found.push(GcSchedule {
+            name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            enabled: row.get::<_, Option<i64>>(2)?.unwrap_or(1) != 0,
+            start: date(3)?,
+            end: date(4)?,
+            last: date(5)?,
+            remaining: occurrences.and(row.get::<_, Option<i64>>(7)?),
+            occurrences,
+            auto_create: row.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0,
+            advance_days: row.get::<_, Option<i64>>(9)?.unwrap_or(0),
+            template_account: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+            recurrences: recurrences.remove(&guid).unwrap_or_default(),
+            guid,
+        });
+    }
+    Ok(found)
+}
+
+/// What a template split stands for, from its `sched-xaction` frame of slots.
+#[derive(Clone, Default)]
+struct TemplateSlots {
+    account: Option<String>,
+    debit_formula: String,
+    credit_formula: String,
+    debit: Option<Rational>,
+    credit: Option<Rational>,
+}
+
+/// Every template split's `sched-xaction` slots, by the split's guid.
+///
+/// A frame of slots is a slot of its own, whose `guid_val` is the guid its contents are kept
+/// under, each named by its whole path, such as `sched-xaction/account`.
+fn template_slots(conn: &Connection) -> Result<HashMap<String, TemplateSlots>, ImportError> {
+    let mut frames: HashMap<String, String> = HashMap::new();
+    let mut statement = conn.prepare(
+        "SELECT obj_guid, guid_val FROM slots WHERE name = 'sched-xaction' AND slot_type = ?1",
+    )?;
+    let mut rows = statement.query([SLOT_FRAME])?;
+    while let Some(row) = rows.next()? {
+        let split: String = row.get(0)?;
+        if let Some(frame) = row.get::<_, Option<String>>(1)? {
+            frames.insert(frame, split);
+        }
+    }
+
+    let mut found: HashMap<String, TemplateSlots> = HashMap::new();
+    let mut statement = conn.prepare(
+        "SELECT obj_guid, name, string_val, guid_val, numeric_val_num, numeric_val_denom
+           FROM slots WHERE name LIKE 'sched-xaction/%'",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let owner: String = row.get(0)?;
+        let owner = frames.get(&owner).cloned().unwrap_or(owner);
+        let name: String = row.get(1)?;
+        let text: Option<String> = row.get(2)?;
+        let numeric = match (row.get::<_, Option<i64>>(4)?, row.get::<_, Option<i64>>(5)?) {
+            (Some(num), Some(den)) if den > 0 => Some(Rational { num, den }),
+            _ => None,
+        };
+        let entry = found.entry(owner).or_default();
+        match name.trim_start_matches("sched-xaction/") {
+            "account" => entry.account = row.get::<_, Option<String>>(3)?.or(text),
+            "debit-formula" => entry.debit_formula = text.unwrap_or_default(),
+            "credit-formula" => entry.credit_formula = text.unwrap_or_default(),
+            "debit-numeric" => entry.debit = numeric,
+            "credit-numeric" => entry.credit = numeric,
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
 /// Every top-level string slot with this name, by the guid of the object it belongs to.

@@ -17,6 +17,7 @@ mod changes;
 mod error;
 mod queries;
 mod reconciliations;
+mod schedules;
 mod schema;
 mod statements;
 mod store;
@@ -33,6 +34,7 @@ pub use queries::{
 pub use reconciliations::{
     ReconciliationRow, ReconciliationSummary, SplitState, UnreconciledSplit,
 };
+pub use schedules::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
 pub use statements::{
     CsvLayoutRow, LineCounts, LineState, OpenEntry, RuleRow, StatementLineRow, StatementRow,

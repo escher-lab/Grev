@@ -3,12 +3,79 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../components/Icon";
 import type { ImportReport } from "../engine";
 import { readerLocale } from "../format/amount";
+import { today } from "../format/entry";
 import { useT } from "../i18n";
 import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
 import { UndoRedo } from "./UndoRedo";
+
+/**
+ * When a book opens, the dates of schedules entered without asking that have fallen due are
+ * entered, in one step, and said, with a way to undo them while that is still the latest.
+ */
+function DueOnOpen() {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const problems = useProblems();
+  const t = useT();
+  const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
+  const bookId = book.data?.id;
+  const dueNow = book.data?.dueAutomatic ?? 0;
+  const done = useRef<string | null>(null);
+  const [entered, setEntered] = useState(0);
+
+  // Once for each book opened, and only when its figures say something is due.
+  useEffect(() => {
+    if (!bookId || done.current === bookId) {
+      return;
+    }
+    done.current = bookId;
+    if (dueNow === 0) {
+      return;
+    }
+    engine
+      .dispatch({ type: "enterDueSchedules", today: today() })
+      .then(async (outcome) => {
+        const count = "count" in outcome.result ? outcome.result.count : 0;
+        if (count > 0) {
+          await queryClient.invalidateQueries({ queryKey: keys.book });
+          setEntered(count);
+        }
+      })
+      .catch(problems.report);
+  }, [bookId, dueNow, engine, queryClient, problems.report]);
+
+  if (entered === 0) {
+    return null;
+  }
+  const latest = book.data?.undo.undo?.command === "schedule.enter_due";
+  return (
+    <div className="banner banner-positive shell-banner" role="status">
+      <Icon name="repeat" />
+      <span>{t("schedules.enteredOnOpen", { count: entered })}</span>
+      {latest && (
+        <button
+          type="button"
+          className="btn"
+          onClick={async () => {
+            await engine.dispatch({ type: "undo" });
+            await queryClient.invalidateQueries({ queryKey: keys.book });
+            setEntered(0);
+          }}
+        >
+          {t("schedules.undo", { count: entered })}
+        </button>
+      )}
+      <button type="button" className="btn btn-ghost" onClick={() => setEntered(0)}>
+        {t("schedules.close")}
+      </button>
+    </div>
+  );
+}
 
 export function Shell() {
   const engine = useEngine();
@@ -39,6 +106,7 @@ export function Shell() {
   const inAccounts = path === "/" || path.startsWith("/account/");
   const inInbox = path === "/inbox" || path.startsWith("/inbox/");
   const waiting = book.data?.waitingLines ?? 0;
+  const due = book.data?.dueSchedules ?? 0;
 
   return (
     <div className="app">
@@ -62,6 +130,15 @@ export function Shell() {
               </span>
             )}
           </Link>
+          <Link to="/schedules" className="topbar-section">
+            {t("nav.schedules")}
+            {due > 0 && (
+              <span className="topbar-count">
+                <span aria-hidden="true">{due.toLocaleString(readerLocale())}</span>
+                <span className="sr-only">{t("nav.schedules.due", { count: due })}</span>
+              </span>
+            )}
+          </Link>
           <Link to="/history" className="topbar-section">
             {t("nav.history")}
           </Link>
@@ -79,6 +156,7 @@ export function Shell() {
           </button>
         )}
       </header>
+      <DueOnOpen />
       <div className="shell">
         <Outlet />
       </div>

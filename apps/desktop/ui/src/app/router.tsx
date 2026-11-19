@@ -20,6 +20,7 @@ import { StatementsScreen } from "../screens/inbox/StatementsScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
+import { SchedulesScreen } from "../screens/schedules/SchedulesScreen";
 import { Shell } from "./Shell";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -70,6 +71,15 @@ const rulesRoute = createRoute({
   component: RulesScreen,
 });
 
+/** Transactions that repeat. The address can name a transaction to make one from. */
+const schedulesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/schedules",
+  validateSearch: (search: Record<string, unknown>): { from?: string } =>
+    typeof search.from === "string" && search.from !== "" ? { from: search.from } : {},
+  component: SchedulesScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -83,6 +93,7 @@ const routeTree = rootRoute.addChildren([
   inboxRoute,
   statementsRoute,
   rulesRoute,
+  schedulesRoute,
   historyRoute,
 ]);
 

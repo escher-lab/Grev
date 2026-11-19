@@ -3,6 +3,7 @@
 // so this is read from the record, not guessed.
 
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
@@ -108,6 +109,14 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
           )}
         </section>
       </div>
+      {transaction.data && (
+        <footer>
+          <Link to="/schedules" search={{ from: id }} className="btn" onClick={onClose}>
+            <Icon name="repeat" />
+            {t("history.repeat")}
+          </Link>
+        </footer>
+      )}
     </>
   );
 }

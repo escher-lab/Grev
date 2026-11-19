@@ -49,6 +49,10 @@ export const keys = {
   /** Reconciling one account, against one statement or the one proposed. */
   reconcile: (account: string, statement: string) =>
     ["book", "reconcile", account, statement] as const,
+  /** Every schedule, with what is due on a day. */
+  schedules: (today: string) => ["book", "schedules", today] as const,
+  /** The first dates a way of repeating gives. */
+  scheduleDates: (pattern: string) => ["scheduleDates", pattern] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

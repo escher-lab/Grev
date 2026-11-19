@@ -58,6 +58,16 @@ pub enum Command {
     SaveReconciliation(SaveReconciliation),
     /// Take back an account's latest reconciliation.
     ReopenReconciliation(ReconciliationRef),
+    /// Make a transaction repeat.
+    CreateSchedule(ScheduleInput),
+    EditSchedule(EditSchedule),
+    DeleteSchedule(ScheduleRef),
+    /// Enter schedules' next dates as transactions, with amounts changed where wanted.
+    EnterScheduled(ScheduledDates),
+    /// Move schedules on past their next dates without entering them.
+    SkipScheduled(ScheduledDates),
+    /// Enter every date that is due of every schedule entered automatically.
+    EnterDueSchedules(ScheduleDay),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -241,6 +251,12 @@ pub enum CommandResult {
     ReconciliationFinished(Created),
     ReconciliationSaved(Counted),
     ReconciliationReopened(Created),
+    ScheduleCreated(Created),
+    ScheduleEdited(Created),
+    ScheduleDeleted(Created),
+    ScheduledEntered(Counted),
+    ScheduledSkipped(Counted),
+    DueSchedulesEntered(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -314,6 +330,10 @@ pub enum Query {
     /// What reconciling an account needs: where it stands, what can be ticked, the
     /// statement to work against, and the reconciliations before.
     Reconcile(ReconcileQuery),
+    /// Every schedule, with what is due and what comes soon.
+    Schedules(ScheduleDay),
+    /// The first dates a way of repeating gives, for trying one out.
+    ScheduleDates(ScheduleDatesQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -375,6 +395,8 @@ pub enum Answer {
     Rules(RulesView),
     TestRule(RuleTestView),
     Reconcile(ReconcileView),
+    Schedules(SchedulesView),
+    ScheduleDates(ScheduleDatesView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -578,6 +600,11 @@ pub struct BookView {
     pub undo: UndoState,
     /// How many lines from bank statements wait in the inbox.
     pub waiting_lines: u32,
+    /// How many dates of schedules that ask first are due, today by the computer's clock.
+    pub due_schedules: u32,
+    /// How many dates of schedules entered without asking are due, and so would be entered
+    /// when the book opens.
+    pub due_automatic: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -761,6 +788,8 @@ pub struct ImportReport {
     pub accounts: u32,
     pub transactions: u32,
     pub splits: u32,
+    /// Scheduled transactions brought across, to repeat as they did.
+    pub schedules: u32,
     /// How many accounts' balances were checked, once written, against the file.
     pub balances_checked: u32,
     pub notes: Vec<ImportNote>,
@@ -1670,6 +1699,222 @@ pub struct ReconciliationView {
     pub changed: bool,
     /// Whether it is the account's latest: the one that can be reopened.
     pub latest: bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Schedules
+// ---------------------------------------------------------------------------------------
+
+/// How often something repeats.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Frequency {
+    Once,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// What happens to a date that falls on a weekend.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekendRule {
+    /// It stays where it falls.
+    Keep,
+    /// It moves to the Friday before.
+    Before,
+    /// It moves to the Monday after.
+    After,
+}
+
+/// How a schedule's dates are entered.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleEntryKind {
+    /// When due, without asking.
+    Automatic,
+    /// Only when the person enters or skips each date.
+    Ask,
+}
+
+/// How something repeats, from its first date.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatView {
+    pub every: Frequency,
+    /// Every how many days, weeks, months or years. 1 for once.
+    pub interval: u16,
+    /// For something monthly, the day of the month, or `null` for the month's last day.
+    pub month_day: Option<u8>,
+    pub weekend: WeekendRule,
+    /// It ends after this many dates in all.
+    pub times: Option<u32>,
+    /// It ends with the last date on or before this one.
+    pub ends_on: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleInput {
+    pub description: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub number: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    /// The currency, by code. Leave out for the book's. Every account it posts to must
+    /// hold it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// Two or more, adding up to nothing.
+    pub splits: Vec<ScheduleSplitInput>,
+    /// The first date, as YYYY-MM-DD.
+    pub starts_on: String,
+    pub repeat: RepeatView,
+    pub entry: ScheduleEntryKind,
+    /// How many days before its date each falls due.
+    pub days_ahead: u16,
+    pub enabled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleSplitInput {
+    /// The split being kept, when a schedule is changed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    /// By id or path.
+    pub account: String,
+    /// In the currency, debits positive.
+    pub amount: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub memo: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditSchedule {
+    pub id: String,
+    pub schedule: ScheduleInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRef {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledDates {
+    pub items: Vec<ScheduledDate>,
+}
+
+/// One date of a schedule: its next, or the one after another item for it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledDate {
+    pub schedule: String,
+    pub date: String,
+    /// To enter it with other amounts than the schedule's: one for each of its splits, in
+    /// their order, adding up to nothing.
+    #[serde(default)]
+    #[ts(optional)]
+    pub amounts: Option<Vec<String>>,
+}
+
+/// The day to count from.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDay {
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDatesQuery {
+    pub starts_on: String,
+    pub repeat: RepeatView,
+    /// How many dates, at most 24.
+    pub count: u8,
+    /// The schedule being changed, if any. The dates it has already entered or skipped are
+    /// left out, as saving the change would leave them out.
+    #[serde(default)]
+    #[ts(optional)]
+    pub schedule: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDatesView {
+    pub dates: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulesView {
+    /// The day it was worked out for.
+    pub today: String,
+    /// Every schedule, by description.
+    pub schedules: Vec<ScheduleView>,
+    /// Every date due now, earliest first: on or before today, and its days ahead.
+    pub due: Vec<DueDate>,
+    /// How many dates fall in the 30 days after today that are not yet due.
+    pub upcoming: u32,
+    /// How many schedules are on and not yet ended.
+    pub active: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleView {
+    pub id: String,
+    pub description: String,
+    pub number: Option<String>,
+    pub notes: String,
+    pub currency: CommodityView,
+    pub splits: Vec<ScheduleSplitView>,
+    pub starts_on: String,
+    pub repeat: RepeatView,
+    /// The date it next falls on, or `null` once it has ended.
+    pub next: Option<String>,
+    /// How many of its dates have been entered or skipped.
+    pub done: u32,
+    /// How many dates it has left, where it ends after a count.
+    pub times_left: Option<u32>,
+    pub entry: ScheduleEntryKind,
+    pub days_ahead: u16,
+    pub enabled: bool,
+    /// What it moves: its debits added up, in the currency.
+    pub amount: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleSplitView {
+    pub id: String,
+    pub account: AccountRef,
+    /// In the currency, debits positive.
+    pub amount: String,
+    pub memo: String,
+}
+
+/// A date of a schedule that is due.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DueDate {
+    pub schedule_id: String,
+    pub date: String,
+    /// Whether it is entered without asking.
+    pub automatic: bool,
 }
 
 // ---------------------------------------------------------------------------------------

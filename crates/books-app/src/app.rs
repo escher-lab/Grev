@@ -55,6 +55,16 @@ pub mod commands {
     pub const RECONCILE_FINISH: &str = "reconcile.finish";
     pub const RECONCILE_SAVE: &str = "reconcile.save";
     pub const RECONCILE_REOPEN: &str = "reconcile.reopen";
+    /// The detail of each is the schedule's description, or for several dates, how many.
+    pub const SCHEDULE_CREATE: &str = "schedule.create";
+    pub const SCHEDULE_EDIT: &str = "schedule.edit";
+    pub const SCHEDULE_DELETE: &str = "schedule.delete";
+    pub const SCHEDULE_ENTER: &str = "schedule.enter";
+    pub const SCHEDULE_ENTER_MANY: &str = "schedule.enter_many";
+    pub const SCHEDULE_SKIP: &str = "schedule.skip";
+    pub const SCHEDULE_SKIP_MANY: &str = "schedule.skip_many";
+    /// Dates entered without asking because they fell due; the detail is how many.
+    pub const SCHEDULE_ENTER_DUE: &str = "schedule.enter_due";
 
     /// The actions that bring a book into being. They are never offered for undo:
     /// undoing one would leave a database with no book in it.
@@ -253,6 +263,12 @@ impl App {
             Command::FinishReconciliation(request) => self.finish_reconciliation(&request)?,
             Command::SaveReconciliation(request) => self.save_reconciliation(&request)?,
             Command::ReopenReconciliation(request) => self.reopen_reconciliation(&request)?,
+            Command::CreateSchedule(request) => self.create_schedule(&request)?,
+            Command::EditSchedule(request) => self.edit_schedule(&request)?,
+            Command::DeleteSchedule(request) => self.delete_schedule(&request)?,
+            Command::EnterScheduled(request) => self.enter_scheduled(&request)?,
+            Command::SkipScheduled(request) => self.skip_scheduled(&request)?,
+            Command::EnterDueSchedules(request) => self.enter_due_schedules(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -289,12 +305,15 @@ impl App {
             Query::Rules => Answer::Rules(self.rules_view()?),
             Query::TestRule(request) => Answer::TestRule(self.test_rule(&request)?),
             Query::Reconcile(request) => Answer::Reconcile(self.reconcile_view(&request)?),
+            Query::Schedules(request) => Answer::Schedules(self.schedules_view(&request)?),
+            Query::ScheduleDates(request) => Answer::ScheduleDates(self.schedule_dates(&request)?),
         })
     }
 
     /// The book's name, currency and size.
     pub fn book_view(&self) -> Result<BookView, AppError> {
         let book = self.book()?;
+        let due = self.due_counts()?;
         let index = AccountIndex::load(self.store.read())?;
         Ok(BookView {
             id: book.id.to_string(),
@@ -307,6 +326,8 @@ impl App {
             created_at: book.created_at.to_string(),
             undo: self.undo_state()?,
             waiting_lines: count(self.store.read().waiting_lines(None)?),
+            due_schedules: due.ask,
+            due_automatic: due.automatic,
         })
     }
 

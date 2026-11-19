@@ -110,6 +110,14 @@ typed_id!(
     /// Identifies one reconciliation of an account against a statement.
     ReconciliationId
 );
+typed_id!(
+    /// Identifies a transaction that repeats.
+    ScheduleId
+);
+typed_id!(
+    /// Identifies one split of a schedule's transaction.
+    ScheduleSplitId
+);
 
 #[cfg(test)]
 mod tests {

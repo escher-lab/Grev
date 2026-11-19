@@ -21,4 +21,4 @@ pub mod gnucash;
 pub mod statement;
 
 pub use error::ImportError;
-pub use plan::{ImportNote, ImportPlan, ImportReport, plan};
+pub use plan::{ImportNote, ImportPlan, ImportReport, PlannedSchedule, PlannedScheduleSplit, plan};

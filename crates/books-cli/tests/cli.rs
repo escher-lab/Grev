@@ -291,11 +291,50 @@ fn the_typescript_bindings_can_be_printed_or_written() {
 }
 
 fn gnucash_fixture() -> String {
+    fixture("household.gnucash")
+}
+
+fn fixture(name: &str) -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../books-import/tests/fixtures/household.gnucash")
+        .join("../books-import/tests/fixtures")
+        .join(name)
         .to_str()
         .unwrap()
         .to_owned()
+}
+
+#[test]
+fn a_gnucash_book_s_schedules_are_listed_and_entered_when_due() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+
+    let imported = sandbox.ok(&["import", &fixture("scheduled.gnucash"), &book]);
+    assert!(
+        imported.contains("3 scheduled transactions came across, ready to go on."),
+        "{imported}"
+    );
+
+    let listed = sandbox.ok(&["schedules", &book, "--today", "2026-11-18"]);
+    assert!(
+        line_for(&listed, "Rent").ends_with("every month on day 1"),
+        "{listed}"
+    );
+    assert!(
+        listed.starts_with("3 schedule(s), 3 going; 2 date(s) due"),
+        "{listed}"
+    );
+
+    // Two days before the month's end the salary, entered without asking, falls due.
+    let entered = sandbox.ok(&["schedules", &book, "--today", "2026-11-28", "--enter-due"]);
+    assert!(
+        entered.starts_with("Entered 1 scheduled date(s) that were due."),
+        "{entered}"
+    );
+    let register = sandbox.ok(&["register", &book, "Checking"]);
+    assert!(
+        line_for(&register, "2026-11-30").contains("Salary"),
+        "{register}"
+    );
 }
 
 #[test]

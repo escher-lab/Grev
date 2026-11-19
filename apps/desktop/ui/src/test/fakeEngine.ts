@@ -35,6 +35,7 @@ import type {
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
 import { fakeInbox } from "./fakeInbox";
+import { fakeSchedules } from "./fakeSchedules";
 
 export const USD: CommodityView = {
   id: "usd",
@@ -104,6 +105,8 @@ export const BOOK: BookView = {
   createdAt: "2026-11-16T10:00:00Z",
   undo: { undo: SHOP, redo: null },
   waitingLines: 4,
+  dueSchedules: 1,
+  dueAutomatic: 0,
 };
 
 const CURRENCIES: CurrencyChoice[] = [
@@ -378,6 +381,7 @@ export const IMPORTED: ImportOutcome["report"] = {
   accounts: 9,
   transactions: 3,
   splits: 6,
+  schedules: 0,
   balancesChecked: 9,
   notes: [
     { code: "import.prices", count: 12, detail: "" },
@@ -395,7 +399,14 @@ export interface FakeEngine {
   announceChange: () => void;
 }
 
-export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } = {}): FakeEngine {
+export function fakeEngine(
+  options: {
+    open?: boolean;
+    canChooseBook?: boolean;
+    /** How many dates of automatic schedules are due when the book opens. */
+    dueOnOpen?: number;
+  } = {},
+): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
   let undo: UndoState = BOOK.undo;
   let transactions = ledger();
@@ -404,11 +415,19 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
   const inbox = fakeInbox(refOf, (statement) =>
     reconciliations.some((reconciliation) => reconciliation.statement === statement),
   );
+  const schedules = fakeSchedules(refOf, USD);
+  let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const session = (): Session => ({
-    book: book && { ...book, undo, waitingLines: inbox.waiting() },
+    book: book && {
+      ...book,
+      undo,
+      waitingLines: inbox.waiting(),
+      dueSchedules: schedules.dueToAsk(),
+      dueAutomatic: dueOnOpen,
+    },
   });
   const done = (result: Outcome["result"]): Outcome => ({
     result,
@@ -656,8 +675,16 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
           reconciliations = rest;
           return done({ type: "reconciliationReopened", id: command.id });
         }
+        case "enterDueSchedules": {
+          const count = dueOnOpen;
+          dueOnOpen = 0;
+          if (count > 0) {
+            undo = { undo: { command: "schedule.enter_due", detail: String(count) }, redo: null };
+          }
+          return done({ type: "dueSchedulesEntered", count });
+        }
         default: {
-          const result = inbox.dispatch(command);
+          const result = inbox.dispatch(command) ?? schedules.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
           }
@@ -671,7 +698,14 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
       }
       switch (query.type) {
         case "book":
-          return { type: "book", ...book, undo, waitingLines: inbox.waiting() };
+          return {
+            type: "book",
+            ...book,
+            undo,
+            waitingLines: inbox.waiting(),
+            dueSchedules: schedules.dueToAsk(),
+            dueAutomatic: dueOnOpen,
+          };
         case "accounts":
           return { type: "accounts", ...ACCOUNTS };
         case "history":
@@ -708,7 +742,7 @@ export function fakeEngine(options: { open?: boolean; canChooseBook?: boolean } 
           return { type: "reconcile", ...view, statement: offered };
         }
         default: {
-          const answer = inbox.query(query);
+          const answer = inbox.query(query) ?? schedules.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);
           }

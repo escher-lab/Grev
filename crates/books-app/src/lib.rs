@@ -26,6 +26,7 @@ mod register;
 mod rules;
 mod sample;
 mod sample_statement;
+mod schedules;
 mod statements;
 
 pub mod api;

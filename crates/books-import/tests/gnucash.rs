@@ -136,10 +136,9 @@ fn an_xml_book_is_read_whole_except_for_templates() {
     assert!(book.transactions[6].voided);
 
     let left = &book.left_behind;
-    assert_eq!(
-        (left.prices, left.scheduled_transactions, left.templates),
-        (2, 1, 1)
-    );
+    assert_eq!(left.prices, 2);
+    // Read whole, for the plan to bring across where it can.
+    assert_eq!((book.schedules.len(), book.templates.len()), (1, 1));
     assert_eq!((left.budgets, left.lots), (1, 1));
     assert_eq!(left.business.get("Customer"), Some(&1));
 }
@@ -457,7 +456,7 @@ fn a_sqlite_book_is_read_without_its_template_tree_and_without_being_changed() {
     assert_eq!(book.accounts[1].notes, "Joint account");
     assert_eq!(book.accounts[1].description, "Main");
     assert_eq!(book.transactions.len(), 2);
-    assert_eq!(book.left_behind.templates, 1);
+    assert_eq!(book.templates.len(), 1);
     assert_eq!(book.left_behind.prices, 1);
     let january = &book.transactions[0];
     assert_eq!(january.posted, Some(Date::constant(2026, 1, 5)));
@@ -543,4 +542,165 @@ fn files_that_are_not_gnucash_books_are_refused_with_a_reason() {
     assert_eq!(refusal(&other_database), "import.not_gnucash");
 
     assert_eq!(refusal(&dir.path().join("missing.gnucash")), "import.io");
+}
+
+// ---------------------------------------------------------------------------------------
+// Scheduled transactions
+// ---------------------------------------------------------------------------------------
+
+fn scheduled_fixture() -> PathBuf {
+    fixture().with_file_name("scheduled.gnucash")
+}
+
+#[test]
+fn scheduled_transactions_come_across_where_books_can_repeat_them() {
+    use books_domain::recurrence::End;
+    use books_domain::{MonthDay, Repeat, Weekend};
+
+    let book = gnucash::read(&scheduled_fixture()).unwrap();
+    assert_eq!((book.schedules.len(), book.templates.len()), (6, 5));
+
+    let plan = planned(&scheduled_fixture());
+    let names: Vec<&str> = plan
+        .schedules
+        .iter()
+        .map(|schedule| schedule.description.as_str())
+        .collect();
+    assert_eq!(names, ["Rent", "Salary", "Home insurance"]);
+    assert_eq!(plan.report.schedules, 3);
+
+    // Monthly on the 1st, made ten times, so next on 1 November.
+    let rent = &plan.schedules[0];
+    assert_eq!(
+        rent.recurrence.repeat(),
+        Repeat::Months {
+            interval: 1,
+            day: MonthDay::Day(1)
+        }
+    );
+    assert_eq!(rent.done, 10);
+    assert_eq!(
+        rent.recurrence.occurrence(rent.done),
+        Some(Date::constant(2026, 11, 1))
+    );
+    assert!(!rent.automatic && rent.enabled);
+    let amounts: Vec<i64> = rent
+        .splits
+        .iter()
+        .map(|split| split.amount.minor())
+        .collect();
+    assert_eq!(amounts, [145_000, -145_000]);
+    assert_eq!(rent.splits[1].memo, "Standing order");
+
+    // The month's last day, a weekend moved to the Friday before, made two days ahead
+    // without asking. Its figures are written but not saved, as in older files.
+    let pay = &plan.schedules[1];
+    assert_eq!(
+        pay.recurrence.repeat(),
+        Repeat::Months {
+            interval: 1,
+            day: MonthDay::Last
+        }
+    );
+    assert_eq!(pay.recurrence.weekend(), Weekend::Before);
+    assert!(pay.automatic);
+    assert_eq!(pay.days_ahead, 2);
+    assert_eq!(
+        pay.recurrence.occurrence(pay.done),
+        Some(Date::constant(2026, 11, 30))
+    );
+    let amounts: Vec<i64> = pay
+        .splits
+        .iter()
+        .map(|split| split.amount.minor())
+        .collect();
+    assert_eq!(amounts, [385_000, -385_000]);
+
+    // Once a year, five times in all, two made.
+    let insurance = &plan.schedules[2];
+    assert_eq!(insurance.recurrence.end(), End::After(5));
+    assert_eq!(insurance.done, 2);
+    assert_eq!(
+        insurance.recurrence.occurrence(insurance.done),
+        Some(Date::constant(2026, 3, 15))
+    );
+
+    let left = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.scheduled")
+        .unwrap();
+    assert_eq!(left.count, 3);
+    for expected in [
+        "Electricity: its amounts are worked out by a formula",
+        "Gym: it repeats in a way Books cannot yet",
+        "Pocket money: it repeats in several ways at once",
+    ] {
+        assert!(left.detail.contains(expected), "{}", left.detail);
+    }
+    assert_eq!(note(&plan, "import.templates"), 0);
+}
+
+#[test]
+fn a_sqlite_book_s_scheduled_transactions_come_across_with_their_amounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scheduled.gnucash");
+    sqlite_book(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE schedxactions (guid text(32) PRIMARY KEY NOT NULL, name text(2048),
+                                    enabled integer NOT NULL, start_date text(8), end_date text(8),
+                                    last_occur text(8), num_occur integer NOT NULL,
+                                    rem_occur integer NOT NULL, auto_create integer NOT NULL,
+                                    auto_notify integer NOT NULL, adv_creation integer NOT NULL,
+                                    adv_notify integer NOT NULL, instance_count integer NOT NULL,
+                                    template_act_guid text(32) NOT NULL);
+        CREATE TABLE recurrences (id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                  obj_guid text(32) NOT NULL, recurrence_mult integer NOT NULL,
+                                  recurrence_period_type text(2048) NOT NULL,
+                                  recurrence_period_start text(8) NOT NULL,
+                                  recurrence_weekend_adjust text(2048) NOT NULL);
+        INSERT INTO schedxactions VALUES ('51000000000000000000000000000001', 'Rent', 1,
+            '20260105', NULL, '20260205', 0, 0, 0, 0, 0, 0, 2, 'a1000000000000000000000000000091');
+        INSERT INTO recurrences (obj_guid, recurrence_mult, recurrence_period_type,
+                                 recurrence_period_start, recurrence_weekend_adjust)
+        VALUES ('51000000000000000000000000000001', 1, 'month', '20260105', 'none');
+        -- The template's second split, and what each stands for, in frames of slots.
+        INSERT INTO splits VALUES ('f1000000000000000000000000000092',
+            'e1000000000000000000000000000090', 'a1000000000000000000000000000091', '', '', 'n',
+            NULL, 0, 1, 0, 1, NULL);
+        INSERT INTO slots (obj_guid, name, slot_type, guid_val) VALUES
+          ('f1000000000000000000000000000091', 'sched-xaction', 9, '71000000000000000000000000000091'),
+          ('f1000000000000000000000000000092', 'sched-xaction', 9, '71000000000000000000000000000092');
+        INSERT INTO slots (obj_guid, name, slot_type, string_val, guid_val, numeric_val_num,
+                           numeric_val_denom) VALUES
+          ('71000000000000000000000000000091', 'sched-xaction/account', 5, NULL, 'a1000000000000000000000000000002', NULL, NULL),
+          ('71000000000000000000000000000091', 'sched-xaction/debit-formula', 4, '950', NULL, NULL, NULL),
+          ('71000000000000000000000000000091', 'sched-xaction/debit-numeric', 3, NULL, NULL, 950, 1),
+          ('71000000000000000000000000000092', 'sched-xaction/account', 5, NULL, 'a1000000000000000000000000000001', NULL, NULL),
+          ('71000000000000000000000000000092', 'sched-xaction/credit-formula', 4, '950', NULL, NULL, NULL),
+          ('71000000000000000000000000000092', 'sched-xaction/credit-numeric', 3, NULL, NULL, 950, 1);
+        "#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let plan = planned(&path);
+    assert_eq!(plan.schedules.len(), 1);
+    let rent = &plan.schedules[0];
+    assert_eq!(rent.description, "Rent template");
+    assert_eq!(
+        rent.recurrence.occurrence(rent.done),
+        Some(Date::constant(2026, 3, 5))
+    );
+    let amounts: Vec<i64> = rent
+        .splits
+        .iter()
+        .map(|split| split.amount.minor())
+        .collect();
+    assert_eq!(amounts, [95_000, -95_000]);
+    assert_eq!(note(&plan, "import.templates"), 0);
+    assert_eq!(note(&plan, "import.scheduled"), 0);
 }

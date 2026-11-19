@@ -15,7 +15,7 @@ use books_app::api::{
     EnterLines, FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery,
     InboxShow, InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
     ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery, RegisterView,
-    StatementFile, StatementReading, VerifyView,
+    RepeatView, ScheduleDay, SchedulesView, StatementFile, StatementReading, VerifyView,
 };
 use books_app::{
     App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
@@ -206,6 +206,16 @@ enum Commands {
         /// Take back the account's latest reconciliation.
         #[arg(long)]
         reopen: bool,
+    },
+    /// List the schedules and the dates that are due. With --enter-due, first enter the due
+    /// dates of every schedule entered without asking, as the app does when a book opens.
+    Schedules {
+        dir: PathBuf,
+        #[arg(long)]
+        enter_due: bool,
+        /// Count from this day, as YYYY-MM-DD, instead of today.
+        #[arg(long)]
+        today: Option<String>,
     },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
@@ -618,6 +628,22 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 });
             }
         }
+        Commands::Schedules {
+            dir,
+            enter_due,
+            today,
+        } => {
+            let mut app = open(dir)?;
+            let day = ScheduleDay {
+                today: today.clone(),
+            };
+            if *enter_due {
+                let outcome = app.dispatch(Command::EnterDueSchedules(day.clone()))?;
+                print(json, &outcome, || render_outcome(&outcome));
+            }
+            let view = app.schedules_view(&day)?;
+            print(json, &view, || render_schedules(&view));
+        }
         Commands::SampleStatement {
             dir,
             file,
@@ -730,6 +756,73 @@ struct SampleStatementReport {
     transfers: u32,
 }
 
+fn render_schedules(view: &SchedulesView) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} schedule(s), {} going; {} date(s) due, and {} more in the 30 days after {}.\n",
+        view.schedules.len(),
+        view.active,
+        view.due.len(),
+        view.upcoming,
+        view.today
+    );
+    for schedule in &view.schedules {
+        let _ = writeln!(
+            out,
+            "  {:<28}  {:<10}  {:>12} {}  {}{}",
+            schedule.description,
+            schedule.next.as_deref().unwrap_or("ended"),
+            schedule.amount,
+            schedule.currency.code,
+            describe_repeat(&schedule.repeat),
+            if schedule.enabled { "" } else { "  (off)" }
+        );
+    }
+    if !view.due.is_empty() {
+        let _ = writeln!(out, "\nDue:");
+        for due in &view.due {
+            let name = view
+                .schedules
+                .iter()
+                .find(|schedule| schedule.id == due.schedule_id)
+                .map_or("", |schedule| schedule.description.as_str());
+            let _ = writeln!(
+                out,
+                "  {}  {name}{}",
+                due.date,
+                if due.automatic {
+                    "  (entered without asking)"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    out
+}
+
+fn describe_repeat(repeat: &RepeatView) -> String {
+    use books_app::api::Frequency;
+    let unit = match repeat.every {
+        Frequency::Once => return "once".to_owned(),
+        Frequency::Daily => "day",
+        Frequency::Weekly => "week",
+        Frequency::Monthly => "month",
+        Frequency::Yearly => "year",
+    };
+    let every = if repeat.interval == 1 {
+        format!("every {unit}")
+    } else {
+        format!("every {} {unit}s", repeat.interval)
+    };
+    match (repeat.every, repeat.month_day) {
+        (Frequency::Monthly, Some(day)) => format!("{every} on day {day}"),
+        (Frequency::Monthly, None) => format!("{every} on its last day"),
+        _ => every,
+    }
+}
+
 fn render_reconcile(view: &ReconcileView) -> String {
     let mut out = String::new();
     let cleared = view.entries.iter().filter(|entry| entry.cleared).count();
@@ -836,6 +929,14 @@ fn describe(command: &str) -> &str {
         "reconcile.finish" => "Reconcile",
         "reconcile.save" => "Keep reconciliation ticks for",
         "reconcile.reopen" => "Reopen the latest reconciliation of",
+        "schedule.create" => "Add schedule",
+        "schedule.edit" => "Change schedule",
+        "schedule.delete" => "Delete schedule",
+        "schedule.enter" => "Enter scheduled",
+        "schedule.enter_many" => "Enter scheduled dates:",
+        "schedule.skip" => "Skip scheduled",
+        "schedule.skip_many" => "Skip scheduled dates:",
+        "schedule.enter_due" => "Enter scheduled dates that were due:",
         other => other,
     }
 }
@@ -971,6 +1072,19 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::ReconciliationReopened(_) => {
             format!("Reopened the latest reconciliation of `{detail}`.\n")
         }
+        CommandResult::ScheduleCreated(_) => format!("Added the schedule `{detail}`.\n"),
+        CommandResult::ScheduleEdited(_) => format!("Changed the schedule `{detail}`.\n"),
+        CommandResult::ScheduleDeleted(_) => format!("Deleted the schedule `{detail}`.\n"),
+        CommandResult::ScheduledEntered(counted) => {
+            format!("Entered {} scheduled date(s).\n", counted.count)
+        }
+        CommandResult::ScheduledSkipped(counted) => {
+            format!("Skipped {} scheduled date(s).\n", counted.count)
+        }
+        CommandResult::DueSchedulesEntered(counted) => match counted.count {
+            0 => "Nothing that is entered without asking was due.\n".to_owned(),
+            count => format!("Entered {count} scheduled date(s) that were due.\n"),
+        },
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -1029,6 +1143,13 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
         report.splits,
         report.commodities
     );
+    if report.schedules > 0 {
+        let _ = writeln!(
+            out,
+            "{} scheduled transactions came across, ready to go on.",
+            report.schedules
+        );
+    }
     let _ = writeln!(
         out,
         "All {} accounts hold exactly the balances the file gives them.",
@@ -1066,8 +1187,8 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
 fn describe_note(code: &str) -> &str {
     match code {
         "import.prices" => "prices, not imported yet",
-        "import.scheduled" => "scheduled transactions, not imported yet",
-        "import.templates" => "templates of scheduled transactions, not imported yet",
+        "import.scheduled" => "scheduled transactions Books cannot repeat yet",
+        "import.templates" => "templates that belong to no scheduled transaction",
         "import.budgets" => "budgets, not imported yet",
         "import.lots" => "lots, not imported yet; gains will be worked out from trades",
         "import.business" => "business records, not imported yet",

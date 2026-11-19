@@ -128,13 +128,72 @@ pub struct GcSplit {
     pub quantity: Option<Rational>,
 }
 
+/// A scheduled transaction: when it repeats, how far it has got, and the template account
+/// its template transaction posts to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcSchedule {
+    pub guid: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Made without asking when due.
+    pub auto_create: bool,
+    /// How many days before its date each is made.
+    pub advance_days: i64,
+    pub start: Option<Date>,
+    /// The latest date one was made for.
+    pub last: Option<Date>,
+    pub end: Option<Date>,
+    /// How many dates there are in all, and how many are left, where it ends after a count.
+    pub occurrences: Option<i64>,
+    pub remaining: Option<i64>,
+    /// How it repeats. One is usual; GnuCash makes several for twice a month and the like.
+    pub recurrences: Vec<GcRecurrence>,
+    /// The account its template transaction's splits are posted to.
+    pub template_account: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcRecurrence {
+    pub multiplier: i64,
+    /// `once`, `day`, `week`, `month`, `end of month`, `nth weekday`, `last weekday` or
+    /// `year`.
+    pub period: String,
+    pub start: Option<Date>,
+    /// `none`, `back` or `forward`.
+    pub weekend: String,
+}
+
+/// A transaction scheduled transactions are made from.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcTemplate {
+    pub guid: String,
+    pub currency: Option<CommodityRef>,
+    pub number: String,
+    pub description: String,
+    pub notes: String,
+    pub splits: Vec<GcTemplateSplit>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcTemplateSplit {
+    pub guid: String,
+    /// The template account it is posted to, which is its schedule's.
+    pub template_account: String,
+    /// The account it stands for.
+    pub account: Option<String>,
+    pub memo: String,
+    /// What is written for each side: a figure, or a formula with variables.
+    pub debit_formula: String,
+    pub credit_formula: String,
+    /// What each side came to, where GnuCash saved it.
+    pub debit: Option<Rational>,
+    pub credit: Option<Rational>,
+}
+
 /// What the file held that this version does not bring across, counted.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LeftBehind {
     pub prices: u64,
-    pub scheduled_transactions: u64,
-    /// The template transactions scheduled transactions are made from.
-    pub templates: u64,
     pub budgets: u64,
     pub lots: u64,
     /// Customers, vendors, invoices and the like, by GnuCash's name for each.
@@ -153,6 +212,8 @@ pub struct GnuCashBook {
     pub accounts: Vec<GcAccount>,
     /// Every real transaction, without templates.
     pub transactions: Vec<GcTransaction>,
+    pub schedules: Vec<GcSchedule>,
+    pub templates: Vec<GcTemplate>,
     pub left_behind: LeftBehind,
 }
 
@@ -163,6 +224,8 @@ impl GnuCashBook {
             commodities: Vec::new(),
             accounts: Vec::new(),
             transactions: Vec::new(),
+            schedules: Vec::new(),
+            templates: Vec::new(),
             left_behind: LeftBehind::default(),
         }
     }
@@ -192,6 +255,52 @@ impl Rational {
         }
         let divisor = gcd(self.num.unsigned_abs(), self.den.unsigned_abs());
         decimal_places(self.den.unsigned_abs() / divisor)
+    }
+
+    /// This less `other`, or `None` if it does not fit.
+    pub fn minus(self, other: Rational) -> Option<Rational> {
+        let num = i128::from(self.num) * i128::from(other.den)
+            - i128::from(other.num) * i128::from(self.den);
+        let den = i128::from(self.den) * i128::from(other.den);
+        let divisor = i128::from(gcd(num.unsigned_abs() as u64, den.unsigned_abs() as u64));
+        Some(Rational {
+            num: i64::try_from(num / divisor).ok()?,
+            den: i64::try_from(den / divisor).ok()?,
+        })
+    }
+
+    /// A figure written in decimals, such as `1450` or `-12.5`, with grouping marks
+    /// allowed: `1,450.00`. `None` for anything else, such as a formula.
+    pub fn from_figure(text: &str) -> Option<Rational> {
+        let cleaned: String = text
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, ',' | ' ' | ' '))
+            .collect();
+        let (negative, digits) = match cleaned.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, cleaned.as_str()),
+        };
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        if whole.is_empty() && fraction.is_empty()
+            || !whole.bytes().all(|b| b.is_ascii_digit())
+            || !fraction.bytes().all(|b| b.is_ascii_digit())
+            || fraction.len() > 12
+        {
+            return None;
+        }
+        let den = 10_i64.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+        let joined = format!("{whole}{fraction}");
+        let significant = joined.trim_start_matches('0');
+        let num: i64 = if significant.is_empty() {
+            0
+        } else {
+            significant.parse().ok()?
+        };
+        Some(Rational {
+            num: if negative { -num } else { num },
+            den,
+        })
     }
 
     /// The fraction as a whole number of `10^-places` units, or `None` if it is not an

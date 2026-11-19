@@ -1,0 +1,485 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A small book in GnuCash's XML format, written for these tests, with scheduled
+     transactions of each kind the importer meets. It is not one of GnuCash's own files.
+     Three can be repeated in Books: monthly rent, pay at the end of each month made without
+     asking, and a yearly bill that ends after five. Three cannot: one worked out by a
+     formula, one on the second Tuesday of each month, and one twice a month. -->
+<gnc-v2
+     xmlns:gnc="http://www.gnucash.org/XML/gnc"
+     xmlns:act="http://www.gnucash.org/XML/act"
+     xmlns:book="http://www.gnucash.org/XML/book"
+     xmlns:cd="http://www.gnucash.org/XML/cd"
+     xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+     xmlns:slot="http://www.gnucash.org/XML/slot"
+     xmlns:split="http://www.gnucash.org/XML/split"
+     xmlns:sx="http://www.gnucash.org/XML/sx"
+     xmlns:trn="http://www.gnucash.org/XML/trn"
+     xmlns:ts="http://www.gnucash.org/XML/ts"
+     xmlns:recurrence="http://www.gnucash.org/XML/recurrence"
+     xmlns:bgt="http://www.gnucash.org/XML/bgt">
+<gnc:count-data cd:type="book">1</gnc:count-data>
+<gnc:book version="2.0.0">
+<book:id type="guid">b0000000000000000000000000000002</book:id>
+<gnc:count-data cd:type="commodity">1</gnc:count-data>
+<gnc:count-data cd:type="account">10</gnc:count-data>
+<gnc:count-data cd:type="transaction">1</gnc:count-data>
+<gnc:count-data cd:type="schedxaction">6</gnc:count-data>
+<gnc:commodity version="2.0.0">
+  <cmdty:space>CURRENCY</cmdty:space>
+  <cmdty:id>USD</cmdty:id>
+  <cmdty:name>US Dollar</cmdty:name>
+  <cmdty:fraction>100</cmdty:fraction>
+</gnc:commodity>
+<gnc:account version="2.0.0">
+  <act:name>Root Account</act:name>
+  <act:id type="guid">a2000000000000000000000000000000</act:id>
+  <act:type>ROOT</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Assets</act:name>
+  <act:id type="guid">a2000000000000000000000000000001</act:id>
+  <act:type>ASSET</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a2000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Checking</act:name>
+  <act:id type="guid">a2000000000000000000000000000002</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Expenses</act:name>
+  <act:id type="guid">a2000000000000000000000000000003</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a2000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Housing</act:name>
+  <act:id type="guid">a2000000000000000000000000000004</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000003</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Utilities</act:name>
+  <act:id type="guid">a2000000000000000000000000000005</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000003</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Health</act:name>
+  <act:id type="guid">a2000000000000000000000000000006</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000003</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Insurance</act:name>
+  <act:id type="guid">a2000000000000000000000000000007</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000003</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Income</act:name>
+  <act:id type="guid">a2000000000000000000000000000008</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a2000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Salary</act:name>
+  <act:id type="guid">a2000000000000000000000000000009</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:parent type="guid">a2000000000000000000000000000008</act:parent>
+</gnc:account>
+<!-- One ordinary transaction: October's rent, made from the schedule. -->
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e2000000000000000000000000000001</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2026-10-01 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2026-10-01 12:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Rent</trn:description>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f2000000000000000000000000000011</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>145000/100</split:value>
+      <split:quantity>145000/100</split:quantity>
+      <split:account type="guid">a2000000000000000000000000000004</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f2000000000000000000000000000012</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-145000/100</split:value>
+      <split:quantity>-145000/100</split:quantity>
+      <split:account type="guid">a2000000000000000000000000000002</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:template-transactions>
+  <gnc:account version="2.0.0">
+    <act:name>Template Root</act:name>
+    <act:id type="guid">a2000000000000000000000000000090</act:id>
+    <act:type>ROOT</act:type>
+    <act:commodity><cmdty:space>template</cmdty:space><cmdty:id>template</cmdty:id></act:commodity>
+  </gnc:account>
+  <gnc:account version="2.0.0">
+    <act:name>50000000000000000000000000000011</act:name>
+    <act:id type="guid">a2000000000000000000000000000091</act:id>
+    <act:type>BANK</act:type>
+    <act:commodity><cmdty:space>template</cmdty:space><cmdty:id>template</cmdty:id></act:commodity>
+    <act:parent type="guid">a2000000000000000000000000000090</act:parent>
+  </gnc:account>
+  <!-- Rent: the figure is written plainly, and GnuCash saved what it comes to. -->
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e2000000000000000000000000000091</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2026-01-01 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2026-01-01 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Rent</trn:description>
+    <trn:splits>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000911</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000091</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000004</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string"></slot:value></slot>
+              <slot><slot:key>credit-numeric</slot:key><slot:value type="numeric">0/1</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string">1,450.00</slot:value></slot>
+              <slot><slot:key>debit-numeric</slot:key><slot:value type="numeric">1450/1</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000912</split:id>
+        <split:memo>Standing order</split:memo>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000091</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000002</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string">1450</slot:value></slot>
+              <slot><slot:key>credit-numeric</slot:key><slot:value type="numeric">1450/1</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string"></slot:value></slot>
+              <slot><slot:key>debit-numeric</slot:key><slot:value type="numeric">0/1</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+    </trn:splits>
+  </gnc:transaction>
+  <!-- Pay: an older file's template, with figures written but nothing saved for them. -->
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e2000000000000000000000000000092</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2026-01-31 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2026-01-31 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Salary</trn:description>
+    <trn:splits>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000921</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000092</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000002</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string"></slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string">3,850.00</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000922</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000092</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000009</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string">3850</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string"></slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+    </trn:splits>
+  </gnc:transaction>
+  <!-- Electricity: worked out from a variable when the bill comes. -->
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e2000000000000000000000000000093</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2026-01-15 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2026-01-15 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Electricity</trn:description>
+    <trn:splits>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000931</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000093</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000005</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string">bill * 1.05</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000932</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000093</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000002</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string">bill * 1.05</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+    </trn:splits>
+  </gnc:transaction>
+  <!-- The gym: a fixed amount, on the second Tuesday of each month. -->
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e2000000000000000000000000000094</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2026-01-13 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2026-01-13 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Gym</trn:description>
+    <trn:splits>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000941</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000094</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000006</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string">40</slot:value></slot>
+              <slot><slot:key>debit-numeric</slot:key><slot:value type="numeric">40/1</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000942</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000094</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000002</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string">40</slot:value></slot>
+              <slot><slot:key>credit-numeric</slot:key><slot:value type="numeric">40/1</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+    </trn:splits>
+  </gnc:transaction>
+  <!-- Insurance: once a year, five times in all. -->
+  <gnc:transaction version="2.0.0">
+    <trn:id type="guid">e2000000000000000000000000000095</trn:id>
+    <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+    <trn:date-posted><ts:date>2024-03-15 10:59:00 +0000</ts:date></trn:date-posted>
+    <trn:date-entered><ts:date>2024-03-15 10:59:00 +0000</ts:date></trn:date-entered>
+    <trn:description>Home insurance</trn:description>
+    <trn:splits>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000951</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000095</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000007</slot:value></slot>
+              <slot><slot:key>debit-formula</slot:key><slot:value type="string">612.40</slot:value></slot>
+              <slot><slot:key>debit-numeric</slot:key><slot:value type="numeric">61240/100</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+      <trn:split>
+        <split:id type="guid">f2000000000000000000000000000952</split:id>
+        <split:reconciled-state>n</split:reconciled-state>
+        <split:value>0/1</split:value>
+        <split:quantity>0/1</split:quantity>
+        <split:account type="guid">a2000000000000000000000000000095</split:account>
+        <split:slots>
+          <slot>
+            <slot:key>sched-xaction</slot:key>
+            <slot:value type="frame">
+              <slot><slot:key>account</slot:key><slot:value type="guid">a2000000000000000000000000000002</slot:value></slot>
+              <slot><slot:key>credit-formula</slot:key><slot:value type="string">612.40</slot:value></slot>
+              <slot><slot:key>credit-numeric</slot:key><slot:value type="numeric">61240/100</slot:value></slot>
+            </slot:value>
+          </slot>
+        </split:slots>
+      </trn:split>
+    </trn:splits>
+  </gnc:transaction>
+</gnc:template-transactions>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000011</sx:id>
+  <sx:name>Rent</sx:name>
+  <sx:enabled>y</sx:enabled>
+  <sx:autoCreate>n</sx:autoCreate>
+  <sx:autoCreateNotify>n</sx:autoCreateNotify>
+  <sx:advanceCreateDays>0</sx:advanceCreateDays>
+  <sx:advanceRemindDays>0</sx:advanceRemindDays>
+  <sx:instanceCount>10</sx:instanceCount>
+  <sx:start><gdate>2026-01-01</gdate></sx:start>
+  <sx:last><gdate>2026-10-01</gdate></sx:last>
+  <sx:templ-acct type="guid">a2000000000000000000000000000091</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>month</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-01</gdate></recurrence:start>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000012</sx:id>
+  <sx:name>Pay</sx:name>
+  <sx:enabled>y</sx:enabled>
+  <sx:autoCreate>y</sx:autoCreate>
+  <sx:autoCreateNotify>y</sx:autoCreateNotify>
+  <sx:advanceCreateDays>2</sx:advanceCreateDays>
+  <sx:advanceRemindDays>0</sx:advanceRemindDays>
+  <sx:instanceCount>10</sx:instanceCount>
+  <sx:start><gdate>2026-01-31</gdate></sx:start>
+  <sx:last><gdate>2026-10-30</gdate></sx:last>
+  <sx:templ-acct type="guid">a2000000000000000000000000000092</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>end of month</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-31</gdate></recurrence:start>
+      <recurrence:weekend_adj>back</recurrence:weekend_adj>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000013</sx:id>
+  <sx:name>Electricity</sx:name>
+  <sx:enabled>y</sx:enabled>
+  <sx:autoCreate>n</sx:autoCreate>
+  <sx:start><gdate>2026-01-15</gdate></sx:start>
+  <sx:templ-acct type="guid">a2000000000000000000000000000093</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>month</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-15</gdate></recurrence:start>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000014</sx:id>
+  <sx:name>Gym</sx:name>
+  <sx:enabled>y</sx:enabled>
+  <sx:autoCreate>n</sx:autoCreate>
+  <sx:start><gdate>2026-01-13</gdate></sx:start>
+  <sx:templ-acct type="guid">a2000000000000000000000000000094</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>nth weekday</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-13</gdate></recurrence:start>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000015</sx:id>
+  <sx:name>Insurance</sx:name>
+  <sx:enabled>y</sx:enabled>
+  <sx:autoCreate>n</sx:autoCreate>
+  <sx:advanceCreateDays>0</sx:advanceCreateDays>
+  <sx:instanceCount>2</sx:instanceCount>
+  <sx:start><gdate>2024-03-15</gdate></sx:start>
+  <sx:last><gdate>2025-03-15</gdate></sx:last>
+  <sx:num-occur>5</sx:num-occur>
+  <sx:rem-occur>3</sx:rem-occur>
+  <sx:templ-acct type="guid">a2000000000000000000000000000095</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>year</recurrence:period_type>
+      <recurrence:start><gdate>2024-03-15</gdate></recurrence:start>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+<gnc:schedxaction version="2.0.0">
+  <sx:id type="guid">50000000000000000000000000000016</sx:id>
+  <sx:name>Pocket money</sx:name>
+  <sx:enabled>n</sx:enabled>
+  <sx:autoCreate>n</sx:autoCreate>
+  <sx:start><gdate>2026-01-01</gdate></sx:start>
+  <sx:templ-acct type="guid">a2000000000000000000000000000096</sx:templ-acct>
+  <sx:schedule>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>month</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-01</gdate></recurrence:start>
+    </gnc:recurrence>
+    <gnc:recurrence version="1.0.0">
+      <recurrence:mult>1</recurrence:mult>
+      <recurrence:period_type>month</recurrence:period_type>
+      <recurrence:start><gdate>2026-01-15</gdate></recurrence:start>
+    </gnc:recurrence>
+  </sx:schedule>
+</gnc:schedxaction>
+</gnc:book>
+</gnc-v2>

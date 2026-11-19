@@ -156,6 +156,24 @@ pub fn typescript_bindings() -> String {
         api::ReconcileEntry,
         api::StatementToReconcile,
         api::ReconciliationView,
+        // Schedules
+        api::Frequency,
+        api::WeekendRule,
+        api::ScheduleEntryKind,
+        api::RepeatView,
+        api::ScheduleInput,
+        api::ScheduleSplitInput,
+        api::EditSchedule,
+        api::ScheduleRef,
+        api::ScheduledDates,
+        api::ScheduledDate,
+        api::ScheduleDay,
+        api::ScheduleDatesQuery,
+        api::ScheduleDatesView,
+        api::SchedulesView,
+        api::ScheduleView,
+        api::ScheduleSplitView,
+        api::DueDate,
         api::ErrorReport,
     );
 
@@ -183,6 +201,7 @@ mod tests {
             "StatementPreview",
             "RuleView",
             "ReconcileView",
+            "SchedulesView",
         ] {
             assert!(
                 bindings.contains(&format!("export type {name} =")),

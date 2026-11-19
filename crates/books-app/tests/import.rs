@@ -212,3 +212,60 @@ fn a_file_that_is_not_a_gnucash_book_leaves_nothing_behind() {
     assert_eq!(refused.code(), "import.not_gnucash");
     assert!(!target.join("book.db").exists());
 }
+
+#[test]
+fn a_gnucash_book_s_schedules_come_across_ready_to_go_on() {
+    use books_app::api::{ScheduleDay, ScheduleEntryKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/scheduled.gnucash");
+    let (mut app, report) = App::import_gnucash_with(
+        &dir.path().join("scheduled"),
+        &file,
+        identity(),
+        Box::<TestEnvironment>::default(),
+    )
+    .unwrap();
+    assert_eq!(report.schedules, 3);
+
+    let view = app
+        .schedules_view(&ScheduleDay {
+            today: Some("2026-11-29".into()),
+        })
+        .unwrap();
+    let listed: Vec<(&str, Option<&str>, ScheduleEntryKind)> = view
+        .schedules
+        .iter()
+        .map(|schedule| {
+            (
+                schedule.description.as_str(),
+                schedule.next.as_deref(),
+                schedule.entry,
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Home insurance", Some("2026-03-15"), ScheduleEntryKind::Ask),
+            ("Rent", Some("2026-11-01"), ScheduleEntryKind::Ask),
+            ("Salary", Some("2026-11-30"), ScheduleEntryKind::Automatic),
+        ]
+    );
+    // Insurance from March, rent from November, and pay two days ahead of the 30th.
+    let due: Vec<&str> = view.due.iter().map(|due| due.date.as_str()).collect();
+    assert_eq!(due, ["2026-03-15", "2026-11-01", "2026-11-30"]);
+
+    let outcome = app
+        .dispatch(Command::EnterDueSchedules(ScheduleDay {
+            today: Some("2026-11-29".into()),
+        }))
+        .unwrap();
+    assert!(matches!(
+        outcome.result,
+        CommandResult::DueSchedulesEntered(ref counted) if counted.count == 1
+    ));
+    let verified = app.verify_view().unwrap();
+    assert!(verified.healthy, "{:?}", verified.problems);
+}

@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -109,7 +109,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -135,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery;
 
 export type HistoryQuery = { 
 /**
@@ -174,7 +174,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -301,7 +301,16 @@ path: string | null, schemaVersion: number, accountCount: number, transactionCou
 /**
  * How many lines from bank statements wait in the inbox.
  */
-waitingLines: number, };
+waitingLines: number, 
+/**
+ * How many dates of schedules that ask first are due, today by the computer's clock.
+ */
+dueSchedules: number, 
+/**
+ * How many dates of schedules entered without asking are due, and so would be entered
+ * when the book opens.
+ */
+dueAutomatic: number, };
 
 export type CommodityView = { id: string, kind: CommodityKind, code: string, 
 /**
@@ -424,6 +433,10 @@ source: string,
  * How the file was saved: `xml`, `compressed_xml` or `sqlite`.
  */
 format: string, commodities: number, accounts: number, transactions: number, splits: number, 
+/**
+ * Scheduled transactions brought across, to repeat as they did.
+ */
+schedules: number, 
 /**
  * How many accounts' balances were checked, once written, against the file.
  */
@@ -1055,6 +1068,147 @@ changed: boolean,
  * Whether it is the account's latest: the one that can be reopened.
  */
 latest: boolean, };
+
+export type Frequency = "once" | "daily" | "weekly" | "monthly" | "yearly";
+
+export type WeekendRule = "keep" | "before" | "after";
+
+export type ScheduleEntryKind = "automatic" | "ask";
+
+export type RepeatView = { every: Frequency, 
+/**
+ * Every how many days, weeks, months or years. 1 for once.
+ */
+interval: number, 
+/**
+ * For something monthly, the day of the month, or `null` for the month's last day.
+ */
+monthDay: number | null, weekend: WeekendRule, 
+/**
+ * It ends after this many dates in all.
+ */
+times: number | null, 
+/**
+ * It ends with the last date on or before this one.
+ */
+endsOn: string | null, };
+
+export type ScheduleInput = { description: string, number?: string, notes?: string, 
+/**
+ * The currency, by code. Leave out for the book's. Every account it posts to must
+ * hold it.
+ */
+currency?: string, 
+/**
+ * Two or more, adding up to nothing.
+ */
+splits: Array<ScheduleSplitInput>, 
+/**
+ * The first date, as YYYY-MM-DD.
+ */
+startsOn: string, repeat: RepeatView, entry: ScheduleEntryKind, 
+/**
+ * How many days before its date each falls due.
+ */
+daysAhead: number, enabled: boolean, };
+
+export type ScheduleSplitInput = { 
+/**
+ * The split being kept, when a schedule is changed.
+ */
+id?: string, 
+/**
+ * By id or path.
+ */
+account: string, 
+/**
+ * In the currency, debits positive.
+ */
+amount: string, memo?: string, };
+
+export type EditSchedule = { id: string, schedule: ScheduleInput, };
+
+export type ScheduleRef = { id: string, };
+
+export type ScheduledDates = { items: Array<ScheduledDate>, };
+
+export type ScheduledDate = { schedule: string, date: string, 
+/**
+ * To enter it with other amounts than the schedule's: one for each of its splits, in
+ * their order, adding up to nothing.
+ */
+amounts?: Array<string>, };
+
+export type ScheduleDay = { 
+/**
+ * Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+ */
+today?: string, };
+
+export type ScheduleDatesQuery = { startsOn: string, repeat: RepeatView, 
+/**
+ * How many dates, at most 24.
+ */
+count: number, 
+/**
+ * The schedule being changed, if any. The dates it has already entered or skipped are
+ * left out, as saving the change would leave them out.
+ */
+schedule?: string, };
+
+export type ScheduleDatesView = { dates: Array<string>, };
+
+export type SchedulesView = { 
+/**
+ * The day it was worked out for.
+ */
+today: string, 
+/**
+ * Every schedule, by description.
+ */
+schedules: Array<ScheduleView>, 
+/**
+ * Every date due now, earliest first: on or before today, and its days ahead.
+ */
+due: Array<DueDate>, 
+/**
+ * How many dates fall in the 30 days after today that are not yet due.
+ */
+upcoming: number, 
+/**
+ * How many schedules are on and not yet ended.
+ */
+active: number, };
+
+export type ScheduleView = { id: string, description: string, number: string | null, notes: string, currency: CommodityView, splits: Array<ScheduleSplitView>, startsOn: string, repeat: RepeatView, 
+/**
+ * The date it next falls on, or `null` once it has ended.
+ */
+next: string | null, 
+/**
+ * How many of its dates have been entered or skipped.
+ */
+done: number, 
+/**
+ * How many dates it has left, where it ends after a count.
+ */
+timesLeft: number | null, entry: ScheduleEntryKind, daysAhead: number, enabled: boolean, 
+/**
+ * What it moves: its debits added up, in the currency.
+ */
+amount: string, };
+
+export type ScheduleSplitView = { id: string, account: AccountRef, 
+/**
+ * In the currency, debits positive.
+ */
+amount: string, memo: string, };
+
+export type DueDate = { scheduleId: string, date: string, 
+/**
+ * Whether it is entered without asking.
+ */
+automatic: boolean, };
 
 export type ErrorReport = { 
 /**
