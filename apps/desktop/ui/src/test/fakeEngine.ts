@@ -35,6 +35,7 @@ import type {
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
 import { fakeBudgets } from "./fakeBudgets";
+import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
 import { fakeSchedules } from "./fakeSchedules";
 
@@ -108,6 +109,7 @@ export const BOOK: BookView = {
   waitingLines: 4,
   dueSchedules: 1,
   dueAutomatic: 0,
+  documentsToReview: 2,
 };
 
 const CURRENCIES: CurrencyChoice[] = [
@@ -249,6 +251,7 @@ function registerOf(
             ? { type: "none" }
             : { type: "split", count: others.length },
       simple: true,
+      documents: 0,
     });
   }
   const words = filter.toLowerCase();
@@ -331,6 +334,7 @@ function reconcileOf(
       statementFile: reconciliation.statement ? "checking.ofx" : null,
       changed: false,
       latest: index === 0,
+      document: null,
     })),
   };
 }
@@ -367,6 +371,7 @@ function viewOf(transaction: FakeTransaction): TransactionView {
       action: "",
       state: split.state,
     })),
+    documents: [],
   };
 }
 
@@ -421,6 +426,7 @@ export function fakeEngine(
   );
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
+  const documents = fakeDocuments(USD);
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
@@ -432,6 +438,7 @@ export function fakeEngine(
       waitingLines: inbox.waiting(),
       dueSchedules: schedules.dueToAsk(),
       dueAutomatic: dueOnOpen,
+      documentsToReview: documents.waiting(),
     },
   });
   const done = (result: Outcome["result"]): Outcome => ({
@@ -690,7 +697,10 @@ export function fakeEngine(
         }
         default: {
           const result =
-            inbox.dispatch(command) ?? schedules.dispatch(command) ?? budgets.dispatch(command);
+            inbox.dispatch(command) ??
+            schedules.dispatch(command) ??
+            budgets.dispatch(command) ??
+            documents.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
           }
@@ -711,6 +721,7 @@ export function fakeEngine(
             waitingLines: inbox.waiting(),
             dueSchedules: schedules.dueToAsk(),
             dueAutomatic: dueOnOpen,
+            documentsToReview: documents.waiting(),
           };
         case "accounts":
           return { type: "accounts", ...ACCOUNTS };
@@ -718,14 +729,30 @@ export function fakeEngine(
           return { type: "history", ...history() };
         case "verify":
           return { type: "verify", healthy: true, problems: [] };
-        case "register":
+        case "register": {
+          const view = registerOf(
+            transactions,
+            query.account,
+            query.filter,
+            query.offset,
+            query.limit,
+          );
           return {
             type: "register",
-            ...registerOf(transactions, query.account, query.filter, query.offset, query.limit),
+            ...view,
+            rows: view.rows.map((row) => ({
+              ...row,
+              documents: documents.countFor(row.transactionId),
+            })),
             waiting: inbox.waiting(query.account),
           };
+        }
         case "transaction":
-          return { type: "transaction", ...viewOf(find(query.id)) };
+          return {
+            type: "transaction",
+            ...viewOf(find(query.id)),
+            documents: documents.ofTransaction(query.id),
+          };
         case "suggest": {
           const typed = query.text.toLowerCase();
           const latest = new Map<string, FakeTransaction>();
@@ -748,7 +775,11 @@ export function fakeEngine(
           return { type: "reconcile", ...view, statement: offered };
         }
         default: {
-          const answer = inbox.query(query) ?? schedules.query(query) ?? budgets.query(query);
+          const answer =
+            inbox.query(query) ??
+            schedules.query(query) ??
+            budgets.query(query) ??
+            documents.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);
           }

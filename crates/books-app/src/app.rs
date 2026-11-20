@@ -71,6 +71,21 @@ pub mod commands {
     pub const BUDGET_DELETE: &str = "budget.delete";
     /// What a budget plans for one account set; the detail is the account's path.
     pub const BUDGET_SET: &str = "budget.set";
+    /// The detail of each is the document's title, or for several, how many.
+    pub const DOCUMENT_ADD: &str = "document.add";
+    pub const DOCUMENT_ADD_MANY: &str = "document.add_many";
+    pub const DOCUMENT_EDIT: &str = "document.edit";
+    pub const DOCUMENT_LINK: &str = "document.link";
+    pub const DOCUMENT_UNLINK: &str = "document.unlink";
+    pub const DOCUMENT_FILE: &str = "document.file";
+    pub const DOCUMENT_FILE_MANY: &str = "document.file_many";
+    pub const DOCUMENT_RETURN: &str = "document.return";
+    pub const DOCUMENT_RETURN_MANY: &str = "document.return_many";
+    pub const DOCUMENT_DELETE: &str = "document.delete";
+    pub const DOCUMENT_DELETE_MANY: &str = "document.delete_many";
+    /// A statement imported before documents arrived, now with its file kept; the detail is
+    /// the file's name.
+    pub const STATEMENT_KEEP: &str = "statement.keep";
 
     /// The actions that bring a book into being. They are never offered for undo:
     /// undoing one would leave a database with no book in it.
@@ -99,6 +114,7 @@ impl Subject<'_> {
             "reconciliation:",
             "schedule:",
             "budget:",
+            "document:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -279,6 +295,13 @@ impl App {
             Command::EditBudget(request) => self.edit_budget(&request)?,
             Command::DeleteBudget(request) => self.delete_budget(&request)?,
             Command::SetBudgetAmounts(request) => self.set_budget_amounts(&request)?,
+            Command::AddDocuments(request) => self.add_documents(request)?,
+            Command::EditDocument(request) => self.edit_document(request)?,
+            Command::LinkDocument(request) => self.link_document(&request)?,
+            Command::UnlinkDocument(request) => self.unlink_document(&request)?,
+            Command::FileDocuments(request) => self.file_documents(&request)?,
+            Command::ReturnDocuments(request) => self.return_documents(&request)?,
+            Command::DeleteDocuments(request) => self.delete_documents(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -319,6 +342,16 @@ impl App {
             Query::ScheduleDates(request) => Answer::ScheduleDates(self.schedule_dates(&request)?),
             Query::Budgets => Answer::Budgets(self.budgets_view()?),
             Query::Budget(request) => Answer::Budget(Box::new(self.budget_view(&request)?)),
+            Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
+            Query::Document(request) => {
+                Answer::Document(Box::new(self.document_view(&request.id)?))
+            }
+            Query::DocumentOriginal(request) => {
+                Answer::DocumentOriginal(self.document_original(&request.id)?)
+            }
+            Query::DocumentHistory(request) => {
+                Answer::DocumentHistory(self.document_history_view(&request.id)?)
+            }
         })
     }
 
@@ -340,6 +373,7 @@ impl App {
             waiting_lines: count(self.store.read().waiting_lines(None)?),
             due_schedules: due.ask,
             due_automatic: due.automatic,
+            documents_to_review: count(self.store.read().document_counts()?.waiting),
         })
     }
 
@@ -381,6 +415,24 @@ impl App {
         let problems: Vec<ProblemView> = self
             .store
             .verify()?
+            .iter()
+            .map(|problem| ProblemView {
+                code: problem.code().to_owned(),
+                message: problem.to_string(),
+            })
+            .collect();
+        Ok(VerifyView {
+            healthy: problems.is_empty(),
+            problems,
+        })
+    }
+
+    /// Reads every document's original whole and checks that it still has its hash. Slower
+    /// than [`App::verify_view`], which checks only that each is there at its size.
+    pub fn verify_originals_view(&self) -> Result<VerifyView, AppError> {
+        let problems: Vec<ProblemView> = self
+            .store
+            .verify_originals_fully()?
             .iter()
             .map(|problem| ProblemView {
                 code: problem.code().to_owned(),

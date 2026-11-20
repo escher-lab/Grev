@@ -5,13 +5,14 @@ use std::fs;
 
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
-    CommodityKind, CsvLayoutId, Date, ReconcileState, ReconciliationId, RuleId, Scale, Split,
-    SplitId, StatementId, StatementLineId, Transaction, TransactionId,
+    CommodityKind, CsvLayoutId, Date, DocumentId, DocumentLinkId, ReconcileState, ReconciliationId,
+    RuleId, Scale, Split, SplitId, StatementId, StatementLineId, Transaction, TransactionId,
 };
 use books_store::{
-    ChangeKind, ChangeOp, Committed, CsvLayoutRow, Direction, LineState, NewChangeSet, Problem,
+    ChangeKind, ChangeOp, Committed, CsvLayoutRow, Direction, DocumentKind, DocumentOrigin,
+    DocumentRow, DocumentState, DocumentTarget, LineState, NewChangeSet, Problem,
     ReconciliationRow, RuleRow, SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store,
-    StoreError, TRACKED_TABLES,
+    StoreError, TRACKED_TABLES, hash_of,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -2223,4 +2224,305 @@ fn what_accounts_did_is_added_up_between_two_dates() {
         .unwrap();
     assert_eq!(january.len(), 2);
     assert_eq!(january[&groceries], 4_000);
+}
+
+// ---------------------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------------------
+
+impl Fixture {
+    /// Keeps `content` as an original and records it as a waiting document.
+    fn add_document(&mut self, content: &[u8], title: &str) -> DocumentRow {
+        let hash = hash_of(content);
+        self.store
+            .originals()
+            .keep(&hash, "application/pdf", content)
+            .unwrap();
+        let row = DocumentRow {
+            id: DocumentId::from_uuid(self.clock.uuid()),
+            kind: DocumentKind::Receipt,
+            state: DocumentState::Waiting,
+            title: title.into(),
+            file_name: format!("{title}.pdf"),
+            media_type: "application/pdf".into(),
+            size: content.len() as u64,
+            hash,
+            issued_on: Some(Date::constant(2026, 11, 16)),
+            due_on: None,
+            supplier: "Corner Grocer".into(),
+            number: None,
+            currency: Some(self.usd),
+            total: Some(Amount::from_minor(5_420)),
+            tax: None,
+            notes: String::new(),
+            origin: DocumentOrigin::Dropped,
+            added_at: self.clock.now(),
+            added_by: "tester".into(),
+            superseded_by: None,
+        };
+        let new = self.clock.change("document.add", title);
+        self.store
+            .write(&new, |writer| writer.insert_document(&row))
+            .unwrap();
+        row
+    }
+
+    /// Links a document to a transaction and files it, as confirming a receipt does.
+    fn attach(&mut self, document: DocumentId, transaction: TransactionId) {
+        let link = DocumentLinkId::from_uuid(self.clock.uuid());
+        let new = self.clock.change("document.link", "Receipt");
+        self.store
+            .write(&new, |writer| {
+                writer.link_document(link, document, transaction)?;
+                writer.set_document_state(document, DocumentState::Filed)
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_document_is_recorded_with_its_hash_and_undone_as_one_step() {
+    let mut book = fixture();
+    let before = book.digest();
+    let row = book.add_document(b"%PDF-1.4 receipt", "Receipt");
+
+    let read = book.store.read();
+    assert_eq!(read.document(row.id).unwrap(), Some(row.clone()));
+    assert_eq!(
+        read.document_with_hash(&row.hash).unwrap(),
+        Some(row.clone())
+    );
+    // The history keeps the hash that ties the record to its file.
+    let history = read
+        .subject_history(&format!("document:{}", row.id))
+        .unwrap();
+    let after = history[0].changes[0].after.as_deref().unwrap();
+    assert!(after.contains(&row.hash), "{after}");
+    book.assert_healthy();
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    // The original stays, so that redo finds it.
+    assert_eq!(
+        book.store
+            .originals()
+            .read(&row.hash, "application/pdf")
+            .unwrap(),
+        b"%PDF-1.4 receipt"
+    );
+    assert!(book.redo());
+    book.assert_healthy();
+}
+
+#[test]
+fn what_a_record_says_about_its_file_can_never_change() {
+    let mut book = fixture();
+    let row = book.add_document(b"%PDF-1.4 receipt", "Receipt");
+    let other_hash = format!("\"{}\"", "b".repeat(64));
+    for (column, value) in [
+        ("hash", other_hash.as_str()),
+        ("size", "1"),
+        ("media_type", "\"image/png\""),
+        ("file_name", "\"other.pdf\""),
+    ] {
+        let new = book.clock.change("test", "");
+        let change = books_store::ChangeRecord {
+            seq: 0,
+            table: "document".into(),
+            row_id: row.id.to_string(),
+            op: ChangeOp::Update,
+            before: None,
+            after: Some(format!("{{\"id\":\"{}\",\"{column}\":{value}}}", row.id)),
+        };
+        let refused = book
+            .store
+            .write(&new, |writer| writer.apply(&change, Direction::Forward));
+        let message = refused.unwrap_err().to_string();
+        assert!(message.contains("cannot change"), "{column}: {message}");
+    }
+}
+
+#[test]
+fn a_document_links_to_a_transaction_in_the_transaction_s_history() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let receipt = book.add_document(b"%PDF-1.4 receipt", "Receipt");
+    let before = book.digest();
+
+    book.attach(receipt.id, shop.id);
+
+    let read = book.store.read();
+    assert_eq!(
+        read.document_targets(receipt.id).unwrap(),
+        [DocumentTarget::Transaction(shop.id)]
+    );
+    assert_eq!(
+        read.transaction_documents(shop.id).unwrap()[0].id,
+        receipt.id
+    );
+    assert_eq!(read.register(checking).unwrap()[0].documents, 1);
+    let history = read.transaction_history(shop.id).unwrap();
+    assert!(
+        history.iter().any(|entry| entry
+            .changes
+            .iter()
+            .any(|change| change.table == "txn_document")),
+        "linking shows in the transaction's history"
+    );
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn deleting_a_transaction_sends_its_receipt_back_to_review_and_undo_relinks_it() {
+    let mut book = fixture();
+    let (checking, groceries) = (book.checking, book.groceries);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let other = book.transfer("Other shop", checking, groceries, 1_000);
+    let receipt = book.add_document(b"%PDF-1.4 receipt", "Receipt");
+    let shared = book.add_document(b"%PDF-1.4 invoice", "Invoice");
+    book.attach(receipt.id, shop.id);
+    book.attach(shared.id, shop.id);
+    book.attach(shared.id, other.id);
+    let before = book.digest();
+
+    let new = book.clock.change("transaction.delete", "Shop");
+    book.store
+        .write(&new, |writer| writer.delete_transaction(shop.id))
+        .unwrap();
+
+    let read = book.store.read();
+    let state = |id| read.document(id).unwrap().unwrap().state;
+    assert_eq!(state(receipt.id), DocumentState::Waiting);
+    assert_eq!(
+        state(shared.id),
+        DocumentState::Filed,
+        "still linked to the other transaction"
+    );
+    assert!(read.document_targets(receipt.id).unwrap().is_empty());
+
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn deleting_a_document_lets_go_of_everything_and_undo_puts_it_all_back() {
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let pay = book.transfer("Pay", salary, checking, 250_000);
+    let statement = book.add_document(b"%PDF-1.4 statement", "Statement");
+    book.attach(statement.id, shop.id);
+    let covered = [
+        Fixture::split_in(&pay, checking),
+        Fixture::split_in(&shop, checking),
+    ];
+    let reconciliation = book.reconcile(checking, 250_000 - 5_420, &covered);
+    let new = book.clock.change("document.link", "Statement");
+    book.store
+        .write(&new, |writer| {
+            writer.set_reconciliation_document(reconciliation, Some(statement.id))
+        })
+        .unwrap();
+    assert_eq!(
+        book.store
+            .read()
+            .document_targets(statement.id)
+            .unwrap()
+            .len(),
+        2
+    );
+    let before = book.digest();
+
+    let new = book.clock.change("document.delete", "Statement");
+    book.store
+        .write(&new, |writer| writer.delete_document(statement.id))
+        .unwrap();
+
+    assert!(book.store.read().document(statement.id).unwrap().is_none());
+    assert_eq!(
+        book.store.read().reconciliations(checking).unwrap()[0]
+            .row
+            .document_id,
+        None
+    );
+    book.assert_healthy();
+    assert!(book.undo());
+    assert_eq!(book.digest(), before);
+    book.assert_healthy();
+}
+
+#[test]
+fn verify_notices_an_original_that_is_missing_altered_or_of_another_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let receipt = book.add_document(b"%PDF-1.4 receipt", "Receipt");
+    book.assert_healthy();
+    assert_eq!(
+        book.store.verify_originals_fully().unwrap(),
+        Vec::<Problem>::new()
+    );
+
+    let path = book
+        .store
+        .originals()
+        .path(&receipt.hash, "application/pdf")
+        .unwrap()
+        .unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
+
+    fs::write(&path, b"%PDF-1.4 altered!").unwrap();
+    assert_eq!(
+        book.store.verify().unwrap(),
+        [Problem::OriginalWrongSize {
+            document: receipt.id.to_string(),
+            expected: 16,
+            found: 17,
+        }]
+    );
+
+    fs::write(&path, b"%PDF-1.4 receipT").unwrap();
+    assert_eq!(book.store.verify().unwrap(), Vec::<Problem>::new());
+    assert_eq!(
+        book.store.verify_originals_fully().unwrap(),
+        [Problem::OriginalAltered {
+            document: receipt.id.to_string(),
+        }]
+    );
+
+    fs::remove_file(&path).unwrap();
+    assert_eq!(
+        book.store.verify().unwrap(),
+        [Problem::OriginalMissing {
+            document: receipt.id.to_string(),
+        }]
+    );
+}
+
+#[test]
+fn a_reconciliation_keeping_a_document_that_is_not_in_the_book_is_reported() {
+    let mut book = fixture();
+    let checking = book.checking;
+    let reconciliation = book.reconcile(checking, 0, &[]);
+    let ghost = DocumentId::from_uuid(book.clock.uuid());
+    let new = book.clock.change("test", "");
+    book.store
+        .write(&new, |writer| {
+            writer.set_reconciliation_document(reconciliation, Some(ghost))
+        })
+        .unwrap();
+    assert_eq!(
+        book.store.verify().unwrap(),
+        [Problem::DocumentAstray {
+            table: "reconciliation".into(),
+            row: reconciliation.to_string(),
+        }]
+    );
 }

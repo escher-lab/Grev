@@ -34,6 +34,10 @@ const PATHS = {
   pause: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 9v6M14 9v6",
   repeat: "M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4",
   skip: "M5 5l8 7-8 7zM17 5v14",
+  paperclip:
+    "M20 11.5l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.33 3.33 0 0 1 4.7 4.7l-8.6 8.6a1.67 1.67 0 0 1-2.36-2.36l7.95-7.95",
+  openOutside: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  document: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4",
 } as const;
 
 export type IconName = keyof typeof PATHS;

@@ -201,6 +201,7 @@ export function fakeInbox(
       balanceCheck: { book: "1554.20", agrees: false },
       reconciled: isReconciled("s1"),
       reconcilable: !isReconciled("s1"),
+      document: null,
     };
   };
 
@@ -494,6 +495,7 @@ export function fakeInbox(
           ];
           return {
             type: "statementImported",
+            kept: false,
             id: `s-${imported}`,
             added: 1,
             alreadyImported: 1,

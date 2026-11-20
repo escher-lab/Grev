@@ -10,11 +10,14 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use books_domain::{Amount, CsvLayoutId, Scale, StatementId, StatementLineId};
+use books_domain::{Amount, CsvLayoutId, DocumentId, Scale, StatementId, StatementLineId};
 use books_import::statement::{
     self as reading, CsvLayout, Format, LineProblem, ReadOptions, Statement, StatementLine,
 };
-use books_store::{CsvLayoutRow, LineState, StatementLineRow, StatementRow, StoreError};
+use books_store::{
+    CsvLayoutRow, DocumentKind, DocumentOrigin, DocumentRow, DocumentState, LineState,
+    StatementLineRow, StatementRow, StoreError, Writer,
+};
 
 use crate::accounts::AccountIndex;
 use crate::api::{
@@ -25,8 +28,35 @@ use crate::api::{
     StatementsView,
 };
 use crate::app::{App, Done, commands};
+use crate::documents::statement_media_type;
 use crate::error::AppError;
 use crate::learn;
+
+/// The document a statement's file is kept as.
+enum StatementDocument {
+    /// The book already has this content as a document, perhaps still waiting for review.
+    Existing { id: DocumentId, waiting: bool },
+    /// A new document, its original already kept.
+    New(Box<DocumentRow>),
+}
+
+impl StatementDocument {
+    /// Writes what it takes for the statement to keep this document, and gives its id.
+    fn write(&self, writer: &Writer<'_>) -> Result<DocumentId, StoreError> {
+        match self {
+            StatementDocument::Existing { id, waiting } => {
+                if *waiting {
+                    writer.set_document_state(*id, DocumentState::Filed)?;
+                }
+                Ok(*id)
+            }
+            StatementDocument::New(row) => {
+                writer.insert_document(row)?;
+                Ok(row.id)
+            }
+        }
+    }
+}
 
 /// The largest statement file accepted: far beyond any bank's monthly file.
 pub(crate) const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -37,6 +67,8 @@ const PREVIEW_LINES: usize = 200;
 /// A statement file, read.
 struct Read {
     statement: Statement,
+    /// The file as it came, to keep as a document.
+    bytes: Vec<u8>,
     /// The file's BLAKE3 hash.
     hash: String,
     /// The saved CSV layout it was read with, if any.
@@ -106,6 +138,7 @@ impl App {
         Ok(Read {
             statement,
             hash: blake3::hash(&bytes).to_hex().to_string(),
+            bytes,
             saved,
             signature,
         })
@@ -359,17 +392,30 @@ impl App {
 
         let unreadable = count(statement.problems.len());
         let earlier = self.store.read().statements_with_hash(&read.hash)?;
-        if earlier.iter().any(|before| before.account == account) {
-            // This very file came into this account before: nothing in it is new.
+        if let Some(before) = earlier.iter().find(|before| before.account == account) {
+            // This very file came into this account before: nothing in it is new. If it came
+            // before documents did, its file is kept with it now.
+            let (kept, tables) = if before.document_id.is_none() {
+                let new = self.change(commands::STATEMENT_KEEP, &request.file.file_name);
+                let document = self.statement_document(&request.file.file_name, &read)?;
+                let committed = self.store.write(&new, |writer| {
+                    let id = document.write(writer)?;
+                    writer.set_statement_document(before.id, Some(id))
+                })?;
+                (committed.change_set, committed.tables)
+            } else {
+                (None, Vec::new())
+            };
             return Ok((
                 CommandResult::StatementImported(ImportedStatement {
                     id: None,
                     added: 0,
                     already_imported: count(statement.lines.len()),
                     unreadable,
+                    kept: kept.is_some(),
                 }),
-                None,
-                Vec::new(),
+                kept,
+                tables,
             ));
         }
 
@@ -396,7 +442,8 @@ impl App {
         });
 
         let new = self.change(commands::STATEMENT_IMPORT, &request.file.file_name);
-        let row = StatementRow {
+        let document = self.statement_document(&request.file.file_name, &read)?;
+        let mut row = StatementRow {
             id,
             account,
             format: statement.format.as_str().to_owned(),
@@ -418,6 +465,7 @@ impl App {
         };
         let added = count(lines.len());
         let committed = self.store.write(&new, |writer| {
+            row.document_id = Some(document.write(writer)?);
             writer.insert_statement(&row)?;
             for line in &lines {
                 writer.insert_statement_line(line)?;
@@ -430,10 +478,56 @@ impl App {
                 added,
                 already_imported: already,
                 unreadable: unreadable + too_precise,
+                kept: false,
             }),
             committed.change_set,
             committed.tables,
         ))
+    }
+
+    /// A statement file's original, kept, and the document that will hold it: the one the
+    /// book already has for this content, or a new one.
+    fn statement_document(
+        &mut self,
+        file_name: &str,
+        read: &Read,
+    ) -> Result<StatementDocument, AppError> {
+        if let Some(existing) = self.store.read().document_with_hash(&read.hash)? {
+            return Ok(StatementDocument::Existing {
+                id: existing.id,
+                waiting: existing.state == DocumentState::Waiting,
+            });
+        }
+        let media_type = statement_media_type(read.statement.format);
+        self.store
+            .originals()
+            .keep(&read.hash, media_type, &read.bytes)?;
+        Ok(StatementDocument::New(Box::new(DocumentRow {
+            id: DocumentId::from_uuid(self.environment.new_uuid()),
+            kind: DocumentKind::Statement,
+            state: DocumentState::Filed,
+            title: String::new(),
+            file_name: file_name.trim().to_owned(),
+            media_type: media_type.to_owned(),
+            size: read.bytes.len() as u64,
+            hash: read.hash.clone(),
+            issued_on: read
+                .statement
+                .closing
+                .as_ref()
+                .and_then(|balance| balance.date),
+            due_on: None,
+            supplier: String::new(),
+            number: None,
+            currency: None,
+            total: None,
+            tax: None,
+            notes: String::new(),
+            origin: DocumentOrigin::Statement,
+            added_at: self.environment.now(),
+            added_by: self.identity.actor.clone(),
+            superseded_by: None,
+        })))
     }
 
     pub(crate) fn save_csv_layout(&mut self, request: SaveCsvLayout) -> Result<Done, AppError> {
@@ -541,6 +635,10 @@ impl App {
                 matched: count_i64(counts.matched),
                 dismissed: count_i64(counts.dismissed),
                 balance_check,
+                document: match row.document_id {
+                    Some(id) => read.document(id)?.as_ref().map(crate::documents::summary),
+                    None => None,
+                },
             });
         }
         let mut layouts = Vec::new();

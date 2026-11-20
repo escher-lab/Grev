@@ -1,0 +1,342 @@
+//! The originals of a book's documents: files in its `documents` folder, each named by the
+//! BLAKE3 hash of its content.
+//!
+//! An original is written once and never changed. The same content always lands on the same
+//! file, so a second copy is caught by its name alone. Nothing here records anything in the
+//! book: the document rows that refer to the files do that. They are written after the file
+//! is safely in place, so a row never points at a file that is not there yet.
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use crate::error::StoreError;
+
+/// The folder inside a book that holds the originals.
+pub const DOCUMENTS_DIR: &str = "documents";
+
+/// The extension an original is kept under, by what its content was found to be. Entries are
+/// only ever added: a file already kept must be found again under the name it was given.
+pub fn extension_for(media_type: &str) -> &'static str {
+    match media_type {
+        "application/pdf" => "pdf",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/tiff" => "tif",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/bmp" => "bmp",
+        "image/heic" => "heic",
+        "application/xml" => "xml",
+        "application/x-ofx" => "ofx",
+        "application/x-qif" => "qif",
+        "text/csv" => "csv",
+        "text/x-mt940" => "sta",
+        "text/plain" => "txt",
+        _ => "bin",
+    }
+}
+
+/// The BLAKE3 hash of some content, as 64 lower-case hex digits: the name its original is
+/// kept under.
+pub fn hash_of(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+/// Whether text is a hash as [`hash_of`] writes it. A hash read from the book is data, and
+/// data does not get to choose a path: anything else, such as `..`, is refused.
+fn is_hash(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// What is where an original should be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Found {
+    Present,
+    Missing,
+    /// A file is there, but not of the size the record gives.
+    OtherSize(u64),
+}
+
+/// Where a book's originals are kept.
+pub enum Originals {
+    /// A book on disk: its documents folder, made when the first original arrives.
+    Folder(PathBuf),
+    /// A book held in memory, for tests and trying things out: its originals are too.
+    Memory(Mutex<HashMap<String, Vec<u8>>>),
+}
+
+impl Originals {
+    pub(crate) fn in_book(dir: &Path) -> Self {
+        Originals::Folder(dir.join(DOCUMENTS_DIR))
+    }
+
+    pub(crate) fn in_memory() -> Self {
+        Originals::Memory(Mutex::new(HashMap::new()))
+    }
+
+    /// Where the original with this hash is kept, for a book on disk.
+    pub fn path(&self, hash: &str, media_type: &str) -> Result<Option<PathBuf>, StoreError> {
+        if !is_hash(hash) {
+            return Err(StoreError::corrupt(format!(
+                "`{hash}` is not the hash of an original"
+            )));
+        }
+        Ok(match self {
+            Originals::Folder(dir) => Some(
+                dir.join(&hash[..2])
+                    .join(format!("{hash}.{}", extension_for(media_type))),
+            ),
+            Originals::Memory(_) => None,
+        })
+    }
+
+    /// Keeps an original. Content already kept is left as it is.
+    ///
+    /// The file is written under a temporary name, flushed to the disk, then renamed into
+    /// place and marked read-only, so a power cut leaves either the whole file or none.
+    pub fn keep(&self, hash: &str, media_type: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        if hash_of(bytes) != hash {
+            return Err(StoreError::corrupt(format!(
+                "the content given does not have the hash {hash}"
+            )));
+        }
+        let path = self.path(hash, media_type)?;
+        let (Originals::Folder(_), Some(path)) = (self, path) else {
+            if let Originals::Memory(held) = self {
+                held.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .entry(hash.to_owned())
+                    .or_insert_with(|| bytes.to_vec());
+            }
+            return Ok(());
+        };
+        let io_error = |source: io::Error, at: &Path| StoreError::Io {
+            path: at.to_owned(),
+            source,
+        };
+
+        if let Ok(found) = fs::metadata(&path) {
+            if found.len() == bytes.len() as u64 {
+                return Ok(());
+            }
+            // Something else is in its place. The content given is the original, so it
+            // takes the place back.
+            let mut permissions = found.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).map_err(|error| io_error(error, &path))?;
+        }
+
+        let Some(folder) = path.parent() else {
+            return Err(StoreError::corrupt(format!(
+                "{} has no folder",
+                path.display()
+            )));
+        };
+        fs::create_dir_all(folder).map_err(|error| io_error(error, folder))?;
+        let partial = folder.join(format!(".{hash}.{}.partial", std::process::id()));
+        let written = (|| {
+            let mut file = File::create(&partial)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&partial, &path)
+        })();
+        if let Err(error) = written {
+            let _ = fs::remove_file(&partial);
+            return Err(io_error(error, &path));
+        }
+        sync_folder(folder);
+
+        let mut permissions = fs::metadata(&path)
+            .map_err(|error| io_error(error, &path))?
+            .permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).map_err(|error| io_error(error, &path))?;
+        Ok(())
+    }
+
+    /// An original's content.
+    pub fn read(&self, hash: &str, media_type: &str) -> Result<Vec<u8>, StoreError> {
+        match (self, self.path(hash, media_type)?) {
+            (Originals::Folder(_), Some(path)) => {
+                fs::read(&path).map_err(|source| StoreError::Io {
+                    path: path.clone(),
+                    source,
+                })
+            }
+            (Originals::Memory(held), _) => held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(hash)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound {
+                    what: "original",
+                    id: hash.to_owned(),
+                }),
+            (Originals::Folder(_), None) => unreachable!("a folder always gives a path"),
+        }
+    }
+
+    /// Whether an original is there, at the size its record gives.
+    pub fn check(&self, hash: &str, media_type: &str, size: u64) -> Result<Found, StoreError> {
+        let found = match (self, self.path(hash, media_type)?) {
+            (Originals::Folder(_), Some(path)) => match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => Some(metadata.len()),
+                Ok(_) => None,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(source) => return Err(StoreError::Io { path, source }),
+            },
+            (Originals::Memory(held), _) => held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(hash)
+                .map(|bytes| bytes.len() as u64),
+            (Originals::Folder(_), None) => None,
+        };
+        Ok(match found {
+            None => Found::Missing,
+            Some(length) if length == size => Found::Present,
+            Some(length) => Found::OtherSize(length),
+        })
+    }
+
+    /// Whether an original's content still has its hash. `None` if it is not there at all.
+    pub fn rehash(&self, hash: &str, media_type: &str) -> Result<Option<bool>, StoreError> {
+        match self.read(hash, media_type) {
+            Ok(bytes) => Ok(Some(hash_of(&bytes) == hash)),
+            Err(StoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Ok(None)
+            }
+            Err(StoreError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Makes a rename in `folder` survive a power cut. Windows has no such step; elsewhere a
+/// failure here only leaves the rename as safe as the file system makes it by itself.
+fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    if let Ok(handle) = File::open(folder) {
+        let _ = handle.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_original_is_kept_once_under_its_hash_and_read_only() {
+        let book = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(book.path());
+        let content = b"%PDF-1.4 a receipt";
+        let hash = hash_of(content);
+
+        originals.keep(&hash, "application/pdf", content).unwrap();
+        originals.keep(&hash, "application/pdf", content).unwrap();
+
+        let path = originals.path(&hash, "application/pdf").unwrap().unwrap();
+        assert_eq!(
+            path,
+            book.path()
+                .join("documents")
+                .join(&hash[..2])
+                .join(format!("{hash}.pdf"))
+        );
+        assert!(fs::metadata(&path).unwrap().permissions().readonly());
+        assert_eq!(originals.read(&hash, "application/pdf").unwrap(), content);
+        assert_eq!(
+            originals
+                .check(&hash, "application/pdf", content.len() as u64)
+                .unwrap(),
+            Found::Present
+        );
+        assert_eq!(
+            originals.rehash(&hash, "application/pdf").unwrap(),
+            Some(true)
+        );
+        let leftovers: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "no partial file is left behind");
+
+        // A book folder holding read-only originals can still be removed whole.
+        fs::remove_dir_all(book.path().join("documents")).unwrap();
+    }
+
+    #[test]
+    fn content_that_does_not_have_the_hash_given_is_refused() {
+        let book = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(book.path());
+        let wrong = hash_of(b"something else");
+        assert!(originals.keep(&wrong, "image/png", b"a photo").is_err());
+        assert!(!book.path().join("documents").exists());
+    }
+
+    #[test]
+    fn a_hash_that_is_not_one_cannot_name_a_path() {
+        let originals = Originals::in_book(Path::new("book"));
+        for text in ["../../secret", &"A".repeat(64), &"0".repeat(63), ""] {
+            assert!(originals.path(text, "application/pdf").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_altered_original_is_noticed() {
+        let book = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(book.path());
+        let content = b"GIF89a an image";
+        let hash = hash_of(content);
+        assert_eq!(
+            originals.check(&hash, "image/gif", 15).unwrap(),
+            Found::Missing
+        );
+        assert_eq!(originals.rehash(&hash, "image/gif").unwrap(), None);
+
+        originals.keep(&hash, "image/gif", content).unwrap();
+        let path = originals.path(&hash, "image/gif").unwrap().unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        fs::write(&path, b"GIF89a an altered image").unwrap();
+
+        assert_eq!(
+            originals.check(&hash, "image/gif", 15).unwrap(),
+            Found::OtherSize(23)
+        );
+        assert_eq!(originals.rehash(&hash, "image/gif").unwrap(), Some(false));
+
+        // Keeping the original again puts it back.
+        originals.keep(&hash, "image/gif", content).unwrap();
+        assert_eq!(originals.rehash(&hash, "image/gif").unwrap(), Some(true));
+    }
+
+    #[test]
+    fn a_book_in_memory_keeps_its_originals_in_memory() {
+        let originals = Originals::in_memory();
+        let hash = hash_of(b"<Invoice/>");
+        originals
+            .keep(&hash, "application/xml", b"<Invoice/>")
+            .unwrap();
+        assert_eq!(
+            originals.read(&hash, "application/xml").unwrap(),
+            b"<Invoice/>"
+        );
+        assert_eq!(
+            originals.check(&hash, "application/xml", 10).unwrap(),
+            Found::Present
+        );
+    }
+}

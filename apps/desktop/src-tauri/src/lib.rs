@@ -17,6 +17,7 @@ use books_app::{App, AppError, Identity, NewBook, known_currencies};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 /// The event sent to every window after a command alters the book.
 const BOOK_CHANGED: &str = "book-changed";
@@ -299,10 +300,26 @@ fn query(desk: State<'_, Desk>, query: Query) -> Reply<Answer> {
         .map_err(refusal)
 }
 
+/// Opens a document's original in the system's own app for its kind of file. The original
+/// itself is never changed; the app it opens in may offer to save a copy elsewhere.
+#[tauri::command]
+fn open_original(app: AppHandle, desk: State<'_, Desk>, id: String) -> Reply<()> {
+    let path = desk
+        .book()
+        .as_ref()
+        .ok_or_else(no_book_open)?
+        .original_path(&id)
+        .map_err(refusal)?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|error| shell_failure("shell.open", error))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // The same settings folder the command line uses, so both record changes
             // under the same device.
@@ -322,7 +339,8 @@ pub fn run() {
             import_book,
             close_book,
             dispatch,
-            query
+            query,
+            open_original
         ])
         .run(tauri::generate_context!())
         .expect("the desktop shell could not start");

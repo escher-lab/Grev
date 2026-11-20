@@ -105,8 +105,10 @@ export function Shell() {
   // An account's register is part of the accounts section.
   const inAccounts = path === "/" || path.startsWith("/account/");
   const inInbox = path === "/inbox" || path.startsWith("/inbox/");
+  const inDocuments = path === "/documents" || path.startsWith("/documents/");
   const waiting = book.data?.waitingLines ?? 0;
   const due = book.data?.dueSchedules ?? 0;
+  const toReview = book.data?.documentsToReview ?? 0;
 
   return (
     <div className="app">
@@ -127,6 +129,19 @@ export function Shell() {
               <span className="topbar-count">
                 <span aria-hidden="true">{waiting.toLocaleString(readerLocale())}</span>
                 <span className="sr-only">{t("nav.inbox.waiting", { count: waiting })}</span>
+              </span>
+            )}
+          </Link>
+          <Link
+            to="/documents"
+            className="topbar-section"
+            aria-current={inDocuments ? "page" : undefined}
+          >
+            {t("nav.documents")}
+            {toReview > 0 && (
+              <span className="topbar-count">
+                <span aria-hidden="true">{toReview.toLocaleString(readerLocale())}</span>
+                <span className="sr-only">{t("nav.documents.toReview", { count: toReview })}</span>
               </span>
             )}
           </Link>

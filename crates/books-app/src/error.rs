@@ -178,6 +178,12 @@ pub enum AppError {
     BudgetMonth { text: String },
     #[error("the budget has {expected} periods, so it takes {expected} amounts or none")]
     BudgetAmounts { expected: u16 },
+    #[error("there is no document {id}")]
+    DocumentNotFound { id: String },
+    #[error("a reconciliation keeps one statement, so give it one file")]
+    OneStatementPerReconciliation,
+    #[error("the original of `{title}` is not in the book's documents folder")]
+    OriginalMissing { title: String },
 }
 
 impl ErrorCode for AppError {
@@ -248,6 +254,9 @@ impl ErrorCode for AppError {
             AppError::BudgetNameRequired => "budget.name_required",
             AppError::BudgetMonth { .. } => "budget.month",
             AppError::BudgetAmounts { .. } => "budget.amounts",
+            AppError::DocumentNotFound { .. } => "document.not_found",
+            AppError::OneStatementPerReconciliation => "document.one_for_reconciliation",
+            AppError::OriginalMissing { .. } => "document.original_missing",
         }
     }
 }
@@ -354,6 +363,7 @@ impl AppError {
                 ("expected", expected.to_string()),
             ],
             AppError::BudgetMonth { text } => vec![("text", text.clone())],
+            AppError::OriginalMissing { title } => vec![("title", title.clone())],
             AppError::BudgetAmounts { expected } => vec![("expected", expected.to_string())],
             AppError::Budget(BudgetError::Start { start }) => vec![("start", start.to_string())],
             AppError::Budget(BudgetError::Periods { count }) => vec![("count", count.to_string())],

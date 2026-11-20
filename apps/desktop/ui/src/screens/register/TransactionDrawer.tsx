@@ -14,6 +14,7 @@ import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
 import { StateMark } from "./Editor";
+import { TransactionDocuments } from "./TransactionDocuments";
 
 export function TransactionDrawer(props: { id: string | null; onClose: () => void }) {
   return (
@@ -90,6 +91,7 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
           </div>
         )}
         {transaction.data && <Details view={transaction.data} />}
+        {transaction.data && <TransactionDocuments view={transaction.data} />}
 
         <section className="history-section" aria-labelledby={`${id}-history`}>
           <h3 id={`${id}-history`}>{t("history.heading")}</h3>
@@ -243,6 +245,12 @@ export function describeChange(t: Translate, change: TransactionChange, locale: 
         before: fieldValue(t, change.field, change.before, locale),
         after: fieldValue(t, change.field, change.after, locale),
       });
+    case "documentLinked":
+    case "documentUnlinked":
+      return t(
+        change.type === "documentLinked" ? "history.documentLinked" : "history.documentUnlinked",
+        { title: change.title || t("history.documentGone") },
+      );
   }
 }
 

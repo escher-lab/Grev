@@ -19,6 +19,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (6, include_str!("migrations/0006_reconciliation.sql")),
     (7, include_str!("migrations/0007_schedules.sql")),
     (8, include_str!("migrations/0008_budgets.sql")),
+    (9, include_str!("migrations/0009_documents.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -43,6 +44,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "budget",
     "budget_line",
     "budget_amount",
+    "document",
+    "txn_document",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -165,7 +168,8 @@ pub(crate) fn row_json(prefix: &str, columns: &[String]) -> String {
 /// What a change to a row of `table` is about, as SQL over the trigger's `NEW` or `OLD`
 /// row. A split's changes belong to its transaction, so a transaction's whole history
 /// shares one subject; a statement's lines likewise share their statement's, and the links
-/// a reconciliation keeps to its splits share the reconciliation's.
+/// a reconciliation keeps to its splits share the reconciliation's. A document's link to a
+/// transaction belongs to the transaction.
 fn subject_sql(table: &str, row: &str) -> String {
     match table {
         "txn" => format!("'txn:' || {row}.id"),
@@ -183,6 +187,9 @@ fn subject_sql(table: &str, row: &str) -> String {
         "schedule_split" => format!("'schedule:' || {row}.schedule_id"),
         "budget" => format!("'budget:' || {row}.id"),
         "budget_line" | "budget_amount" => format!("'budget:' || {row}.budget_id"),
+        "document" => format!("'document:' || {row}.id"),
+        // Attaching a receipt is part of its transaction's history, and the register shows it.
+        "txn_document" => format!("'txn:' || {row}.txn_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -192,6 +199,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// A statement's line belongs to that statement, and its account, for life; a
 /// reconciliation to its account, and a reconciled split's link to its reconciliation. A
 /// budget's line plans for one account in one budget, and each of its amounts belongs to it.
+/// A document's original never changes, so neither does what the record says about the file;
+/// and a link joins one document to one transaction for life.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -203,6 +212,12 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("budget_line", "account_id"),
     ("budget_amount", "budget_id"),
     ("budget_amount", "line_id"),
+    ("document", "hash"),
+    ("document", "size"),
+    ("document", "media_type"),
+    ("document", "file_name"),
+    ("txn_document", "txn_id"),
+    ("txn_document", "document_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

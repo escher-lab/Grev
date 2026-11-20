@@ -10,13 +10,16 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AccountKind, AccountsView, BookView, BudgetInput, BudgetPeriodKind, BudgetQuery, BudgetSpan,
-    BudgetView, BudgetsView, ChangeKind, Command, CommandResult, CreateAccount, EnterLines,
-    FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
-    InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
-    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery, RegisterView,
-    RepeatView, ScheduleDay, SchedulesView, StatementFile, StatementReading, VerifyView,
+    AccountKind, AccountsView, AddDocuments, AddedDocuments, BookView, BudgetInput,
+    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, Command,
+    CommandResult, CreateAccount, DocumentFile, DocumentKind, DocumentOrigin, DocumentState,
+    DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines, FinishReconciliation,
+    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit,
+    OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel, ReconcileQuery, ReconcileState,
+    ReconcileView, ReconciliationRef, RegisterQuery, RegisterView, RepeatView, ScheduleDay,
+    SchedulesView, StatementFile, StatementReading, TargetId, VerifyView,
 };
 use books_app::{
     App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
@@ -114,7 +117,39 @@ enum Commands {
         limit: u32,
     },
     /// Check the book for damage. Exits with status 2 if any is found.
-    Verify { dir: PathBuf },
+    Verify {
+        dir: PathBuf,
+        /// Also read every document's original whole, to check it still has its hash.
+        #[arg(long)]
+        originals: bool,
+    },
+    /// Keep files with the book as documents: receipts, invoices, statements. Each is kept
+    /// unchanged; a file the book already has is not added again.
+    AddDocument {
+        dir: PathBuf,
+        /// The files to keep.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// What kind of document they are.
+        #[arg(long, value_enum)]
+        kind: Option<DocumentKindArgument>,
+        /// A transaction to link them to, by id. They are then filed.
+        #[arg(long)]
+        transaction: Option<String>,
+    },
+    /// List the book's documents, newest first.
+    Documents {
+        dir: PathBuf,
+        /// Which documents to list: words, and `amount>`, `from:` and `to:` terms.
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// Only those waiting to be reviewed.
+        #[arg(long)]
+        waiting: bool,
+        /// The most to list.
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
     /// Make a new book from a GnuCash file. The GnuCash file is only read.
     Import {
         /// The GnuCash file: XML, compressed XML or SQLite.
@@ -285,6 +320,29 @@ impl From<FormatArgument> for SampleFormat {
             FormatArgument::Csv => SampleFormat::Csv,
             FormatArgument::Camt => SampleFormat::Camt,
             FormatArgument::Mt940 => SampleFormat::Mt940,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DocumentKindArgument {
+    Receipt,
+    Invoice,
+    CreditNote,
+    Statement,
+    Contract,
+    Other,
+}
+
+impl From<DocumentKindArgument> for DocumentKind {
+    fn from(kind: DocumentKindArgument) -> Self {
+        match kind {
+            DocumentKindArgument::Receipt => DocumentKind::Receipt,
+            DocumentKindArgument::Invoice => DocumentKind::Invoice,
+            DocumentKindArgument::CreditNote => DocumentKind::CreditNote,
+            DocumentKindArgument::Statement => DocumentKind::Statement,
+            DocumentKindArgument::Contract => DocumentKind::Contract,
+            DocumentKindArgument::Other => DocumentKind::Other,
         }
     }
 }
@@ -492,12 +550,67 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let history = open(dir)?.history_view(*limit)?;
             print(json, &history, || render_history(&history));
         }
-        Commands::Verify { dir } => {
-            let report = open(dir)?.verify_view()?;
+        Commands::Verify { dir, originals } => {
+            let app = open(dir)?;
+            let mut report = app.verify_view()?;
+            if *originals {
+                let fully = app.verify_originals_view()?;
+                // A missing original is reported by both; once is enough.
+                for problem in fully.problems {
+                    if !report.problems.contains(&problem) {
+                        report.problems.push(problem);
+                    }
+                }
+                report.healthy = report.problems.is_empty();
+            }
             print(json, &report, || render_verify(&report));
             if !report.healthy {
                 return Ok(ExitCode::from(2));
             }
+        }
+        Commands::AddDocument {
+            dir,
+            files,
+            kind,
+            transaction,
+        } => {
+            let mut app = open(dir)?;
+            let mut offered = Vec::with_capacity(files.len());
+            for file in files {
+                let bytes = std::fs::read(file)
+                    .map_err(Failure::io(format!("could not read {}", file.display())))?;
+                offered.push(DocumentFile {
+                    file_name: file
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    content: STANDARD.encode(bytes),
+                });
+            }
+            let outcome = app.dispatch(Command::AddDocuments(AddDocuments {
+                files: offered,
+                origin: DocumentOrigin::Added,
+                kind: kind.map(DocumentKind::from),
+                link: transaction
+                    .as_ref()
+                    .map(|id| DocumentTargetRef::Transaction(TargetId { id: id.clone() })),
+            }))?;
+            print(json, &outcome, || render_outcome(&outcome));
+        }
+        Commands::Documents {
+            dir,
+            filter,
+            waiting,
+            limit,
+        } => {
+            let view = open(dir)?.documents_view(&DocumentsQuery {
+                filter: filter.clone(),
+                state: waiting.then_some(DocumentState::Waiting),
+                kind: None,
+                offset: 0,
+                limit: *limit,
+            })?;
+            print(json, &view, || render_documents(&view));
         }
         Commands::Import { file, dir } => {
             let (_app, report) = App::import_gnucash(dir, file, identity()?)?;
@@ -1165,6 +1278,18 @@ fn describe(command: &str) -> &str {
         "budget.edit" => "Change budget",
         "budget.delete" => "Delete budget",
         "budget.set" => "Change the budget for",
+        "statement.keep" => "Keep the file of the statement",
+        "document.add" => "Add document",
+        "document.add_many" => "Add documents:",
+        "document.edit" => "Change document",
+        "document.link" => "Link document",
+        "document.unlink" => "Unlink document",
+        "document.file" => "File document",
+        "document.file_many" => "File documents:",
+        "document.return" => "Send back to review",
+        "document.return_many" => "Send documents back to review:",
+        "document.delete" => "Delete document",
+        "document.delete_many" => "Delete documents:",
         other => other,
     }
 }
@@ -1245,6 +1370,70 @@ fn render_accounts(view: &AccountsView) -> String {
     out
 }
 
+fn render_added(added: &AddedDocuments) -> String {
+    let mut out = format!("Added {} document(s).\n", added.added.len());
+    for duplicate in &added.duplicates {
+        let _ = writeln!(
+            out,
+            "{} is already in the book, as `{}`.",
+            duplicate.file_name, duplicate.title
+        );
+    }
+    for refused in &added.refused {
+        let why = match refused.code.as_str() {
+            "document.unsupported" => "it is not a kind of file a book keeps",
+            "document.too_large" => "it is larger than 32 MB",
+            "document.empty" => "it is empty",
+            _ => "it could not be read",
+        };
+        let _ = writeln!(out, "{} was not added: {why}.", refused.file_name);
+    }
+    out
+}
+
+fn render_documents(view: &DocumentsView) -> String {
+    let mut out = format!(
+        "{} document(s): {} waiting to be reviewed, {} filed, {} superseded.\n",
+        view.total_count, view.waiting, view.filed, view.superseded
+    );
+    for row in &view.rows {
+        let date = row.issued_on.as_deref().unwrap_or(&row.added_at[..10]);
+        let total = match (&row.total, &row.currency) {
+            (Some(total), Some(currency)) => format!("{total} {currency}"),
+            _ => String::new(),
+        };
+        let state = match row.state {
+            DocumentState::Waiting => "waiting",
+            DocumentState::Filed => "filed",
+            DocumentState::Superseded => "superseded",
+        };
+        let _ = writeln!(
+            out,
+            "  {date}  {:<10}  {:<10}  {:<40}  {:>14}  {} link(s)",
+            kind_name(row.kind),
+            state,
+            row.title,
+            total,
+            row.links
+        );
+    }
+    for term in &view.ignored {
+        let _ = writeln!(out, "Left out of the filter: {term}");
+    }
+    out
+}
+
+fn kind_name(kind: DocumentKind) -> &'static str {
+    match kind {
+        DocumentKind::Receipt => "receipt",
+        DocumentKind::Invoice => "invoice",
+        DocumentKind::CreditNote => "credit note",
+        DocumentKind::Statement => "statement",
+        DocumentKind::Contract => "contract",
+        DocumentKind::Other => "other",
+    }
+}
+
 fn render_outcome(outcome: &Outcome) -> String {
     let detail = outcome
         .change_set
@@ -1274,6 +1463,9 @@ fn render_outcome(outcome: &Outcome) -> String {
             }
             if imported.unreadable > 0 {
                 let _ = writeln!(text, "{} line(s) could not be read.", imported.unreadable);
+            }
+            if imported.kept {
+                text.push_str("Its file is now kept with it as a document.\n");
             }
             text
         }
@@ -1317,6 +1509,19 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::BudgetEdited(_) => format!("Changed the budget `{detail}`.\n"),
         CommandResult::BudgetDeleted(_) => format!("Deleted the budget `{detail}`.\n"),
         CommandResult::BudgetAmountsSet(_) => format!("Changed the budget for `{detail}`.\n"),
+        CommandResult::DocumentsAdded(added) => render_added(added),
+        CommandResult::DocumentEdited(_) => format!("Changed the document `{detail}`.\n"),
+        CommandResult::DocumentLinked(_) => format!("Linked the document `{detail}`.\n"),
+        CommandResult::DocumentUnlinked(_) => format!("Unlinked the document `{detail}`.\n"),
+        CommandResult::DocumentsFiled(counted) => {
+            format!("Filed {} document(s).\n", counted.count)
+        }
+        CommandResult::DocumentsReturned(counted) => {
+            format!("Sent {} document(s) back to review.\n", counted.count)
+        }
+        CommandResult::DocumentsDeleted(counted) => {
+            format!("Deleted {} document(s).\n", counted.count)
+        }
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -1549,7 +1754,7 @@ fn render_register(view: &RegisterView) -> String {
 
 fn render_verify(report: &VerifyView) -> String {
     if report.healthy {
-        return "The book is healthy: the file is sound, every transaction balances, and the history is intact.\n"
+        return "The book is healthy: the file is sound, every transaction balances, the history is intact, and every document's original is in place.\n"
             .to_owned();
     }
     let mut out = format!("Found {} problem(s):\n", report.problems.len());

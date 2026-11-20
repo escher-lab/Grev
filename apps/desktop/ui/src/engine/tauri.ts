@@ -29,6 +29,7 @@ export function tauriTransport(): Transport {
     closeBook: () => call("close_book"),
     dispatch: (command) => call("dispatch", { command }),
     query: (query) => call("query", { query }),
+    openOriginal: (id) => call("open_original", { id }),
 
     onChanged(listener) {
       // Subscribing is asynchronous. If the caller stops before it completes, stop as

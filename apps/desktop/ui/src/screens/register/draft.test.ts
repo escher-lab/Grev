@@ -72,6 +72,7 @@ function view(splits: [string, string][], simple = true): TransactionView {
     currency: USD,
     enteredAt: "2026-11-14T10:00:00Z",
     simple,
+    documents: [],
     splits: splits.map(([path, quantity], index) => ({
       id: `s${index + 1}`,
       accountId: path,

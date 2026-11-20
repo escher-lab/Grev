@@ -130,6 +130,14 @@ typed_id!(
     /// Identifies what a budget plans for one account in one period.
     BudgetAmountId
 );
+typed_id!(
+    /// Identifies a document kept with the book: a receipt, an invoice, a statement.
+    DocumentId
+);
+typed_id!(
+    /// Identifies the link between a document and a transaction it belongs to.
+    DocumentLinkId
+);
 
 #[cfg(test)]
 mod tests {

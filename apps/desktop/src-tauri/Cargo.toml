@@ -25,6 +25,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tauri = { version = "=2.12.5", features = [] }
 tauri-plugin-dialog = "2.8"
+# Opens a document's original in the system's own app. Pinned: added for milestone 3.
+tauri-plugin-opener = "=2.7.3"
 
 [dev-dependencies]
 tempfile = { workspace = true }

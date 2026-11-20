@@ -15,6 +15,11 @@ import type {
   BudgetView,
   Command,
   CurrencyChoice,
+  DocumentHistoryView,
+  DocumentOriginalView,
+  DocumentsQuery,
+  DocumentsView,
+  DocumentView,
   ErrorReport,
   HistoryView,
   ImportOutcome,
@@ -114,6 +119,12 @@ export interface Transport {
    * it. Returns a function that stops listening.
    */
   onChanged(listener: (change: BookChanged) => void): () => void;
+
+  /**
+   * Opens a document's original in the system's own app for its kind of file. Only the
+   * desktop app can; elsewhere the engine sends the file to open in the browser instead.
+   */
+  openOriginal?(id: string): Promise<void>;
 }
 
 /** The engine, with a typed method for each question the interface asks. */
@@ -243,6 +254,48 @@ export class Engine {
 
   async budget(request: BudgetQuery): Promise<BudgetView> {
     return answerOf(await this.#transport.query({ type: "budget", ...request }), "budget");
+  }
+
+  async documents(query: DocumentsQuery): Promise<DocumentsView> {
+    return answerOf(await this.#transport.query({ type: "documents", ...query }), "documents");
+  }
+
+  async document(id: string): Promise<DocumentView> {
+    return answerOf(await this.#transport.query({ type: "document", id }), "document");
+  }
+
+  async documentOriginal(id: string): Promise<DocumentOriginalView> {
+    return answerOf(
+      await this.#transport.query({ type: "documentOriginal", id }),
+      "documentOriginal",
+    );
+  }
+
+  async documentHistory(id: string): Promise<DocumentHistoryView> {
+    return answerOf(
+      await this.#transport.query({ type: "documentHistory", id }),
+      "documentHistory",
+    );
+  }
+
+  /**
+   * Opens a document's original: in the system's own app from the desktop app, and in a new
+   * browser tab otherwise. A browser shows only what cannot run code there, a PDF or a
+   * picture; anything else is shown as plain text.
+   */
+  async openOriginal(id: string): Promise<void> {
+    if (this.#transport.openOriginal) {
+      return this.#transport.openOriginal(id);
+    }
+    const original = await this.documentOriginal(id);
+    const bytes = Uint8Array.from(atob(original.content), (char) => char.charCodeAt(0));
+    const shown =
+      original.mediaType === "application/pdf" || original.mediaType.startsWith("image/")
+        ? original.mediaType
+        : "text/plain";
+    const url = URL.createObjectURL(new Blob([bytes], { type: shown }));
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 }
 

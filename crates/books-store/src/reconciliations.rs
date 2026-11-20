@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use books_domain::{
-    AccountId, Amount, Date, ReconcileState, ReconciliationId, SplitId, StatementId, TransactionId,
+    AccountId, Amount, Date, DocumentId, ReconcileState, ReconciliationId, SplitId, StatementId,
+    TransactionId,
 };
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params};
@@ -28,8 +29,8 @@ pub struct ReconciliationRow {
     pub splits: i64,
     /// The imported statement it was done against.
     pub statement: Option<StatementId>,
-    /// The statement itself, once documents arrive.
-    pub document_id: Option<String>,
+    /// The statement itself, kept as a document.
+    pub document_id: Option<DocumentId>,
     pub finished_by: String,
     pub finished_at: Timestamp,
 }
@@ -103,7 +104,7 @@ impl Writer<'_> {
                 row.closing_balance.minor(),
                 row.splits,
                 row.statement.map(|id| id.to_string()),
-                row.document_id,
+                row.document_id.map(|id| id.to_string()),
                 row.finished_by,
                 row.finished_at.to_string(),
             ],
@@ -420,7 +421,10 @@ fn read_reconciliation(row: &Row<'_>) -> Result<ReconciliationRow, StoreError> {
             .as_deref()
             .map(|id| parse(id, "statement id"))
             .transpose()?,
-        document_id: row.get(7)?,
+        document_id: row
+            .get::<_, Option<String>>(7)?
+            .map(|id| parse(&id, "document id"))
+            .transpose()?,
         finished_by: row.get(8)?,
         finished_at: parse(&finished, "finishing time")?,
     })

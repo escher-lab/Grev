@@ -18,6 +18,7 @@ use crate::changes::{
     StoredChangeSet,
 };
 use crate::error::StoreError;
+use crate::originals::Originals;
 use crate::queries::Queries;
 use crate::schema::{self, APPLICATION_ID, TRACKED_TABLES};
 
@@ -25,6 +26,8 @@ use crate::schema::{self, APPLICATION_ID, TRACKED_TABLES};
 pub struct Store {
     conn: Connection,
     dir: Option<PathBuf>,
+    /// Where its documents' originals are kept.
+    originals: Originals,
 }
 
 /// The result of a write that went through.
@@ -82,6 +85,7 @@ impl Store {
         Ok(Self {
             conn,
             dir: Some(dir.to_owned()),
+            originals: Originals::in_book(dir),
         })
     }
 
@@ -107,6 +111,7 @@ impl Store {
         Ok(Self {
             conn,
             dir: Some(dir.to_owned()),
+            originals: Originals::in_book(dir),
         })
     }
 
@@ -116,7 +121,11 @@ impl Store {
         conn.pragma_update(None, "application_id", APPLICATION_ID)?;
         configure(&conn, false)?;
         schema::migrate(&mut conn)?;
-        Ok(Self { conn, dir: None })
+        Ok(Self {
+            conn,
+            dir: None,
+            originals: Originals::in_memory(),
+        })
     }
 
     /// The book's folder, or `None` for a book held in memory.
@@ -126,6 +135,11 @@ impl Store {
 
     pub fn read(&self) -> Queries<'_> {
         Queries::new(&self.conn)
+    }
+
+    /// Where the book's documents' originals are kept.
+    pub fn originals(&self) -> &Originals {
+        &self.originals
     }
 
     /// Makes one recorded change to the book.
@@ -627,12 +641,14 @@ impl Writer<'_> {
     }
 
     /// Removes a transaction and all its splits. Statement lines entered as it, or matched
-    /// to it, go back to the inbox, and its splits leave any reconciliation that covered them.
+    /// to it, go back to the inbox, its splits leave any reconciliation that covered them, and
+    /// its documents are taken off it.
     pub fn delete_transaction(&self, id: TransactionId) -> Result<(), StoreError> {
         let id = id.to_string();
         // First, so that no line or link is left pointing at a transaction that is gone, and
         // so that undo, which replays in reverse, brings the transaction back before
         // relinking them.
+        self.unlink_documents_of(&id)?;
         self.release_lines(&id)?;
         self.unlink_splits_of(&id)?;
         self.conn

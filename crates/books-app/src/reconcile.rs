@@ -72,7 +72,11 @@ impl App {
             .enumerate()
             .map(|(position, summary)| {
                 let row = &summary.row;
-                ReconciliationView {
+                let document = match row.document_id {
+                    Some(id) => read.document(id)?,
+                    None => None,
+                };
+                Ok(ReconciliationView {
                     id: row.id.to_string(),
                     statement_date: row.statement_date.to_string(),
                     opening: natural(row.opening_balance, sign).to_decimal(scale),
@@ -84,9 +88,10 @@ impl App {
                     changed: summary.changed(),
                     // Newest first, so the first is the latest.
                     latest: position == 0,
-                }
+                    document: document.as_ref().map(crate::documents::summary),
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, AppError>>()?;
 
         let account = index
             .view(index.commodity(book.base_currency)?)?

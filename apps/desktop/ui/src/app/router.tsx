@@ -13,6 +13,8 @@ import {
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
+import { AllDocuments, DocumentsToReview } from "../screens/documents/DocumentsScreen";
+import { readDocumentsSearch } from "../screens/documents/data";
 import { HistoryScreen } from "../screens/history/HistoryScreen";
 import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
@@ -100,6 +102,22 @@ const budgetsRoute = createRoute({
   component: BudgetsScreen,
 });
 
+/** Documents waiting to be reviewed. The address can hold a filter, a kind and an open one. */
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/documents",
+  validateSearch: readDocumentsSearch,
+  component: DocumentsToReview,
+});
+
+/** Every document. */
+const allDocumentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/documents/all",
+  validateSearch: readDocumentsSearch,
+  component: AllDocuments,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -115,6 +133,8 @@ const routeTree = rootRoute.addChildren([
   rulesRoute,
   schedulesRoute,
   budgetsRoute,
+  documentsRoute,
+  allDocumentsRoute,
   historyRoute,
 ]);
 

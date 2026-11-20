@@ -1,8 +1,12 @@
 // The account's reconciliations, latest first: the statement's date, the balance it went
 // from and to, how many transactions it covered, and whether it still adds up. The
-// latest can be reopened, and the one before it then can be in turn.
+// latest can be reopened, and the one before it then can be in turn. Each keeps the bank's
+// statement, attached by choosing its file.
 
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useRef, useState } from "react";
+import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
@@ -10,6 +14,8 @@ import type { CommodityView, ReconciliationView } from "../../engine";
 import { formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { useT } from "../../i18n";
+import { addFiles } from "../documents/data";
+import { addedSentence } from "../documents/words";
 
 export function PastReconciliations(props: {
   reconciliations: readonly ReconciliationView[];
@@ -64,6 +70,7 @@ export function PastReconciliations(props: {
                     {reconciliation.statementFile ?? (
                       <span className="muted">{t("reconcile.past.typed")}</span>
                     )}
+                    <StatementDocument reconciliation={reconciliation} />
                   </td>
                   <td>
                     <time dateTime={reconciliation.finishedAt}>
@@ -120,5 +127,60 @@ export function PastReconciliations(props: {
         onCancel={() => setReopening(null)}
       />
     </section>
+  );
+}
+
+/** The bank's statement kept with a reconciliation, or a way to attach it. */
+function StatementDocument({ reconciliation }: { reconciliation: ReconciliationView }) {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const problems = useProblems();
+  const t = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [said, setSaid] = useState("");
+  const document = reconciliation.document;
+
+  if (document) {
+    return (
+      <span className="statement-file reconcile-document">
+        <Icon name="paperclip" size={18} />
+        <Link to="/documents/all" search={{ doc: document.id }}>
+          {document.title}
+        </Link>
+      </span>
+    );
+  }
+  return (
+    <span className="statement-file reconcile-document">
+      <input
+        ref={inputRef}
+        type="file"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) {
+            return;
+          }
+          void addFiles(engine, [file], "added", {
+            link: { type: "reconciliation", id: reconciliation.id },
+          })
+            .then(async (added) => {
+              await queryClient.invalidateQueries({ queryKey: keys.book });
+              setSaid(addedSentence(t, added));
+            })
+            .catch(problems.report);
+        }}
+      />
+      <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()}>
+        <Icon name="paperclip" size={18} />
+        {t("reconcile.past.attach")}
+      </button>
+      <span className="sr-only" role="status">
+        {said}
+      </span>
+    </span>
   );
 }

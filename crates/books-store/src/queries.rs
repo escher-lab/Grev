@@ -62,6 +62,8 @@ pub struct RegisterEntry {
     pub memo: String,
     /// The transaction's splits in other accounts, in their order.
     pub others: Vec<OtherSplit>,
+    /// How many documents are linked to the transaction.
+    pub documents: u32,
 }
 
 /// A split of a register entry's transaction that posts to some other account.
@@ -329,6 +331,9 @@ impl<'conn> Queries<'conn> {
             });
         }
 
+        // Links to documents are few beside transactions: they are all read, and counted.
+        let mut documents = self.transaction_document_counts(only)?;
+
         // For one transaction, start from it and read only its own splits. Left to itself,
         // SQLite may instead walk every split in the account looking for it, which in a
         // busy account is a hundred thousand rows: `+` keeps it off that index.
@@ -381,6 +386,7 @@ impl<'conn> Queries<'conn> {
                 state,
                 memo: row.get(9)?,
                 others: others.remove(&txn).unwrap_or_default(),
+                documents: documents.remove(&txn).unwrap_or_default(),
             });
         }
         Ok(entries)
@@ -530,17 +536,23 @@ impl<'conn> Queries<'conn> {
         self.changes_where("seq > ?1", [seq])
     }
 
-    /// Everything ever recorded about a transaction and its splits, oldest first, grouped
-    /// by the change set that did it.
+    /// Everything ever recorded about a transaction, its splits and its links to documents,
+    /// oldest first, grouped by the change set that did it.
     pub fn transaction_history(
         &self,
         id: TransactionId,
     ) -> Result<Vec<SubjectChanges>, StoreError> {
+        self.subject_history(&format!("txn:{id}"))
+    }
+
+    /// Everything ever recorded about one subject, such as `document:<id>`, oldest first,
+    /// grouped by the change set that did it.
+    pub fn subject_history(&self, subject: &str) -> Result<Vec<SubjectChanges>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT change_set_seq, seq, tbl, row_id, op, before, after
                FROM change WHERE subject = ?1 ORDER BY seq",
         )?;
-        let mut rows = statement.query([format!("txn:{id}")])?;
+        let mut rows = statement.query([subject])?;
         let mut grouped: Vec<(i64, Vec<ChangeRecord>)> = Vec::new();
         while let Some(row) = rows.next()? {
             let set: i64 = row.get(0)?;

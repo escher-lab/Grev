@@ -38,7 +38,8 @@ describe("the register", () => {
 
     const rows = await screen.findAllByRole("row", { name: /Opening deposit|Weekly shop|Dinner/ });
     expect(rows.map((row) => row.querySelector("[data-field='description']")?.textContent)).toEqual(
-      ["Opening deposit", "Weekly shop", "Dinner"],
+      // The weekly shop keeps its receipt, which a screen reader is told of.
+      ["Opening deposit", "Weekly shop, with 1 document", "Dinner"],
     );
     // The last column is the balance once each transaction is counted.
     expect(rows.map((row) => row.lastElementChild?.textContent)).toEqual([

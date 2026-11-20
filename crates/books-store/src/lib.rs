@@ -15,7 +15,9 @@
 
 mod budgets;
 mod changes;
+mod documents;
 mod error;
+mod originals;
 mod queries;
 mod reconciliations;
 mod schedules;
@@ -28,7 +30,11 @@ pub use budgets::{BudgetAmountRow, BudgetLineRow, BudgetRow};
 pub use changes::{
     ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
 };
+pub use documents::{
+    DocumentCounts, DocumentKind, DocumentOrigin, DocumentRow, DocumentState, DocumentTarget,
+};
 pub use error::StoreError;
+pub use originals::{DOCUMENTS_DIR, Found, Originals, extension_for, hash_of};
 pub use queries::{
     AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
     SubjectChanges,

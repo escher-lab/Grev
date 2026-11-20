@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use books_domain::{
     AccountId, Amount, AmountError, CommodityId, Date, ReconcileState, Scale, TransactionId,
 };
-use books_store::{AccountRow, RegisterEntry, StoredTransaction};
+use books_store::{AccountRow, Queries, RegisterEntry, StoredTransaction};
 
 use crate::accounts::AccountIndex;
 use crate::api::{
@@ -316,6 +316,7 @@ impl App {
                 state: stored.state.into(),
                 other: other_side(stored, &index),
                 simple: entry.simple,
+                documents: stored.documents,
             });
         }
 
@@ -352,7 +353,7 @@ impl App {
             .transaction(id)?
             .ok_or_else(|| AppError::TransactionNotFound { id: id.to_string() })?;
         let index = AccountIndex::load(self.store.read())?;
-        view_of(&stored, &index)
+        view_of(&stored, &index, self.store.read())
     }
 
     /// For each earlier description that starts with what has been typed, the latest
@@ -376,7 +377,7 @@ impl App {
         let mut transactions = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(stored) = read.transaction(id)? {
-                transactions.push(view_of(&stored, &index)?);
+                transactions.push(view_of(&stored, &index, read)?);
             }
         }
         Ok(SuggestionsView { transactions })
@@ -387,6 +388,7 @@ impl App {
 pub(crate) fn view_of(
     stored: &StoredTransaction,
     index: &AccountIndex,
+    read: Queries<'_>,
 ) -> Result<TransactionView, AppError> {
     let transaction = &stored.transaction;
     let currency = index.commodity(transaction.currency)?;
@@ -417,6 +419,11 @@ pub(crate) fn view_of(
         entered_at: stored.entered_at.to_string(),
         splits,
         simple,
+        documents: read
+            .transaction_documents(transaction.id)?
+            .iter()
+            .map(crate::documents::summary)
+            .collect(),
     })
 }
 

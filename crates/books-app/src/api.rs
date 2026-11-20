@@ -73,6 +73,20 @@ pub enum Command {
     DeleteBudget(BudgetRef),
     /// Set what a budget plans for one account, or take the account out of it.
     SetBudgetAmounts(SetBudgetAmounts),
+    /// Keep files with the book as documents.
+    AddDocuments(AddDocuments),
+    /// Change what a document's record says. Its original never changes.
+    EditDocument(EditDocument),
+    /// Link a document to a transaction, or keep it as a reconciliation's statement.
+    LinkDocument(DocumentLink),
+    /// Take a document off a transaction or a reconciliation.
+    UnlinkDocument(DocumentLink),
+    /// Mark documents dealt with, whether they are linked to anything or not.
+    FileDocuments(DocumentIds),
+    /// Send filed documents back to be reviewed.
+    ReturnDocuments(DocumentIds),
+    /// Take documents out of the book. Their originals stay, so this can be undone.
+    DeleteDocuments(DocumentIds),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -266,6 +280,13 @@ pub enum CommandResult {
     BudgetEdited(Created),
     BudgetDeleted(Created),
     BudgetAmountsSet(Created),
+    DocumentsAdded(AddedDocuments),
+    DocumentEdited(Created),
+    DocumentLinked(Created),
+    DocumentUnlinked(Created),
+    DocumentsFiled(Counted),
+    DocumentsReturned(Counted),
+    DocumentsDeleted(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -347,6 +368,14 @@ pub enum Query {
     Budgets,
     /// A budget set against what actually happened.
     Budget(BudgetQuery),
+    /// One window of the book's documents.
+    Documents(DocumentsQuery),
+    /// One document in full, with what it is linked to.
+    Document(DocumentQuery),
+    /// A document's original file.
+    DocumentOriginal(DocumentQuery),
+    /// Everything ever done to one document.
+    DocumentHistory(DocumentQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -412,6 +441,10 @@ pub enum Answer {
     ScheduleDates(ScheduleDatesView),
     Budgets(BudgetsView),
     Budget(Box<BudgetView>),
+    Documents(DocumentsView),
+    Document(Box<DocumentView>),
+    DocumentOriginal(DocumentOriginalView),
+    DocumentHistory(DocumentHistoryView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -463,6 +496,8 @@ pub struct RegisterRow {
     /// Whether the register can edit it in place: every split is in the transaction's
     /// currency. Others open in full.
     pub simple: bool,
+    /// How many documents are linked to it.
+    pub documents: u32,
 }
 
 /// Where the money in a register row came from or went.
@@ -512,6 +547,8 @@ pub struct TransactionView {
     pub splits: Vec<SplitView>,
     /// Whether every split is in the transaction's currency.
     pub simple: bool,
+    /// The documents linked to it, in the order they were linked.
+    pub documents: Vec<DocumentSummary>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -569,12 +606,52 @@ pub enum TransactionChange {
     SplitRemoved(SplitChange),
     /// Something about an existing split changed.
     SplitChanged(SplitFieldChange),
+    /// A document was linked to it.
+    DocumentLinked(DocumentChangeRef),
+    /// A document was taken off it.
+    DocumentUnlinked(DocumentChangeRef),
+}
+
+/// A document a change was about.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentChangeRef {
+    pub id: String,
+    /// Its title, or its file's name; empty if it is no longer in the book.
+    pub title: String,
+}
+
+/// Everything ever done to one document's record, oldest first.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentHistoryView {
+    pub entries: Vec<DocumentHistoryEntry>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentHistoryEntry {
+    pub change_set: ChangeSetView,
+    pub actor: String,
+    pub changes: Vec<DocumentChange>,
+}
+
+/// One thing a change set did to a document's record.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DocumentChange {
+    Added,
+    Deleted,
+    /// One of its details changed.
+    Field(FieldChange),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldChange {
-    /// `date`, `number`, `description`, `notes` or `currency`.
+    /// For a transaction: `date`, `number`, `description`, `notes` or `currency`. For a
+    /// document: `kind`, `state`, `title`, `issuedOn`, `dueOn`, `supplier`, `number`,
+    /// `currency`, `total`, `tax`, `notes` or `supersededBy`.
     pub field: String,
     pub before: String,
     pub after: String,
@@ -620,6 +697,8 @@ pub struct BookView {
     /// How many dates of schedules entered without asking are due, and so would be entered
     /// when the book opens.
     pub due_automatic: u32,
+    /// How many documents wait to be reviewed.
+    pub documents_to_review: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -908,6 +987,8 @@ pub struct ImportedStatement {
     pub already_imported: u32,
     /// Lines that could not be read, or that have more decimal places than the account.
     pub unreadable: u32,
+    /// Whether the file was kept now with a statement imported before documents arrived.
+    pub kept: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
@@ -1202,6 +1283,8 @@ pub struct StatementView {
     /// Whether it can be reconciled against now: it gives a closing balance, has not been
     /// reconciled against, and closes after the account's latest reconciliation.
     pub reconcilable: bool,
+    /// The file as it was imported, kept as a document.
+    pub document: Option<DocumentSummary>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -1716,6 +1799,8 @@ pub struct ReconciliationView {
     pub changed: bool,
     /// Whether it is the account's latest: the one that can be reopened.
     pub latest: bool,
+    /// The bank's statement, kept as a document.
+    pub document: Option<DocumentSummary>,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2367,6 +2452,391 @@ impl From<&CsvLayoutView> for books_import::statement::CsvLayout {
             number: view.number,
             reference: view.reference,
             balance: view.balance,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------------------
+
+/// What kind of paper a document is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentKind {
+    Receipt,
+    Invoice,
+    CreditNote,
+    /// A bank statement: the bank's own file, or its PDF.
+    Statement,
+    Contract,
+    Other,
+}
+
+/// Where a document stands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentState {
+    /// Waiting to be reviewed.
+    Waiting,
+    /// Dealt with, whether linked to anything or not.
+    Filed,
+    /// Replaced by a newer version, and kept.
+    Superseded,
+}
+
+/// How a document came into the book.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentOrigin {
+    /// Chosen in a file chooser, or given on the command line.
+    Added,
+    Dropped,
+    Pasted,
+    /// Picked up from a watched folder.
+    Folder,
+    /// Kept with a bank statement as it was imported.
+    Statement,
+}
+
+/// A file to keep, as the interface read it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentFile {
+    pub file_name: String,
+    /// The file's bytes, as base64.
+    pub content: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AddDocuments {
+    pub files: Vec<DocumentFile>,
+    pub origin: DocumentOrigin,
+    /// What kind they are, where the person said.
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<DocumentKind>,
+    /// Something to link each of them to as it comes in. They are then filed at once.
+    #[serde(default)]
+    #[ts(optional)]
+    pub link: Option<DocumentTargetRef>,
+}
+
+/// Something a document can be linked to.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DocumentTargetRef {
+    Transaction(TargetId),
+    /// A reconciliation, whose statement the document is.
+    Reconciliation(TargetId),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetId {
+    pub id: String,
+}
+
+/// What adding documents did with each file.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedDocuments {
+    /// The documents added, in the order their files came.
+    pub added: Vec<String>,
+    /// Files whose content the book already has: they are not added again.
+    pub duplicates: Vec<DuplicateDocument>,
+    /// Files that could not be kept, each with why.
+    pub refused: Vec<RefusedFile>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateDocument {
+    pub file_name: String,
+    /// The document that already holds it.
+    pub id: String,
+    pub title: String,
+    pub added_at: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedFile {
+    pub file_name: String,
+    /// Why: `document.unsupported`, `document.too_large`, `document.empty` or
+    /// `document.not_base64`.
+    pub code: String,
+}
+
+/// What a document's record should now say.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditDocument {
+    pub id: String,
+    pub kind: DocumentKind,
+    pub title: String,
+    /// The date on it, as YYYY-MM-DD.
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub supplier: String,
+    pub number: Option<String>,
+    /// The code of the currency its total and tax are in. The book's own when left out.
+    pub currency: Option<String>,
+    pub total: Option<String>,
+    pub tax: Option<String>,
+    pub notes: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentLink {
+    pub document: String,
+    pub target: DocumentTargetRef,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentIds {
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentsQuery {
+    /// In the filter language: words, `amount>50`, `from:2026-01` and the like.
+    #[serde(default)]
+    pub filter: String,
+    /// Only documents that stand here.
+    #[serde(default)]
+    #[ts(optional)]
+    pub state: Option<DocumentState>,
+    /// Only documents of this kind.
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<DocumentKind>,
+    pub offset: u32,
+    pub limit: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentQuery {
+    pub id: String,
+}
+
+/// A window of the book's documents, newest first.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentsView {
+    /// How many documents the book holds.
+    pub total_count: u32,
+    /// How many of them the filter, state and kind keep.
+    pub match_count: u32,
+    pub offset: u32,
+    pub rows: Vec<DocumentRowView>,
+    /// How many documents stand where, in the whole book.
+    pub waiting: u32,
+    pub filed: u32,
+    pub superseded: u32,
+    /// Filter terms that could not be understood and were left out.
+    pub ignored: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentRowView {
+    pub id: String,
+    /// The row's position among those kept, counting from 0.
+    pub index: u32,
+    pub kind: DocumentKind,
+    pub state: DocumentState,
+    /// The title, or the file's name where it has none.
+    pub title: String,
+    pub file_name: String,
+    pub media_type: String,
+    /// In bytes.
+    pub size: u32,
+    pub issued_on: Option<String>,
+    pub supplier: String,
+    pub total: Option<String>,
+    /// The code of the currency its total is in.
+    pub currency: Option<String>,
+    /// How many things it is linked to.
+    pub links: u32,
+    pub added_at: String,
+}
+
+/// A document in a few words, where something else shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSummary {
+    pub id: String,
+    /// The title, or the file's name where it has none.
+    pub title: String,
+    pub kind: DocumentKind,
+    pub state: DocumentState,
+    pub media_type: String,
+}
+
+/// One document in full.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentView {
+    pub id: String,
+    pub kind: DocumentKind,
+    pub state: DocumentState,
+    /// The title as the person gave it: empty where they gave none.
+    pub title: String,
+    pub file_name: String,
+    pub media_type: String,
+    pub size: u32,
+    /// The BLAKE3 hash its original is kept under.
+    pub hash: String,
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub supplier: String,
+    pub number: Option<String>,
+    pub currency: Option<CommodityView>,
+    pub total: Option<String>,
+    pub tax: Option<String>,
+    pub notes: String,
+    pub origin: DocumentOrigin,
+    pub added_at: String,
+    pub added_by: String,
+    pub superseded_by: Option<DocumentSummary>,
+    /// Older versions it replaced.
+    pub supersedes: Vec<DocumentSummary>,
+    /// What it is linked to: transactions, then a statement, then reconciliations.
+    pub links: Vec<DocumentLinkView>,
+    /// Whether its original is in the documents folder at the size recorded.
+    pub original_present: bool,
+}
+
+/// Something a document is linked to, as a screen shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DocumentLinkView {
+    Transaction(LinkedTransaction),
+    /// The imported statement whose own file it is.
+    Statement(LinkedStatement),
+    /// A reconciliation whose statement it is.
+    Reconciliation(LinkedReconciliation),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedTransaction {
+    pub id: String,
+    pub date: String,
+    pub description: String,
+    /// What it moved: the sum of its debits, in its currency.
+    pub amount: String,
+    pub currency: CommodityView,
+    /// The accounts it touches, by path.
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedStatement {
+    pub id: String,
+    pub account: AccountRef,
+    pub file_name: String,
+    pub starts_on: Option<String>,
+    pub ends_on: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedReconciliation {
+    pub id: String,
+    pub account: AccountRef,
+    pub statement_date: String,
+}
+
+/// A document's original, to open or save.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentOriginalView {
+    pub file_name: String,
+    pub media_type: String,
+    /// The file's bytes, as base64.
+    pub content: String,
+}
+
+impl From<books_store::DocumentKind> for DocumentKind {
+    fn from(kind: books_store::DocumentKind) -> Self {
+        use books_store::DocumentKind as Stored;
+        match kind {
+            Stored::Receipt => DocumentKind::Receipt,
+            Stored::Invoice => DocumentKind::Invoice,
+            Stored::CreditNote => DocumentKind::CreditNote,
+            Stored::Statement => DocumentKind::Statement,
+            Stored::Contract => DocumentKind::Contract,
+            Stored::Other => DocumentKind::Other,
+        }
+    }
+}
+
+impl From<DocumentKind> for books_store::DocumentKind {
+    fn from(kind: DocumentKind) -> Self {
+        use books_store::DocumentKind as Stored;
+        match kind {
+            DocumentKind::Receipt => Stored::Receipt,
+            DocumentKind::Invoice => Stored::Invoice,
+            DocumentKind::CreditNote => Stored::CreditNote,
+            DocumentKind::Statement => Stored::Statement,
+            DocumentKind::Contract => Stored::Contract,
+            DocumentKind::Other => Stored::Other,
+        }
+    }
+}
+
+impl From<books_store::DocumentState> for DocumentState {
+    fn from(state: books_store::DocumentState) -> Self {
+        use books_store::DocumentState as Stored;
+        match state {
+            Stored::Waiting => DocumentState::Waiting,
+            Stored::Filed => DocumentState::Filed,
+            Stored::Superseded => DocumentState::Superseded,
+        }
+    }
+}
+
+impl From<DocumentState> for books_store::DocumentState {
+    fn from(state: DocumentState) -> Self {
+        use books_store::DocumentState as Stored;
+        match state {
+            DocumentState::Waiting => Stored::Waiting,
+            DocumentState::Filed => Stored::Filed,
+            DocumentState::Superseded => Stored::Superseded,
+        }
+    }
+}
+
+impl From<books_store::DocumentOrigin> for DocumentOrigin {
+    fn from(origin: books_store::DocumentOrigin) -> Self {
+        use books_store::DocumentOrigin as Stored;
+        match origin {
+            Stored::Added => DocumentOrigin::Added,
+            Stored::Dropped => DocumentOrigin::Dropped,
+            Stored::Pasted => DocumentOrigin::Pasted,
+            Stored::Folder => DocumentOrigin::Folder,
+            Stored::Statement => DocumentOrigin::Statement,
+        }
+    }
+}
+
+impl From<DocumentOrigin> for books_store::DocumentOrigin {
+    fn from(origin: DocumentOrigin) -> Self {
+        use books_store::DocumentOrigin as Stored;
+        match origin {
+            DocumentOrigin::Added => Stored::Added,
+            DocumentOrigin::Dropped => Stored::Dropped,
+            DocumentOrigin::Pasted => Stored::Pasted,
+            DocumentOrigin::Folder => Stored::Folder,
+            DocumentOrigin::Statement => Stored::Statement,
         }
     }
 }

@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, CsvLayoutId, Date, ReconcileState, RuleId, StatementId, StatementLineId,
-    TransactionId,
+    AccountId, Amount, CsvLayoutId, Date, DocumentId, ReconcileState, RuleId, StatementId,
+    StatementLineId, TransactionId,
 };
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params};
@@ -77,8 +77,8 @@ pub struct StatementRow {
     pub closing_balance: Option<Amount>,
     pub closing_date: Option<Date>,
     pub imported_at: Timestamp,
-    /// The original file, once documents arrive.
-    pub document_id: Option<String>,
+    /// The file as it was imported, kept as a document.
+    pub document_id: Option<DocumentId>,
 }
 
 /// One line of an imported statement.
@@ -207,7 +207,7 @@ impl Writer<'_> {
                 row.closing_balance.map(Amount::minor),
                 row.closing_date.map(|date| date.to_string()),
                 row.imported_at.to_string(),
-                row.document_id,
+                row.document_id.map(|id| id.to_string()),
             ],
         )?;
         Ok(())
@@ -840,7 +840,10 @@ fn read_statement(row: &Row<'_>) -> Result<StatementRow, StoreError> {
         closing_balance: row.get::<_, Option<i64>>(10)?.map(Amount::from_minor),
         closing_date: optional_date(row.get(11)?, "closing date")?,
         imported_at: parse(&imported, "import time")?,
-        document_id: row.get(13)?,
+        document_id: row
+            .get::<_, Option<String>>(13)?
+            .map(|id| parse(&id, "document id"))
+            .transpose()?,
     })
 }
 

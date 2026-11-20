@@ -113,6 +113,16 @@ function StatementTable({ statements, t }: { statements: StatementView[]; t: Tra
                     format: t(`importStatement.format.${statement.format}` as const),
                   })}
                 </span>
+                {statement.document && (
+                  <Link
+                    to="/documents/all"
+                    search={{ doc: statement.document.id }}
+                    className="statement-file statement-kept"
+                  >
+                    <Icon name="paperclip" size={18} />
+                    {t("statements.kept")}
+                  </Link>
+                )}
               </td>
               <td>
                 <Link to="/account/$accountId" params={{ accountId: statement.account.id }}>

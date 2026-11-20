@@ -1,14 +1,17 @@
 //! A transaction's history: every change set that touched it, and what each one changed,
-//! in terms a person recognises rather than as rows.
+//! in terms a person recognises rather than as rows. Documents linked to it and taken off it
+//! are part of it.
 
-use books_domain::{AccountId, Amount, CommodityId, ReconcileState, Scale, TransactionId};
-use books_store::{ChangeOp, ChangeRecord};
+use books_domain::{
+    AccountId, Amount, CommodityId, DocumentId, ReconcileState, Scale, TransactionId,
+};
+use books_store::{ChangeOp, ChangeRecord, Queries};
 use serde_json::{Map, Value};
 
 use crate::accounts::AccountIndex;
 use crate::api::{
-    ChangeSetView, FieldChange, SplitChange, SplitFieldChange, TransactionChange,
-    TransactionHistoryEntry, TransactionHistoryView,
+    ChangeSetView, DocumentChangeRef, FieldChange, SplitChange, SplitFieldChange,
+    TransactionChange, TransactionHistoryEntry, TransactionHistoryView,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -34,6 +37,7 @@ impl App {
         let mut describer = Describer {
             index: &index,
             currency_scale: None,
+            read: self.store.read(),
         };
 
         let entries = history
@@ -65,6 +69,8 @@ struct Describer<'a> {
     index: &'a AccountIndex,
     /// The transaction's currency as of the change being described, for its values.
     currency_scale: Option<Scale>,
+    /// The book as it is now, for the titles of documents linked and unlinked.
+    read: Queries<'a>,
 }
 
 impl Describer<'_> {
@@ -105,8 +111,26 @@ impl Describer<'_> {
                 out.push(TransactionChange::SplitRemoved(self.split(&before)));
             }
             ("split", ChangeOp::Update) => self.split_update(&before, &after, out),
+            ("txn_document", ChangeOp::Insert) => {
+                out.push(TransactionChange::DocumentLinked(self.document(&after)));
+            }
+            ("txn_document", ChangeOp::Delete) => {
+                out.push(TransactionChange::DocumentUnlinked(self.document(&before)));
+            }
             _ => {}
         }
+    }
+
+    /// The document a link was to, with its title if it is still in the book.
+    fn document(&self, row: &Map<String, Value>) -> DocumentChangeRef {
+        let id = text(row, "document_id");
+        let title = id
+            .parse::<DocumentId>()
+            .ok()
+            .and_then(|id| self.read.document(id).ok().flatten())
+            .map(|row| crate::documents::display_title(&row))
+            .unwrap_or_default();
+        DocumentChangeRef { id, title }
     }
 
     fn split(&self, row: &Map<String, Value>) -> SplitChange {
@@ -184,7 +208,7 @@ impl Describer<'_> {
     }
 }
 
-fn image(json: Option<&str>) -> Map<String, Value> {
+pub(crate) fn image(json: Option<&str>) -> Map<String, Value> {
     match json.and_then(|text| serde_json::from_str::<Value>(text).ok()) {
         Some(Value::Object(fields)) => fields,
         _ => Map::new(),
@@ -193,7 +217,7 @@ fn image(json: Option<&str>) -> Map<String, Value> {
 
 /// A column's value as text: empty for a missing column or a null, as a column added by a
 /// later schema version reads in an older record.
-fn text(row: &Map<String, Value>, column: &str) -> String {
+pub(crate) fn text(row: &Map<String, Value>, column: &str) -> String {
     match row.get(column) {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(text)) => text.clone(),

@@ -15,6 +15,7 @@ mod app;
 mod bindings;
 mod budgets;
 mod chart;
+mod documents;
 mod environment;
 mod error;
 mod filter;

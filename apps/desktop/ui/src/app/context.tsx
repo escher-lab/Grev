@@ -57,6 +57,13 @@ export const keys = {
   /** One budget against what happened: a period, or the year it falls in, as of a day. */
   budget: (id: string, period: number, span: string, today: string) =>
     ["book", "budget", id, period, span, today] as const,
+  /** Everything about documents, so one instruction refreshes all of it. */
+  documents: ["book", "documents"],
+  /** One window of documents: which stand where, of which kind, under one filter. */
+  documentRows: (state: string, kind: string, filter: string) =>
+    ["book", "documents", "rows", state, kind, filter] as const,
+  document: (id: string) => ["book", "documents", "one", id] as const,
+  documentHistory: (id: string) => ["book", "documents", "history", id] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

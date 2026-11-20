@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::changes::{self, StoredChangeSet};
 use crate::error::StoreError;
+use crate::originals::Found;
 use crate::store::Store;
 
 /// Something wrong with a book. A healthy book has none.
@@ -51,6 +52,25 @@ pub enum Problem {
     ReconciledSplitAstray {
         split: String,
     },
+    /// A document's original is not in the documents folder.
+    OriginalMissing {
+        document: String,
+    },
+    /// A document's original is there, but not of the size its record gives.
+    OriginalWrongSize {
+        document: String,
+        expected: u64,
+        found: u64,
+    },
+    /// A document's original no longer has the content its hash names: it has been altered.
+    OriginalAltered {
+        document: String,
+    },
+    /// A statement or a reconciliation keeps a document that is not in the book.
+    DocumentAstray {
+        table: String,
+        row: String,
+    },
 }
 
 impl Problem {
@@ -67,6 +87,10 @@ impl Problem {
             Problem::OpenChangeSet => "verify.open_change_set",
             Problem::BalanceOutOfStep { .. } => "verify.balance_out_of_step",
             Problem::ReconciledSplitAstray { .. } => "verify.reconciled_split_astray",
+            Problem::OriginalMissing { .. } => "verify.original_missing",
+            Problem::OriginalWrongSize { .. } => "verify.original_wrong_size",
+            Problem::OriginalAltered { .. } => "verify.original_altered",
+            Problem::DocumentAstray { .. } => "verify.document_astray",
         }
     }
 }
@@ -107,6 +131,25 @@ impl fmt::Display for Problem {
             Problem::ReconciledSplitAstray { split } => write!(
                 f,
                 "split {split} is counted by a reconciliation but is not reconciled in its account"
+            ),
+            Problem::OriginalMissing { document } => {
+                write!(f, "the original of document {document} is missing")
+            }
+            Problem::OriginalWrongSize {
+                document,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the original of document {document} is {found} bytes, but its record says {expected}"
+            ),
+            Problem::OriginalAltered { document } => write!(
+                f,
+                "the original of document {document} has been altered since it was added"
+            ),
+            Problem::DocumentAstray { table, row } => write!(
+                f,
+                "a row in `{table}` ({row}) keeps a document that is not in the book"
             ),
         }
     }
@@ -198,6 +241,28 @@ impl Store {
             problems.push(Problem::ReconciledSplitAstray { split: row.get(0)? });
         }
 
+        // A statement's file and a reconciliation's statement are kept in columns that cannot
+        // be foreign keys.
+        let mut statement = conn.prepare(
+            "SELECT 'statement', s.id FROM statement s
+              WHERE s.document_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM document d WHERE d.id = s.document_id)
+             UNION ALL
+             SELECT 'reconciliation', r.id FROM reconciliation r
+              WHERE r.document_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM document d WHERE d.id = r.document_id)
+              ORDER BY 1, 2",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::DocumentAstray {
+                table: row.get(0)?,
+                row: row.get(1)?,
+            });
+        }
+
+        self.verify_originals(false, &mut problems)?;
+
         let open: Option<i64> = conn.query_row(
             "SELECT change_set_seq FROM change_context WHERE id = 1",
             [],
@@ -209,6 +274,43 @@ impl Store {
 
         self.verify_history(&mut problems)?;
         Ok(problems)
+    }
+
+    /// Checks every document's original against its hash, reading each one whole. Slower than
+    /// [`Store::verify`], which only checks that each is there at its size.
+    pub fn verify_originals_fully(&self) -> Result<Vec<Problem>, StoreError> {
+        let mut problems = Vec::new();
+        self.verify_originals(true, &mut problems)?;
+        Ok(problems)
+    }
+
+    /// Checks that every document's original is in place at its size, and if `fully`, that its
+    /// content still has its hash.
+    fn verify_originals(&self, fully: bool, problems: &mut Vec<Problem>) -> Result<(), StoreError> {
+        let mut statement = self
+            .conn()
+            .prepare("SELECT id, hash, media_type, size FROM document ORDER BY id")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let document: String = row.get(0)?;
+            let hash: String = row.get(1)?;
+            let media_type: String = row.get(2)?;
+            let size = u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default();
+            match self.originals().check(&hash, &media_type, size)? {
+                Found::Missing => problems.push(Problem::OriginalMissing { document }),
+                Found::OtherSize(found) => problems.push(Problem::OriginalWrongSize {
+                    document,
+                    expected: size,
+                    found,
+                }),
+                Found::Present => {
+                    if fully && self.originals().rehash(&hash, &media_type)? == Some(false) {
+                        problems.push(Problem::OriginalAltered { document });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Recomputes every change set's seal and follows each device's chain from its start.

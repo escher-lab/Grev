@@ -662,6 +662,12 @@ const RowBody = memo(function RowBody(props: {
         <td data-field="description" className="register-text">
           {row.description}
           {row.memo && <span className="muted"> · {row.memo}</span>}
+          {row.documents > 0 && (
+            <span className="register-clip">
+              <Icon name="paperclip" size={16} />
+              <span className="sr-only">, {t("register.documents", { count: row.documents })}</span>
+            </span>
+          )}
         </td>
         <td data-field="account" className="register-text">
           <OtherSide row={row} t={t} />
