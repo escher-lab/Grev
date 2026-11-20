@@ -9,6 +9,9 @@ import { type Transport, toEngineError } from "./client";
 /** The event the shell sends to every window after a command alters the book. */
 const BOOK_CHANGED = "book-changed";
 
+/** The event the shell sends to every window as each document is read, with its hash. */
+const DOCUMENTS_READ = "documents-read";
+
 export function tauriTransport(): Transport {
   async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
     try {
@@ -32,23 +35,30 @@ export function tauriTransport(): Transport {
     openOriginal: (id) => call("open_original", { id }),
 
     onChanged(listener) {
-      // Subscribing is asynchronous. If the caller stops before it completes, stop as
-      // soon as it does.
-      let stopped = false;
-      let stop: (() => void) | undefined;
-      void listen<BookChanged>(BOOK_CHANGED, (event) => listener(event.payload)).then(
-        (unlisten) => {
-          if (stopped) {
-            unlisten();
-          } else {
-            stop = unlisten;
-          }
-        },
-      );
-      return () => {
-        stopped = true;
-        stop?.();
-      };
+      return subscribe<BookChanged>(BOOK_CHANGED, listener);
     },
+
+    onRead(listener) {
+      return subscribe<string>(DOCUMENTS_READ, listener);
+    },
+  };
+}
+
+/** Listens for one of the shell's events. Returns a function that stops listening. */
+function subscribe<Payload>(name: string, listener: (payload: Payload) => void): () => void {
+  // Subscribing is asynchronous. If the caller stops before it completes, stop as soon as
+  // it does.
+  let stopped = false;
+  let stop: (() => void) | undefined;
+  void listen<Payload>(name, (event) => listener(event.payload)).then((unlisten) => {
+    if (stopped) {
+      unlisten();
+    } else {
+      stop = unlisten;
+    }
+  });
+  return () => {
+    stopped = true;
+    stop?.();
   };
 }

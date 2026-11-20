@@ -14,12 +14,13 @@ use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
     AccountKind, AccountsView, AddDocuments, AddedDocuments, BookView, BudgetInput,
     BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, Command,
-    CommandResult, CreateAccount, DocumentFile, DocumentKind, DocumentOrigin, DocumentState,
-    DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines, FinishReconciliation,
-    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit,
-    OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel, ReconcileQuery, ReconcileState,
-    ReconcileView, ReconciliationRef, RegisterQuery, RegisterView, RepeatView, ScheduleDay,
-    SchedulesView, StatementFile, StatementReading, TargetId, VerifyView,
+    CommandResult, CreateAccount, DocumentFile, DocumentIds, DocumentKind, DocumentOrigin,
+    DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
+    FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
+    InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
+    ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery,
+    RegisterView, RepeatView, ScheduleDay, SchedulesView, StatementFile, StatementReading,
+    TargetId, VerifyView,
 };
 use books_app::{
     App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
@@ -136,6 +137,15 @@ enum Commands {
         /// A transaction to link them to, by id. They are then filed.
         #[arg(long)]
         transaction: Option<String>,
+        /// Read them before returning: their text, pages and any e-invoice's data.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Read documents again: their text, pages and any e-invoice's data.
+    ReadDocumentsAgain {
+        dir: PathBuf,
+        /// The documents, by id. All of them if none are given.
+        ids: Vec<String>,
     },
     /// List the book's documents, newest first.
     Documents {
@@ -149,6 +159,22 @@ enum Commands {
         /// The most to list.
         #[arg(long, default_value_t = 50)]
         limit: u32,
+    },
+    /// Write made-up receipts and invoices, for trying the documents screens and for the
+    /// text recognition trial: each as a PDF, a picture in one look (clean, scanned,
+    /// photographed or thermal paper) and a JSON file of what it says. The same seed makes
+    /// the same files.
+    SampleDocuments {
+        /// The folder to write them in.
+        dir: PathBuf,
+        /// The text recognition trial's set: 120 documents, thirty in each of four locales.
+        #[arg(long)]
+        trial: bool,
+        /// How many to make, when not the trial's set.
+        #[arg(long, default_value_t = 12)]
+        count: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
     },
     /// Make a new book from a GnuCash file. The GnuCash file is only read.
     Import {
@@ -301,6 +327,10 @@ enum Commands {
         #[arg(long, default_value_t = 4319)]
         port: u16,
     },
+    /// The reading helper: reads the files given on standard input and answers on standard
+    /// output. The program starts it itself; a person has no need to.
+    #[command(hide = true)]
+    ReadDocuments,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -412,6 +442,8 @@ fn parse_split(text: &str) -> Result<NewSplit, String> {
 enum Failure {
     /// The engine refused the request.
     Engine(AppError),
+    /// A document could not be read or made.
+    Reader(books_reader::Failure),
     /// A file or folder could not be used.
     Io { what: String, source: io::Error },
     /// The command line left out something the command needs.
@@ -421,6 +453,12 @@ enum Failure {
 impl From<AppError> for Failure {
     fn from(error: AppError) -> Self {
         Failure::Engine(error)
+    }
+}
+
+impl From<books_reader::Failure> for Failure {
+    fn from(error: books_reader::Failure) -> Self {
+        Failure::Reader(error)
     }
 }
 
@@ -437,6 +475,7 @@ impl Failure {
     fn report(&self, json: bool) {
         let (code, message) = match self {
             Failure::Engine(error) => (error.code(), error.to_string()),
+            Failure::Reader(error) => (error.code, error.to_string()),
             Failure::Io { what, source } => ("cli.io", format!("{what}: {source}")),
             Failure::Usage(message) => ("cli.usage", message.clone()),
         };
@@ -573,6 +612,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             files,
             kind,
             transaction,
+            wait,
         } => {
             let mut app = open(dir)?;
             let mut offered = Vec::with_capacity(files.len());
@@ -596,6 +636,30 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     .map(|id| DocumentTargetRef::Transaction(TargetId { id: id.clone() })),
             }))?;
             print(json, &outcome, || render_outcome(&outcome));
+            if *wait && let CommandResult::DocumentsAdded(added) = &outcome.result {
+                read_now(&app, &added.added)?;
+            }
+        }
+        Commands::ReadDocumentsAgain { dir, ids } => {
+            let mut app = open(dir)?;
+            let ids = if ids.is_empty() {
+                app.documents_view(&DocumentsQuery {
+                    filter: String::new(),
+                    state: None,
+                    kind: None,
+                    offset: 0,
+                    limit: u32::MAX,
+                })?
+                .rows
+                .into_iter()
+                .map(|row| row.id)
+                .collect()
+            } else {
+                ids.clone()
+            };
+            let outcome = app.dispatch(Command::ReadAgain(DocumentIds { ids: ids.clone() }))?;
+            print(json, &outcome, || render_outcome(&outcome));
+            read_now(&app, &ids)?;
         }
         Commands::Documents {
             dir,
@@ -611,6 +675,52 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 limit: *limit,
             })?;
             print(json, &view, || render_documents(&view));
+        }
+        Commands::SampleDocuments {
+            dir,
+            trial,
+            count,
+            seed,
+        } => {
+            use books_reader::samples;
+
+            let started = std::time::Instant::now();
+            let pdfium = books_reader::pdf::pdfium(&books_reader::native_folders())?;
+            let set = if *trial {
+                samples::trial_set(*seed)
+            } else {
+                samples::mixed_set(*count, *seed)
+            };
+            std::fs::create_dir_all(dir)
+                .map_err(Failure::io(format!("could not create {}", dir.display())))?;
+            for (locale, kind, look, seed) in &set {
+                let sample = samples::sample(pdfium, *locale, *kind, *look, *seed)?;
+                let truth = serde_json::to_string_pretty(&sample.truth)
+                    .expect("what a sample says can always be written as JSON");
+                let files = sample
+                    .files
+                    .iter()
+                    .map(|(extension, bytes)| (*extension, bytes.as_slice()))
+                    .chain([("json", truth.as_bytes())]);
+                for (extension, bytes) in files {
+                    let path = dir.join(format!("{}.{extension}", sample.name));
+                    std::fs::write(&path, bytes)
+                        .map_err(Failure::io(format!("could not write {}", path.display())))?;
+                }
+            }
+            let report = SampleDocumentsReport {
+                documents: set.len(),
+                seconds: started.elapsed().as_secs_f64(),
+            };
+            print(json, &report, || {
+                format!(
+                    "Wrote {} made-up documents to {}, each as a PDF and a picture of it, or \
+                     an e-invoice, with a file of what it says, in {:.1} s.\n",
+                    report.documents,
+                    dir.display(),
+                    report.seconds
+                )
+            });
         }
         Commands::Import { file, dir } => {
             let (_app, report) = App::import_gnucash(dir, file, identity()?)?;
@@ -937,11 +1047,57 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         },
         #[cfg(feature = "dev-server")]
         Commands::Serve { dir, port } => {
-            serve::serve(open(dir)?, *port)
+            serve::serve(open(dir)?, *port, Box::new(reading_helper()?))
                 .map_err(Failure::io(format!("could not serve on port {port}")))?;
         }
+        Commands::ReadDocuments => return Ok(books_reader::helper::run()),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The reading helper: this program, started again with the hidden command.
+pub(crate) fn reading_helper() -> Result<books_reader::HelperReader, Failure> {
+    let program = std::env::current_exe().map_err(Failure::io("could not find this program"))?;
+    Ok(books_reader::HelperReader::new(
+        program,
+        vec!["read-documents".to_owned()],
+    ))
+}
+
+/// Reads documents before returning, and says how each went.
+fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
+    let mut helper = reading_helper()?;
+    app.read_now(&mut helper, ids)?;
+    for id in ids {
+        let view = app.document_view(id)?;
+        let title = if view.title.is_empty() {
+            &view.file_name
+        } else {
+            &view.title
+        };
+        let reading = &view.reading;
+        match reading.status {
+            ReadingStatus::Read if reading.page_count == 0 => {
+                println!("Read {title}: an e-invoice.");
+            }
+            ReadingStatus::Read => println!(
+                "Read {title}: {} of {} page(s){}.",
+                reading.pages.len(),
+                reading.page_count,
+                if reading.invoice.is_some() {
+                    ", and the e-invoice it carries"
+                } else {
+                    ""
+                }
+            ),
+            ReadingStatus::NothingToRead => println!("{title} has no text to read."),
+            _ => println!(
+                "Could not read {title}: {}.",
+                reading.code.as_deref().unwrap_or("no reason given")
+            ),
+        }
+    }
+    Ok(())
 }
 
 fn identity() -> Result<Identity, Failure> {
@@ -979,6 +1135,13 @@ fn print<T: Serialize>(json: bool, value: &T, render: impl FnOnce() -> String) {
 struct SampleReport {
     transactions: u32,
     account: &'static str,
+    seconds: f64,
+}
+
+/// What `books sample-documents` made, for `--json`.
+#[derive(Serialize)]
+struct SampleDocumentsReport {
+    documents: usize,
     seconds: f64,
 }
 
@@ -1407,9 +1570,17 @@ fn render_documents(view: &DocumentsView) -> String {
             DocumentState::Filed => "filed",
             DocumentState::Superseded => "superseded",
         };
+        let reading = match row.reading {
+            ReadingStatus::Waiting => "to read",
+            ReadingStatus::Reading => "reading",
+            ReadingStatus::Read => "read",
+            ReadingStatus::Failed => "unreadable",
+            ReadingStatus::NothingToRead => "",
+            ReadingStatus::NotRead => "not read",
+        };
         let _ = writeln!(
             out,
-            "  {date}  {:<10}  {:<10}  {:<40}  {:>14}  {} link(s)",
+            "  {date}  {:<10}  {:<10}  {:<40}  {:>14}  {} link(s)  {reading}",
             kind_name(row.kind),
             state,
             row.title,
@@ -1521,6 +1692,9 @@ fn render_outcome(outcome: &Outcome) -> String {
         }
         CommandResult::DocumentsDeleted(counted) => {
             format!("Deleted {} document(s).\n", counted.count)
+        }
+        CommandResult::ReadingAgain(counted) => {
+            format!("Put {} document(s) back to be read.\n", counted.count)
         }
         CommandResult::Undone(action) => {
             format!(

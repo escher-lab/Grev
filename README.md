@@ -3,14 +3,16 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 2, everyday money.** You can import a GnuCash book, then work in each
-account's register: enter and change transactions in place, split them across accounts,
-autocomplete from earlier ones, filter and search, mark them cleared, delete them, undo
-and redo anything, and see the history of every transaction and of the whole book. Bank
-statements come into one inbox, where each line waits with a proposal of where it goes;
-accounts are reconciled against statements; transactions that repeat are entered from
-schedules; and budgets set what you plan against what you do. Reports, documents and
-investments come next.
+**Status: milestone 3, documents, under way.** You can import a GnuCash book, then work in
+each account's register: enter and change transactions in place, split them across
+accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
+them, undo and redo anything, and see the history of every transaction and of the whole
+book. Bank statements come into one inbox, where each line waits with a proposal of where
+it goes; accounts are reconciled against statements; transactions that repeat are entered
+from schedules; and budgets set what you plan against what you do. Receipts, invoices and
+statements are kept with the book, unchanged, and read on this computer: their text, their
+pages and an e-invoice's own data. Proposals from what they say, search and keeping periods
+come next in this milestone; reports and investments after it.
 
 ## How it is built
 
@@ -21,6 +23,8 @@ investments come next.
 | Command line        | `crates/books-cli`       | The same commands and queries from a terminal                                                                        |
 | Application service | `crates/books-app`       | The one entry point: run a command, answer a query                                                                   |
 | Import              | `crates/books-import`    | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
+| Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly, and the cache of it all. No native code              |
+| Reading             | `crates/books-reader`    | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
 | Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
 | Domain              | `crates/books-domain`    | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
 
@@ -110,6 +114,61 @@ words. What happened is added up from the ledger whenever it is shown.
 Importing a GnuCash book brings across its schedules with fixed amounts and its budgets by
 the month, quarter or year; any others are listed with why.
 
+## Documents
+
+Receipts, invoices and statements are kept with the book. Drop files anywhere on the
+Documents screen, paste them, or choose them; each original is kept unchanged in the book's
+`documents/` folder under its BLAKE3 hash, so the same file is never kept twice. A
+document's details are its record in the book, with a history and undo like everything
+else; a document links to transactions, and a reconciliation keeps the bank's statement.
+An imported statement keeps its file as a document.
+
+Documents are read in the background, on this computer, as soon as they arrive:
+
+- **PDFs** give the text they carry, with where each word is. A page with none, a scan, is
+  drawn at 300 dpi and read by text recognition.
+- **Photos and scans** (JPEG, PNG, TIFF with every page, WebP, GIF, BMP, and HEIC where
+  Windows' HEIF extension is installed) are turned the way the camera says and read by text
+  recognition.
+- **E-invoices** are read exactly, not guessed: CII (Factur-X, ZUGFeRD, XRechnung) and UBL
+  (XRechnung, Peppol BIS), on their own or inside a PDF. All 86 files of the XRechnung test
+  suite read with their number, date, currency, seller, total and amount due.
+
+Each page is drawn for the viewer and the first made into a thumbnail. What reading finds
+goes in `cache/` beside the book, never in the book itself: deleting the cache costs only
+the time to read everything again.
+
+Reading runs in a helper process, the program started again with a hidden argument. It is
+given a file's bytes and answers with what it found; it never sees a path and never opens
+the book. A file that makes it crash, hang (no page in 30 s) or hold more than 1 GiB fails
+on its own, as "Could not be read" with the reason, and the next file is read by a new
+helper. The helper is not yet a sandbox: running it with lowered rights comes before the
+first release.
+
+### Text recognition
+
+Two engines were tried on the same pictures, on this computer (Ryzen 9 7945HX, optimized
+build): 120 made-up receipts and invoices in US and UK English, German and French, each
+clean, scanned, photographed on a table or printed on thermal paper (`books
+sample-documents --trial`), and the 100 photographed receipts of CORD v2's test set (CC BY
+4.0), which are annotated only in part, so for them only the words found count.
+
+| Engine                                      | Character errors | Words found | Date | Total | Date and total | Per page | Peak memory |
+| ------------------------------------------- | ---------------: | ----------: | ---: | ----: | -------------: | -------: | ----------: |
+| Windows OCR (built into Windows)            |             2.9% |       71.7% |  99% |   57% |            69% |    90 ms |      289 MB |
+| PaddleOCR PP-OCRv5 mobile, Latin (via rten) |             0.4% |       93.1% | 100% |   96% |           100% |   565 ms |      543 MB |
+
+Windows' engine misread every pound sign (£19.09 as "El 9.09"), and found under half the
+words on CORD's smaller photos. PaddleOCR read dates and totals as well or better, so it is
+the one engine everywhere; it adds 12.9 MB of models to the app. To run the trial again,
+or on your own receipts (a picture and a JSON file of its `lines` each; nothing leaves the
+computer):
+
+```
+cargo run --release -p books-cli -- sample-documents ./trial --trial
+cargo run --release -p books-reader --features windows-ocr --example ocr-trial -- ./trial
+```
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -165,6 +224,7 @@ You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build t
 
 ```
 pnpm install
+node tools/native/fetch.mjs
 cargo test --workspace
 pnpm --filter @books/ui test
 pnpm --filter @books/desktop tauri dev
@@ -214,6 +274,22 @@ After changing a type in `crates/books-app/src/api.rs`, regenerate the interface
 
 ```
 cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
+```
+
+`tools/native/fetch.mjs` downloads what reading documents needs at run time: PDFium
+(chromium/8125) and PaddleOCR's two models. Each comes from a pinned release, is checked
+against its SHA-256, and is placed beside the built programs. Without them the app works,
+and says that documents cannot be read. Tests that need them say so and pass, unless
+`BOOKS_REQUIRE_NATIVE` is set.
+
+Documents from a terminal:
+
+```
+cargo run -p books-cli -- add-document ./my-book ./receipt.pdf --wait
+cargo run -p books-cli -- documents ./my-book
+cargo run -p books-cli -- read-documents-again ./my-book
+cargo run -p books-cli -- verify ./my-book --originals
+cargo run -p books-cli -- sample-documents ./made-up --count 12
 ```
 
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an

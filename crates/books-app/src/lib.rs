@@ -23,6 +23,7 @@ mod history;
 mod import;
 mod inbox;
 mod learn;
+mod reading;
 mod reconcile;
 mod register;
 mod rules;

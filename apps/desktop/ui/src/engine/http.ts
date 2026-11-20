@@ -60,6 +60,18 @@ export function httpTransport(base = "/api"): Transport {
         source.close();
       };
     },
+
+    onRead(listener) {
+      const source = new EventSource(`${base}/events`);
+      const onMessage = (event: MessageEvent<string>) => {
+        listener((JSON.parse(event.data) as { hash: string }).hash);
+      };
+      source.addEventListener("read", onMessage);
+      return () => {
+        source.removeEventListener("read", onMessage);
+        source.close();
+      };
+    },
   };
 }
 

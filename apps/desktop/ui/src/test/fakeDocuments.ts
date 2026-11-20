@@ -1,5 +1,6 @@
 // The stand-in engine's documents: two waiting to be reviewed and one filed with a transaction,
-// enough for the documents screens and the register's paperclip.
+// enough for the documents screens and the register's paperclip. One has been read, one could
+// not be, and the filed one is an e-invoice with two pages.
 
 import type {
   Answer,
@@ -11,8 +12,14 @@ import type {
   DocumentState,
   DocumentSummary,
   DocumentView,
+  InvoiceView,
   Query,
+  ReadingStatus,
 } from "../engine";
+
+/** A picture small enough to write here: one pixel, as a PNG. */
+const PIXEL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 interface FakeDocument {
   id: string;
@@ -28,7 +35,34 @@ interface FakeDocument {
   notes: string;
   addedAt: string;
   transactions: string[];
+  reading: ReadingStatus;
+  /** Why it could not be read. */
+  code: string | null;
+  /** The text read from each page. */
+  pages: string[];
+  invoice: InvoiceView | null;
 }
+
+const ELECTRICITY: InvoiceView = {
+  syntax: "CII",
+  profile: "urn:cen.eu:en16931:2017",
+  creditNote: false,
+  number: "INV-2026-1107",
+  issuedOn: "2026-11-02",
+  dueOn: "2026-12-02",
+  currency: "USD",
+  seller: { name: "Bright Power Ltd", vatId: "GB987654321", country: "GB" },
+  buyer: { name: "Sam Taylor", vatId: null, country: null },
+  net: "66.67",
+  tax: "13.33",
+  gross: "80.00",
+  due: "80.00",
+  taxes: [],
+  iban: "GB33QQQQ99012312345678",
+  bic: null,
+  reference: "INV-2026-1107",
+  lines: [{ name: "Energy used", quantity: "1", unitPrice: "66.67", net: "66.67" }],
+};
 
 function seed(): FakeDocument[] {
   return [
@@ -46,6 +80,10 @@ function seed(): FakeDocument[] {
       notes: "",
       addedAt: "2026-11-15T09:00:00Z",
       transactions: [],
+      reading: "read",
+      code: null,
+      pages: ["Corner Grocer\n14/11/2026\nTotal 54.20"],
+      invoice: null,
     },
     {
       id: "d2",
@@ -61,6 +99,10 @@ function seed(): FakeDocument[] {
       notes: "",
       addedAt: "2026-11-16T09:00:00Z",
       transactions: [],
+      reading: "failed",
+      code: "document.unreadable",
+      pages: [],
+      invoice: null,
     },
     {
       id: "d3",
@@ -76,6 +118,10 @@ function seed(): FakeDocument[] {
       notes: "",
       addedAt: "2026-11-03T09:00:00Z",
       transactions: ["t2"],
+      reading: "read",
+      code: null,
+      pages: ["Bright Power Ltd\nInvoice INV-2026-1107", "Total due 80.00"],
+      invoice: ELECTRICITY,
     },
   ];
 }
@@ -117,6 +163,7 @@ export function fakeDocuments(currency: CommodityView) {
     currency: document.total ? currency.code : null,
     links: document.transactions.length,
     addedAt: document.addedAt,
+    reading: document.reading,
   });
 
   const view = (document: FakeDocument): DocumentView => ({
@@ -151,6 +198,23 @@ export function fakeDocuments(currency: CommodityView) {
       accounts: ["Assets:Checking", "Expenses:Utilities"],
     })),
     originalPresent: true,
+    reading: {
+      status: document.reading,
+      code: document.code,
+      pageCount: document.pages.length,
+      pages: document.pages.map((_, index) => ({
+        number: index + 1,
+        width: 595,
+        height: 842,
+        source: "text",
+        picture: true,
+      })),
+      engine: null,
+      text: document.pages.map((page) => `${page}\n`).join("\n"),
+      invoice: document.invoice,
+      readAt: document.reading === "read" ? "2026-11-16T09:01:00Z" : null,
+      thumbnail: document.reading === "read",
+    },
   });
 
   const setState = (ids: readonly string[], from: DocumentState, to: DocumentState) => {
@@ -195,6 +259,10 @@ export function fakeDocuments(currency: CommodityView) {
                 notes: "",
                 addedAt: "2026-11-19T09:00:00Z",
                 transactions: command.link?.type === "transaction" ? [command.link.id] : [],
+                reading: "waiting",
+                code: null,
+                pages: [],
+                invoice: null,
               },
               ...documents,
             ];
@@ -240,6 +308,12 @@ export function fakeDocuments(currency: CommodityView) {
           documents = documents.filter((document) => !command.ids.includes(document.id));
           return { type: "documentsDeleted", count: before - documents.length };
         }
+        case "readAgain": {
+          for (const id of command.ids) {
+            Object.assign(find(id), { reading: "waiting", code: null });
+          }
+          return { type: "readingAgain", count: command.ids.length };
+        }
         default:
           return null;
       }
@@ -271,6 +345,12 @@ export function fakeDocuments(currency: CommodityView) {
             filed: documents.filter((document) => document.state === "filed").length,
             superseded: 0,
             ignored: [],
+            reading: {
+              on: true,
+              waiting: documents.filter(
+                (document) => document.reading === "waiting" || document.reading === "reading",
+              ).length,
+            },
           };
         }
         case "document":
@@ -293,6 +373,34 @@ export function fakeDocuments(currency: CommodityView) {
               },
             ],
           };
+        case "documentPage": {
+          const document = find(query.id);
+          const text = document.pages[query.page - 1];
+          if (text === undefined) {
+            throw { code: "document.page_not_found", message: "no such page", details: {} };
+          }
+          return {
+            type: "documentPage",
+            number: query.page,
+            picture: PIXEL,
+            width: 1400,
+            height: 1981,
+            lines: text.split("\n").map((line, index) => ({
+              text: line,
+              x: 1000,
+              y: 1000 + index * 400,
+              width: 5000,
+              height: 300,
+            })),
+          };
+        }
+        case "documentThumbnail": {
+          const document = find(query.id);
+          return {
+            type: "documentThumbnail",
+            picture: document.reading === "read" ? PIXEL : null,
+          };
+        }
         case "documentOriginal": {
           const document = find(query.id);
           return {

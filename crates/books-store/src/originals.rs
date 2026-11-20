@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::StoreError;
 
@@ -63,12 +63,14 @@ pub enum Found {
     OtherSize(u64),
 }
 
-/// Where a book's originals are kept.
+/// Where a book's originals are kept. A copy refers to the same originals, so that documents
+/// can be read on a thread of their own.
+#[derive(Clone)]
 pub enum Originals {
     /// A book on disk: its documents folder, made when the first original arrives.
     Folder(PathBuf),
     /// A book held in memory, for tests and trying things out: its originals are too.
-    Memory(Mutex<HashMap<String, Vec<u8>>>),
+    Memory(Arc<Mutex<HashMap<String, Vec<u8>>>>),
 }
 
 impl Originals {
@@ -77,7 +79,7 @@ impl Originals {
     }
 
     pub(crate) fn in_memory() -> Self {
-        Originals::Memory(Mutex::new(HashMap::new()))
+        Originals::Memory(Arc::new(Mutex::new(HashMap::new())))
     }
 
     /// Where the original with this hash is kept, for a book on disk.

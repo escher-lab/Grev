@@ -2,8 +2,8 @@
 // is, and what came of adding some.
 
 import { Icon, type IconName } from "../../components/Icon";
-import type { DocumentKind, DocumentState } from "../../engine";
-import type { MessageId, Translate } from "../../i18n";
+import type { DocumentKind, DocumentState, ReadingStatus } from "../../engine";
+import { type MessageId, type Translate, translateOr } from "../../i18n";
 import type { Added } from "./data";
 
 export const KIND_NAMES: Record<DocumentKind, MessageId> = {
@@ -29,6 +29,39 @@ export function DocumentStatus({ state, t }: { state: DocumentState; t: Translat
       <Icon name={shown.icon} size={18} />
       {t(shown.word)}
     </span>
+  );
+}
+
+const READING: Partial<Record<ReadingStatus, { icon: IconName; word: MessageId; tone: string }>> = {
+  waiting: { icon: "history", word: "documents.reading.waiting", tone: "" },
+  reading: { icon: "eye", word: "documents.reading.reading", tone: "" },
+  failed: { icon: "warning", word: "documents.reading.failed", tone: "status-warning" },
+};
+
+/**
+ * How far reading a document has got, as an icon and a word, while it waits, is being read,
+ * or could not be read. A document read, or with nothing to read, shows nothing.
+ */
+export function ReadingMark({ status, t }: { status: ReadingStatus; t: Translate }) {
+  const shown = READING[status];
+  if (!shown) {
+    return null;
+  }
+  return (
+    <span className={`status reading-mark ${shown.tone}`.trim()}>
+      <Icon name={shown.icon} size={18} />
+      {t(shown.word)}
+    </span>
+  );
+}
+
+/** Why a document could not be read, in words. */
+export function readingReason(t: Translate, code: string | null): string {
+  const reason = code ?? "";
+  return translateOr(
+    t,
+    `document.reading.why.${reason}`,
+    t("document.reading.why.other", { code: reason }),
   );
 }
 

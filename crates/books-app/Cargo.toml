@@ -15,6 +15,7 @@ books-docs = { workspace = true }
 books-domain = { workspace = true }
 books-import = { workspace = true }
 books-store = { workspace = true }
+rusqlite = { workspace = true }
 directories = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }

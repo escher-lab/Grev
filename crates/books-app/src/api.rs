@@ -87,6 +87,9 @@ pub enum Command {
     ReturnDocuments(DocumentIds),
     /// Take documents out of the book. Their originals stay, so this can be undone.
     DeleteDocuments(DocumentIds),
+    /// Read documents again, in the background. Nothing in the book changes, so this records
+    /// nothing and has nothing to undo.
+    ReadAgain(DocumentIds),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -287,6 +290,8 @@ pub enum CommandResult {
     DocumentsFiled(Counted),
     DocumentsReturned(Counted),
     DocumentsDeleted(Counted),
+    /// Documents put back in the queue to be read.
+    ReadingAgain(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -376,6 +381,10 @@ pub enum Query {
     DocumentOriginal(DocumentQuery),
     /// Everything ever done to one document.
     DocumentHistory(DocumentQuery),
+    /// One page of a document as reading drew it, with its lines of text.
+    DocumentPage(DocumentPageQuery),
+    /// A document's thumbnail, once it has been read.
+    DocumentThumbnail(DocumentQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -445,6 +454,8 @@ pub enum Answer {
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
     DocumentHistory(DocumentHistoryView),
+    DocumentPage(DocumentPageView),
+    DocumentThumbnail(DocumentThumbnailView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2641,6 +2652,35 @@ pub struct DocumentsView {
     pub superseded: u32,
     /// Filter terms that could not be understood and were left out.
     pub ignored: Vec<String>,
+    /// Whether documents are being read here, and how many wait.
+    pub reading: ReadingProgress,
+}
+
+/// Whether documents are being read here, and how many wait to be, the one being read
+/// included. The command line reads none unless asked to.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingProgress {
+    pub on: bool,
+    pub waiting: u32,
+}
+
+/// How far reading a document has got.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingStatus {
+    /// Waiting its turn.
+    Waiting,
+    /// Being read now.
+    Reading,
+    /// Read: its text, pages and any e-invoice's data are known.
+    Read,
+    /// It could not be read; the reading's `code` says why.
+    Failed,
+    /// A kind of file with no text to read, such as a bank's statement file.
+    NothingToRead,
+    /// Not read yet, and nothing here is reading documents.
+    NotRead,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -2665,6 +2705,7 @@ pub struct DocumentRowView {
     /// How many things it is linked to.
     pub links: u32,
     pub added_at: String,
+    pub reading: ReadingStatus,
 }
 
 /// A document in a few words, where something else shows it.
@@ -2711,6 +2752,204 @@ pub struct DocumentView {
     pub links: Vec<DocumentLinkView>,
     /// Whether its original is in the documents folder at the size recorded.
     pub original_present: bool,
+    /// What reading it found.
+    pub reading: DocumentReadingView,
+}
+
+/// What reading a document found.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentReadingView {
+    pub status: ReadingStatus,
+    /// Why it could not be read, as a code.
+    pub code: Option<String>,
+    /// How many pages the document has. A long one has only its first pages read.
+    pub page_count: u32,
+    /// The pages read, in order.
+    pub pages: Vec<ReadPageView>,
+    /// The text recognition engine that read any of its pages.
+    pub engine: Option<String>,
+    /// All the text found, a line at a time, page after page.
+    pub text: String,
+    /// An e-invoice's own data, from the XML file itself or the one a PDF carries.
+    pub invoice: Option<InvoiceView>,
+    pub read_at: Option<String>,
+    /// Whether it has a thumbnail to show.
+    pub thumbnail: bool,
+}
+
+/// A page read, without its picture or lines: enough to lay out a viewer.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadPageView {
+    /// Counting from 1.
+    pub number: u32,
+    /// The page's width and height in its own units: only the proportion matters.
+    pub width: u32,
+    pub height: u32,
+    pub source: PageSource,
+    /// Whether a picture of the page was kept.
+    pub picture: bool,
+}
+
+/// Where a page's text came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PageSource {
+    /// The text a PDF carries.
+    Text,
+    /// Text recognition, from a picture of the page.
+    Recognised,
+    /// No text was found.
+    None,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentPageQuery {
+    pub id: String,
+    /// Counting from 1.
+    pub page: u32,
+}
+
+/// One page as reading drew it, with its lines of text and where each is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentPageView {
+    pub number: u32,
+    /// The picture as a `data:` address the screen can show, or none if none was kept.
+    pub picture: Option<String>,
+    /// The picture's size, in pixels.
+    pub width: u32,
+    pub height: u32,
+    pub lines: Vec<PageLineView>,
+}
+
+/// A line of text on a page, and where it is: in ten-thousandths of the page's width and
+/// height, measured from its top left corner.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PageLineView {
+    pub text: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentThumbnailView {
+    /// The thumbnail as a `data:` address, or none until the document has been read.
+    pub picture: Option<String>,
+}
+
+/// What an e-invoice says, exactly as it says it. Amounts are decimal text with a point.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceView {
+    /// CII or UBL.
+    pub syntax: String,
+    pub profile: Option<String>,
+    pub credit_note: bool,
+    pub number: Option<String>,
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub currency: Option<String>,
+    pub seller: InvoicePartyView,
+    pub buyer: InvoicePartyView,
+    pub net: Option<String>,
+    pub tax: Option<String>,
+    pub gross: Option<String>,
+    pub due: Option<String>,
+    pub taxes: Vec<InvoiceTaxView>,
+    pub iban: Option<String>,
+    pub bic: Option<String>,
+    pub reference: Option<String>,
+    pub lines: Vec<InvoiceLineView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicePartyView {
+    pub name: Option<String>,
+    pub vat_id: Option<String>,
+    pub country: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceTaxView {
+    pub category: Option<String>,
+    pub rate: Option<String>,
+    pub base: Option<String>,
+    pub amount: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceLineView {
+    pub name: Option<String>,
+    pub quantity: Option<String>,
+    pub unit_price: Option<String>,
+    pub net: Option<String>,
+}
+
+impl From<books_docs::invoice::Party> for InvoicePartyView {
+    fn from(party: books_docs::invoice::Party) -> Self {
+        Self {
+            name: party.name,
+            vat_id: party.vat_id,
+            country: party.country,
+        }
+    }
+}
+
+impl From<books_docs::invoice::Invoice> for InvoiceView {
+    fn from(invoice: books_docs::invoice::Invoice) -> Self {
+        Self {
+            syntax: match invoice.syntax {
+                books_docs::invoice::InvoiceSyntax::Cii => "CII",
+                books_docs::invoice::InvoiceSyntax::Ubl => "UBL",
+            }
+            .to_owned(),
+            profile: invoice.profile,
+            credit_note: invoice.credit_note,
+            number: invoice.number,
+            issued_on: invoice.issued_on,
+            due_on: invoice.due_on,
+            currency: invoice.currency,
+            seller: invoice.seller.into(),
+            buyer: invoice.buyer.into(),
+            net: invoice.net,
+            tax: invoice.tax,
+            gross: invoice.gross,
+            due: invoice.due,
+            taxes: invoice
+                .taxes
+                .into_iter()
+                .map(|tax| InvoiceTaxView {
+                    category: tax.category,
+                    rate: tax.rate,
+                    base: tax.base,
+                    amount: tax.amount,
+                })
+                .collect(),
+            iban: invoice.payment.iban,
+            bic: invoice.payment.bic,
+            reference: invoice.payment.reference,
+            lines: invoice
+                .lines
+                .into_iter()
+                .map(|line| InvoiceLineView {
+                    name: line.name,
+                    quantity: line.quantity,
+                    unit_price: line.unit_price,
+                    net: line.net,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Something a document is linked to, as a screen shows it.

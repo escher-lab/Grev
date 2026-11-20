@@ -1,6 +1,6 @@
-// One document in full: the file it holds, what it says (typed in by hand until documents
-// are read), what it is linked to, and everything done to it. The original is never
-// changed; only what the record says about it.
+// One document in full: the file it holds, what reading found in it, what it says as the
+// person has typed or confirmed it, what it is linked to, and everything done to it. The
+// original is never changed; only what the record says about it.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -21,6 +21,7 @@ import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
 import { KINDS } from "./data";
+import { DocumentReading } from "./Reading";
 import { DocumentStatus, fileKind, fileSize, KIND_NAMES } from "./words";
 
 export function DocumentDrawer(props: {
@@ -85,9 +86,10 @@ function DocumentDetails(props: {
           </div>
         </div>
       ) : document.data ? (
-        // Keyed by the record, so a change made elsewhere starts the form afresh.
+        // Keyed by the record, so a change made elsewhere starts the form afresh. A document
+        // being read changes only its reading, which must not undo what is being typed.
         <DocumentForm
-          key={JSON.stringify(document.data)}
+          key={JSON.stringify({ ...document.data, reading: null })}
           view={document.data}
           onClose={props.onClose}
           onAnnounce={props.onAnnounce}
@@ -229,6 +231,8 @@ function DocumentForm(props: {
             {t("document.openOriginal")}
           </button>
         </div>
+
+        <DocumentReading view={view} title={displayTitle(view)} onAnnounce={props.onAnnounce} />
 
         <div className="document-fields">
           <div className="field">

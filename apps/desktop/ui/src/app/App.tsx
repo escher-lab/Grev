@@ -59,6 +59,15 @@ function Root() {
     [engine, queryClient],
   );
 
+  // As each document is read in the background, the screens showing documents ask again.
+  useEffect(
+    () =>
+      engine.onRead(() => {
+        void queryClient.invalidateQueries({ queryKey: keys.documents });
+      }),
+    [engine, queryClient],
+  );
+
   if (session.isPending) {
     return (
       <div className="app" aria-busy="true">

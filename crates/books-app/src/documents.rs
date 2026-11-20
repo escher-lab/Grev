@@ -199,6 +199,7 @@ impl App {
             }
             Ok::<_, StoreError>(())
         })?;
+        self.queue_unread(&rows);
         Ok((
             result(&rows, duplicates, refused),
             committed.change_set,
@@ -409,8 +410,10 @@ impl App {
         let end = start
             .saturating_add(query.limit.min(MAX_ROWS) as usize)
             .min(kept.len());
+        let window = &kept[start..end];
+        let statuses = self.reading_statuses(window);
         let mut rows = Vec::with_capacity(end - start);
-        for (position, row) in kept[start..end].iter().enumerate() {
+        for (position, (row, reading)) in window.iter().zip(statuses).enumerate() {
             let currency = row.currency.map(|id| index.commodity(id)).transpose()?;
             rows.push(DocumentRowView {
                 id: row.id.to_string(),
@@ -430,6 +433,7 @@ impl App {
                 currency: currency.map(|currency| currency.code.clone()),
                 links: links.get(&row.id).copied().unwrap_or_default(),
                 added_at: row.added_at.to_string(),
+                reading,
             });
         }
         Ok(DocumentsView {
@@ -441,6 +445,7 @@ impl App {
             filed: count_i64(counts.filed),
             superseded: count_i64(counts.superseded),
             ignored: filter.ignored,
+            reading: self.reading_progress(),
         })
     }
 
@@ -503,6 +508,7 @@ impl App {
                 .originals()
                 .check(&row.hash, &row.media_type, row.size)?
                 == Found::Present;
+        let reading = self.document_reading(&row);
 
         Ok(DocumentView {
             id: row.id.to_string(),
@@ -528,6 +534,7 @@ impl App {
             supersedes,
             links,
             original_present,
+            reading,
         })
     }
 

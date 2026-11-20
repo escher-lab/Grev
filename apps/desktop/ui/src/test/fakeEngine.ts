@@ -404,6 +404,8 @@ export interface FakeEngine {
   created: NewBookRequest[];
   /** Tells the interface the book has changed, as the real engine does. */
   announceChange: () => void;
+  /** Says that a document's original has been read, as the reading queue does. */
+  announceRead: (hash: string) => void;
 }
 
 export function fakeEngine(
@@ -431,6 +433,7 @@ export function fakeEngine(
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
+  const readers = new Set<(hash: string) => void>();
   const session = (): Session => ({
     book: book && {
       ...book,
@@ -791,6 +794,10 @@ export function fakeEngine(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    onRead: (listener) => {
+      readers.add(listener);
+      return () => readers.delete(listener);
+    },
   };
 
   return {
@@ -812,6 +819,11 @@ export function fakeEngine(
       };
       for (const listener of listeners) {
         listener(change);
+      }
+    },
+    announceRead: (hash) => {
+      for (const listener of readers) {
+        listener(hash);
       }
     },
   };

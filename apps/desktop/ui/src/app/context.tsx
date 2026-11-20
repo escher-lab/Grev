@@ -64,6 +64,13 @@ export const keys = {
     ["book", "documents", "rows", state, kind, filter] as const,
   document: (id: string) => ["book", "documents", "one", id] as const,
   documentHistory: (id: string) => ["book", "documents", "history", id] as const,
+  /** One page of a document as reading drew it. */
+  documentPage: (id: string, page: number) => ["book", "documents", "page", id, page] as const,
+  /**
+   * A document's thumbnail, by how far reading it has got: it changes only when that does, so
+   * it is kept apart from the book's answers, which every change refreshes.
+   */
+  documentThumbnail: (id: string, reading: string) => ["documentThumbnail", id, reading] as const,
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

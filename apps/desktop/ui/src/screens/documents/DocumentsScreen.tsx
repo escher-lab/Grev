@@ -18,6 +18,7 @@ import type {
   DocumentRowView,
   DocumentState,
   Outcome,
+  ReadingProgress,
 } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -188,7 +189,12 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
     >
       <div className="page register-page documents-page">
         <ProblemBanner />
-        <DocumentsHead tab={tab} adding={adding} onAdd={() => inputRef.current?.click()} />
+        <DocumentsHead
+          tab={tab}
+          adding={adding}
+          reading={data?.view.reading}
+          onAdd={() => inputRef.current?.click()}
+        />
         <input
           ref={inputRef}
           type="file"
@@ -343,15 +349,29 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
   );
 }
 
-function DocumentsHead(props: { tab: Tab; adding: boolean; onAdd: () => void }) {
+function DocumentsHead(props: {
+  tab: Tab;
+  adding: boolean;
+  reading: ReadingProgress | undefined;
+  onAdd: () => void;
+}) {
   const t = useT();
   const path = useRouterState({ select: (state) => state.location.pathname });
+  const waiting = props.reading?.on ? props.reading.waiting : 0;
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{t("documents.title")}</h1>
           <p>{t("documents.subtitle")}</p>
+          <p className="status reading-progress" role="status">
+            {waiting > 0 && (
+              <>
+                <Icon name="eye" size={18} />
+                {t("documents.reading", { count: waiting })}
+              </>
+            )}
+          </p>
         </div>
         <div className="page-actions">
           <button type="button" className="btn" disabled={props.adding} onClick={props.onAdd}>

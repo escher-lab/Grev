@@ -1,0 +1,40 @@
+[package]
+name = "books-reader"
+description = "Reads documents, in a helper process of their own: PDFs through PDFium, pictures, e-invoices and text recognition."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+books-docs = { workspace = true }
+# Decodes the pictures a book keeps, and encodes the pages and thumbnails made from them.
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+# PDFium, loaded at run time from a library beside the program. Its interface is that of
+# PDFium chromium/8125, the release tools/native/fetch.mjs downloads.
+pdfium-render = { version = "=0.9.5", default-features = false, features = ["image_025", "pdfium_8125", "thread_safe"] }
+jiff = { workspace = true }
+# Writes the made-up receipts and invoices of the samples.
+pdf-writer = "=0.15.0"
+# Finds the boxes of text in the text detector's output, and straightens each for reading.
+imageproc = { version = "=0.27.0", default-features = false }
+# Runs PaddleOCR's models: pure Rust, so there is no native runtime to ship.
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format"] }
+rten-tensor = "=0.28.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Reads every page of a TIFF; the image crate reads only the first.
+tiff = "=0.11.3"
+
+[features]
+# Windows' own text recognition, which lost the trial to PaddleOCR (see the README). It is kept
+# so that the trial can be run again: `--features windows-ocr` on the ocr-trial example.
+windows-ocr = ["windows/Globalization", "windows/Media_Ocr"]
+
+# Windows' own decoder, for photos in the HEIF format; and a job object, so that the reading
+# helper ends when the program that started it does, with its counters of the helper's memory.
+[target.'cfg(windows)'.dependencies]
+win32job = "=2.1.0"
+windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Graphics_Imaging", "Storage_Streams"] }

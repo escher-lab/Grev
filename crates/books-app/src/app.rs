@@ -4,10 +4,11 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
+use books_docs::cache::{Cache, CachePlace};
 use books_domain::commodity::{KnownCurrency, known_currency};
 use books_domain::{AccountId, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind};
 use books_store::{
-    BookRow, ChangeSetRecord, NewChangeSet, SCHEMA_VERSION, Stamp, Store, StoreError,
+    BookRow, ChangeSetRecord, NewChangeSet, Originals, SCHEMA_VERSION, Stamp, Store, StoreError,
 };
 
 use crate::accounts::AccountIndex;
@@ -19,6 +20,7 @@ use crate::chart;
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
 use crate::inbox::InboxCache;
+use crate::reading::ReadingQueue;
 use crate::register::RegisterCache;
 
 /// The stable codes recorded against each change set. The interface turns them into
@@ -197,6 +199,12 @@ pub struct App {
     /// The inbox's lines and proposals, and what it has learned from the book, kept and
     /// caught up as the book changes.
     pub(crate) inbox: RefCell<Option<InboxCache>>,
+    /// Where the cache of what documents say is kept, beside the book.
+    pub(crate) cache_place: CachePlace,
+    /// A connection to that cache, opened the first time it is needed.
+    pub(crate) cache: RefCell<Option<Cache>>,
+    /// The queue reading documents in the background, once reading has started.
+    pub(crate) reading: Option<ReadingQueue>,
 }
 
 impl App {
@@ -205,13 +213,34 @@ impl App {
         identity: Identity,
         environment: Box<dyn Environment>,
     ) -> Self {
+        let cache_place = match store.originals() {
+            Originals::Folder(documents) => {
+                CachePlace::of_book(documents.parent().unwrap_or(documents))
+            }
+            Originals::Memory(_) => CachePlace::in_memory(),
+        };
         Self {
             store,
             identity,
             environment,
             register: RefCell::new(None),
             inbox: RefCell::new(None),
+            cache_place,
+            cache: RefCell::new(None),
+            reading: None,
         }
+    }
+
+    /// Works with the cache of what documents say, opening it the first time.
+    pub(crate) fn with_cache<T>(
+        &self,
+        work: impl FnOnce(&mut Cache) -> rusqlite::Result<T>,
+    ) -> Result<T, AppError> {
+        let mut cache = self.cache.borrow_mut();
+        if cache.is_none() {
+            *cache = Some(Cache::open(&self.cache_place).map_err(AppError::cache)?);
+        }
+        work(cache.as_mut().expect("opened just now")).map_err(AppError::cache)
     }
 
     /// Creates a book in `dir` and opens it.
@@ -302,6 +331,7 @@ impl App {
             Command::FileDocuments(request) => self.file_documents(&request)?,
             Command::ReturnDocuments(request) => self.return_documents(&request)?,
             Command::DeleteDocuments(request) => self.delete_documents(&request)?,
+            Command::ReadAgain(request) => self.read_again(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -351,6 +381,12 @@ impl App {
             }
             Query::DocumentHistory(request) => {
                 Answer::DocumentHistory(self.document_history_view(&request.id)?)
+            }
+            Query::DocumentPage(request) => {
+                Answer::DocumentPage(self.document_page(&request.id, request.page)?)
+            }
+            Query::DocumentThumbnail(request) => {
+                Answer::DocumentThumbnail(self.document_thumbnail(&request.id)?)
             }
         })
     }

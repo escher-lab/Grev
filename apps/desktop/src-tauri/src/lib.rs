@@ -3,7 +3,10 @@
 //! A window that shows the interface, and the engine running inside the same process.
 //! The shell holds no accounting rules. It keeps track of which book is open, passes the
 //! interface's commands and queries to the application service unchanged, and tells
-//! every window when the book has changed.
+//! every window when the book has changed and when a document has been read.
+//!
+//! Documents are read by this same program, started again with `--read-documents` as the
+//! reading helper: see `main.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,6 +25,12 @@ use tauri_plugin_opener::OpenerExt;
 /// The event sent to every window after a command alters the book.
 const BOOK_CHANGED: &str = "book-changed";
 
+/// The event sent to every window as each document is read, with its original's hash.
+const DOCUMENTS_READ: &str = "documents-read";
+
+/// What the desk does to a book it opens so that its documents are read.
+type StartReading = Box<dyn Fn(&mut App) + Send + Sync>;
+
 /// Where the shell notes which book was open, so it can be opened again next time.
 const LAST_BOOK_FILE: &str = "last-book.json";
 
@@ -33,6 +42,8 @@ struct Desk {
     book: Mutex<Option<App>>,
     identity: Identity,
     config_dir: PathBuf,
+    /// Starts reading a book's documents. Tests of the desk go without.
+    start_reading: Option<StartReading>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +58,7 @@ impl Desk {
             book: Mutex::new(None),
             identity,
             config_dir,
+            start_reading: None,
         }
     }
 
@@ -66,8 +78,12 @@ impl Desk {
         Ok(Session { book })
     }
 
-    /// Makes `app` the open book and remembers where it is kept.
-    fn adopt(&self, app: App, dir: &Path) -> Reply<Session> {
+    /// Makes `app` the open book, starts reading its documents, and remembers where it is
+    /// kept.
+    fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
+        if let Some(start) = &self.start_reading {
+            start(&mut app);
+        }
         *self.book() = Some(app);
         // Failing to note the book's place costs only the convenience of reopening it.
         let _ = self.remember(Some(dir));
@@ -326,7 +342,23 @@ pub fn run() {
             let config_dir = Identity::config_dir()
                 .ok_or("this system has no folder for application settings")?;
             let identity = Identity::load_or_create(&config_dir)?;
-            let desk = Desk::new(config_dir, identity);
+            let mut desk = Desk::new(config_dir, identity);
+            let handle = app.handle().clone();
+            desk.start_reading = Some(Box::new(move |book: &mut App| {
+                let Ok(program) = std::env::current_exe() else {
+                    return;
+                };
+                let reader =
+                    books_reader::HelperReader::new(program, vec!["--read-documents".to_owned()]);
+                let windows = handle.clone();
+                // A book whose documents cannot be read still opens: they say so one by one.
+                let _ = book.start_reading(
+                    Box::new(reader),
+                    Box::new(move |hash: &str| {
+                        let _ = windows.emit(DOCUMENTS_READ, hash);
+                    }),
+                );
+            }));
             desk.reopen_last();
             app.manage(desk);
             Ok(())

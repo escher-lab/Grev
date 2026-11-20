@@ -12,6 +12,7 @@ books-domain = { path = "crates/books-domain" }
 books-store = { path = "crates/books-store" }
 books-app = { path = "crates/books-app" }
 books-docs = { path = "crates/books-docs" }
+books-reader = { path = "crates/books-reader" }
 books-import = { path = "crates/books-import" }
 
 axum = "0.8"
@@ -38,6 +39,33 @@ all = { level = "warn", priority = -1 }
 
 # SQLite is compiled from C source. Unoptimised, it makes every test slow.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# Text recognition's arithmetic, and decoding and scaling pictures, are the same: a page
+# that takes a second to read optimised takes half a minute without.
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-base]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-parallel]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.imageproc]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
 opt-level = 3
 
 [profile.release]

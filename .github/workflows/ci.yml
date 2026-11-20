@@ -46,8 +46,14 @@ jobs:
         run: cargo fmt --all --check
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # PDFium and the text recognition models, at pinned releases checked by their SHA-256,
+      # placed beside the built programs. The tests then insist on them.
+      - name: Native files
+        run: node tools/native/fetch.mjs
       - name: Tests
         run: cargo nextest run --workspace
+        env:
+          BOOKS_REQUIRE_NATIVE: "1"
 
   interface:
     name: Interface

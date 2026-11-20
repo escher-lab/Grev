@@ -184,6 +184,10 @@ pub enum AppError {
     OneStatementPerReconciliation,
     #[error("the original of `{title}` is not in the book's documents folder")]
     OriginalMissing { title: String },
+    #[error("the document has no such page read")]
+    PageNotFound,
+    #[error("the cache of what documents say could not be opened: {detail}")]
+    Cache { detail: String },
 }
 
 impl ErrorCode for AppError {
@@ -257,11 +261,20 @@ impl ErrorCode for AppError {
             AppError::DocumentNotFound { .. } => "document.not_found",
             AppError::OneStatementPerReconciliation => "document.one_for_reconciliation",
             AppError::OriginalMissing { .. } => "document.original_missing",
+            AppError::PageNotFound => "document.page_not_found",
+            AppError::Cache { .. } => "document.cache",
         }
     }
 }
 
 impl AppError {
+    /// The cache beside the book could not be used.
+    pub(crate) fn cache(error: rusqlite::Error) -> Self {
+        AppError::Cache {
+            detail: error.to_string(),
+        }
+    }
+
     /// The error as it crosses to the interface: a code to translate, the particulars to
     /// put into the translated sentence, and English to fall back on.
     pub fn report(&self) -> ErrorReport {

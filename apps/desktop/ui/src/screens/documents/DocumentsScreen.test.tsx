@@ -137,6 +137,58 @@ describe("documents", () => {
   });
 });
 
+describe("what reading found", () => {
+  it("shows an e-invoice's pages one at a time, the text read and its own data", async () => {
+    const { user } = await openDocuments();
+    await user.click(screen.getByRole("link", { name: "All documents" }));
+    await user.click(await rowFor("Electricity, October"));
+    await user.keyboard("{Enter}");
+
+    const drawer = await screen.findByRole("dialog", { name: "Electricity, October" });
+    const found = within(drawer).getByRole("region", { name: "What reading found" });
+    expect(
+      await within(found).findByRole("img", { name: "Page 1 of “Electricity, October”" }),
+    ).toBeVisible();
+    expect(within(found).getByText("Page 1 of 2")).toBeVisible();
+    await user.click(within(found).getByRole("button", { name: "Next page" }));
+    expect(await within(found).findByText("Page 2 of 2")).toBeVisible();
+    expect(within(found).getByRole("button", { name: "Next page" })).toBeDisabled();
+
+    expect(within(found).getByRole("heading", { name: "From the e-invoice" })).toBeVisible();
+    expect(within(found).getByText("Bright Power Ltd")).toBeVisible();
+    expect(within(found).getAllByText("INV-2026-1107")[0]).toBeVisible();
+    expect(within(found).getByText("GB33QQQQ99012312345678")).toBeVisible();
+
+    await user.click(within(found).getByText("Text read from it"));
+    expect(within(found).getByText(/Total due 80.00/)).toBeVisible();
+  });
+
+  it("says why a document could not be read, and reads it again", async () => {
+    const { user, dispatched } = await openDocuments();
+    await user.click(await rowFor("photo.jpg"));
+    await user.keyboard("{Enter}");
+
+    const drawer = await screen.findByRole("dialog", { name: "photo.jpg" });
+    const found = within(drawer).getByRole("region", { name: "What reading found" });
+    expect(
+      within(found).getByText("It could not be read: the file is damaged, or not what it seems."),
+    ).toBeVisible();
+    await user.click(within(found).getByRole("button", { name: "Read again" }));
+    await waitFor(() => expect(dispatched).toContainEqual({ type: "readAgain", ids: ["d2"] }));
+    expect(await within(found).findByText("Waiting its turn to be read.")).toBeVisible();
+    expect(await screen.findByText("Reading 1 document")).toBeVisible();
+  });
+
+  it("shows a thumbnail once a document is read, and says so when it is not", async () => {
+    await openDocuments();
+    const receipt = await rowFor("corner-grocer.pdf");
+    await waitFor(() => expect(receipt.querySelector("img.document-thumb")).not.toBeNull());
+    const photo = await rowFor("photo.jpg");
+    expect(within(photo).getByText("Not read")).toBeVisible();
+    expect(photo.querySelector("img.document-thumb")).toBeNull();
+  });
+});
+
 describe("a transaction's documents", () => {
   it("lists the receipt kept with it and links one waiting for review", async () => {
     const fake = fakeEngine();

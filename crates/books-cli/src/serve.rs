@@ -34,16 +34,30 @@ const BODY_LIMIT: usize = 48 * 1024 * 1024;
 #[derive(Clone)]
 struct Shared {
     app: Arc<Mutex<App>>,
-    /// Every change to the book, as JSON, for the screens that are listening.
-    changes: broadcast::Sender<String>,
+    /// Every change to the book, and every document read, as an event's name and its JSON,
+    /// for the screens that are listening.
+    changes: broadcast::Sender<(&'static str, String)>,
 }
 
-pub fn serve(app: App, port: u16) -> io::Result<()> {
+pub fn serve(
+    mut app: App,
+    port: u16,
+    reader: Box<dyn books_docs::helper::ReadFiles>,
+) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async move {
         let (changes, _) = broadcast::channel(64);
+        // Documents are read in the background, and the screens told as each is done.
+        let read = changes.clone();
+        app.start_reading(
+            reader,
+            Box::new(move |hash: &str| {
+                let _ = read.send(("read", serde_json::json!({ "hash": hash }).to_string()));
+            }),
+        )
+        .map_err(io::Error::other)?;
         let shared = Shared {
             app: Arc::new(Mutex::new(app)),
             changes,
@@ -100,7 +114,7 @@ async fn dispatch(
         && let Ok(json) = serde_json::to_string(&changed)
     {
         // Nobody listening is not an error.
-        let _ = shared.changes.send(json);
+        let _ = shared.changes.send(("changed", json));
     }
     Ok(Json(outcome))
 }
@@ -117,14 +131,15 @@ async fn query(
     Ok(Json(answer))
 }
 
-/// A stream of `changed` events, one for every command that alters the book.
+/// A stream of events: `changed` for every command that alters the book, and `read` for every
+/// document read.
 async fn events(
     State(shared): State<Shared>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let stream = BroadcastStream::new(shared.changes.subscribe())
         // A listener that falls behind misses events rather than stalling the others.
         .filter_map(|message| message.ok())
-        .map(|json| Ok(Event::default().event("changed").data(json)));
+        .map(|(name, json)| Ok(Event::default().event(name).data(json)));
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 

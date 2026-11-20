@@ -1,5 +1,6 @@
-// The documents, one row each: the date on it, what it is called and from whom, its kind,
-// its total, what it is linked to, and where it stands. Only the rows on screen are drawn.
+// The documents, one row each: the date on it, a thumbnail once it has been read, what it is
+// called and from whom, its kind, its total, what it is linked to, and where it stands. Only
+// the rows on screen are drawn.
 //
 // The keyboard does everything. Up and down move between documents, Enter opens one, Space
 // selects it, F files it, R sends it back to be reviewed and Delete deletes it.
@@ -21,7 +22,8 @@ import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { useT } from "../../i18n";
 import { useDocumentRows } from "./data";
-import { DocumentStatus, fileKind, KIND_NAMES } from "./words";
+import { Thumbnail } from "./Reading";
+import { DocumentStatus, fileKind, KIND_NAMES, ReadingMark } from "./words";
 
 const COLUMNS = 8;
 
@@ -361,15 +363,14 @@ const DocumentLine = memo(function DocumentLine(props: {
           {!row.issuedOn && <span className="sr-only"> {t("documents.dateAdded")}</span>}
         </td>
         <td className="register-text">
-          <span className="document-title">
-            <span className="document-mark">
-              <Icon name="document" size={18} />
+          <span className="document-cell">
+            <Thumbnail row={row} />
+            <span className="document-name">{row.title}</span>
+            <span className="muted document-from">
+              {" · "}
+              {row.supplier || fileKind(t, row.mediaType)}
             </span>
-            {row.title}
-          </span>
-          <span className="muted">
-            {" · "}
-            {row.supplier || fileKind(t, row.mediaType)}
+            <ReadingMark status={row.reading} t={t} />
           </span>
         </td>
         <td>{t(KIND_NAMES[row.kind])}</td>

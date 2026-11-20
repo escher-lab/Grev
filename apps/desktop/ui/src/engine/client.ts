@@ -17,8 +17,10 @@ import type {
   CurrencyChoice,
   DocumentHistoryView,
   DocumentOriginalView,
+  DocumentPageView,
   DocumentsQuery,
   DocumentsView,
+  DocumentThumbnailView,
   DocumentView,
   ErrorReport,
   HistoryView,
@@ -121,6 +123,13 @@ export interface Transport {
   onChanged(listener: (change: BookChanged) => void): () => void;
 
   /**
+   * Calls `listener` with the hash of each document's original as it is read in the
+   * background. Returns a function that stops listening. A transport that reads nothing
+   * may leave it out.
+   */
+  onRead?(listener: (hash: string) => void): () => void;
+
+  /**
    * Opens a document's original in the system's own app for its kind of file. Only the
    * desktop app can; elsewhere the engine sends the file to open in the browser instead.
    */
@@ -169,6 +178,10 @@ export class Engine {
 
   onChanged(listener: (change: BookChanged) => void): () => void {
     return this.#transport.onChanged(listener);
+  }
+
+  onRead(listener: (hash: string) => void): () => void {
+    return this.#transport.onRead?.(listener) ?? (() => {});
   }
 
   async book(): Promise<BookView> {
@@ -275,6 +288,20 @@ export class Engine {
     return answerOf(
       await this.#transport.query({ type: "documentHistory", id }),
       "documentHistory",
+    );
+  }
+
+  async documentPage(id: string, page: number): Promise<DocumentPageView> {
+    return answerOf(
+      await this.#transport.query({ type: "documentPage", id, page }),
+      "documentPage",
+    );
+  }
+
+  async documentThumbnail(id: string): Promise<DocumentThumbnailView> {
+    return answerOf(
+      await this.#transport.query({ type: "documentThumbnail", id }),
+      "documentThumbnail",
     );
   }
 

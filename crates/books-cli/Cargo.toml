@@ -21,7 +21,9 @@ dev-server = ["dep:axum", "dep:tokio", "dep:tokio-stream"]
 [dependencies]
 base64 = "0.23"
 books-app = { workspace = true }
+books-docs = { workspace = true }
 books-domain = { workspace = true }
+books-reader = { workspace = true }
 clap = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
@@ -32,4 +34,5 @@ tokio = { workspace = true, optional = true }
 tokio-stream = { workspace = true, optional = true }
 
 [dev-dependencies]
+pdfium-render = { version = "=0.9.5", default-features = false, features = ["image_025", "pdfium_8125", "thread_safe"] }
 tempfile = { workspace = true }
