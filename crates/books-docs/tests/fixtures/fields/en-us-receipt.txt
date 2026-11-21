@@ -1,0 +1,22 @@
+# locale: en-US
+# language: en
+# kind: receipt
+# issued_on: 2026-03-04
+# total: 8.39
+# tax: 0.64
+# currency: USD
+# supplier: Maple Street Market
+# number: 1043
+Maple Street Market
+418 Maple Street
+Fairview, OH 45370
+03/04/2026 14:32                     Till 2
+Receipt 1043
+Bananas                                1.25
+Sourdough bread                        6.50
+Subtotal                               7.75
+Sales tax 8.3%                         0.64
+TOTAL                                 $8.39
+Cash                                  20.00
+Change                                11.61
+Thank you!

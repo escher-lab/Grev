@@ -1,0 +1,24 @@
+# locale: de-DE
+# language: de
+# kind: invoice
+# issued_on: 2026-11-03
+# due_on: 2026-12-03
+# total: 1234.56
+# tax: 197.11
+# currency: EUR
+# supplier: Stadtwerke Talheim GmbH
+# number: RE-2026-0412
+# vat_id: DE987654321
+Stadtwerke Talheim GmbH                                RECHNUNG
+Werkstraße 1                     Rechnungsnummer RE-2026-0412
+34567 Talheim                Rechnungsdatum 3. November 2026
+USt-IdNr. DE 987 654 321          Fällig am 3. Dezember 2026
+
+Rechnung an: Jana Weber, Ahornweg 4, 34567 Talheim
+
+Beschreibung                Menge       Einzelpreis       Betrag
+Arbeitspreis Strom              3            315,78       947,34
+Grundpreis                      1             90,11        90,11
+                                    Netto                1.037,45
+                                    USt 19 %               197,11
+                                    Gesamtbetrag     1.234,56 EUR

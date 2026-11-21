@@ -1,0 +1,21 @@
+# locale: it-IT
+# language: it
+# kind: -
+# issued_on: 2026-07-09
+# total: 23.70
+# tax: 4.27
+# currency: EUR
+# supplier: Ferramenta Bianchi Srl
+# number: -
+Ferramenta Bianchi Srl
+Via Roma 22
+00184 Roma
+P. IVA IT 01234567890
+09/07/2026 17:40
+Viti per legno                         5,90
+Lampadina LED                         17,80
+TOTALE                          EUR 23,70
+Contanti                             30,00
+Resto                                 6,30
+di cui IVA 22%                        4,27
+Grazie e arrivederci

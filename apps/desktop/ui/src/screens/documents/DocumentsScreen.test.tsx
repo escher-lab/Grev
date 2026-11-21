@@ -1,5 +1,5 @@
-// The documents screens as a person meets them, with a stand-in for the engine: what waits to
-// be reviewed, adding files, a document in full, and the documents a transaction keeps.
+// The documents screens as a person meets them, with a stand-in for the engine: reviewing what
+// waits, adding files, a document in full, and the documents a transaction keeps.
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,6 +17,13 @@ async function openDocuments() {
 }
 
 const rowFor = (title: string) => screen.findByRole("row", { name: new RegExp(title) });
+const lineFor = (title: string) => screen.findByRole("option", { name: new RegExp(title) });
+
+async function openAllDocuments() {
+  const opened = await openDocuments();
+  await opened.user.click(screen.getByRole("link", { name: "All documents" }));
+  return opened;
+}
 
 function fileField(): HTMLInputElement {
   const input = document.querySelector<HTMLInputElement>('main input[type="file"]');
@@ -37,17 +44,22 @@ describe("documents", () => {
   it("lists what waits to be reviewed, and files one with F", async () => {
     const { user, dispatched } = await openDocuments();
 
-    const receipt = await rowFor("corner-grocer.pdf");
-    expect(within(receipt).getByText("To review")).toBeVisible();
-    expect(within(receipt).getByText("Receipt")).toBeVisible();
-    expect(within(receipt).getByText(/Corner Grocer/)).toBeVisible();
-    expect(screen.queryByRole("row", { name: /Electricity/ })).toBeNull();
+    const receipt = await lineFor("Corner Grocer");
+    expect(within(receipt).getByText("Matches")).toBeVisible();
+    expect(receipt).toHaveAttribute("aria-selected", "true");
+    expect(within(await lineFor("photo.jpg")).getByText("Could not be read")).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Electricity/ })).toBeNull();
 
     await user.click(receipt);
     await user.keyboard("f");
-    await waitFor(() => expect(dispatched).toContainEqual({ type: "fileDocuments", ids: ["d1"] }));
-    expect(await screen.findByText("Filed 1 document")).toBeVisible();
-    await waitFor(() => expect(screen.queryByRole("row", { name: /corner-grocer/ })).toBeNull());
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({ type: "confirmDocument", id: "d1", action: { type: "file" } }),
+      ),
+    );
+    expect(await screen.findByText("Filed “Corner Grocer”")).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("option", { name: /Corner Grocer/ })).toBeNull());
+    expect(await screen.findByRole("heading", { name: "photo.jpg", level: 2 })).toBeVisible();
   });
 
   it("keeps files chosen, and says what came of them", async () => {
@@ -69,7 +81,7 @@ describe("documents", () => {
       }),
     );
     expect(await screen.findByText("Kept 2 documents.")).toBeVisible();
-    expect(await rowFor("one.pdf")).toBeVisible();
+    expect(within(await lineFor("one.pdf")).getByText("Reading")).toBeVisible();
   });
 
   it("keeps a file pasted anywhere on the screen", async () => {
@@ -89,7 +101,7 @@ describe("documents", () => {
   });
 
   it("opens a document in full, saves what is typed in, and deletes it after asking", async () => {
-    const { user, dispatched } = await openDocuments();
+    const { user, dispatched } = await openAllDocuments();
 
     await user.click(await rowFor("corner-grocer.pdf"));
     await user.keyboard("{Enter}");
@@ -137,10 +149,121 @@ describe("documents", () => {
   });
 });
 
+describe("reviewing documents", () => {
+  it("shows what a receipt says beside its page, and links it to its match", async () => {
+    const { user, dispatched } = await openDocuments();
+
+    const proposal = await screen.findByRole("form", { name: "Corner Grocer" });
+    expect(
+      within(proposal).getByText("It is a transaction already in the book. Link them."),
+    ).toBeVisible();
+    const total = within(proposal).getByLabelText("Total (USD)");
+    expect(total).toHaveValue("54.20");
+    expect(within(proposal).getByText("Found on page 1, so check it")).toBeVisible();
+    expect(within(proposal).getByRole("radio", { name: /Weekly shop/ })).toBeChecked();
+
+    const page = screen.getByRole("region", { name: "The document" });
+    expect(
+      await within(page).findByRole("img", { name: "Page 1 of “Corner Grocer”" }),
+    ).toBeVisible();
+    await user.click(total);
+    expect(page.querySelectorAll(".field-box-lit")).toHaveLength(1);
+
+    await user.click(within(proposal).getByRole("button", { name: "Link" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({
+        type: "confirmDocument",
+        id: "d1",
+        fields: {
+          kind: "receipt",
+          issuedOn: "2026-11-14",
+          dueOn: null,
+          supplier: "Corner Grocer",
+          number: null,
+          currency: "USD",
+          total: "54.20",
+          tax: null,
+        },
+        action: { type: "link", transaction: "t2" },
+      }),
+    );
+    expect(await screen.findByText("Linked “Corner Grocer”")).toBeVisible();
+  });
+
+  it("enters a new transaction between the accounts it learned", async () => {
+    const { user, dispatched } = await openDocuments();
+
+    const proposal = await screen.findByRole("form", { name: "Corner Grocer" });
+    await user.click(within(proposal).getByRole("radio", { name: /enter a new transaction/ }));
+    expect(within(proposal).getByRole("combobox", { name: "Paid from" })).toHaveValue(
+      "Assets:Checking",
+    );
+    expect(within(proposal).getByRole("combobox", { name: "Spent on" })).toHaveValue(
+      "Expenses:Groceries",
+    );
+    expect(
+      within(proposal).getByText("Accounts learned from 3 earlier transactions"),
+    ).toBeVisible();
+
+    await user.click(within(proposal).getByRole("button", { name: "Enter and link" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({
+          type: "confirmDocument",
+          id: "d1",
+          action: {
+            type: "enter",
+            date: "2026-11-14",
+            description: "Corner Grocer",
+            amount: "54.20",
+            paidFrom: "Assets:Checking",
+            other: "Expenses:Groceries",
+            incoming: false,
+          },
+        }),
+      ),
+    );
+    expect(await screen.findByText("Entered and linked “Corner Grocer”")).toBeVisible();
+  });
+
+  it("links every sure match at once", async () => {
+    const { user, dispatched } = await openDocuments();
+
+    await user.click(await screen.findByRole("button", { name: "Link 1 sure match" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(expect.objectContaining({ type: "linkSureMatches" })),
+    );
+    expect(await screen.findByText("Linked 1 document to its transaction")).toBeVisible();
+  });
+
+  it("moves through the queue by keyboard and by stepper, and narrows it by status", async () => {
+    const { user } = await openDocuments();
+
+    await user.click(await lineFor("Corner Grocer"));
+    expect(await screen.findByText("100%")).toBeVisible();
+    await user.keyboard("+");
+    expect(await screen.findByText("125%")).toBeVisible();
+    await user.keyboard("-");
+    expect(await screen.findByText("100%")).toBeVisible();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("heading", { name: "photo.jpg", level: 2 })).toBeVisible();
+    expect(await lineFor("photo.jpg")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Document 2 of 2")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Previous document" }));
+    expect(await screen.findByRole("heading", { name: "Corner Grocer", level: 2 })).toBeVisible();
+
+    await user.selectOptions(screen.getByLabelText("Where in review"), "Could not be read");
+    await waitFor(() => expect(screen.queryByRole("option", { name: /Corner Grocer/ })).toBeNull());
+    const photo = await screen.findByRole("form", { name: "photo.jpg" });
+    expect(within(photo).getByText(/It could not be read:/)).toBeVisible();
+    expect(within(photo).getByRole("button", { name: "Enter and link" })).toBeDisabled();
+  });
+});
+
 describe("what reading found", () => {
   it("shows an e-invoice's pages one at a time, the text read and its own data", async () => {
-    const { user } = await openDocuments();
-    await user.click(screen.getByRole("link", { name: "All documents" }));
+    const { user } = await openAllDocuments();
     await user.click(await rowFor("Electricity, October"));
     await user.keyboard("{Enter}");
 
@@ -164,7 +287,7 @@ describe("what reading found", () => {
   });
 
   it("says why a document could not be read, and reads it again", async () => {
-    const { user, dispatched } = await openDocuments();
+    const { user, dispatched } = await openAllDocuments();
     await user.click(await rowFor("photo.jpg"));
     await user.keyboard("{Enter}");
 
@@ -180,7 +303,7 @@ describe("what reading found", () => {
   });
 
   it("shows a thumbnail once a document is read, and says so when it is not", async () => {
-    await openDocuments();
+    await openAllDocuments();
     const receipt = await rowFor("corner-grocer.pdf");
     await waitFor(() => expect(receipt.querySelector("img.document-thumb")).not.toBeNull());
     const photo = await rowFor("photo.jpg");

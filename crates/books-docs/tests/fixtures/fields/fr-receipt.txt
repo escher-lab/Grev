@@ -1,0 +1,23 @@
+# locale: fr-FR
+# language: fr
+# kind: receipt
+# issued_on: 2026-08-01
+# total: 12.40
+# tax: 2.07
+# currency: EUR
+# supplier: Boulangerie du Pont
+# number: 7731
+Boulangerie du Pont
+4 rue du Pont
+99100 Valbonne-sur-Lys
+N° TVA FR 12 345678901
+01/08/2026 08:12                  Caisse 2
+Ticket n° 7731
+Baguette tradition                     1,20
+Croissant                              1,10
+Café en grains                        10,10
+TOTAL TTC                          12,40 €
+Espèces                              20,00
+Rendu                                 7,60
+TVA 20 %                              2,07
+Merci de votre visite !

@@ -196,6 +196,8 @@ fn statuses(app: &App) -> Vec<(String, ReadingStatus)> {
         kind: None,
         offset: 0,
         limit: 100,
+        locale: None,
+        review: None,
     })
     .unwrap()
     .rows
@@ -257,6 +259,8 @@ fn all() -> DocumentsQuery {
         kind: None,
         offset: 0,
         limit: 100,
+        locale: None,
+        review: None,
     }
 }
 

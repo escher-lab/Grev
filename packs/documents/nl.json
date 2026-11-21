@@ -1,0 +1,60 @@
+{
+  "language": "nl",
+  "day_first": true,
+  "currency": "EUR",
+  "detect": [
+    "de",
+    "het",
+    "een",
+    "en",
+    "van",
+    "factuur",
+    "btw",
+    "bedankt",
+    "totaal",
+    "bedrag",
+    "datum",
+    "betalen",
+    "straat",
+    "uw",
+    "voor"
+  ],
+  "months": [
+    ["januari", "jan"],
+    ["februari", "feb"],
+    ["maart", "mrt"],
+    ["april", "apr"],
+    ["mei"],
+    ["juni", "jun"],
+    ["juli", "jul"],
+    ["augustus", "aug"],
+    ["september", "sep", "sept"],
+    ["oktober", "okt"],
+    ["november", "nov"],
+    ["december", "dec"]
+  ],
+  "total_strong": [
+    "te betalen",
+    "totaal te betalen",
+    "totaalbedrag",
+    "factuurbedrag",
+    "totaal incl btw"
+  ],
+  "total_weak": ["totaal", "bedrag", "som"],
+  "subtotal": ["subtotaal", "totaal excl btw", "excl btw", "netto"],
+  "tax": ["btw", "omzetbelasting"],
+  "tendered": ["contant", "pin", "pinnen", "betaald", "kaart", "maestro", "visa", "mastercard"],
+  "change": ["wisselgeld", "terug"],
+  "date": ["datum", "factuurdatum", "datum factuur"],
+  "due": ["vervaldatum", "te betalen voor", "uiterlijk", "betalen voor"],
+  "number": ["factuurnummer", "factuur nr", "factuur nummer", "bon nr", "bonnummer"],
+  "vat": ["btw nr", "btw nummer", "btw id", "kvk"],
+  "titles": {
+    "receipt": ["kassabon", "bon", "rekening"],
+    "invoice": ["factuur"],
+    "credit_note": ["creditnota", "creditfactuur"],
+    "statement": ["rekeningafschrift", "afschrift"]
+  },
+  "address": ["straat", "str", "laan", "weg", "plein", "gracht", "kade", "singel", "dreef"],
+  "legal": ["bv", "nv", "vof", "cv"]
+}

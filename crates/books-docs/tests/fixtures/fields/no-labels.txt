@@ -1,0 +1,14 @@
+# locale: en-GB
+# language: -
+# kind: -
+# issued_on: 2026-09-30
+# total: 42.00
+# tax: -
+# currency: -
+# supplier: Riverside Books
+# number: -
+Riverside Books
+30.09.2026
+Atlas                                 30.00
+Map                                   12.00
+                                      42.00

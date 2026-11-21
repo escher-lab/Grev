@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use books_domain::{
-    Amount, CommodityId, Date, DocumentId, DocumentLinkId, ReconciliationId, StatementId,
-    TransactionId,
+    AccountId, Amount, CommodityId, Date, DocumentId, DocumentLinkId, ReconciliationId,
+    StatementId, TransactionId,
 };
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params};
@@ -16,6 +16,21 @@ use rusqlite::{OptionalExtension, Row, params};
 use crate::error::StoreError;
 use crate::queries::{Queries, parse};
 use crate::store::Writer;
+
+/// A transaction dated within a document's window, as the document is matched against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowEntry {
+    pub transaction: TransactionId,
+    pub post_date: Date,
+    pub description: String,
+    pub number: Option<String>,
+    /// Its splits' memos, joined.
+    pub memo: String,
+    /// Each split's account and value, in the transaction's currency, debits positive.
+    pub splits: Vec<(AccountId, i64)>,
+    /// The kinds of document already linked to it.
+    pub documents: Vec<DocumentKind>,
+}
 
 /// What kind of paper a document is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -545,6 +560,109 @@ impl Queries<'_> {
             documents.push(read_document(row)?);
         }
         Ok(documents)
+    }
+
+    /// The transactions in `currency` dated from `from` to `to`, each with its splits and the
+    /// kinds of document already linked to it: what a receipt or invoice dated then could be.
+    /// They are found through the date index, so the cost follows the window, not the book.
+    pub fn transactions_between(
+        &self,
+        currency: CommodityId,
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<WindowEntry>, StoreError> {
+        let mut entries: Vec<WindowEntry> = Vec::new();
+        let mut statement = self.conn.prepare_cached(
+            "SELECT t.id, t.post_date, t.description, t.number, s.account_id, s.value, s.memo
+               FROM txn t INDEXED BY txn_order
+               JOIN split s ON s.txn_id = t.id
+              WHERE t.post_date BETWEEN ?1 AND ?2 AND t.currency_id = ?3
+              ORDER BY t.post_date, t.id, s.position",
+        )?;
+        let mut rows = statement.query(params![
+            from.to_string(),
+            to.to_string(),
+            currency.to_string()
+        ])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let account: String = row.get(4)?;
+            let value: i64 = row.get(5)?;
+            let memo: String = row.get(6)?;
+            let account = parse(&account, "account id")?;
+            match entries.last_mut() {
+                Some(entry) if entry.transaction.to_string() == id => {
+                    entry.splits.push((account, value));
+                    if !memo.is_empty() {
+                        entry.memo.push(' ');
+                        entry.memo.push_str(&memo);
+                    }
+                }
+                _ => {
+                    let date: String = row.get(1)?;
+                    entries.push(WindowEntry {
+                        transaction: parse(&id, "transaction id")?,
+                        post_date: parse(&date, "transaction date")?,
+                        description: row.get(2)?,
+                        number: row.get(3)?,
+                        memo,
+                        splits: vec![(account, value)],
+                        documents: Vec::new(),
+                    });
+                }
+            }
+        }
+        if entries.is_empty() {
+            return Ok(entries);
+        }
+        let mut kinds = self.conn.prepare_cached(
+            "SELECT td.txn_id, d.kind
+               FROM txn t INDEXED BY txn_order
+               JOIN txn_document td ON td.txn_id = t.id
+               JOIN document d ON d.id = td.document_id
+              WHERE t.post_date BETWEEN ?1 AND ?2 AND t.currency_id = ?3",
+        )?;
+        let mut linked: HashMap<String, Vec<DocumentKind>> = HashMap::new();
+        let mut rows = kinds.query(params![
+            from.to_string(),
+            to.to_string(),
+            currency.to_string()
+        ])?;
+        while let Some(row) = rows.next()? {
+            let kind: String = row.get(1)?;
+            if let Some(kind) = DocumentKind::from_stored(&kind) {
+                linked.entry(row.get(0)?).or_default().push(kind);
+            }
+        }
+        for entry in &mut entries {
+            if let Some(kinds) = linked.remove(&entry.transaction.to_string()) {
+                entry.documents = kinds;
+            }
+        }
+        Ok(entries)
+    }
+
+    /// The accounts of the transactions most lately linked to documents, the newest first:
+    /// where a draft for a supplier the book does not know is likeliest paid from.
+    pub fn recent_document_accounts(&self) -> Result<Vec<AccountId>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT s.account_id
+               FROM txn_document td
+               JOIN txn t ON t.id = td.txn_id
+               JOIN split s ON s.txn_id = t.id
+              ORDER BY t.entered_at DESC, s.position
+              LIMIT 40",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut accounts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let account: String = row.get(0)?;
+            let account = parse(&account, "account id")?;
+            if !accounts.contains(&account) {
+                accounts.push(account);
+            }
+        }
+        Ok(accounts)
     }
 
     /// How many documents each transaction that has any is linked to.

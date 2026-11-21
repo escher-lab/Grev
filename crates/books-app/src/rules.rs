@@ -261,9 +261,9 @@ impl App {
                 examples.push(payee);
             }
         })?;
-        let earlier = self.with_inbox(&index, |cache| {
+        let earlier = self.with_learner(|learner| {
             let mut found = 0_u32;
-            for earlier in cache.learner.earlier() {
+            for earlier in learner.earlier() {
                 // The side of the transaction a statement would show: the account the rule
                 // is limited to, or else one that holds or owes money.
                 let side = earlier.postings.iter().find(|(account, _)| match from {

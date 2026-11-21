@@ -16,7 +16,9 @@ import type {
   DocumentState,
   DocumentTargetRef,
   Engine,
+  ReviewStatus,
 } from "../../engine";
+import { readerLocale } from "../../format/amount";
 import { toBase64 } from "../inbox/layout";
 
 /** Documents per request. */
@@ -41,10 +43,24 @@ export const LARGEST_FILE = 32 * 1024 * 1024;
  */
 const BATCH_BYTES = 30 * 1024 * 1024;
 
-/** What a documents address can say: a filter, a kind, and the document open in the drawer. */
+/** Where a document waiting to be reviewed can stand, in the order the review lists them. */
+export const REVIEW_STATUSES: readonly ReviewStatus[] = [
+  "matches",
+  "check",
+  "ready",
+  "needs_details",
+  "reading",
+  "unreadable",
+];
+
+/**
+ * What a documents address can say: a filter, a kind, where in review, and the document open:
+ * in the drawer, or under review.
+ */
 export interface DocumentsSearch {
   q?: string;
   kind?: DocumentKind;
+  status?: ReviewStatus;
   doc?: string;
 }
 
@@ -55,6 +71,12 @@ export function readDocumentsSearch(search: Record<string, unknown>): DocumentsS
   }
   if (typeof search.kind === "string" && (KINDS as readonly string[]).includes(search.kind)) {
     found.kind = search.kind as DocumentKind;
+  }
+  if (
+    typeof search.status === "string" &&
+    (REVIEW_STATUSES as readonly string[]).includes(search.status)
+  ) {
+    found.status = search.status as ReviewStatus;
   }
   if (typeof search.doc === "string" && search.doc !== "") {
     found.doc = search.doc;
@@ -67,18 +89,21 @@ export function useDocumentsSummary(
   state: DocumentState | undefined,
   kind: DocumentKind | undefined,
   filter: string,
+  review?: ReviewStatus,
 ) {
   const engine = useEngine();
   return useQuery({
-    queryKey: [...keys.documentRows(state ?? "", kind ?? "", filter), "summary"],
+    queryKey: [...keys.documentRows(state ?? "", kind ?? "", filter, review ?? ""), "summary"],
     queryFn: async () => ({
       filter,
       view: await engine.documents({
         filter,
         ...(state ? { state } : {}),
         ...(kind ? { kind } : {}),
+        ...(review ? { review } : {}),
         offset: 0,
         limit: 0,
+        locale: readerLocale(),
       }),
     }),
     // While a new filter is worked out, keep showing the last answer.
@@ -96,6 +121,7 @@ export function useDocumentRows(
   filter: string,
   indexes: readonly number[],
   count: number,
+  review?: ReviewStatus,
 ): (index: number) => DocumentRowView | undefined {
   const engine = useEngine();
   const wanted = new Set(indexes.map((index) => Math.floor(index / PAGE_SIZE)));
@@ -116,14 +142,16 @@ export function useDocumentRows(
   );
   const results = useQueries({
     queries: pages.map((page) => ({
-      queryKey: [...keys.documentRows(state ?? "", kind ?? "", filter), "page", page],
+      queryKey: [...keys.documentRows(state ?? "", kind ?? "", filter, review ?? ""), "page", page],
       queryFn: () =>
         engine.documents({
           filter,
           ...(state ? { state } : {}),
           ...(kind ? { kind } : {}),
+          ...(review ? { review } : {}),
           offset: page * PAGE_SIZE,
           limit: PAGE_SIZE,
+          locale: readerLocale(),
         }),
       gcTime: 60_000,
     })),
@@ -133,6 +161,16 @@ export function useDocumentRows(
     const found = results[pages.indexOf(page)];
     return found?.data?.rows[index - page * PAGE_SIZE];
   };
+}
+
+/** What a document waiting to be reviewed says, and what to do with it. */
+export function useDocumentReview(id: string | null) {
+  const engine = useEngine();
+  return useQuery({
+    queryKey: keys.documentReview(id ?? ""),
+    queryFn: () => engine.documentReview(id ?? "", readerLocale()),
+    enabled: id !== null,
+  });
 }
 
 /** What became of files offered to the book. */

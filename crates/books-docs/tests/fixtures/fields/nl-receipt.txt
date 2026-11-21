@@ -1,0 +1,19 @@
+# locale: nl-NL
+# language: nl
+# kind: -
+# issued_on: 2026-02-14
+# total: 9.85
+# tax: 0.81
+# currency: EUR
+# supplier: Bakkerij De Molen BV
+# number: -
+Bakkerij De Molen BV
+Dorpsstraat 3
+1234 AB Westdorp
+14-02-2026 11:05
+Volkoren brood                         3,95
+Appeltaart                             5,90
+Totaal                             € 9,85
+Pin                                   9,85
+BTW 9%                                0,81
+Bedankt voor uw bezoek

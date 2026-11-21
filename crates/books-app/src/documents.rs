@@ -30,6 +30,7 @@ use crate::api::{
     LinkedReconciliation, LinkedStatement, LinkedTransaction, RefusedFile, TargetId,
 };
 use crate::app::{App, Done, commands};
+use crate::document_proposals::Glance;
 use crate::error::AppError;
 use crate::filter::{Candidate, Filter};
 use crate::history::{image, text};
@@ -64,6 +65,19 @@ pub(crate) fn summary(row: &DocumentRow) -> DocumentSummary {
         state: row.state.into(),
         media_type: row.media_type.clone(),
     }
+}
+
+/// The details of a document a person gives: what kind of paper it is and what it says.
+pub(crate) struct Details {
+    pub(crate) kind: crate::api::DocumentKind,
+    pub(crate) issued_on: Option<String>,
+    pub(crate) due_on: Option<String>,
+    pub(crate) supplier: String,
+    pub(crate) number: Option<String>,
+    /// An ISO code; without one, amounts are in the record's currency, or else the book's.
+    pub(crate) currency: Option<String>,
+    pub(crate) total: Option<String>,
+    pub(crate) tax: Option<String>,
 }
 
 /// A file decoded, checked and named by its hash, ready to be kept.
@@ -209,12 +223,48 @@ impl App {
 
     pub(crate) fn edit_document(&mut self, request: EditDocument) -> Result<Done, AppError> {
         let mut row = self.document_row(&request.id)?;
+        self.set_details(
+            &mut row,
+            Details {
+                kind: request.kind,
+                issued_on: request.issued_on,
+                due_on: request.due_on,
+                supplier: request.supplier,
+                number: request.number,
+                currency: request.currency,
+                total: request.total,
+                tax: request.tax,
+            },
+        )?;
+        row.title = request.title.trim().to_owned();
+        row.notes = request.notes.trim().to_owned();
+
+        let new = self.change(commands::DOCUMENT_EDIT, &display_title(&row));
+        let committed = self
+            .store
+            .write(&new, |writer| writer.update_document(&row))?;
+        Ok((
+            CommandResult::DocumentEdited(Created {
+                id: row.id.to_string(),
+            }),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+
+    /// Writes the details a person gave into a document's record, checked: dates as
+    /// YYYY-MM-DD, amounts in the currency given, or the record's, or the book's.
+    pub(crate) fn set_details(
+        &self,
+        row: &mut DocumentRow,
+        details: Details,
+    ) -> Result<(), AppError> {
         let book = self.book()?;
         let index = AccountIndex::load(self.store.read())?;
 
-        let total = tidy(request.total);
-        let tax = tidy(request.tax);
-        let currency = match tidy(request.currency) {
+        let total = tidy(details.total);
+        let tax = tidy(details.tax);
+        let currency = match tidy(details.currency) {
             Some(code) => Some(
                 self.find_commodity(&code)?
                     .ok_or(AppError::CommodityNotFound { code })?,
@@ -234,32 +284,19 @@ impl App {
                 .transpose()
         };
 
-        row.kind = request.kind.into();
-        row.title = request.title.trim().to_owned();
-        row.issued_on = tidy(request.issued_on)
+        row.kind = details.kind.into();
+        row.issued_on = tidy(details.issued_on)
             .map(|text| parse_date(&text))
             .transpose()?;
-        row.due_on = tidy(request.due_on)
+        row.due_on = tidy(details.due_on)
             .map(|text| parse_date(&text))
             .transpose()?;
-        row.supplier = request.supplier.trim().to_owned();
-        row.number = tidy(request.number);
+        row.supplier = details.supplier.trim().to_owned();
+        row.number = tidy(details.number);
         row.total = amount(total)?;
         row.tax = amount(tax)?;
         row.currency = currency.map(|currency| currency.id);
-        row.notes = request.notes.trim().to_owned();
-
-        let new = self.change(commands::DOCUMENT_EDIT, &display_title(&row));
-        let committed = self
-            .store
-            .write(&new, |writer| writer.update_document(&row))?;
-        Ok((
-            CommandResult::DocumentEdited(Created {
-                id: row.id.to_string(),
-            }),
-            committed.change_set,
-            committed.tables,
-        ))
+        Ok(())
     }
 
     pub(crate) fn link_document(&mut self, request: &DocumentLink) -> Result<Done, AppError> {
@@ -399,10 +436,17 @@ impl App {
         let filter = Filter::parse(query.filter.trim(), base.scale);
         let state = query.state.map(Stored::from);
         let kind = query.kind.map(books_store::DocumentKind::from);
+        let standing = match query.review {
+            Some(wanted) => {
+                Some(self.with_review(query.locale.as_deref(), |cache| Ok(cache.standing(wanted)))?)
+            }
+            None => None,
+        };
         let kept: Vec<&DocumentRow> = all
             .iter()
             .filter(|row| state.is_none_or(|state| row.state == state))
             .filter(|row| kind.is_none_or(|kind| row.kind == kind))
+            .filter(|row| standing.as_ref().is_none_or(|ids| ids.contains(&row.id)))
             .filter(|row| filter.is_empty() || filter.matches(&candidate(row).as_candidate()))
             .collect();
 
@@ -412,8 +456,32 @@ impl App {
             .min(kept.len());
         let window = &kept[start..end];
         let statuses = self.reading_statuses(window);
+        let (glances, review) = self.with_review(query.locale.as_deref(), |cache| {
+            let glances: Vec<Option<Glance>> =
+                window.iter().map(|row| cache.glance(row.id)).collect();
+            Ok((glances, cache.counts()))
+        })?;
         let mut rows = Vec::with_capacity(end - start);
-        for (position, (row, reading)) in window.iter().zip(statuses).enumerate() {
+        for (position, ((row, reading), glance)) in
+            window.iter().zip(statuses).zip(glances).enumerate()
+        {
+            // A document waiting to be reviewed says what reading found, where its record
+            // does not yet say.
+            let mut row = (*row).clone();
+            let review = glance.as_ref().map(|glance| glance.status);
+            if let Some(glance) = glance {
+                if row.supplier.is_empty() {
+                    row.supplier = glance.supplier.unwrap_or_default();
+                }
+                row.issued_on = row.issued_on.or(glance.issued_on);
+                if row.total.is_none()
+                    && let Some((total, currency)) = glance.total
+                {
+                    row.total = Some(total);
+                    row.currency = Some(currency);
+                }
+            }
+            let row = &row;
             let currency = row.currency.map(|id| index.commodity(id)).transpose()?;
             rows.push(DocumentRowView {
                 id: row.id.to_string(),
@@ -434,6 +502,7 @@ impl App {
                 links: links.get(&row.id).copied().unwrap_or_default(),
                 added_at: row.added_at.to_string(),
                 reading,
+                review,
             });
         }
         Ok(DocumentsView {
@@ -446,6 +515,7 @@ impl App {
             superseded: count_i64(counts.superseded),
             ignored: filter.ignored,
             reading: self.reading_progress(),
+            review,
         })
     }
 

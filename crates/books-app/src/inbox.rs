@@ -186,12 +186,19 @@ fn bank_wording(line: &StatementLineRow) -> String {
     }
 }
 
-/// The inbox as last worked out, and what it has learned from the book.
+/// The inbox as last worked out.
 pub(crate) struct InboxCache {
     /// The latest change set when it was worked out.
     as_of: i64,
-    pub(crate) learner: Learner,
     pub(crate) waiting: Vec<Waiting>,
+}
+
+/// What the book's transactions have taught, shared by the inbox and the review of
+/// documents, and caught up as the book changes.
+pub(crate) struct LearnerCache {
+    /// The latest change set when it was caught up.
+    as_of: i64,
+    learner: Learner,
 }
 
 pub(crate) fn days_apart(a: Date, b: Date) -> i64 {
@@ -254,20 +261,9 @@ impl App {
         let latest = self.store.read().latest_change()?;
         let mut slot = self.inbox.borrow_mut();
         if slot.as_ref().is_none_or(|cache| cache.as_of != latest) {
-            let learner = match slot.take() {
-                Some(mut cache) if cache.as_of < latest => {
-                    if self.catch_up(&mut cache.learner, cache.as_of)? {
-                        cache.learner
-                    } else {
-                        Learner::new(self.store.read().transaction_words()?)
-                    }
-                }
-                _ => Learner::new(self.store.read().transaction_words()?),
-            };
-            let waiting = self.propose(index, &learner)?;
+            let waiting = self.with_learner(|learner| self.propose(index, learner))?;
             *slot = Some(InboxCache {
                 as_of: latest,
-                learner,
                 waiting,
             });
         }
@@ -275,6 +271,39 @@ impl App {
             unreachable!("the inbox was just worked out");
         };
         work(cache)
+    }
+
+    /// Runs `work` with what the book's transactions have taught, caught up first with any
+    /// change since it last was. `work` must not ask for the learner again.
+    pub(crate) fn with_learner<T>(
+        &self,
+        work: impl FnOnce(&Learner) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let latest = self.store.read().latest_change()?;
+        {
+            let mut slot = self.learner.borrow_mut();
+            if slot.as_ref().is_none_or(|cache| cache.as_of != latest) {
+                let learner = match slot.take() {
+                    Some(mut cache) if cache.as_of < latest => {
+                        if self.catch_up(&mut cache.learner, cache.as_of)? {
+                            cache.learner
+                        } else {
+                            Learner::new(self.store.read().transaction_words()?)
+                        }
+                    }
+                    _ => Learner::new(self.store.read().transaction_words()?),
+                };
+                *slot = Some(LearnerCache {
+                    as_of: latest,
+                    learner,
+                });
+            }
+        }
+        let slot = self.learner.borrow();
+        let Some(cache) = slot.as_ref() else {
+            unreachable!("the learner was just caught up");
+        };
+        work(&cache.learner)
     }
 
     /// Brings what the inbox learned up to date with the transactions changed since
@@ -752,11 +781,14 @@ impl App {
                 .and_then(|item| item.fallback.as_ref())
                 .map(|guess| account_proposal(&index, guess))
                 .transpose()?;
-            let examples = match cache.learner.propose(
-                line.account,
-                &format!("{} {}", line.payee, line.memo),
-                &|account| index.is_category(account),
-            ) {
+            let learned = self.with_learner(|learner| {
+                Ok(learner.propose(
+                    line.account,
+                    &format!("{} {}", line.payee, line.memo),
+                    &|account| index.is_category(account),
+                ))
+            })?;
+            let examples = match learned {
                 Some(learned) => {
                     let account = index.account_ref(learned.account)?;
                     learned

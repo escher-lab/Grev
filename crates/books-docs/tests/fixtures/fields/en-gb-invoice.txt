@@ -1,0 +1,25 @@
+# locale: en-GB
+# language: en
+# kind: invoice
+# issued_on: 2026-11-10
+# due_on: 2026-12-10
+# total: 96.40
+# tax: 16.07
+# currency: GBP
+# supplier: Bright Power Ltd
+# number: INV-2026-1107
+# vat_id: GB987654321
+Bright Power Ltd                                        INVOICE
+4 Harbour Road                        Invoice no. INV-2026-1107
+Bristow BW99 0AA                          Date 10 November 2026
+VAT No. GB 987 6543 21                     Due 10 December 2026
+
+Bill to: Sam Taylor, 9 Elm Close, Ashford TN99 2XY
+
+Description                Qty       Unit price          Amount
+Energy used                  1            80.33           80.33
+                                    Net                   80.33
+                                    VAT 20%               16.07
+                                    Total due            £96.40
+
+Please pay GB33 QQQQ 9901 2312 3456 78 by 10 December 2026 quoting INV-2026-1107.

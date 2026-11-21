@@ -1,0 +1,16 @@
+# locale: de-DE
+# language: de
+# kind: credit_note
+# issued_on: 2026-11-12
+# total: -22.61
+# tax: -3.61
+# currency: EUR
+# supplier: Funknetz Nord AG
+# number: GS-2026-0007
+Funknetz Nord AG                                    GUTSCHRIFT
+Antennenweg 8                     Rechnungsnummer GS-2026-0007
+34580 Hafenstadt                       Datum 12. November 2026
+Gutschrift Monatlicher Tarif                          -19,00
+                                    Netto                -19,00
+                                    MwSt 19 %             -3,61
+                                    Gesamtbetrag     -22,61 EUR

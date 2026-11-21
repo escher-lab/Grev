@@ -1,0 +1,23 @@
+# locale: de-DE
+# language: de
+# kind: receipt
+# issued_on: 2026-05-12
+# total: 12.40
+# tax: 1.98
+# currency: EUR
+# supplier: Bäckerei Sonnenschein
+# number: 4544
+Bäckerei Sonnenschein
+Lindenstraße 14
+34567 Talheim
+USt-IdNr. DE 123 456 789
+12.05.2026 07:45                   Kasse 1
+Beleg-Nr. 4544
+Roggenbrot                             3,40
+Brötchen                               0,45
+Kaffeebohnen 500g                      8,55
+SUMME                             EUR 12,40
+Gegeben Bar                           20,00
+Rückgeld                               7,60
+MwSt 19%                               1,98
+Vielen Dank für Ihren Einkauf!

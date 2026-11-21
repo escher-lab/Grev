@@ -1,8 +1,9 @@
 // The book's documents: receipts, invoices, statements and other papers kept with it. Files
 // come in by dropping them anywhere on the screen, pasting them, or choosing them. "To
-// review" holds those not yet dealt with; "All documents" holds every one.
+// review" goes through those not yet dealt with, one at a time beside its page; "All
+// documents" lists every one.
 //
-// The filter, the kind and the document open in the drawer live in the address, so a view
+// The filter, the kind, where in review, and the document open live in the address, so a view
 // survives a reload and can be returned to.
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import type {
   DocumentState,
   Outcome,
   ReadingProgress,
+  ReviewStatus,
 } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -26,6 +28,8 @@ import { useDebounced } from "../register/data";
 import { DocumentDrawer } from "./DocumentDrawer";
 import { DocumentsTable } from "./DocumentsTable";
 import { addFiles, filesOf, KINDS, useDocumentsSummary } from "./data";
+import { DocumentsEmpty } from "./Empty";
+import { ReviewWorkspace } from "./ReviewScreen";
 import { addedSentence, KIND_NAMES } from "./words";
 
 type Tab = "review" | "all";
@@ -68,14 +72,14 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
   useEffect(() => setSelected(new Set()), [tab, kind, filter]);
 
   function setSearch(
-    change: Partial<{ q: string; kind: DocumentKind | ""; doc: string }>,
+    change: Partial<{ q: string; kind: DocumentKind | ""; status: ReviewStatus | ""; doc: string }>,
     replace = false,
   ) {
     void navigate({
       replace,
       search: (previous) => {
         const next: Record<string, unknown> = { ...previous, ...change };
-        for (const key of ["q", "kind", "doc"] as const) {
+        for (const key of ["q", "kind", "status", "doc"] as const) {
           if (next[key] === "") {
             delete next[key];
           }
@@ -209,7 +213,21 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
           }}
         />
 
-        {summary.isError ? (
+        {tab === "review" ? (
+          <ReviewWorkspace
+            typed={typed}
+            filter={filter}
+            kind={kind}
+            status={search.status}
+            doc={search.doc}
+            setSearch={setSearch}
+            adding={adding}
+            announcement={announcement}
+            announce={announce}
+            onAdd={() => inputRef.current?.click()}
+            onDelete={(ids) => setDeleting(ids)}
+          />
+        ) : summary.isError ? (
           <div className="banner banner-negative" role="alert">
             <Icon name="error" />
             <span>{describeError(t, summary.error)}</span>
@@ -280,23 +298,17 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
                     <Icon name="trash" />
                     {t("documents.deleteSelected", { count: selected.size })}
                   </button>
-                  {tab === "review" && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => actions.onFile(selectedIds)}
-                    >
-                      <Icon name="check" />
-                      {t("documents.fileSelected", { count: selected.size })}
-                    </button>
-                  )}
+                  <button type="button" className="btn" onClick={() => actions.onFile(selectedIds)}>
+                    <Icon name="check" />
+                    {t("documents.fileSelected", { count: selected.size })}
+                  </button>
                 </>
               )}
             </div>
 
             {view.matchCount === 0 ? (
-              <Empty
-                tab={tab}
+              <DocumentsEmpty
+                review={false}
                 total={view.totalCount}
                 filtered={Boolean(data.filter || kind)}
                 onAdd={() => inputRef.current?.click()}
@@ -325,11 +337,13 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
         </div>
       )}
 
-      <DocumentDrawer
-        id={search.doc ?? null}
-        onClose={() => setSearch({ doc: "" })}
-        onAnnounce={announce}
-      />
+      {tab === "all" && (
+        <DocumentDrawer
+          id={search.doc ?? null}
+          onClose={() => setSearch({ doc: "" })}
+          onAnnounce={announce}
+        />
+      )}
       <ConfirmDialog
         isOpen={deleting !== null}
         title={t("documents.confirmDelete.title", { count: deleting?.length ?? 0 })}
@@ -341,7 +355,14 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
           setDeleting(null);
           void run({ type: "deleteDocuments", ids }, (outcome) =>
             t("documents.deleted", { count: counted(outcome) }),
-          ).then((done) => done && clearSelection(ids));
+          ).then((done) => {
+            if (done) {
+              clearSelection(ids);
+              if (search.doc && ids.includes(search.doc)) {
+                setSearch({ doc: "" }, true);
+              }
+            }
+          });
         }}
         onCancel={() => setDeleting(null)}
       />
@@ -393,50 +414,5 @@ function DocumentsHead(props: {
         </Link>
       </nav>
     </>
-  );
-}
-
-function Empty(props: {
-  tab: Tab;
-  total: number;
-  filtered: boolean;
-  onAdd: () => void;
-  onShowAll: () => void;
-}) {
-  const t = useT();
-  if (props.filtered) {
-    return (
-      <div className="card">
-        <div className="empty">
-          <h3>{t("documents.noMatch.title")}</h3>
-          <p>{t("documents.noMatch.body")}</p>
-          <button type="button" className="btn" onClick={props.onShowAll}>
-            {t("documents.noMatch.showAll")}
-          </button>
-        </div>
-      </div>
-    );
-  }
-  if (props.tab === "review" && props.total > 0) {
-    return (
-      <div className="card">
-        <div className="empty">
-          <h3>{t("documents.reviewed.title")}</h3>
-          <p>{t("documents.reviewed.body")}</p>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="card pattern-blocks">
-      <div className="empty">
-        <h3>{t("documents.empty.title")}</h3>
-        <p>{t("documents.empty.body")}</p>
-        <button type="button" className="btn btn-primary" onClick={props.onAdd}>
-          <Icon name="upload" />
-          {t("documents.add")}
-        </button>
-      </div>
-    </div>
   );
 }

@@ -18,6 +18,7 @@ import type {
   DocumentHistoryView,
   DocumentOriginalView,
   DocumentPageView,
+  DocumentReviewView,
   DocumentsQuery,
   DocumentsView,
   DocumentThumbnailView,
@@ -295,6 +296,14 @@ export class Engine {
     return answerOf(
       await this.#transport.query({ type: "documentPage", id, page }),
       "documentPage",
+    );
+  }
+
+  /** What a document says and what to do with it, read as the reader's locale writes dates. */
+  async documentReview(id: string, locale: string): Promise<DocumentReviewView> {
+    return answerOf(
+      await this.#transport.query({ type: "documentReview", id, locale }),
+      "documentReview",
     );
   }
 

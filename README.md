@@ -10,9 +10,10 @@ them, undo and redo anything, and see the history of every transaction and of th
 book. Bank statements come into one inbox, where each line waits with a proposal of where
 it goes; accounts are reconciled against statements; transactions that repeat are entered
 from schedules; and budgets set what you plan against what you do. Receipts, invoices and
-statements are kept with the book, unchanged, and read on this computer: their text, their
-pages and an e-invoice's own data. Proposals from what they say, search and keeping periods
-come next in this milestone; reports and investments after it.
+statements are kept with the book, unchanged, and read on this computer; what each says is
+picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
+be reviewed beside its page. Search and keeping periods come next in this milestone;
+reports and investments after it.
 
 ## How it is built
 
@@ -169,6 +170,43 @@ cargo run --release -p books-cli -- sample-documents ./trial --trial
 cargo run --release -p books-reader --features windows-ocr --example ocr-trial -- ./trial
 ```
 
+### Reviewing
+
+Once a document is read, rules pick out its date, due date, total, tax, currency, supplier,
+number and kind. The words they look for are data, a pack each for English, German, French,
+Spanish, Italian and Dutch (`packs/documents/`), and the language is found from the
+document's own words. A total is the amount labelled as one, never the change, the cash
+given or the subtotal, and is surer when the subtotal and tax add up to it. A date written
+in numbers alone is read the way the document's other dates, its language, its currency or
+else the reader's locale say. A supplier the book already knows from earlier transactions is
+named as the book writes it. Each field says how sure it is and where on the page it was
+found; an e-invoice's own data takes the place of all of it.
+
+Each waiting document is then matched against the transactions already in the book: the
+same amount on a split, in the same currency, dated from three days before a receipt to ten
+days after, or from an invoice's date to ten days past its due date (sixty without one),
+scored by the supplier's words, the document's number, and whether the transaction already
+has a document like it. Where none is surely it, a transaction is drafted for it, between
+the accounts that supplier's earlier transactions used. Nothing is stored: the proposals are
+worked out when asked for, for every waiting document at once, so that two never surely
+claim one transaction, and kept until the book changes or a document is read.
+
+The review shows the queue, the page with a box where each field was found, and what the
+document says, each field editable and saying where it came from. Link it to its
+transaction, enter the draft and link it, or file it alone: one step, undone as one. "Link
+the sure matches" links every sure one at once. Up and down move through the queue, Enter
+confirms, F files, Delete deletes, plus and minus zoom and Page Up and Page Down turn pages.
+
+On the trial's 120 made-up documents, each read from its PDF's text and from its picture in
+its look, the rules found every date, total, supplier, number and kind. Those documents were
+made by the same hands as the rules, so this shows the rules and their test data agree, not
+how they fare on real receipts; every field stays editable, and nothing is entered or linked
+without a person confirming it. To run it again:
+
+```
+cargo run --release -p books-reader --example field-trial -- ./trial
+```
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -217,6 +255,32 @@ transactions in all (the optimized build, timed from the command line):
 
 Importing those 10,000 lines adds 12 MB to the book, and entering them 31 MB more, most of
 it the change history that lets each step be undone.
+
+### Documents
+
+On a copy of the 100,000-transaction book with 1,000 made-up receipts waiting: 300 for
+transactions in it, 492 from shops it knows and 208 from places it has never seen (`books
+sample-documents --book`). The optimized build, timed with the `review-speed` example:
+
+| What                                             | Measured                    |
+| ------------------------------------------------ | --------------------------- |
+| Adding and reading the 1,000 PDFs, 100 at a time | 23 s, about 23 ms each      |
+| The list's first answer, every proposal made     | 0.39 s                      |
+| Later answers                                    | 2 to 2.5 ms                 |
+| After a change to the book                       | 55 ms                       |
+| One document's review                            | 0.1 ms                      |
+| A page with its picture                          | 0.3 to 0.6 ms               |
+| Moving to a document: three answers and a page   | 19 to 36 ms (debug, served) |
+
+All 300 receipts for a transaction in the book were surely matched to it, and none of the
+other 700 was taken for one; 491 of them were ready to enter with accounts learned. The last
+row was timed in the browser against the unoptimized development server, from asking to a
+decoded page, without drawing it.
+
+```
+cargo run --release -p books-cli -- sample-documents ./receipts --book ./big-docs --count 1000
+cargo run --release -p books-app --example review-speed -- ./big-docs ./receipts
+```
 
 ## Working on it
 
@@ -290,7 +354,12 @@ cargo run -p books-cli -- documents ./my-book
 cargo run -p books-cli -- read-documents-again ./my-book
 cargo run -p books-cli -- verify ./my-book --originals
 cargo run -p books-cli -- sample-documents ./made-up --count 12
+cargo run -p books-cli -- sample-documents ./receipts --book ./my-book --count 12
 ```
+
+`sample-documents --book` writes made-up receipts for an account of a book: half for
+spending already in it, some from shops it has paid before, some from places it has never
+seen, each with a file of what it says and the transaction it is for.
 
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
 independent reading of the same GnuCash files.

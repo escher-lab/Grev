@@ -1,4 +1,5 @@
-//! Proposing an account for a statement line from what the book has done before.
+//! Proposing an account for a statement line, or both accounts for a receipt, from what the
+//! book has done before.
 //!
 //! Every transaction between two accounts teaches something: that its words go with that
 //! pair. A line from a bank statement is proposed the account that the earlier transactions
@@ -82,6 +83,17 @@ pub(crate) struct Learned {
     /// The phrases most like the line that point to the account: how each was last
     /// written, how many transactions had it, and the latest of them.
     pub evidence: Vec<(String, u32, Date)>,
+}
+
+/// The two accounts a document's supplier is usually paid between: the one money left, which
+/// holds or owes money, and the income or expense account on the other side.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct LearnedPair {
+    pub paid_from: AccountId,
+    pub other: AccountId,
+    /// From 0 to 99.
+    pub confidence: u32,
+    pub examples: u32,
 }
 
 /// One earlier transaction as a rule's condition sees it.
@@ -204,15 +216,12 @@ impl Learner {
     /// transactions suggest one. `category` says whether an account is an income or
     /// expense account: what a transaction in another bank account was filed under says
     /// something, at half the weight, about where a line like it in this one goes.
-    pub(crate) fn propose(
-        &self,
-        account: AccountId,
-        text: &str,
-        category: &dyn Fn(AccountId) -> bool,
-    ) -> Option<Learned> {
+    /// The phrases most like a text, each with how alike it is, from 0.5 to 1. A text's
+    /// rarest words find the phrases worth comparing.
+    fn similar(&self, text: &str) -> Vec<(f64, &Phrase)> {
         let line = words(text);
         if line.is_empty() {
-            return None;
+            return Vec::new();
         }
         let line_weight: f64 = line.iter().map(|word| self.weight(word)).sum();
 
@@ -230,14 +239,7 @@ impl Learner {
             }
         }
 
-        // For each account: the weight of the votes for it, how many transactions they
-        // stand for, and the phrases that cast them.
-        struct Votes<'a> {
-            weight: f64,
-            count: u32,
-            phrases: Vec<(f64, &'a Phrase, u32)>,
-        }
-        let mut votes: HashMap<AccountId, Votes<'_>> = HashMap::new();
+        let mut found = Vec::new();
         for key in compared {
             let Some(phrase) = self.phrases.get(key) else {
                 continue;
@@ -255,9 +257,28 @@ impl Learner {
             // How much of the earlier description the line has counts for more than how
             // much of the line the description has: banks add their own words.
             let similarity = 0.7 * shared / phrase_weight + 0.3 * shared / line_weight;
-            if similarity < LEAST_SIMILAR {
-                continue;
+            if similarity >= LEAST_SIMILAR {
+                found.push((similarity, phrase));
             }
+        }
+        found
+    }
+
+    pub(crate) fn propose(
+        &self,
+        account: AccountId,
+        text: &str,
+        category: &dyn Fn(AccountId) -> bool,
+    ) -> Option<Learned> {
+        // For each account: the weight of the votes for it, how many transactions they
+        // stand for, and the phrases that cast them.
+        struct Votes<'a> {
+            weight: f64,
+            count: u32,
+            phrases: Vec<(f64, &'a Phrase, u32)>,
+        }
+        let mut votes: HashMap<AccountId, Votes<'_>> = HashMap::new();
+        for (similarity, phrase) in self.similar(text) {
             let mut vote = |other: AccountId, count: u32, factor: f64| {
                 let entry = votes.entry(other).or_insert_with(|| Votes {
                     weight: 0.0,
@@ -312,6 +333,89 @@ impl Learner {
                 .map(|(_, phrase, count)| (phrase.text.clone(), count, phrase.latest))
                 .collect(),
         })
+    }
+
+    /// The two accounts a supplier's earlier transactions moved money between, for a receipt
+    /// or invoice from it: the account that holds or owes the money, and the income or
+    /// expense account. `category` says which accounts are income or expense accounts.
+    pub(crate) fn propose_pair(
+        &self,
+        text: &str,
+        category: &dyn Fn(AccountId) -> bool,
+    ) -> Option<LearnedPair> {
+        let mut votes: HashMap<(AccountId, AccountId), (f64, u32, f64)> = HashMap::new();
+        for (similarity, phrase) in self.similar(text) {
+            for (side, others) in &phrase.pairs {
+                if category(*side) {
+                    continue;
+                }
+                for (other, count) in others {
+                    if !category(*other) {
+                        continue;
+                    }
+                    let entry = votes.entry((*side, *other)).or_insert((0.0, 0, 0.0));
+                    entry.0 += similarity * f64::from(*count);
+                    entry.1 += count;
+                    entry.2 = entry.2.max(similarity);
+                }
+            }
+        }
+        let total: f64 = votes.values().map(|vote| vote.0).sum();
+        let ((paid_from, other), (weight, count, alike)) = votes
+            .into_iter()
+            .max_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))?;
+        if total <= 0.0 {
+            return None;
+        }
+        let support = f64::from(count);
+        let confidence = (100.0 * (weight / total) * (support / (support + 1.0)) * alike).round();
+        Some(LearnedPair {
+            paid_from,
+            other,
+            confidence: confidence.clamp(0.0, 99.0) as u32,
+            examples: count,
+        })
+    }
+
+    /// The name, as the book last wrote it, of a payee whose every word a piece of text has:
+    /// "Corner Grocer" for "CORNER GROCER LTD". The longest such name wins.
+    pub(crate) fn known_name(&self, text: &str) -> Option<String> {
+        let line = words(text);
+        if line.is_empty() {
+            return None;
+        }
+        let mut best: Option<(usize, u32, &str)> = None;
+        let mut seen: HashSet<&str> = HashSet::new();
+        for word in &line {
+            let Some(keys) = self.index.get(word) else {
+                continue;
+            };
+            if keys.len() > MOST_COMPARED {
+                // A word too common to say whose name it is.
+                continue;
+            }
+            for key in keys {
+                if !seen.insert(key.as_str()) {
+                    continue;
+                }
+                let Some(phrase) = self.phrases.get(key) else {
+                    continue;
+                };
+                let name = words(&phrase.text);
+                let fits = !name.is_empty()
+                    && name.iter().all(|word| line.contains(word))
+                    && name.iter().map(String::len).sum::<usize>() >= 4;
+                if fits {
+                    let better = best.is_none_or(|(length, count, _)| {
+                        (name.len(), phrase.count) > (length, count)
+                    });
+                    if better {
+                        best = Some((name.len(), phrase.count, phrase.text.as_str()));
+                    }
+                }
+            }
+        }
+        best.map(|(_, _, text)| text.to_owned())
     }
 
     /// Every transaction taken in, as a rule's condition sees it.

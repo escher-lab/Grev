@@ -39,6 +39,9 @@ pub(crate) struct Progress {
     waiting: VecDeque<(String, String)>,
     queued: HashSet<String>,
     current: Option<String>,
+    /// Counts each change to what is queued or read, so that what was worked out from the
+    /// readings is known to be out of date.
+    generation: u64,
 }
 
 fn lock(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
@@ -83,6 +86,9 @@ impl ReadingQueue {
                 added = true;
             }
         }
+        if added {
+            progress.generation += 1;
+        }
         drop(progress);
         if added {
             let _ = self.wake.send(Wake::Work);
@@ -102,6 +108,11 @@ impl ReadingQueue {
 
     fn waiting(&self) -> u32 {
         u32::try_from(lock(&self.progress).queued.len()).unwrap_or(u32::MAX)
+    }
+
+    /// A count that changes whenever a document is queued or read.
+    fn generation(&self) -> u64 {
+        lock(&self.progress).generation
     }
 }
 
@@ -139,6 +150,7 @@ fn work(
             let mut progress = lock(progress);
             progress.queued.remove(&hash);
             progress.current = None;
+            progress.generation += 1;
         }
         told(&hash);
         while let Ok(wake) = woken.try_recv() {
@@ -219,7 +231,7 @@ fn data_address(format: PictureFormat, bytes: &[u8]) -> String {
 }
 
 /// A share of a page in ten-thousandths, as the screens take it.
-fn ten_thousandths(share: f32) -> u32 {
+pub(crate) fn ten_thousandths(share: f32) -> u32 {
     (share.clamp(0.0, 1.0) * 10_000.0).round() as u32
 }
 
@@ -256,8 +268,15 @@ impl App {
             }
             Ok(())
         })?;
+        self.read_here.set(self.read_here.get() + 1);
         reader.rest();
         Ok(())
+    }
+
+    /// A count that changes whenever a document is queued, read or forgotten, here or in the
+    /// background.
+    pub(crate) fn reading_generation(&self) -> u64 {
+        self.read_here.get() + self.reading.as_ref().map_or(0, ReadingQueue::generation)
     }
 
     /// Queues the readable documents among `rows` that have no reading yet, or only one that
@@ -300,6 +319,7 @@ impl App {
             .collect();
         let _ =
             self.with_cache(|cache| readable.iter().try_for_each(|row| cache.forget(&row.hash)));
+        self.read_here.set(self.read_here.get() + 1);
         if let Some(queue) = &self.reading {
             queue.add(
                 readable

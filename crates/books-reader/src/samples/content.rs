@@ -550,8 +550,60 @@ fn tax_within(gross: i64, rate: i64) -> i64 {
     (gross * rate * 2 + (100 + rate)) / (2 * (100 + rate))
 }
 
-/// A till receipt, printed `width` points wide in `font`.
-pub fn receipt(locale: Locale, random: &mut Random, width: f32, thermal: bool) -> (Page, Facts) {
+/// What a made-up receipt must say, for one matched to a book: who it is from, when, and its
+/// total in cents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub supplier: String,
+    pub date: Date,
+    pub total: i64,
+}
+
+/// A sales tax rate in tenths of a percent, and the subtotal before it, that come to `total`.
+fn before_tax(total: i64, random: &mut Random) -> (i64, i64) {
+    let first = random.between(40, 95);
+    for rate in (first..=95).chain(40..first) {
+        let guess = total * 1000 / (1000 + rate);
+        for subtotal in (guess - 2).max(1)..=guess + 2 {
+            if subtotal + (subtotal * rate + 500) / 1000 == total {
+                return (rate, subtotal);
+            }
+        }
+    }
+    (0, total)
+}
+
+/// Goods whose prices come to `subtotal`: a few at their usual prices, and a last one for what
+/// is left.
+fn goods_for(
+    goods: &'static [(&'static str, (i64, i64))],
+    random: &mut Random,
+    subtotal: i64,
+) -> Vec<(&'static str, i64, i64)> {
+    let mut bought = Vec::new();
+    let mut left = subtotal;
+    for _ in 1..random.between(1, 4) {
+        let (name, (low, high)) = *pick(random, goods);
+        let price = random.between(low, high);
+        if price >= left {
+            break;
+        }
+        bought.push((name, 1, price));
+        left -= price;
+    }
+    let (name, _) = *pick(random, goods);
+    bought.push((name, 1, left));
+    bought
+}
+
+/// A till receipt, printed `width` points wide in `font`: made up, or saying what is `wanted`.
+pub fn receipt(
+    locale: Locale,
+    random: &mut Random,
+    width: f32,
+    thermal: bool,
+    wanted: Option<&Wanted>,
+) -> (Page, Facts) {
     let (regular, bold) = if thermal {
         (Font::Mono, Font::MonoBold)
     } else {
@@ -561,13 +613,15 @@ pub fn receipt(locale: Locale, random: &mut Random, width: f32, thermal: bool) -
     let margin = 12.0;
     let (left, right, centre) = (margin, width - margin, width / 2.0);
     let shop = pick(random, shops(locale));
+    let name = wanted.map_or(shop.name, |wanted| wanted.supplier.as_str());
     let when = date(random);
+    let when = wanted.map_or(when, |wanted| wanted.date);
     let time = format!("{:02}:{:02}", random.between(8, 20), random.between(0, 59));
     let number = format!("{}", random.between(1000, 9999));
 
     let mut page = Page::new(width);
     page.row(Row::single(Cell::new(
-        shop.name,
+        name,
         centre,
         Align::Centre,
         bold,
@@ -639,16 +693,36 @@ pub fn receipt(locale: Locale, random: &mut Random, width: f32, thermal: bool) -
     )));
     page.rule();
 
-    let mut subtotal = 0;
+    // What was bought: each line's name, how many, and the price of one.
     let goods = goods(locale);
-    for _ in 0..random.between(2, 7) {
-        let (name, (low, high)) = *pick(random, goods);
-        let price = random.between(low, high);
-        let quantity = if random.below(4) == 0 {
-            random.between(2, 4)
-        } else {
-            1
-        };
+    let mut bought = Vec::new();
+    let mut wanted_rate = None;
+    match wanted {
+        None => {
+            for _ in 0..random.between(2, 7) {
+                let (name, (low, high)) = *pick(random, goods);
+                let price = random.between(low, high);
+                let quantity = if random.below(4) == 0 {
+                    random.between(2, 4)
+                } else {
+                    1
+                };
+                bought.push((name, quantity, price));
+            }
+        }
+        Some(wanted) => {
+            let subtotal = if locale == Locale::EnUs {
+                let (rate, subtotal) = before_tax(wanted.total, random);
+                wanted_rate = Some(rate);
+                subtotal
+            } else {
+                wanted.total
+            };
+            bought = goods_for(goods, random, subtotal);
+        }
+    }
+    let mut subtotal = 0;
+    for (name, quantity, price) in bought {
         let amount = price * quantity;
         subtotal += amount;
         page.row(Row::pair(
@@ -669,7 +743,7 @@ pub fn receipt(locale: Locale, random: &mut Random, width: f32, thermal: bool) -
 
     let total = match locale {
         Locale::EnUs => {
-            let rate_tenths = random.between(40, 95);
+            let rate_tenths = wanted_rate.unwrap_or_else(|| random.between(40, 95));
             let tax = (subtotal * rate_tenths + 500) / 1000;
             page.row(Row::pair(
                 Cell::new("Subtotal", left, Align::Left, regular, size),
@@ -743,7 +817,7 @@ pub fn receipt(locale: Locale, random: &mut Random, width: f32, thermal: bool) -
     )));
 
     let facts = Facts {
-        supplier: shop.name.to_owned(),
+        supplier: name.to_owned(),
         date: when.to_string(),
         date_text,
         total: decimal(total),

@@ -93,6 +93,17 @@ impl AccountIndex {
         self.by_id.get(&id).map(|index| &self.rows[*index])
     }
 
+    /// The currencies the book keeps: `first`, then the rest by code.
+    pub(crate) fn currencies(&self, first: CommodityId) -> Vec<&Commodity> {
+        let mut currencies: Vec<&Commodity> = self
+            .commodities
+            .values()
+            .filter(|commodity| commodity.kind == books_domain::CommodityKind::Currency)
+            .collect();
+        currencies.sort_by(|a, b| (a.id != first, &a.code).cmp(&(b.id != first, &b.code)));
+        currencies
+    }
+
     /// An account's full path, such as `Assets:Checking`.
     pub(crate) fn path_of(&self, id: AccountId) -> Option<&str> {
         self.by_id.get(&id).map(|index| self.paths[*index].as_str())

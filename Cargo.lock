@@ -504,6 +504,7 @@ dependencies = [
 name = "books-docs"
 version = "0.0.0"
 dependencies = [
+ "jiff 1.0.0",
  "proptest",
  "quick-xml",
  "rusqlite",

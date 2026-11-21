@@ -109,6 +109,8 @@ fn all() -> DocumentsQuery {
         kind: None,
         offset: 0,
         limit: 100,
+        locale: None,
+        review: None,
     }
 }
 

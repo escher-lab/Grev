@@ -1,0 +1,26 @@
+# locale: en-GB
+# language: en
+# kind: receipt
+# issued_on: 2026-11-08
+# total: 19.09
+# tax: 3.18
+# currency: GBP
+# supplier: Greenleaf Pharmacy
+# number: 2643
+Greenleaf Pharmacy
+7 Church Street
+Westcombe WC99 1PP
+VAT No. GB 456 7890 12
+08/11/2026 09:01                     Till 6
+Receipt 2643
+Mature cheddar                         4.35
+Orange juice 1l                        2.04
+Bananas                                2.44
+  2 x 1.22
+Kitchen roll                           2.50
+Semi-skimmed milk 2l                   1.69
+Wood screws                            6.07
+TOTAL                                £19.09
+Card                                  19.09
+VAT 20% included                       3.18
+Thank you for shopping with us

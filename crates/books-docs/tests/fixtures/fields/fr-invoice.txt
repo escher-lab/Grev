@@ -1,0 +1,23 @@
+# locale: fr-FR
+# language: fr
+# kind: invoice
+# issued_on: 2026-10-15
+# due_on: 2026-11-14
+# total: 1200.00
+# tax: 200.00
+# currency: EUR
+# supplier: Jardins Rousseau SARL
+# number: F-2026-0315
+# vat_id: FR76543210987
+Jardins Rousseau SARL                                   FACTURE
+3 chemin des Prés                  N° de facture F-2026-0315
+99200 Saint-Aubin                          Date 15 octobre 2026
+N° TVA FR 76 543210987                Échéance 14 novembre 2026
+
+Facturé à : Hugo Petit, 14 rue Neuve, 99200 Saint-Aubin
+
+Désignation                   Qté     Prix unitaire     Montant
+Entretien du jardin             4            250,00    1 000,00
+                                    Total HT             1 000,00
+                                    TVA 20 %               200,00
+                                    Net à payer        1 200,00 €

@@ -1,6 +1,7 @@
 // The stand-in engine's documents: two waiting to be reviewed and one filed with a transaction,
 // enough for the documents screens and the register's paperclip. One has been read, one could
-// not be, and the filed one is an e-invoice with two pages.
+// not be, and the filed one is an e-invoice with two pages. The receipt read matches the weekly
+// shop already in the book.
 
 import type {
   Answer,
@@ -8,6 +9,7 @@ import type {
   CommandResult,
   CommodityView,
   DocumentKind,
+  DocumentReviewView,
   DocumentRowView,
   DocumentState,
   DocumentSummary,
@@ -15,6 +17,8 @@ import type {
   InvoiceView,
   Query,
   ReadingStatus,
+  ReviewCounts,
+  ReviewStatus,
 } from "../engine";
 
 /** A picture small enough to write here: one pixel, as a PNG. */
@@ -41,6 +45,8 @@ interface FakeDocument {
   /** The text read from each page. */
   pages: string[];
   invoice: InvoiceView | null;
+  /** Where it stands in review, while it waits. */
+  review: ReviewStatus;
 }
 
 const ELECTRICITY: InvoiceView = {
@@ -84,6 +90,7 @@ function seed(): FakeDocument[] {
       code: null,
       pages: ["Corner Grocer\n14/11/2026\nTotal 54.20"],
       invoice: null,
+      review: "matches",
     },
     {
       id: "d2",
@@ -103,6 +110,7 @@ function seed(): FakeDocument[] {
       code: "document.unreadable",
       pages: [],
       invoice: null,
+      review: "unreadable",
     },
     {
       id: "d3",
@@ -122,6 +130,7 @@ function seed(): FakeDocument[] {
       code: null,
       pages: ["Bright Power Ltd\nInvoice INV-2026-1107", "Total due 80.00"],
       invoice: ELECTRICITY,
+      review: "matches",
     },
   ];
 }
@@ -164,7 +173,102 @@ export function fakeDocuments(currency: CommodityView) {
     links: document.transactions.length,
     addedAt: document.addedAt,
     reading: document.reading,
+    review: document.state === "waiting" ? document.review : null,
   });
+
+  /** The review of a waiting document: the receipt read matches the weekly shop. */
+  const review = (document: FakeDocument): DocumentReviewView => {
+    const read = document.reading === "read";
+    const place = (y: number) => ({ page: 1, x: 1000, y, width: 5000, height: 300 });
+    return {
+      id: document.id,
+      status: document.review,
+      kind: document.kind,
+      fields: [
+        {
+          name: "issuedOn",
+          value: read ? document.issuedOn : null,
+          source: read && document.issuedOn ? "read" : "missing",
+          confidence: read ? 80 : 0,
+          place: read ? place(1400) : null,
+        },
+        { name: "dueOn", value: null, source: "missing", confidence: 0, place: null },
+        {
+          name: "supplier",
+          value: read ? document.supplier || null : null,
+          source: read && document.supplier ? "read" : "missing",
+          confidence: read ? 90 : 0,
+          place: read ? place(1000) : null,
+        },
+        { name: "number", value: null, source: "missing", confidence: 0, place: null },
+        {
+          name: "total",
+          value: read ? document.total : null,
+          source: read && document.total ? "read" : "missing",
+          confidence: read ? 55 : 0,
+          place: read ? place(1800) : null,
+        },
+        { name: "tax", value: null, source: "missing", confidence: 0, place: null },
+      ],
+      currency,
+      candidates:
+        document.review === "matches"
+          ? [
+              {
+                transaction: {
+                  id: "t2",
+                  date: "2026-11-14",
+                  description: "Weekly shop",
+                  amount: "54.20",
+                  currency,
+                  accounts: ["Expenses:Groceries", "Assets:Checking"],
+                },
+                score: 80,
+                days: 0,
+                words: false,
+                number: false,
+                hasDocument: false,
+              },
+            ]
+          : [],
+      draft:
+        read && document.issuedOn && document.total
+          ? {
+              date: document.issuedOn,
+              description: document.supplier,
+              amount: document.total,
+              paidFrom: {
+                id: "Assets:Checking",
+                path: "Assets:Checking",
+                kind: "asset",
+                commodity: currency,
+              },
+              other: {
+                id: "Expenses:Groceries",
+                path: "Expenses:Groceries",
+                kind: "expense",
+                commodity: currency,
+              },
+              incoming: false,
+              confidence: 70,
+              examples: 3,
+            }
+          : null,
+      missing: read ? [] : ["issuedOn", "total"],
+    };
+  };
+
+  const counts = (): ReviewCounts => {
+    const waiting = documents.filter((document) => document.state === "waiting");
+    const of = (status: ReviewStatus) =>
+      waiting.filter((document) => document.review === status).length;
+    return {
+      matches: of("matches"),
+      check: of("check"),
+      ready: of("ready"),
+      needsDetails: of("needs_details"),
+    };
+  };
 
   const view = (document: FakeDocument): DocumentView => ({
     id: document.id,
@@ -263,6 +367,7 @@ export function fakeDocuments(currency: CommodityView) {
                 code: null,
                 pages: [],
                 invoice: null,
+                review: "reading",
               },
               ...documents,
             ];
@@ -308,6 +413,38 @@ export function fakeDocuments(currency: CommodityView) {
           documents = documents.filter((document) => !command.ids.includes(document.id));
           return { type: "documentsDeleted", count: before - documents.length };
         }
+        case "confirmDocument": {
+          const document = find(command.id);
+          Object.assign(document, {
+            kind: command.fields.kind,
+            issuedOn: command.fields.issuedOn,
+            supplier: command.fields.supplier.trim(),
+            total: command.fields.total,
+            state: "filed",
+          });
+          let transaction: string | null = null;
+          if (command.action.type === "link") {
+            transaction = command.action.transaction;
+          } else if (command.action.type === "enter") {
+            added += 1;
+            transaction = `entered-${added}`;
+          }
+          if (transaction) {
+            document.transactions = [...document.transactions, transaction];
+          }
+          return { type: "documentConfirmed", id: document.id, transaction };
+        }
+        case "linkSureMatches": {
+          let count = 0;
+          for (const document of documents) {
+            if (document.state === "waiting" && document.review === "matches") {
+              document.transactions = [...document.transactions, "t2"];
+              document.state = "filed";
+              count += 1;
+            }
+          }
+          return { type: "sureMatchesLinked", count };
+        }
         case "readAgain": {
           for (const id of command.ids) {
             Object.assign(find(id), { reading: "waiting", code: null });
@@ -327,6 +464,8 @@ export function fakeDocuments(currency: CommodityView) {
             (document) =>
               (!query.state || document.state === query.state) &&
               (!query.kind || document.kind === query.kind) &&
+              (!query.review ||
+                (document.state === "waiting" && document.review === query.review)) &&
               words.every((word) =>
                 `${document.title} ${document.supplier} ${document.fileName}`
                   .toLowerCase()
@@ -351,8 +490,11 @@ export function fakeDocuments(currency: CommodityView) {
                 (document) => document.reading === "waiting" || document.reading === "reading",
               ).length,
             },
+            review: counts(),
           };
         }
+        case "documentReview":
+          return { type: "documentReview", ...review(find(query.id)) };
         case "document":
           return { type: "document", ...view(find(query.id)) };
         case "documentHistory":

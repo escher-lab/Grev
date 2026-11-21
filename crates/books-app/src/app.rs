@@ -1,6 +1,6 @@
 //! Opening a book, and the one way to use it: commands and queries.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::Path;
 
@@ -17,9 +17,10 @@ use crate::api::{
     HistoryEntryView, HistoryView, Outcome, ProblemView, Query, Reversible, UndoState, VerifyView,
 };
 use crate::chart;
+use crate::document_proposals::ReviewCache;
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
-use crate::inbox::InboxCache;
+use crate::inbox::{InboxCache, LearnerCache};
 use crate::reading::ReadingQueue;
 use crate::register::RegisterCache;
 
@@ -85,6 +86,10 @@ pub mod commands {
     pub const DOCUMENT_RETURN_MANY: &str = "document.return_many";
     pub const DOCUMENT_DELETE: &str = "document.delete";
     pub const DOCUMENT_DELETE_MANY: &str = "document.delete_many";
+    /// A document's details confirmed and the document dealt with: linked, entered or filed.
+    pub const DOCUMENT_CONFIRM: &str = "document.confirm";
+    /// Every sure match linked at once; the detail is how many.
+    pub const DOCUMENT_LINK_SURE: &str = "document.link_sure";
     /// A statement imported before documents arrived, now with its file kept; the detail is
     /// the file's name.
     pub const STATEMENT_KEEP: &str = "statement.keep";
@@ -196,15 +201,21 @@ pub struct App {
     pub(crate) environment: Box<dyn Environment>,
     /// The register last asked for, kept until the book changes.
     pub(crate) register: RefCell<Option<RegisterCache>>,
-    /// The inbox's lines and proposals, and what it has learned from the book, kept and
-    /// caught up as the book changes.
+    /// The inbox's lines and proposals, kept until the book changes.
     pub(crate) inbox: RefCell<Option<InboxCache>>,
+    /// What the book's transactions have taught, caught up as the book changes.
+    pub(crate) learner: RefCell<Option<LearnerCache>>,
     /// Where the cache of what documents say is kept, beside the book.
     pub(crate) cache_place: CachePlace,
     /// A connection to that cache, opened the first time it is needed.
     pub(crate) cache: RefCell<Option<Cache>>,
     /// The queue reading documents in the background, once reading has started.
     pub(crate) reading: Option<ReadingQueue>,
+    /// Counts the readings made or forgotten here rather than in the background.
+    pub(crate) read_here: Cell<u64>,
+    /// The proposals for the documents waiting to be reviewed, kept until the book, a reading,
+    /// or the reader's locale or day changes.
+    pub(crate) review: RefCell<ReviewCache>,
 }
 
 impl App {
@@ -225,9 +236,12 @@ impl App {
             environment,
             register: RefCell::new(None),
             inbox: RefCell::new(None),
+            learner: RefCell::new(None),
             cache_place,
             cache: RefCell::new(None),
             reading: None,
+            read_here: Cell::new(0),
+            review: RefCell::new(ReviewCache::default()),
         }
     }
 
@@ -332,6 +346,8 @@ impl App {
             Command::ReturnDocuments(request) => self.return_documents(&request)?,
             Command::DeleteDocuments(request) => self.delete_documents(&request)?,
             Command::ReadAgain(request) => self.read_again(&request)?,
+            Command::ConfirmDocument(request) => self.confirm_document(request)?,
+            Command::LinkSureMatches(request) => self.link_sure_matches(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -387,6 +403,9 @@ impl App {
             }
             Query::DocumentThumbnail(request) => {
                 Answer::DocumentThumbnail(self.document_thumbnail(&request.id)?)
+            }
+            Query::DocumentReview(request) => {
+                Answer::DocumentReview(Box::new(self.document_review(&request)?))
             }
         })
     }

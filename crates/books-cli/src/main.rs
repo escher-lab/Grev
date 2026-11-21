@@ -19,11 +19,12 @@ use books_app::api::{
     FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
     InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
     ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery,
-    RegisterView, RepeatView, ScheduleDay, SchedulesView, StatementFile, StatementReading,
-    TargetId, VerifyView,
+    RegisterView, RepeatView, ReviewStatus, ScheduleDay, SchedulesView, StatementFile,
+    StatementReading, TargetId, VerifyView,
 };
 use books_app::{
-    App, AppError, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec, typescript_bindings,
+    App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec,
+    typescript_bindings,
 };
 use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -170,6 +171,17 @@ enum Commands {
         /// The text recognition trial's set: 120 documents, thirty in each of four locales.
         #[arg(long)]
         trial: bool,
+        /// Receipts for a book's account instead: half for transactions already in it, some
+        /// from shops it knows, and some from places it has never seen. Written as PDFs, with
+        /// a picture of each only with --pictures.
+        #[arg(long, conflicts_with = "trial")]
+        book: Option<PathBuf>,
+        /// The account the book's receipts were paid from.
+        #[arg(long, default_value = "Assets:Checking", requires = "book")]
+        account: String,
+        /// With --book, a picture of each receipt too, in turn in each look.
+        #[arg(long, requires = "book")]
+        pictures: bool,
         /// How many to make, when not the trial's set.
         #[arg(long, default_value_t = 12)]
         count: u32,
@@ -649,6 +661,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     kind: None,
                     offset: 0,
                     limit: u32::MAX,
+                    locale: None,
+                    review: None,
                 })?
                 .rows
                 .into_iter()
@@ -673,14 +687,93 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 kind: None,
                 offset: 0,
                 limit: *limit,
+                locale: None,
+                review: None,
             })?;
             print(json, &view, || render_documents(&view));
+        }
+        Commands::SampleDocuments {
+            dir,
+            book: Some(book),
+            account,
+            pictures,
+            count,
+            seed,
+            ..
+        } => {
+            use books_reader::samples::{self, Locale, Look, Wanted};
+
+            let started = std::time::Instant::now();
+            let pdfium = books_reader::pdf::pdfium(&books_reader::native_folders())?;
+            let planned = open(book)?.plan_sample_documents(&DocumentsSpec {
+                count: *count,
+                seed: *seed,
+                account: account.clone(),
+            })?;
+            let locale = match planned.currency.as_str() {
+                "GBP" => Locale::EnGb,
+                "EUR" => Locale::DeDe,
+                _ => Locale::EnUs,
+            };
+            std::fs::create_dir_all(dir)
+                .map_err(Failure::io(format!("could not create {}", dir.display())))?;
+            for (at, plan) in planned.plans.iter().enumerate() {
+                let look = if *pictures {
+                    Look::ALL[at % Look::ALL.len()]
+                } else {
+                    Look::Clean
+                };
+                let wanted = Wanted {
+                    supplier: plan.supplier.clone(),
+                    date: plan.date,
+                    total: plan.total,
+                };
+                let sample =
+                    samples::receipt_for(pdfium, locale, look, seed * 10_000 + at as u64, &wanted)?;
+                let truth = serde_json::to_string_pretty(&BookSampleTruth {
+                    truth: &sample.truth,
+                    transaction: plan.transaction.as_deref(),
+                })
+                .expect("what a sample says can always be written as JSON");
+                let name = format!("{}-{}-{at:03}", plan.date, slug(&plan.supplier));
+                let files = sample
+                    .files
+                    .iter()
+                    .filter(|(extension, _)| *extension == "pdf" || *pictures)
+                    .map(|(extension, bytes)| (*extension, bytes.as_slice()))
+                    .chain([("json", truth.as_bytes())]);
+                for (extension, bytes) in files {
+                    let path = dir.join(format!("{name}.{extension}"));
+                    std::fs::write(&path, bytes)
+                        .map_err(Failure::io(format!("could not write {}", path.display())))?;
+                }
+            }
+            let report = BookSamplesReport {
+                documents: planned.plans.len(),
+                matching: planned.matching,
+                known: planned.known,
+                unknown: planned.unknown,
+                seconds: started.elapsed().as_secs_f64(),
+            };
+            print(json, &report, || {
+                format!(
+                    "Wrote {} made-up receipts to {}: {} for transactions in the book, {} from \
+                     shops it knows and {} from places it has never seen, in {:.1} s.\n",
+                    report.documents,
+                    dir.display(),
+                    report.matching,
+                    report.known,
+                    report.unknown,
+                    report.seconds
+                )
+            });
         }
         Commands::SampleDocuments {
             dir,
             trial,
             count,
             seed,
+            ..
         } => {
             use books_reader::samples;
 
@@ -1145,6 +1238,33 @@ struct SampleDocumentsReport {
     seconds: f64,
 }
 
+/// What `books sample-documents --book` made, for `--json`.
+#[derive(Serialize)]
+struct BookSamplesReport {
+    documents: usize,
+    matching: u32,
+    known: u32,
+    unknown: u32,
+    seconds: f64,
+}
+
+/// What a receipt made for a book says, and the transaction in the book it is for.
+#[derive(Serialize)]
+struct BookSampleTruth<'a> {
+    #[serde(flatten)]
+    truth: &'a books_reader::samples::Truth,
+    transaction: Option<&'a str>,
+}
+
+/// A name as part of a file's name: its letters and digits in lower case, joined by dashes.
+fn slug(name: &str) -> String {
+    name.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// What `books sample-statement` made, for `--json`.
 #[derive(Serialize)]
 struct SampleStatementReport {
@@ -1559,6 +1679,13 @@ fn render_documents(view: &DocumentsView) -> String {
         "{} document(s): {} waiting to be reviewed, {} filed, {} superseded.\n",
         view.total_count, view.waiting, view.filed, view.superseded
     );
+    if view.waiting > 0 {
+        let _ = writeln!(
+            out,
+            "To review: {} match, {} to check, {} ready to enter, {} need details.",
+            view.review.matches, view.review.check, view.review.ready, view.review.needs_details
+        );
+    }
     for row in &view.rows {
         let date = row.issued_on.as_deref().unwrap_or(&row.added_at[..10]);
         let total = match (&row.total, &row.currency) {
@@ -1578,9 +1705,16 @@ fn render_documents(view: &DocumentsView) -> String {
             ReadingStatus::NothingToRead => "",
             ReadingStatus::NotRead => "not read",
         };
+        let review = match row.review {
+            Some(ReviewStatus::Matches) => "  matches",
+            Some(ReviewStatus::Check) => "  check",
+            Some(ReviewStatus::Ready) => "  ready to enter",
+            Some(ReviewStatus::NeedsDetails) => "  needs details",
+            Some(ReviewStatus::Reading | ReviewStatus::Unreadable) | None => "",
+        };
         let _ = writeln!(
             out,
-            "  {date}  {:<10}  {:<10}  {:<40}  {:>14}  {} link(s)  {reading}",
+            "  {date}  {:<10}  {:<10}  {:<40}  {:>14}  {} link(s)  {reading}{review}",
             kind_name(row.kind),
             state,
             row.title,
@@ -1695,6 +1829,18 @@ fn render_outcome(outcome: &Outcome) -> String {
         }
         CommandResult::ReadingAgain(counted) => {
             format!("Put {} document(s) back to be read.\n", counted.count)
+        }
+        CommandResult::DocumentConfirmed(confirmed) => match &confirmed.transaction {
+            Some(transaction) => {
+                format!("Confirmed `{detail}` and linked it to transaction {transaction}.\n")
+            }
+            None => format!("Confirmed and filed `{detail}`.\n"),
+        },
+        CommandResult::SureMatchesLinked(counted) => {
+            format!(
+                "Linked {} document(s) to their transactions.\n",
+                counted.count
+            )
         }
         CommandResult::Undone(action) => {
             format!(

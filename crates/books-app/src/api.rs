@@ -90,6 +90,11 @@ pub enum Command {
     /// Read documents again, in the background. Nothing in the book changes, so this records
     /// nothing and has nothing to undo.
     ReadAgain(DocumentIds),
+    /// Confirm what a document says and deal with it, in one step: link it to a transaction
+    /// already in the book, enter a transaction for it and link that, or file it alone.
+    ConfirmDocument(ConfirmDocument),
+    /// Link every document waiting whose match is sure, in one step.
+    LinkSureMatches(LinkSureMatches),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -292,6 +297,8 @@ pub enum CommandResult {
     DocumentsDeleted(Counted),
     /// Documents put back in the queue to be read.
     ReadingAgain(Counted),
+    DocumentConfirmed(ConfirmedDocument),
+    SureMatchesLinked(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -385,6 +392,8 @@ pub enum Query {
     DocumentPage(DocumentPageQuery),
     /// A document's thumbnail, once it has been read.
     DocumentThumbnail(DocumentQuery),
+    /// What a document waiting to be reviewed says, and what to do with it.
+    DocumentReview(DocumentReviewQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -456,6 +465,7 @@ pub enum Answer {
     DocumentHistory(DocumentHistoryView),
     DocumentPage(DocumentPageView),
     DocumentThumbnail(DocumentThumbnailView),
+    DocumentReview(Box<DocumentReviewView>),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2628,6 +2638,15 @@ pub struct DocumentsQuery {
     pub kind: Option<DocumentKind>,
     pub offset: u32,
     pub limit: u32,
+    /// The reader's locale, such as en-US, for a date a document prints that could be read
+    /// either way.
+    #[serde(default)]
+    #[ts(optional)]
+    pub locale: Option<String>,
+    /// Only documents waiting to be reviewed that stand here in review.
+    #[serde(default)]
+    #[ts(optional)]
+    pub review: Option<ReviewStatus>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -2654,6 +2673,36 @@ pub struct DocumentsView {
     pub ignored: Vec<String>,
     /// Whether documents are being read here, and how many wait.
     pub reading: ReadingProgress,
+    /// How the documents waiting to be reviewed stand.
+    pub review: ReviewCounts,
+}
+
+/// How many documents waiting to be reviewed stand where.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCounts {
+    pub matches: u32,
+    pub check: u32,
+    pub ready: u32,
+    pub needs_details: u32,
+}
+
+/// Where a document waiting to be reviewed stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    /// It is a transaction already in the book, surely.
+    Matches,
+    /// It may be one of some transactions already in the book: check which.
+    Check,
+    /// No transaction is it, and one is ready to enter, its accounts learned.
+    Ready,
+    /// Its date or total is not known, or the accounts to enter it with.
+    NeedsDetails,
+    /// It is waiting to be read, or being read.
+    Reading,
+    /// It could not be read.
+    Unreadable,
 }
 
 /// Whether documents are being read here, and how many wait to be, the one being read
@@ -2706,6 +2755,8 @@ pub struct DocumentRowView {
     pub links: u32,
     pub added_at: String,
     pub reading: ReadingStatus,
+    /// Where it stands in review, while it waits to be reviewed.
+    pub review: Option<ReviewStatus>,
 }
 
 /// A document in a few words, where something else shows it.
@@ -2802,6 +2853,189 @@ pub enum PageSource {
     Recognised,
     /// No text was found.
     None,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentReviewQuery {
+    pub id: String,
+    /// The reader's locale, as for the list of documents.
+    #[serde(default)]
+    #[ts(optional)]
+    pub locale: Option<String>,
+}
+
+/// What a document waiting to be reviewed says, and what to do with it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentReviewView {
+    pub id: String,
+    pub status: ReviewStatus,
+    /// What kind of paper it is: as the person gave it, or else as it says it is.
+    pub kind: DocumentKind,
+    /// Each field: as the person gave it, as an e-invoice gives it, or as reading found it.
+    pub fields: Vec<ReviewField>,
+    /// The currency of its amounts.
+    pub currency: CommodityView,
+    /// The transactions it may be, the likeliest first.
+    pub candidates: Vec<ReviewCandidate>,
+    /// A transaction to enter for it, where none is it.
+    pub draft: Option<DraftView>,
+    /// What is still to be given before it can be dealt with: field names, and `accounts`.
+    pub missing: Vec<String>,
+}
+
+/// The fields a document's review shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldName {
+    IssuedOn,
+    DueOn,
+    Supplier,
+    Number,
+    Total,
+    Tax,
+}
+
+/// Where a field's value comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSource {
+    /// The person typed or confirmed it.
+    Given,
+    /// The e-invoice's own data says it.
+    Invoice,
+    /// Reading found it on the page.
+    Read,
+    /// Nothing gives it.
+    Missing,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewField {
+    pub name: FieldName,
+    /// Dates as YYYY-MM-DD and amounts as decimal text with a point.
+    pub value: Option<String>,
+    pub source: FieldSource,
+    /// How sure reading is of it, from 0 to 100.
+    pub confidence: u32,
+    /// Where on which page it was found: the page counting from 1, and the box in
+    /// ten-thousandths of the page from its top left corner.
+    pub place: Option<FieldPlace>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldPlace {
+    pub page: u32,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A transaction a document may be, and why.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCandidate {
+    pub transaction: LinkedTransaction,
+    /// From 0 to 100.
+    pub score: u32,
+    /// How many days after the document's date it was entered; before it, negative.
+    pub days: i32,
+    /// Whether its words share the supplier's.
+    pub words: bool,
+    /// Whether it gives the document's number.
+    pub number: bool,
+    /// Whether it already has a document of this kind.
+    pub has_document: bool,
+}
+
+/// A transaction to enter for a document.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftView {
+    pub date: String,
+    pub description: String,
+    /// The total, always positive.
+    pub amount: String,
+    /// The account the money left, or for a refund came into.
+    pub paid_from: Option<AccountRef>,
+    /// The income or expense account on the other side.
+    pub other: Option<AccountRef>,
+    /// Whether money comes in rather than going out: a credit note or a refund.
+    pub incoming: bool,
+    /// How sure the accounts are, from 0 to 99, and how many earlier transactions agree.
+    pub confidence: u32,
+    pub examples: u32,
+}
+
+/// What a document says, as the person confirms it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedFields {
+    pub kind: DocumentKind,
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub supplier: String,
+    pub number: Option<String>,
+    /// The ISO code of its currency, or the book's own where none is given.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    pub total: Option<String>,
+    pub tax: Option<String>,
+}
+
+/// What to do with a document once its fields are confirmed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ConfirmAction {
+    /// Link it to a transaction already in the book.
+    Link { transaction: String },
+    /// Enter a transaction for it between two accounts, by id or by path, then link it.
+    Enter(EnterDraft),
+    /// File it with no transaction.
+    File,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EnterDraft {
+    pub date: String,
+    pub description: String,
+    /// The total, positive.
+    pub amount: String,
+    pub paid_from: String,
+    pub other: String,
+    /// Whether money comes in rather than going out.
+    pub incoming: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmDocument {
+    pub id: String,
+    pub fields: ConfirmedFields,
+    pub action: ConfirmAction,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedDocument {
+    pub id: String,
+    /// The transaction it was linked to, entered or already there.
+    pub transaction: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSureMatches {
+    /// The reader's locale, as for the list of documents.
+    #[serde(default)]
+    #[ts(optional)]
+    pub locale: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]

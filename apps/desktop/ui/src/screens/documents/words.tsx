@@ -2,7 +2,13 @@
 // is, and what came of adding some.
 
 import { Icon, type IconName } from "../../components/Icon";
-import type { DocumentKind, DocumentState, ReadingStatus } from "../../engine";
+import type {
+  DocumentKind,
+  DocumentState,
+  FieldName,
+  ReadingStatus,
+  ReviewStatus,
+} from "../../engine";
 import { type MessageId, type Translate, translateOr } from "../../i18n";
 import type { Added } from "./data";
 
@@ -54,6 +60,45 @@ export function ReadingMark({ status, t }: { status: ReadingStatus; t: Translate
     </span>
   );
 }
+
+export const REVIEW_NAMES: Record<ReviewStatus, MessageId> = {
+  matches: "review.status.matches",
+  check: "review.status.check",
+  ready: "review.status.ready",
+  needs_details: "review.status.needs_details",
+  reading: "review.status.reading",
+  unreadable: "review.status.unreadable",
+};
+
+const REVIEW: Record<ReviewStatus, { icon: IconName; tone: string }> = {
+  matches: { icon: "link", tone: "status-positive" },
+  check: { icon: "question", tone: "" },
+  ready: { icon: "plus", tone: "" },
+  needs_details: { icon: "edit", tone: "status-warning" },
+  reading: { icon: "eye", tone: "" },
+  unreadable: { icon: "warning", tone: "status-warning" },
+};
+
+/** Where a document waiting to be reviewed stands, as an icon and a word. */
+export function ReviewMark({ status, t }: { status: ReviewStatus; t: Translate }) {
+  const shown = REVIEW[status];
+  return (
+    <span className={`status ${shown.tone}`.trim()}>
+      <Icon name={shown.icon} size={18} />
+      {t(REVIEW_NAMES[status])}
+    </span>
+  );
+}
+
+/** The name of each field a review shows, as its label. */
+export const FIELD_LABELS: Record<FieldName, MessageId> = {
+  issuedOn: "document.field.issuedOn",
+  dueOn: "document.field.dueOn",
+  supplier: "document.field.supplier",
+  number: "document.field.number",
+  total: "document.field.total",
+  tax: "document.field.tax",
+};
 
 /** Why a document could not be read, in words. */
 export function readingReason(t: Translate, code: string | null): string {

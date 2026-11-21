@@ -32,6 +32,7 @@ pub use changes::{
 };
 pub use documents::{
     DocumentCounts, DocumentKind, DocumentOrigin, DocumentRow, DocumentState, DocumentTarget,
+    WindowEntry,
 };
 pub use error::StoreError;
 pub use originals::{DOCUMENTS_DIR, Found, Originals, extension_for, hash_of};

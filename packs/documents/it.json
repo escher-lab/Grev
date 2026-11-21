@@ -1,0 +1,67 @@
+{
+  "language": "it",
+  "day_first": true,
+  "currency": "EUR",
+  "detect": [
+    "il",
+    "la",
+    "le",
+    "di",
+    "e",
+    "fattura",
+    "iva",
+    "grazie",
+    "totale",
+    "importo",
+    "data",
+    "pagare",
+    "via",
+    "scontrino",
+    "euro"
+  ],
+  "months": [
+    ["gennaio", "gen"],
+    ["febbraio", "feb"],
+    ["marzo", "mar"],
+    ["aprile", "apr"],
+    ["maggio", "mag"],
+    ["giugno", "giu"],
+    ["luglio", "lug"],
+    ["agosto", "ago"],
+    ["settembre", "set", "sett"],
+    ["ottobre", "ott"],
+    ["novembre", "nov"],
+    ["dicembre", "dic"]
+  ],
+  "total_strong": [
+    "totale da pagare",
+    "totale fattura",
+    "importo totale",
+    "totale complessivo",
+    "netto a pagare"
+  ],
+  "total_weak": ["totale", "importo", "somma"],
+  "subtotal": ["subtotale", "imponibile", "totale imponibile", "netto"],
+  "tax": ["iva", "imposta"],
+  "tendered": ["contanti", "contante", "carta", "bancomat", "pagamento", "visa", "mastercard"],
+  "change": ["resto"],
+  "date": ["data", "data fattura", "data di emissione", "del"],
+  "due": ["scadenza", "data di scadenza", "da pagare entro", "entro il"],
+  "number": [
+    "fattura n",
+    "fattura numero",
+    "numero fattura",
+    "n fattura",
+    "scontrino n",
+    "documento n"
+  ],
+  "vat": ["p iva", "partita iva", "piva", "cod fisc", "codice fiscale"],
+  "titles": {
+    "receipt": ["scontrino", "ricevuta", "documento commerciale"],
+    "invoice": ["fattura"],
+    "credit_note": ["nota di credito"],
+    "statement": ["estratto conto"]
+  },
+  "address": ["via", "viale", "piazza", "corso", "largo", "vicolo", "strada"],
+  "legal": ["srl", "spa", "sas", "snc", "srls", "sapa"]
+}

@@ -1,0 +1,20 @@
+# locale: es-ES
+# language: es
+# kind: -
+# issued_on: 2026-06-21
+# total: 15.30
+# tax: 1.39
+# currency: EUR
+# supplier: Panadería La Espiga SL
+# number: -
+Panadería La Espiga SL
+Calle Mayor 12
+28013 Madrid
+Fecha 21/06/2026  Hora 10:15
+Pan de molde                           2,40
+Café molido                           12,90
+TOTAL                             15,30 €
+Efectivo                             20,00
+Cambio                                4,70
+IVA 10%                               1,39
+Gracias por su compra

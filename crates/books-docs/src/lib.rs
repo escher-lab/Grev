@@ -6,6 +6,7 @@
 //! happens in a separate helper process, never here.
 
 pub mod cache;
+pub mod fields;
 pub mod helper;
 pub mod invoice;
 pub mod layout;

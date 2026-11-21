@@ -59,11 +59,16 @@ export const keys = {
     ["book", "budget", id, period, span, today] as const,
   /** Everything about documents, so one instruction refreshes all of it. */
   documents: ["book", "documents"],
-  /** One window of documents: which stand where, of which kind, under one filter. */
-  documentRows: (state: string, kind: string, filter: string) =>
-    ["book", "documents", "rows", state, kind, filter] as const,
+  /**
+   * One window of documents: which stand where, of which kind, under one filter, and for
+   * those waiting, where they stand in review.
+   */
+  documentRows: (state: string, kind: string, filter: string, review = "") =>
+    ["book", "documents", "rows", state, kind, filter, review] as const,
   document: (id: string) => ["book", "documents", "one", id] as const,
   documentHistory: (id: string) => ["book", "documents", "history", id] as const,
+  /** What a document waiting to be reviewed says, and what to do with it. */
+  documentReview: (id: string) => ["book", "documents", "review", id] as const,
   /** One page of a document as reading drew it. */
   documentPage: (id: string, page: number) => ["book", "documents", "page", id, page] as const,
   /**

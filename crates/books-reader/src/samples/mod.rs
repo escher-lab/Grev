@@ -10,7 +10,7 @@ mod page;
 use pdfium_render::prelude::Pdfium;
 use serde::{Deserialize, Serialize};
 
-pub use content::{Facts, Locale};
+pub use content::{Facts, Locale, Wanted};
 pub use looks::Look;
 
 use crate::{Failure, pdf};
@@ -69,6 +69,28 @@ pub fn sample(
     look: Look,
     seed: u64,
 ) -> Result<Sample, Failure> {
+    draw(pdfium, locale, kind, look, seed, None)
+}
+
+/// A made-up receipt that says what is `wanted`: for a transaction in a book, say.
+pub fn receipt_for(
+    pdfium: &Pdfium,
+    locale: Locale,
+    look: Look,
+    seed: u64,
+    wanted: &Wanted,
+) -> Result<Sample, Failure> {
+    draw(pdfium, locale, Kind::Receipt, look, seed, Some(wanted))
+}
+
+fn draw(
+    pdfium: &Pdfium,
+    locale: Locale,
+    kind: Kind,
+    look: Look,
+    seed: u64,
+    wanted: Option<&Wanted>,
+) -> Result<Sample, Failure> {
     let mut random = Random::new(seed);
     let name = format!(
         "{}-{}-{}-{seed}",
@@ -78,8 +100,13 @@ pub fn sample(
     );
     let (page, facts, width, height, attached) = match kind {
         Kind::Receipt => {
-            let (page, facts) =
-                content::receipt(locale, &mut random, ROLL_WIDTH, look == Look::Thermal);
+            let (page, facts) = content::receipt(
+                locale,
+                &mut random,
+                ROLL_WIDTH,
+                look == Look::Thermal,
+                wanted,
+            );
             let height = page.natural_height();
             (page, facts, ROLL_WIDTH, height, None)
         }
@@ -240,11 +267,39 @@ mod tests {
     #[test]
     fn the_same_seed_makes_the_same_receipt() {
         let make = || {
-            content::receipt(Locale::DeDe, &mut Random::new(7), ROLL_WIDTH, false)
+            content::receipt(Locale::DeDe, &mut Random::new(7), ROLL_WIDTH, false, None)
                 .0
                 .lines()
         };
         assert_eq!(make(), make());
         assert!(make().iter().any(|line| line.starts_with("SUMME ")));
+    }
+
+    #[test]
+    fn a_receipt_says_what_is_wanted_and_adds_up() {
+        for (locale, total) in [
+            (Locale::EnUs, 8_412),
+            (Locale::EnGb, 1_234),
+            (Locale::DeDe, 7),
+        ] {
+            for seed in 0..40 {
+                let wanted = Wanted {
+                    supplier: "Corner grocer".to_owned(),
+                    date: jiff::civil::date(2026, 11, 8),
+                    total,
+                };
+                let (page, facts) = content::receipt(
+                    locale,
+                    &mut Random::new(seed),
+                    ROLL_WIDTH,
+                    false,
+                    Some(&wanted),
+                );
+                assert_eq!(facts.supplier, "Corner grocer");
+                assert_eq!(facts.date, "2026-11-08");
+                assert_eq!(facts.total, format!("{}.{:02}", total / 100, total % 100));
+                assert_eq!(page.lines()[0], "Corner grocer");
+            }
+        }
     }
 }

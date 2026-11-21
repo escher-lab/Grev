@@ -188,6 +188,12 @@ pub enum AppError {
     PageNotFound,
     #[error("the cache of what documents say could not be opened: {detail}")]
     Cache { detail: String },
+    #[error("`{account}` holds another commodity than the document's currency")]
+    DocumentOtherCommodity { account: String },
+    #[error("a transaction for a document needs two different accounts")]
+    DocumentSameAccount,
+    #[error("a transaction for a document needs an amount above nothing")]
+    DocumentAmountRequired,
 }
 
 impl ErrorCode for AppError {
@@ -263,6 +269,9 @@ impl ErrorCode for AppError {
             AppError::OriginalMissing { .. } => "document.original_missing",
             AppError::PageNotFound => "document.page_not_found",
             AppError::Cache { .. } => "document.cache",
+            AppError::DocumentOtherCommodity { .. } => "document.other_commodity",
+            AppError::DocumentSameAccount => "document.same_account",
+            AppError::DocumentAmountRequired => "document.amount_required",
         }
     }
 }
@@ -355,7 +364,8 @@ impl AppError {
             | AppError::NotLatestReconciliation { latest } => vec![("latest", latest.clone())],
             AppError::SplitElsewhere { account }
             | AppError::AdjustmentOtherCommodity { account }
-            | AppError::ScheduleOtherCommodity { account } => {
+            | AppError::ScheduleOtherCommodity { account }
+            | AppError::DocumentOtherCommodity { account } => {
                 vec![("account", account.clone())]
             }
             AppError::ScheduleNotNext {

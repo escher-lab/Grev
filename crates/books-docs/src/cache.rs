@@ -183,6 +183,16 @@ impl Cache {
         Ok(known)
     }
 
+    /// When this version of the reader read an original, if it has read it.
+    pub fn read_at(&self, hash: &str) -> rusqlite::Result<Option<String>> {
+        self.connection
+            .prepare_cached(
+                "SELECT read_at FROM reading WHERE hash = ?1 AND reader = ?2 AND state = 'read'",
+            )?
+            .query_row(params![hash, READER_VERSION], |row| row.get(0))
+            .optional()
+    }
+
     /// Everything kept about one original's reading, if this version of the reader made it.
     pub fn stored(&self, hash: &str) -> rusqlite::Result<Option<Stored>> {
         self.connection
