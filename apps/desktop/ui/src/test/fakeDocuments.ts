@@ -1,13 +1,16 @@
-// The stand-in engine's documents: two waiting to be reviewed and one filed with a transaction,
-// enough for the documents screens and the register's paperclip. One has been read, one could
-// not be, and the filed one is an e-invoice with two pages. The receipt read matches the weekly
-// shop already in the book.
+// The stand-in engine's documents: two waiting to be reviewed, one filed with a transaction and
+// an old receipt filed alone, enough for the documents screens and the register's paperclip.
+// One has been read, one could not be, and the filed invoice is an e-invoice with two pages. The
+// receipt read matches the weekly shop already in the book. Receipts are kept six years from
+// their date and invoices ten from the end of their year, so the invoice is held and the old
+// receipt may go. Two files in the documents folder belong to no document.
 
 import type {
   Answer,
   Command,
   CommandResult,
   CommodityView,
+  CountedFrom,
   DocumentKind,
   DocumentReviewView,
   DocumentRowView,
@@ -15,6 +18,9 @@ import type {
   DocumentSummary,
   DocumentView,
   InvoiceView,
+  KindKeepingView,
+  LooseOriginalView,
+  PastDocumentView,
   Query,
   ReadingStatus,
   ReviewCounts,
@@ -47,6 +53,26 @@ interface FakeDocument {
   invoice: InvoiceView | null;
   /** Where it stands in review, while it waits. */
   review: ReviewStatus;
+  /** The newer version that replaced it. */
+  supersededBy?: string;
+}
+
+/** The day the stand-in reckons keeping periods on. */
+const TODAY = "2026-11-20";
+
+const KINDS: readonly DocumentKind[] = [
+  "receipt",
+  "invoice",
+  "credit_note",
+  "statement",
+  "contract",
+  "other",
+];
+
+/** The first day a document dated `dated` may go, kept `years` counted from `from`. */
+function mayGoOn(dated: string, years: number, from: CountedFrom): string {
+  const year = Number(dated.slice(0, 4)) + years;
+  return from === "year_end" ? `${year + 1}-01-01` : `${year}${dated.slice(4)}`;
 }
 
 const ELECTRICITY: InvoiceView = {
@@ -132,6 +158,26 @@ function seed(): FakeDocument[] {
       invoice: ELECTRICITY,
       review: "matches",
     },
+    {
+      id: "d4",
+      kind: "receipt",
+      state: "filed",
+      title: "",
+      fileName: "old-receipt.pdf",
+      mediaType: "application/pdf",
+      size: 12_288,
+      issuedOn: "2017-03-04",
+      supplier: "Corner Grocer",
+      total: "12.00",
+      notes: "",
+      addedAt: "2017-03-05T09:00:00Z",
+      transactions: [],
+      reading: "read",
+      code: null,
+      pages: ["Corner Grocer\nTotal 12.00"],
+      invoice: null,
+      review: "matches",
+    },
   ];
 }
 
@@ -140,6 +186,46 @@ const titleOf = (document: FakeDocument) => document.title || document.fileName;
 export function fakeDocuments(currency: CommodityView) {
   let documents = seed();
   let added = 0;
+  const rules = new Map<DocumentKind, { years: number; countedFrom: CountedFrom }>([
+    ["receipt", { years: 6, countedFrom: "date" }],
+    ["invoice", { years: 10, countedFrom: "year_end" }],
+  ]);
+  let loose: LooseOriginalView[] = [
+    {
+      hash: "a".repeat(64),
+      size: 30_720,
+      fileName: "old-statement.pdf",
+      title: "",
+      kind: "statement",
+      supplier: "First Bank",
+      issuedOn: "2026-09-30",
+      leftAt: "2026-10-15T09:00:00Z",
+    },
+    {
+      hash: "b".repeat(64),
+      size: 2_048,
+      fileName: "",
+      title: "",
+      kind: null,
+      supplier: "",
+      issuedOn: null,
+      leftAt: null,
+    },
+  ];
+
+  /** The first day a document may go, while its period holds it. */
+  const keptUntil = (document: FakeDocument): string | null => {
+    const end = periodEnd(document);
+    return end !== null && TODAY < end ? end : null;
+  };
+  const periodEnd = (document: FakeDocument): string | null => {
+    const rule = rules.get(document.kind);
+    if (document.state === "waiting" || !rule) {
+      return null;
+    }
+    const dated = document.issuedOn ?? document.addedAt.slice(0, 10);
+    return mayGoOn(dated, rule.years, rule.countedFrom);
+  };
 
   const find = (id: string) => {
     const found = documents.find((document) => document.id === id);
@@ -290,8 +376,8 @@ export function fakeDocuments(currency: CommodityView) {
     origin: "dropped",
     addedAt: document.addedAt,
     addedBy: "Sam on DESK",
-    supersededBy: null,
-    supersedes: [],
+    supersededBy: document.supersededBy ? summary(find(document.supersededBy)) : null,
+    supersedes: documents.filter((older) => older.supersededBy === document.id).map(summary),
     links: document.transactions.map((id) => ({
       type: "transaction",
       id,
@@ -302,6 +388,7 @@ export function fakeDocuments(currency: CommodityView) {
       accounts: ["Assets:Checking", "Expenses:Utilities"],
     })),
     originalPresent: true,
+    keptUntil: keptUntil(document),
     reading: {
       status: document.reading,
       code: document.code,
@@ -409,9 +496,79 @@ export function fakeDocuments(currency: CommodityView) {
             count: setState(command.ids, "filed", "waiting"),
           };
         case "deleteDocuments": {
-          const before = documents.length;
+          const held = command.ids.map(find).filter((document) => keptUntil(document) !== null);
+          const first = held[0];
+          if (first) {
+            throw {
+              code: held.length > 1 ? "document.retained_many" : "document.retained",
+              message: `${titleOf(first)} is kept`,
+              details: {
+                title: titleOf(first),
+                date: keptUntil(first) ?? "",
+                count: String(held.length),
+              },
+            };
+          }
+          const going = documents.filter((document) => command.ids.includes(document.id));
           documents = documents.filter((document) => !command.ids.includes(document.id));
-          return { type: "documentsDeleted", count: before - documents.length };
+          loose = [
+            ...going.map((document) => ({
+              hash: `${document.id}`.padEnd(64, "0"),
+              size: document.size,
+              fileName: document.fileName,
+              title: document.title,
+              kind: document.kind,
+              supplier: document.supplier,
+              issuedOn: document.issuedOn,
+              leftAt: "2026-11-20T10:00:00Z",
+            })),
+            ...loose,
+          ];
+          return { type: "documentsDeleted", count: going.length };
+        }
+        case "supersedeDocument": {
+          const older = find(command.id);
+          added += 1;
+          const id = `newer-${added}`;
+          documents = [
+            {
+              ...older,
+              id,
+              fileName: command.file.fileName,
+              transactions: older.transactions,
+              reading: "waiting",
+              supersededBy: undefined,
+            },
+            ...documents,
+          ];
+          older.transactions = [];
+          older.state = "superseded";
+          older.supersededBy = id;
+          return { type: "documentSuperseded", id };
+        }
+        case "setRetention": {
+          if (command.years === null) {
+            rules.delete(command.kind);
+          } else {
+            rules.set(command.kind, { years: command.years, countedFrom: command.countedFrom });
+          }
+          return {
+            type: "retentionSet",
+            kind: command.kind,
+            years: command.years,
+            countedFrom: command.countedFrom,
+          };
+        }
+        case "removeOriginals": {
+          const going = loose.filter((file) => command.hashes.includes(file.hash));
+          loose = loose.filter((file) => !command.hashes.includes(file.hash));
+          const bytes = going.reduce((sum, file) => sum + file.size, 0);
+          return {
+            type: "originalsRemoved",
+            count: going.length,
+            kilobytes: Math.ceil(bytes / 1024),
+            failed: [],
+          };
         }
         case "confirmDocument": {
           const document = find(command.id);
@@ -495,6 +652,55 @@ export function fakeDocuments(currency: CommodityView) {
         }
         case "documentReview":
           return { type: "documentReview", ...review(find(query.id)) };
+        case "keeping": {
+          const kinds: KindKeepingView[] = KINDS.map((kind) => {
+            const rule = rules.get(kind);
+            const ofKind = documents.filter((document) => document.kind === kind);
+            const ends = ofKind.map(periodEnd).filter((end): end is string => end !== null);
+            return {
+              kind,
+              years: rule?.years ?? null,
+              countedFrom: rule?.countedFrom ?? "year_end",
+              kept: ends.filter((end) => TODAY < end).length,
+              past: ends.filter((end) => TODAY >= end).length,
+            };
+          });
+          const past: PastDocumentView[] = documents.flatMap((document) => {
+            const end = periodEnd(document);
+            return end !== null && TODAY >= end
+              ? [
+                  {
+                    id: document.id,
+                    title: titleOf(document),
+                    kind: document.kind,
+                    state: document.state,
+                    dated: document.issuedOn ?? document.addedAt.slice(0, 10),
+                    mayGoOn: end,
+                  },
+                ]
+              : [];
+          });
+          const kilobytes = (sizes: number[]) =>
+            Math.ceil(sizes.reduce((sum, size) => sum + size, 0) / 1024);
+          return {
+            type: "keeping",
+            kinds,
+            past,
+            pastCount: past.length,
+            originals: {
+              count: documents.length + loose.length,
+              kilobytes: kilobytes([
+                ...documents.map((document) => document.size),
+                ...loose.map((file) => file.size),
+              ]),
+            },
+            loose: { count: loose.length, kilobytes: kilobytes(loose.map((file) => file.size)) },
+            cacheKilobytes: 2_048,
+            today: TODAY,
+          };
+        }
+        case "looseOriginals":
+          return { type: "looseOriginals", originals: loose };
         case "document":
           return { type: "document", ...view(find(query.id)) };
         case "documentHistory":

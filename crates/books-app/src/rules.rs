@@ -281,6 +281,9 @@ impl App {
                     direction: amount.signum(),
                     date: earlier.date,
                     state: ReconcileState::Unreconciled,
+                    links: 0,
+                    document: None,
+                    found: 0,
                 };
                 if filter.matches(&candidate) {
                     found += 1;
@@ -328,6 +331,9 @@ impl App {
                     direction: line.amount.signum(),
                     date: line.post_date,
                     state: ReconcileState::Unreconciled,
+                    links: 0,
+                    document: None,
+                    found: 0,
                 };
                 if filter.matches(&candidate) {
                     found += 1;

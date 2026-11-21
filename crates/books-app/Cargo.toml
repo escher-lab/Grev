@@ -18,6 +18,8 @@ books-store = { workspace = true }
 rusqlite = { workspace = true }
 directories = { workspace = true }
 jiff = { workspace = true }
+# Watches a folder for new documents. CC0-1.0. Pinned: added for milestone 3.
+notify = "=8.2.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

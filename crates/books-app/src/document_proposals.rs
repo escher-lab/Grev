@@ -228,6 +228,8 @@ pub(crate) struct ReviewCache {
 /// What a waiting document says at a glance, for the list: who it is from, when, and its total.
 pub(crate) struct Glance {
     pub(crate) status: ReviewStatus,
+    /// The kind its record gives, or where that says other, the kind reading found.
+    pub(crate) kind: Kind,
     pub(crate) supplier: Option<String>,
     pub(crate) issued_on: Option<Date>,
     pub(crate) total: Option<(Amount, CommodityId)>,
@@ -239,6 +241,7 @@ impl ReviewCache {
         let told = &proposal.told;
         Some(Glance {
             status: proposal.status,
+            kind: told.kind,
             supplier: told.supplier.value.clone(),
             issued_on: told.issued_on.value,
             total: told.total.value.zip(told.currency),
@@ -327,7 +330,7 @@ fn score(
 
 impl App {
     /// Today where the person is.
-    fn local_today(&self) -> Date {
+    pub(crate) fn local_today(&self) -> Date {
         self.environment
             .now()
             .to_zoned_datetime(TimeZone::system())

@@ -17,6 +17,7 @@ mod budgets;
 mod changes;
 mod documents;
 mod error;
+mod keeping;
 mod originals;
 mod queries;
 mod reconciliations;
@@ -35,7 +36,8 @@ pub use documents::{
     WindowEntry,
 };
 pub use error::StoreError;
-pub use originals::{DOCUMENTS_DIR, Found, Originals, extension_for, hash_of};
+pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
+pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
 pub use queries::{
     AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
     SubjectChanges,

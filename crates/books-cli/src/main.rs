@@ -151,7 +151,8 @@ enum Commands {
     /// List the book's documents, newest first.
     Documents {
         dir: PathBuf,
-        /// Which documents to list: words, and `amount>`, `from:` and `to:` terms.
+        /// Which documents to list: words, looked for in the text read from them too, and
+        /// `amount>`, `from:`, `to:`, `kind:`, `supplier:`, `state:` and `linked:` terms.
         #[arg(long, default_value = "")]
         filter: String,
         /// Only those waiting to be reviewed.
@@ -338,6 +339,10 @@ enum Commands {
         dir: PathBuf,
         #[arg(long, default_value_t = 4319)]
         port: u16,
+        /// A folder to watch: new files in it are added to the book as documents once they
+        /// stop growing. They are left where they are.
+        #[arg(long)]
+        watch: Option<PathBuf>,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
     /// output. The program starts it itself; a person has no need to.
@@ -1139,9 +1144,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             None => print!("{}", typescript_bindings()),
         },
         #[cfg(feature = "dev-server")]
-        Commands::Serve { dir, port } => {
-            serve::serve(open(dir)?, *port, Box::new(reading_helper()?))
-                .map_err(Failure::io(format!("could not serve on port {port}")))?;
+        Commands::Serve { dir, port, watch } => {
+            serve::serve(
+                open(dir)?,
+                *port,
+                Box::new(reading_helper()?),
+                watch.as_deref(),
+            )
+            .map_err(Failure::io(format!("could not serve on port {port}")))?;
         }
         Commands::ReadDocuments => return Ok(books_reader::helper::run()),
     }
@@ -1841,6 +1851,32 @@ fn render_outcome(outcome: &Outcome) -> String {
                 "Linked {} document(s) to their transactions.\n",
                 counted.count
             )
+        }
+        CommandResult::DocumentSuperseded(newer) => {
+            format!(
+                "Replaced `{detail}` with a newer version, document {}.\n",
+                newer.id
+            )
+        }
+        CommandResult::RetentionSet(set) => match set.years {
+            Some(years) => format!(
+                "Documents of the kind `{detail}` are now kept for {years} year(s) from {}.\n",
+                match set.counted_from {
+                    books_app::api::CountedFrom::Date => "the date on them",
+                    books_app::api::CountedFrom::YearEnd => "the end of the year they are dated in",
+                }
+            ),
+            None => format!("Documents of the kind `{detail}` now have no keeping period.\n"),
+        },
+        CommandResult::OriginalsRemoved(removed) => {
+            let mut text = format!(
+                "Removed {} original(s) for good, giving back {} KB.\n",
+                removed.count, removed.kilobytes
+            );
+            for hash in &removed.failed {
+                text.push_str(&format!("  Could not remove {hash}; it is still there.\n"));
+            }
+            text
         }
         CommandResult::Undone(action) => {
             format!(

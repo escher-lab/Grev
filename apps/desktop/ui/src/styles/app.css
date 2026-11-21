@@ -1347,6 +1347,11 @@ input[type="month"] {
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
+/* The file's own actions, one above the other: opening it, and replacing it. */
+.document-file-actions {
+  display: grid;
+  gap: var(--space-2);
+}
 
 /* What reading found: the page as drawn, stepped through a page at a time, then the text read
    from it and any e-invoice's own data. */
@@ -1761,4 +1766,75 @@ input[type="month"] {
   .review-stepper {
     display: flex;
   }
+}
+
+/* Keeping documents: each kind's period, what may go, the files no document holds, and the
+ * folder watched. Sections follow one another as the schedules' do. */
+.keeping-note {
+  min-block-size: 1.5em;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.keeping-section {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-6);
+}
+.keeping-section h2 {
+  font-size: var(--text-lg);
+}
+.keeping-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.keeping-hint {
+  max-inline-size: 70ch;
+}
+.keeping-years {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.keeping-years input {
+  inline-size: 10rem;
+}
+.keeping-periods .field-error {
+  display: block;
+}
+/* Each kind heads its row, in the row's own type: only the table's head is ruled. */
+.keeping-periods .keeping-kind {
+  position: static;
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  padding: var(--space-3);
+}
+.keeping-periods tr:hover .keeping-kind {
+  background: var(--raised);
+}
+.keeping-check {
+  inline-size: 3rem;
+}
+.keeping-check input {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+.keeping-folder {
+  overflow-wrap: anywhere;
+}
+.keeping-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* How long a filed document is kept, above what reading found, in reading type. */
+.document-kept {
+  color: var(--ink);
+  font-size: var(--text-base);
 }

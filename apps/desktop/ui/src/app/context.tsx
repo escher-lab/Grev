@@ -76,6 +76,12 @@ export const keys = {
    * it is kept apart from the book's answers, which every change refreshes.
    */
   documentThumbnail: (id: string, reading: string) => ["documentThumbnail", id, reading] as const,
+  /** How long documents are kept, those past their period, and the room documents take. */
+  keeping: ["book", "documents", "keeping"],
+  /** The files in the documents folder that no document holds. */
+  looseOriginals: ["book", "documents", "loose"],
+  /** The folder watched for new documents: a setting of this computer, not of the book. */
+  watchedFolder: ["watchedFolder"],
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

@@ -20,7 +20,7 @@ use crate::api::{
 };
 use crate::app::App;
 use crate::error::AppError;
-use crate::filter::{Candidate, Filter};
+use crate::filter::{Candidate, Filter, Language};
 
 /// The most rows one register query returns.
 const MAX_ROWS: u32 = 1_000;
@@ -238,7 +238,7 @@ impl RegisterCache {
         {
             return;
         }
-        let filter = Filter::parse(text, scale);
+        let filter = Filter::parse_in(Language::Register, text, scale);
         let keep: Vec<u32> = if filter.is_empty() {
             (0..self.entries.len() as u32).collect()
         } else {
@@ -253,6 +253,9 @@ impl RegisterCache {
                         direction: entry.stored.quantity.signum(),
                         date: entry.stored.post_date,
                         state: entry.stored.state,
+                        links: entry.stored.documents,
+                        document: None,
+                        found: 0,
                     })
                 })
                 .map(|(position, _)| position as u32)

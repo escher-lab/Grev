@@ -20,6 +20,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (7, include_str!("migrations/0007_schedules.sql")),
     (8, include_str!("migrations/0008_budgets.sql")),
     (9, include_str!("migrations/0009_documents.sql")),
+    (10, include_str!("migrations/0010_keeping.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -46,6 +47,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "budget_amount",
     "document",
     "txn_document",
+    "retention_rule",
+    "removed_original",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -190,6 +193,9 @@ fn subject_sql(table: &str, row: &str) -> String {
         "document" => format!("'document:' || {row}.id"),
         // Attaching a receipt is part of its transaction's history, and the register shows it.
         "txn_document" => format!("'txn:' || {row}.txn_id"),
+        "retention_rule" => format!("'retention:' || {row}.id"),
+        // An original is known by its hash, before and after any document holds it.
+        "removed_original" => format!("'original:' || {row}.hash"),
         _ => "NULL".to_owned(),
     }
 }
@@ -200,7 +206,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// reconciliation to its account, and a reconciled split's link to its reconciliation. A
 /// budget's line plans for one account in one budget, and each of its amounts belongs to it.
 /// A document's original never changes, so neither does what the record says about the file;
-/// and a link joins one document to one transaction for life.
+/// and a link joins one document to one transaction for life. A keeping period is for one
+/// kind of document, and the record of an original removed says only what was removed.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -218,6 +225,13 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("document", "file_name"),
     ("txn_document", "txn_id"),
     ("txn_document", "document_id"),
+    ("retention_rule", "kind"),
+    ("removed_original", "hash"),
+    ("removed_original", "media_type"),
+    ("removed_original", "size"),
+    ("removed_original", "file_name"),
+    ("removed_original", "removed_at"),
+    ("removed_original", "removed_by"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

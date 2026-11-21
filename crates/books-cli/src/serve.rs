@@ -10,6 +10,7 @@
 use std::convert::Infallible;
 use std::io;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -20,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use books_app::api::{Answer, Command, CurrencyChoice, Outcome, Query, Session};
-use books_app::{App, AppError, known_currencies};
+use books_app::{App, AppError, FolderWatch, known_currencies};
 use books_domain::ErrorCode;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -37,12 +38,31 @@ struct Shared {
     /// Every change to the book, and every document read, as an event's name and its JSON,
     /// for the screens that are listening.
     changes: broadcast::Sender<(&'static str, String)>,
+    /// The folder watched for new documents, if one was given.
+    watched: Option<String>,
+}
+
+/// The folder watched for new documents, as the interface asks about it.
+#[derive(serde::Serialize)]
+struct Watched {
+    folder: Option<String>,
+}
+
+/// Tells the screens that the book changed.
+fn tell(changes: &broadcast::Sender<(&'static str, String)>, outcome: &Outcome) {
+    if let Some(changed) = outcome.changed()
+        && let Ok(json) = serde_json::to_string(&changed)
+    {
+        // Nobody listening is not an error.
+        let _ = changes.send(("changed", json));
+    }
 }
 
 pub fn serve(
     mut app: App,
     port: u16,
     reader: Box<dyn books_docs::helper::ReadFiles>,
+    watch: Option<&Path>,
 ) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -58,13 +78,42 @@ pub fn serve(
             }),
         )
         .map_err(io::Error::other)?;
+        let app = Arc::new(Mutex::new(app));
+        // New files in the watched folder are added as they settle, and the screens told.
+        let _watching = match watch {
+            Some(folder) => {
+                let (book, told) = (app.clone(), changes.clone());
+                let watching = FolderWatch::start(
+                    folder,
+                    Box::new(move |files| {
+                        let added = book
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .add_from_folder(files);
+                        match added {
+                            Ok(outcomes) => {
+                                outcomes.iter().for_each(|outcome| tell(&told, outcome))
+                            }
+                            Err(error) => {
+                                eprintln!("Could not add what the watched folder holds: {error}")
+                            }
+                        }
+                    }),
+                )?;
+                println!("Watching {} for new documents.", folder.display());
+                Some(watching)
+            }
+            None => None,
+        };
         let shared = Shared {
-            app: Arc::new(Mutex::new(app)),
+            app,
             changes,
+            watched: watch.map(|folder| folder.display().to_string()),
         };
         let router = Router::new()
             .route("/api/session", get(session))
             .route("/api/currencies", get(currencies))
+            .route("/api/watch", get(watched))
             .route("/api/dispatch", post(dispatch))
             .route("/api/query", post(query))
             .route("/api/events", get(events))
@@ -101,6 +150,14 @@ async fn currencies() -> Json<Vec<CurrencyChoice>> {
     Json(known_currencies())
 }
 
+/// The folder watched for new documents. Only the command that started the server can
+/// change it.
+async fn watched(State(shared): State<Shared>) -> Json<Watched> {
+    Json(Watched {
+        folder: shared.watched.clone(),
+    })
+}
+
 async fn dispatch(
     State(shared): State<Shared>,
     Json(command): Json<Command>,
@@ -110,12 +167,7 @@ async fn dispatch(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .dispatch(command)?;
-    if let Some(changed) = outcome.changed()
-        && let Ok(json) = serde_json::to_string(&changed)
-    {
-        // Nobody listening is not an error.
-        let _ = shared.changes.send(("changed", json));
-    }
+    tell(&shared.changes, &outcome);
     Ok(Json(outcome))
 }
 

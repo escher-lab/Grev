@@ -21,8 +21,9 @@ pub use commodity::{Commodity, CommodityError, CommodityKind};
 pub use error::ErrorCode;
 pub use id::{
     AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
-    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, ReconciliationId, RuleId, ScheduleId,
-    ScheduleSplitId, SplitId, StatementId, StatementLineId, TransactionId,
+    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, ReconciliationId, RemovedOriginalId,
+    RetentionRuleId, RuleId, ScheduleId, ScheduleSplitId, SplitId, StatementId, StatementLineId,
+    TransactionId,
 };
 pub use recurrence::{MonthDay, Recurrence, RecurrenceError, Repeat, Weekend};
 pub use transaction::{

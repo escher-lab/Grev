@@ -5,13 +5,14 @@
 //! content offered twice is caught by that hash. Deleting a document removes its record and
 //! its links, and leaves the original, so that undo and redo always find it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_docs::sniff;
 use books_domain::{
-    Amount, Date, DocumentId, DocumentLinkId, ReconcileState, ReconciliationId, TransactionId,
+    Amount, CommodityId, Date, DocumentId, DocumentLinkId, ReconcileState, ReconciliationId, Scale,
+    TransactionId,
 };
 use books_store::{
     ChangeOp, DocumentRow, DocumentState as Stored, DocumentTarget, Found, StoreError, Writer,
@@ -32,7 +33,7 @@ use crate::api::{
 use crate::app::{App, Done, commands};
 use crate::document_proposals::Glance;
 use crate::error::AppError;
-use crate::filter::{Candidate, Filter};
+use crate::filter::{Candidate, DocumentFacts, Filter, Language};
 use crate::history::{image, text};
 
 /// The largest file kept as a document. The same as for a statement.
@@ -400,13 +401,24 @@ impl App {
 
     pub(crate) fn delete_documents(&mut self, request: &DocumentIds) -> Result<Done, AppError> {
         let rows = self.document_rows(&request.ids)?;
+        self.check_retention(&rows)?;
         let new = match rows.as_slice() {
             [only] => self.change(commands::DOCUMENT_DELETE, &display_title(only)),
             many => self.change(commands::DOCUMENT_DELETE_MANY, &many.len().to_string()),
         };
+        let handovers = self.handovers(&rows)?;
         let committed = self.store.write(&new, |writer| {
             for row in &rows {
+                if let Some(handover) = handovers.get(&row.id) {
+                    hand_back(writer, handover)?;
+                }
                 writer.delete_document(row.id)?;
+                // The version it replaced stands where it stood.
+                if let Some(handover) = handovers.get(&row.id)
+                    && row.state == Stored::Waiting
+                {
+                    writer.set_document_state(handover.older, Stored::Waiting)?;
+                }
             }
             Ok::<_, StoreError>(())
         })?;
@@ -417,6 +429,38 @@ impl App {
             committed.change_set,
             committed.tables,
         ))
+    }
+
+    /// For each newer version about to be deleted, the version it replaced, which takes its
+    /// place and its links back. Where it replaced several, the one added last does; one that
+    /// is going too takes nothing.
+    fn handovers(&self, rows: &[DocumentRow]) -> Result<HashMap<DocumentId, Handover>, AppError> {
+        let going: HashSet<DocumentId> = rows.iter().map(|row| row.id).collect();
+        let read = self.store.read();
+        let all = read.documents()?;
+        let mut handovers = HashMap::new();
+        for row in rows {
+            let older = all
+                .iter()
+                .filter(|other| other.superseded_by == Some(row.id) && !going.contains(&other.id))
+                .max_by_key(|other| (other.added_at, other.id));
+            if let Some(older) = older {
+                let targets = read.document_targets(row.id)?;
+                let links = targets
+                    .iter()
+                    .map(|_| DocumentLinkId::from_uuid(self.environment.new_uuid()))
+                    .collect();
+                handovers.insert(
+                    row.id,
+                    Handover {
+                        older: older.id,
+                        targets,
+                        links,
+                    },
+                );
+            }
+        }
+        Ok(handovers)
     }
 
     // -----------------------------------------------------------------------------------
@@ -433,22 +477,44 @@ impl App {
         let links = read.document_link_counts()?;
         let counts = read.document_counts()?;
 
-        let filter = Filter::parse(query.filter.trim(), base.scale);
+        let filter = Filter::parse_in(Language::Documents, query.filter.trim(), base.scale);
+        let found = self.found_in_text(&filter)?;
+        let scales: HashMap<CommodityId, Scale> = index
+            .currencies(book.base_currency)
+            .into_iter()
+            .map(|commodity| (commodity.id, commodity.scale))
+            .collect();
         let state = query.state.map(Stored::from);
         let kind = query.kind.map(books_store::DocumentKind::from);
-        let standing = match query.review {
-            Some(wanted) => {
-                Some(self.with_review(query.locale.as_deref(), |cache| Ok(cache.standing(wanted)))?)
-            }
-            None => None,
-        };
-        let kept: Vec<&DocumentRow> = all
-            .iter()
-            .filter(|row| state.is_none_or(|state| row.state == state))
-            .filter(|row| kind.is_none_or(|kind| row.kind == kind))
-            .filter(|row| standing.as_ref().is_none_or(|ids| ids.contains(&row.id)))
-            .filter(|row| filter.is_empty() || filter.matches(&candidate(row).as_candidate()))
-            .collect();
+        let kept: Vec<&DocumentRow> = self.with_review(query.locale.as_deref(), |cache| {
+            let standing = query.review.map(|wanted| cache.standing(wanted));
+            Ok(all
+                .iter()
+                .filter(|row| state.is_none_or(|state| row.state == state))
+                .filter(|row| standing.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+                .filter(|row| {
+                    if kind.is_none() && filter.is_empty() {
+                        return true;
+                    }
+                    // A document waiting to be reviewed is found by what reading found, where
+                    // its record does not yet say, as its row shows it.
+                    let glance = cache.glance(row.id);
+                    let shown = glance.as_ref().map_or(row.kind, |glance| glance.kind);
+                    kind.is_none_or(|kind| shown == kind)
+                        && (filter.is_empty() || {
+                            let facts = Facts::of(
+                                row,
+                                glance.as_ref(),
+                                &links,
+                                &found,
+                                |id| scales.get(&id).copied(),
+                                base.scale,
+                            );
+                            filter.matches(&facts.as_candidate())
+                        })
+                })
+                .collect())
+        })?;
 
         let start = (query.offset as usize).min(kept.len());
         let end = start
@@ -470,6 +536,7 @@ impl App {
             let mut row = (*row).clone();
             let review = glance.as_ref().map(|glance| glance.status);
             if let Some(glance) = glance {
+                row.kind = glance.kind;
                 if row.supplier.is_empty() {
                     row.supplier = glance.supplier.unwrap_or_default();
                 }
@@ -516,6 +583,25 @@ impl App {
             ignored: filter.ignored,
             reading: self.reading_progress(),
             review,
+        })
+    }
+
+    /// Which originals' read text holds each of a filter's words, by the word's place among
+    /// them. A word full-text search cannot take finds nothing there, rather than failing
+    /// the list.
+    fn found_in_text(&self, filter: &Filter) -> Result<Vec<(usize, HashSet<String>)>, AppError> {
+        let queries = filter.text_queries();
+        if queries.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_cache(|cache| {
+            Ok(queries
+                .into_iter()
+                .map(|(place, query)| {
+                    let hashes = cache.matching(&query).unwrap_or_default();
+                    (place, hashes.into_iter().collect())
+                })
+                .collect())
         })
     }
 
@@ -579,6 +665,7 @@ impl App {
                 .check(&row.hash, &row.media_type, row.size)?
                 == Found::Present;
         let reading = self.document_reading(&row);
+        let kept_until = self.kept_until(&row)?.map(|date| date.to_string());
 
         Ok(DocumentView {
             id: row.id.to_string(),
@@ -604,6 +691,7 @@ impl App {
             supersedes,
             links,
             original_present,
+            kept_until,
             reading,
         })
     }
@@ -728,6 +816,33 @@ impl App {
     }
 }
 
+/// What a newer version gives back to the version it replaced as it is deleted.
+struct Handover {
+    older: DocumentId,
+    targets: Vec<DocumentTarget>,
+    /// A new link for each target that is a transaction.
+    links: Vec<DocumentLinkId>,
+}
+
+/// Links the older version to everything the newer one is linked to, before the newer one
+/// lets go of it all.
+fn hand_back(writer: &Writer<'_>, handover: &Handover) -> Result<(), StoreError> {
+    for (target, link) in handover.targets.iter().zip(&handover.links) {
+        match *target {
+            DocumentTarget::Transaction(transaction) => {
+                writer.link_document(*link, handover.older, transaction)?;
+            }
+            DocumentTarget::Statement(statement) => {
+                writer.set_statement_document(statement, Some(handover.older))?;
+            }
+            DocumentTarget::Reconciliation(reconciliation) => {
+                writer.set_reconciliation_document(reconciliation, Some(handover.older))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Links a document within a write. A reconciliation keeps one statement, so a document
 /// linked to one takes the place of any it kept before.
 fn link_in(
@@ -775,14 +890,72 @@ pub(crate) fn linked_transaction(
     })
 }
 
-/// What a document filter looks at, owned.
-struct DocumentCandidate {
+/// What a filter of documents looks at in one document, owned: its record, and for one
+/// waiting to be reviewed, what reading found where the record does not yet say.
+struct Facts {
+    /// Everything a word may be found in, in lower case.
     text: String,
+    supplier: String,
+    /// The total's size, in the book's own currency's smallest unit.
     magnitude: i64,
     date: Date,
+    links: u32,
+    found: u64,
+    kind: books_store::DocumentKind,
+    state: Stored,
 }
 
-impl DocumentCandidate {
+impl Facts {
+    fn of(
+        row: &DocumentRow,
+        glance: Option<&Glance>,
+        links: &HashMap<DocumentId, u32>,
+        found: &[(usize, HashSet<String>)],
+        scale_of: impl Fn(CommodityId) -> Option<Scale>,
+        base: Scale,
+    ) -> Facts {
+        let supplier = match glance {
+            Some(glance) if row.supplier.is_empty() => glance.supplier.clone().unwrap_or_default(),
+            _ => row.supplier.clone(),
+        };
+        let mut text = String::new();
+        for part in [
+            row.title.as_str(),
+            supplier.as_str(),
+            row.file_name.as_str(),
+            row.number.as_deref().unwrap_or_default(),
+            row.notes.as_str(),
+        ] {
+            text.push_str(part);
+            text.push('\u{1f}');
+        }
+        let total = match (row.total, row.currency, glance) {
+            (Some(total), Some(currency), _) => Some((total, currency)),
+            (None, _, Some(glance)) => glance.total,
+            _ => None,
+        };
+        let magnitude = total.map_or(0, |(total, currency)| {
+            let scale = scale_of(currency).unwrap_or(base);
+            rescale(total.minor().saturating_abs(), scale, base)
+        });
+        Facts {
+            text: text.to_lowercase(),
+            supplier: supplier.to_lowercase(),
+            magnitude,
+            date: row
+                .issued_on
+                .or_else(|| glance.and_then(|glance| glance.issued_on))
+                .unwrap_or_else(|| TimeZone::UTC.to_datetime(row.added_at).date()),
+            links: links.get(&row.id).copied().unwrap_or_default(),
+            found: found
+                .iter()
+                .filter(|(_, hashes)| hashes.contains(&row.hash))
+                .fold(0, |bits, (place, _)| bits | (1 << place)),
+            kind: glance.map_or(row.kind, |glance| glance.kind),
+            state: row.state,
+        }
+    }
+
     fn as_candidate(&self) -> Candidate<'_> {
         Candidate {
             text: &self.text,
@@ -791,28 +964,26 @@ impl DocumentCandidate {
             direction: 0,
             date: self.date,
             state: ReconcileState::Unreconciled,
+            links: self.links,
+            document: Some(DocumentFacts {
+                kind: self.kind,
+                state: self.state,
+                supplier: &self.supplier,
+            }),
+            found: self.found,
         }
     }
 }
 
-fn candidate(row: &DocumentRow) -> DocumentCandidate {
-    let mut text = String::new();
-    for part in [
-        row.title.as_str(),
-        row.supplier.as_str(),
-        row.file_name.as_str(),
-        row.number.as_deref().unwrap_or_default(),
-        row.notes.as_str(),
-    ] {
-        text.push_str(part);
-        text.push('\u{1f}');
-    }
-    DocumentCandidate {
-        text: text.to_lowercase(),
-        magnitude: row.total.map_or(0, |total| total.minor().saturating_abs()),
-        date: row
-            .issued_on
-            .unwrap_or_else(|| TimeZone::UTC.to_datetime(row.added_at).date()),
+/// An amount in one scale's smallest unit, in another's, so that a filter's amount, read in
+/// the book's own currency, compares with a total in any other. Places a scale lacks are
+/// dropped.
+fn rescale(minor: i64, from: Scale, to: Scale) -> i64 {
+    let (from, to) = (u32::from(from.places()), u32::from(to.places()));
+    if to >= from {
+        minor.saturating_mul(10_i64.saturating_pow(to - from))
+    } else {
+        minor / 10_i64.saturating_pow(from - to)
     }
 }
 

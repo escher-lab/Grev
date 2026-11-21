@@ -1,8 +1,10 @@
-//! The filter language: what a person types to narrow a list of transactions.
+//! The filter language: what a person types to narrow a list of transactions, statement lines
+//! or documents.
 //!
 //! - **Words** are looked for anywhere: the description, number, memo and notes, and the
 //!   other accounts' names and memos. Case does not matter. Every word must be found. A
-//!   "quoted phrase" is looked for whole.
+//!   "quoted phrase" is looked for whole. A document's words are also looked for in the
+//!   text read from it, where a word is found from its start.
 //! - **`account:groceries`** keeps transactions with a split in another account whose path
 //!   contains "groceries". `account:"dining out"` for a name with a space.
 //! - **`amount:54.20`**, **`amount>50`**, **`amount>=50`**, **`amount<10`** and
@@ -13,12 +15,71 @@
 //! - **`state:cleared`**, **`state:reconciled`** and **`state:unreconciled`**.
 //! - **`money:in`** and **`money:out`** keep amounts that went into the account, or out of
 //!   it: debits and credits, as a bank account sees them.
+//! - In a register, **`document:yes`** and **`document:no`** keep transactions with a
+//!   document linked, or without one: spending with no receipt.
+//! - For documents, **`kind:receipt`** (or invoice, credit_note, statement, contract,
+//!   other), **`supplier:grocer`**, **`state:waiting`** (or filed, superseded) and
+//!   **`linked:no`** or **`linked:yes`**. `amount` is the total, and `from:` and `to:` the
+//!   date on it.
 //!
-//! A term the filter cannot understand, such as `amount>lots`, is reported back and left
-//! out, rather than making the whole filter fail. A word with a colon that is not one of
-//! these keys, such as `10:30`, is just a word.
+//! A term the filter cannot understand, such as `amount>lots`, or a key that means nothing
+//! for the list at hand, such as `account:` for documents, is reported back and left out,
+//! rather than making the whole filter fail. A word with a colon that is not one of these
+//! keys, such as `10:30`, is just a word.
 
 use books_domain::{Amount, Date, ReconcileState, Scale};
+use books_store::{DocumentKind, DocumentState};
+
+/// Which list a filter narrows, and so which keys it understands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Language {
+    /// Statement lines, in the inbox and in rules.
+    Lines,
+    /// An account's register: as for lines, and `document:`.
+    Register,
+    /// Documents.
+    Documents,
+}
+
+impl Language {
+    fn knows(self, key: &str) -> bool {
+        match self {
+            Language::Lines => matches!(
+                key,
+                "account" | "amount" | "from" | "to" | "state" | "money"
+            ),
+            Language::Register => Language::Lines.knows(key) || key == "document",
+            Language::Documents => matches!(
+                key,
+                "amount" | "from" | "to" | "state" | "kind" | "supplier" | "linked"
+            ),
+        }
+    }
+}
+
+/// Every key some list understands. Another word before a colon is part of a word.
+const KEYS: &[&str] = &[
+    "account", "amount", "from", "to", "state", "money", "document", "kind", "supplier", "linked",
+];
+
+/// The most words whose finding in a document's text a candidate can carry.
+pub(crate) const MOST_SEARCHED: usize = 64;
+
+/// A word or "phrase" to look for, in lower case.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Word {
+    text: String,
+    /// Whether it was quoted, to be found whole.
+    phrase: bool,
+}
+
+/// What a document is, as a filter of documents looks at it.
+pub(crate) struct DocumentFacts<'a> {
+    pub(crate) kind: DocumentKind,
+    pub(crate) state: DocumentState,
+    /// Who it is from, in lower case.
+    pub(crate) supplier: &'a str,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Comparison {
@@ -44,7 +105,7 @@ impl Comparison {
 /// A parsed filter.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Filter {
-    words: Vec<String>,
+    words: Vec<Word>,
     accounts: Vec<String>,
     amounts: Vec<(Comparison, i64)>,
     from: Option<Date>,
@@ -52,6 +113,11 @@ pub(crate) struct Filter {
     states: Vec<ReconcileState>,
     /// 1 for money in, -1 for money out.
     directions: Vec<i64>,
+    /// Whether something is linked: a document to a transaction, or a document to anything.
+    linked: Vec<bool>,
+    kinds: Vec<DocumentKind>,
+    suppliers: Vec<String>,
+    document_states: Vec<DocumentState>,
     /// Terms that could not be understood.
     pub(crate) ignored: Vec<String>,
 }
@@ -68,14 +134,27 @@ pub(crate) struct Candidate<'a> {
     pub(crate) direction: i64,
     pub(crate) date: Date,
     pub(crate) state: ReconcileState,
+    /// How many documents a transaction has, or how many things a document is linked to.
+    pub(crate) links: u32,
+    /// A document's own facts, where documents are filtered.
+    pub(crate) document: Option<DocumentFacts<'a>>,
+    /// Which words were found in a document's text, each by its place among the filter's
+    /// words, as bits.
+    pub(crate) found: u64,
 }
 
 impl Filter {
-    /// Reads filter text. Amounts are read in a commodity with `scale` decimal places.
+    /// Reads filter text for statement lines. Amounts are read in a commodity with `scale`
+    /// decimal places.
     pub(crate) fn parse(text: &str, scale: Scale) -> Filter {
+        Filter::parse_in(Language::Lines, text, scale)
+    }
+
+    /// Reads filter text for one kind of list.
+    pub(crate) fn parse_in(language: Language, text: &str, scale: Scale) -> Filter {
         let mut filter = Filter::default();
         for token in tokens(text) {
-            filter.add(&token, scale);
+            filter.add(&token, scale, language);
         }
         filter
     }
@@ -89,6 +168,33 @@ impl Filter {
             && self.to.is_none()
             && self.states.is_empty()
             && self.directions.is_empty()
+            && self.linked.is_empty()
+            && self.kinds.is_empty()
+            && self.suppliers.is_empty()
+            && self.document_states.is_empty()
+    }
+
+    /// The words to look for in documents' text, each by its place among the filter's words,
+    /// as full-text queries: a word found from its start, a phrase whole. Words with nothing
+    /// to search by, such as a lone dash, are left out.
+    pub(crate) fn text_queries(&self) -> Vec<(usize, String)> {
+        self.words
+            .iter()
+            .enumerate()
+            .take(MOST_SEARCHED)
+            .filter(|(_, word)| word.text.chars().any(char::is_alphanumeric))
+            .map(|(place, word)| {
+                let quoted = format!("\"{}\"", word.text.replace('"', "\"\""));
+                (
+                    place,
+                    if word.phrase {
+                        quoted
+                    } else {
+                        format!("{quoted}*")
+                    },
+                )
+            })
+            .collect()
     }
 
     /// The `account:` terms, as written. They look at where money went, which a statement
@@ -101,9 +207,12 @@ impl Filter {
     }
 
     pub(crate) fn matches(&self, candidate: &Candidate<'_>) -> bool {
+        let found = |place: usize| place < MOST_SEARCHED && candidate.found & (1 << place) != 0;
+        let document = candidate.document.as_ref();
         self.words
             .iter()
-            .all(|word| candidate.text.contains(word.as_str()))
+            .enumerate()
+            .all(|(place, word)| candidate.text.contains(word.text.as_str()) || found(place))
             && self.accounts.iter().all(|wanted| {
                 candidate
                     .accounts
@@ -118,36 +227,51 @@ impl Filter {
             && self.to.is_none_or(|to| candidate.date <= to)
             && (self.states.is_empty() || self.states.contains(&candidate.state))
             && (self.directions.is_empty() || self.directions.contains(&candidate.direction))
+            && (self.linked.is_empty() || self.linked.contains(&(candidate.links > 0)))
+            && (self.kinds.is_empty()
+                || document.is_some_and(|facts| self.kinds.contains(&facts.kind)))
+            && self.suppliers.iter().all(|wanted| {
+                document.is_some_and(|facts| facts.supplier.contains(wanted.as_str()))
+            })
+            && (self.document_states.is_empty()
+                || document.is_some_and(|facts| self.document_states.contains(&facts.state)))
     }
 
-    fn add(&mut self, token: &str, scale: Scale) {
+    fn add(&mut self, token: &str, scale: Scale, language: Language) {
         let Some(split_at) = token.find([':', '>', '<', '=']) else {
             self.add_word(token);
             return;
         };
         let key = token[..split_at].to_lowercase();
+        if !KEYS.contains(&key.as_str()) {
+            // Not a key any filter knows: the whole token is something to look for.
+            self.add_word(token);
+            return;
+        }
         let rest = &token[split_at..];
-        let understood = match key.as_str() {
-            "amount" => self.add_amount(rest, scale),
-            "account" | "from" | "to" | "state" | "money" => match rest.strip_prefix(':') {
-                Some(value) => {
-                    let value = unquote(value);
-                    match key.as_str() {
-                        "account" => self.add_account(value),
-                        "from" => self.add_from(value),
-                        "to" => self.add_to(value),
-                        "money" => self.add_direction(value),
-                        _ => self.add_state(value),
+        let understood = language.knows(&key)
+            && match key.as_str() {
+                "amount" => self.add_amount(rest, scale),
+                _ => match rest.strip_prefix(':') {
+                    Some(value) => {
+                        let value = unquote(value);
+                        match key.as_str() {
+                            "account" => self.add_account(value),
+                            "from" => self.add_from(value),
+                            "to" => self.add_to(value),
+                            "money" => self.add_direction(value),
+                            "state" if language == Language::Documents => {
+                                self.add_document_state(value)
+                            }
+                            "state" => self.add_state(value),
+                            "document" | "linked" => self.add_linked(value),
+                            "kind" => self.add_kind(value),
+                            _ => self.add_supplier(value),
+                        }
                     }
-                }
-                None => false,
-            },
-            // Not a key this filter knows: the whole token is something to look for.
-            _ => {
-                self.add_word(token);
-                true
-            }
-        };
+                    None => false,
+                },
+            };
         if !understood {
             self.ignored.push(token.to_owned());
         }
@@ -156,8 +280,62 @@ impl Filter {
     fn add_word(&mut self, token: &str) {
         let word = unquote(token).trim().to_lowercase();
         if !word.is_empty() {
-            self.words.push(word);
+            self.words.push(Word {
+                text: word,
+                phrase: token.starts_with('"'),
+            });
         }
+    }
+
+    fn add_linked(&mut self, value: &str) -> bool {
+        let linked = match value.trim().to_lowercase().as_str() {
+            "yes" | "y" | "true" => true,
+            "no" | "n" | "false" | "none" => false,
+            _ => return false,
+        };
+        if !self.linked.contains(&linked) {
+            self.linked.push(linked);
+        }
+        true
+    }
+
+    fn add_kind(&mut self, value: &str) -> bool {
+        let wanted = value.trim().to_lowercase().replace(['-', ' '], "_");
+        let kind = match wanted.as_str() {
+            "credit" | "credit_note" | "credit_notes" => DocumentKind::CreditNote,
+            other => match DocumentKind::from_stored(other)
+                .or_else(|| other.strip_suffix('s').and_then(DocumentKind::from_stored))
+            {
+                Some(kind) => kind,
+                None => return false,
+            },
+        };
+        if !self.kinds.contains(&kind) {
+            self.kinds.push(kind);
+        }
+        true
+    }
+
+    fn add_supplier(&mut self, value: &str) -> bool {
+        let wanted = value.trim().to_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        self.suppliers.push(wanted);
+        true
+    }
+
+    fn add_document_state(&mut self, value: &str) -> bool {
+        let state = match value.trim().to_lowercase().as_str() {
+            "waiting" | "review" | "to_review" => DocumentState::Waiting,
+            "filed" => DocumentState::Filed,
+            "superseded" | "replaced" => DocumentState::Superseded,
+            _ => return false,
+        };
+        if !self.document_states.contains(&state) {
+            self.document_states.push(state);
+        }
+        true
     }
 
     fn add_account(&mut self, value: &str) -> bool {
@@ -335,6 +513,9 @@ mod tests {
             direction: row.cents.signum(),
             date: row.date,
             state: row.state,
+            links: 0,
+            document: None,
+            found: 0,
         })
     }
 
@@ -444,5 +625,80 @@ mod tests {
     fn more_decimal_places_than_the_commodity_has_are_not_rounded_away() {
         let filter = parse("amount>54.205");
         assert_eq!(filter.ignored, ["amount>54.205"]);
+    }
+
+    /// A receipt from the Corner Grocer, as a filter of documents sees it.
+    fn receipt(links: u32, found: u64) -> Candidate<'static> {
+        Candidate {
+            text: "corner grocer\u{1f}receipt-0412.pdf\u{1f}",
+            accounts: &[],
+            magnitude: 5_420,
+            direction: 0,
+            date: Date::constant(2026, 3, 14),
+            state: ReconcileState::Unreconciled,
+            links,
+            document: Some(DocumentFacts {
+                kind: DocumentKind::Receipt,
+                state: DocumentState::Filed,
+                supplier: "corner grocer",
+            }),
+            found,
+        }
+    }
+
+    fn documents(text: &str) -> Filter {
+        Filter::parse_in(Language::Documents, text, cents())
+    }
+
+    #[test]
+    fn document_terms_keep_their_kind_supplier_state_and_links() {
+        assert!(documents("kind:receipt").matches(&receipt(1, 0)));
+        assert!(documents("kind:receipts kind:invoice").matches(&receipt(1, 0)));
+        assert!(!documents("kind:invoice").matches(&receipt(1, 0)));
+        assert!(documents("kind:credit-note").ignored.is_empty());
+        assert!(documents("supplier:grocer").matches(&receipt(1, 0)));
+        assert!(documents("supplier:\"corner grocer\"").matches(&receipt(1, 0)));
+        assert!(!documents("supplier:bakery").matches(&receipt(1, 0)));
+        assert!(documents("state:filed").matches(&receipt(1, 0)));
+        assert!(!documents("state:waiting").matches(&receipt(1, 0)));
+        assert!(documents("linked:yes").matches(&receipt(1, 0)));
+        assert!(!documents("linked:no").matches(&receipt(1, 0)));
+        assert!(documents("linked:no").matches(&receipt(0, 0)));
+        assert!(documents("amount:54.20 from:2026-03 to:2026-03").matches(&receipt(0, 0)));
+        assert_eq!(
+            documents("kind:napkin state:cleared account:food money:out").ignored,
+            ["kind:napkin", "state:cleared", "account:food", "money:out"]
+        );
+    }
+
+    #[test]
+    fn a_word_is_found_in_the_record_or_in_the_text_read() {
+        let filter = documents("grocer milk");
+        assert!(!filter.matches(&receipt(0, 0)));
+        // "milk" is the second word: found in the text read from the receipt.
+        assert!(filter.matches(&receipt(0, 0b10)));
+        assert!(!filter.matches(&receipt(0, 0b01)));
+        assert_eq!(
+            documents("milk \"oat milk\" - x\"y").text_queries(),
+            [
+                (0, "\"milk\"*".to_owned()),
+                (1, "\"oat milk\"".to_owned()),
+                (3, "\"x\"\"y\"*".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_register_keeps_transactions_with_documents_or_without() {
+        let filter = Filter::parse_in(Language::Register, "document:no", cents());
+        assert!(filter.ignored.is_empty());
+        assert!(keeps(&filter, &shop()));
+        assert!(!filter.matches(&Candidate {
+            links: 2,
+            ..receipt(2, 0)
+        }));
+        // Statement lines have no documents.
+        assert_eq!(parse("document:yes").ignored, ["document:yes"]);
+        assert_eq!(parse("kind:receipt").ignored, ["kind:receipt"]);
     }
 }

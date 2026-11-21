@@ -246,6 +246,17 @@ pub fn typescript_bindings() -> String {
         api::ConfirmDocument,
         api::ConfirmedDocument,
         api::LinkSureMatches,
+        api::SupersedeDocument,
+        api::CountedFrom,
+        api::SetRetention,
+        api::RemoveOriginals,
+        api::RemovedOriginals,
+        api::KeepingView,
+        api::KindKeepingView,
+        api::PastDocumentView,
+        api::SpaceView,
+        api::LooseOriginalsView,
+        api::LooseOriginalView,
         api::ErrorReport,
     );
 

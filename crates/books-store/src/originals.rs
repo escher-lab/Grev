@@ -63,6 +63,14 @@ pub enum Found {
     OtherSize(u64),
 }
 
+/// An original as found in the documents folder.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OriginalFile {
+    pub hash: String,
+    /// In bytes.
+    pub size: u64,
+}
+
 /// Where a book's originals are kept. A copy refers to the same originals, so that documents
 /// can be read on a thread of their own.
 #[derive(Clone)]
@@ -209,6 +217,115 @@ impl Originals {
         })
     }
 
+    /// Every original kept, as found: by hash, with its size, in hash order. Anything else in
+    /// the folder, such as a file half-written when the power went, is left out.
+    pub fn list(&self) -> Result<Vec<OriginalFile>, StoreError> {
+        let mut found = Vec::new();
+        match self {
+            Originals::Folder(dir) => {
+                let io_error = |source: io::Error, at: &Path| StoreError::Io {
+                    path: at.to_owned(),
+                    source,
+                };
+                let shards = match fs::read_dir(dir) {
+                    Ok(shards) => shards,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
+                    Err(error) => return Err(io_error(error, dir)),
+                };
+                for shard in shards {
+                    let shard = shard.map_err(|error| io_error(error, dir))?;
+                    let shard_name = shard.file_name().to_string_lossy().into_owned();
+                    if shard_name.len() != 2 || !shard.path().is_dir() {
+                        continue;
+                    }
+                    let folder = shard.path();
+                    for entry in fs::read_dir(&folder).map_err(|error| io_error(error, &folder))? {
+                        let entry = entry.map_err(|error| io_error(error, &folder))?;
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let Some((hash, _extension)) = name.split_once('.') else {
+                            continue;
+                        };
+                        if !is_hash(hash) || !hash.starts_with(&shard_name) {
+                            continue;
+                        }
+                        let metadata = entry
+                            .metadata()
+                            .map_err(|error| io_error(error, &entry.path()))?;
+                        if metadata.is_file() {
+                            found.push(OriginalFile {
+                                hash: hash.to_owned(),
+                                size: metadata.len(),
+                            });
+                        }
+                    }
+                }
+            }
+            Originals::Memory(held) => {
+                for (hash, bytes) in held.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+                    found.push(OriginalFile {
+                        hash: hash.clone(),
+                        size: bytes.len() as u64,
+                    });
+                }
+            }
+        }
+        found.sort_by(|a, b| a.hash.cmp(&b.hash));
+        found.dedup_by(|a, b| a.hash == b.hash);
+        Ok(found)
+    }
+
+    /// Removes an original for good, under whatever extension it was kept. Returns how many
+    /// bytes that gave back: none if it was not there.
+    pub fn remove(&self, hash: &str) -> Result<u64, StoreError> {
+        if !is_hash(hash) {
+            return Err(StoreError::corrupt(format!(
+                "`{hash}` is not the hash of an original"
+            )));
+        }
+        let folder = match self {
+            Originals::Folder(dir) => dir.join(&hash[..2]),
+            Originals::Memory(held) => {
+                return Ok(held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(hash)
+                    .map_or(0, |bytes| bytes.len() as u64));
+            }
+        };
+        let io_error = |source: io::Error, at: &Path| StoreError::Io {
+            path: at.to_owned(),
+            source,
+        };
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(io_error(error, &folder)),
+        };
+        let mut freed = 0;
+        for entry in entries {
+            let entry = entry.map_err(|error| io_error(error, &folder))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.split_once('.').map(|(stem, _)| stem) != Some(hash) {
+                continue;
+            }
+            let path = entry.path();
+            let metadata = fs::metadata(&path).map_err(|error| io_error(error, &path))?;
+            // An original is kept read-only, so that nothing changes it by accident.
+            let mut permissions = metadata.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).map_err(|error| io_error(error, &path))?;
+            fs::remove_file(&path).map_err(|error| io_error(error, &path))?;
+            freed += metadata.len();
+        }
+        // The folder goes too once it holds nothing; another original may still be in it.
+        let _ = fs::remove_dir(&folder);
+        if let Some(parent) = folder.parent() {
+            sync_folder(parent);
+        }
+        Ok(freed)
+    }
+
     /// Whether an original's content still has its hash. `None` if it is not there at all.
     pub fn rehash(&self, hash: &str, media_type: &str) -> Result<Option<bool>, StoreError> {
         match self.read(hash, media_type) {
@@ -323,6 +440,54 @@ mod tests {
         // Keeping the original again puts it back.
         originals.keep(&hash, "image/gif", content).unwrap();
         assert_eq!(originals.rehash(&hash, "image/gif").unwrap(), Some(true));
+    }
+
+    #[test]
+    fn originals_are_listed_by_hash_and_removed_for_good() {
+        let book = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(book.path());
+        assert_eq!(originals.list().unwrap(), []);
+        let receipt = b"%PDF-1.4 a receipt".as_slice();
+        let photo = b"GIF89a a photo".as_slice();
+        originals
+            .keep(&hash_of(receipt), "application/pdf", receipt)
+            .unwrap();
+        originals.keep(&hash_of(photo), "image/gif", photo).unwrap();
+        // Something that is not an original is left alone.
+        let stray = book
+            .path()
+            .join("documents")
+            .join(&hash_of(photo)[..2])
+            .join("notes.txt");
+        fs::write(&stray, "kept by hand").unwrap();
+
+        let mut expected = vec![
+            OriginalFile {
+                hash: hash_of(receipt),
+                size: receipt.len() as u64,
+            },
+            OriginalFile {
+                hash: hash_of(photo),
+                size: photo.len() as u64,
+            },
+        ];
+        expected.sort_by(|a, b| a.hash.cmp(&b.hash));
+        assert_eq!(originals.list().unwrap(), expected);
+
+        assert_eq!(
+            originals.remove(&hash_of(photo)).unwrap(),
+            photo.len() as u64
+        );
+        assert_eq!(originals.remove(&hash_of(photo)).unwrap(), 0);
+        assert!(stray.exists());
+        assert_eq!(
+            originals.list().unwrap(),
+            [OriginalFile {
+                hash: hash_of(receipt),
+                size: receipt.len() as u64,
+            }]
+        );
+        assert!(originals.remove("../escape").is_err());
     }
 
     #[test]

@@ -29,6 +29,8 @@ import type {
   InboxLineView,
   InboxQuery,
   InboxView,
+  KeepingView,
+  LooseOriginalsView,
   NewBookRequest,
   Outcome,
   PreviewStatement,
@@ -135,6 +137,18 @@ export interface Transport {
    * desktop app can; elsewhere the engine sends the file to open in the browser instead.
    */
   openOriginal?(id: string): Promise<void>;
+
+  /** The folder watched for the open book's new documents, or null if none is. */
+  watchedFolder?(): Promise<string | null>;
+
+  /**
+   * Lets the person choose a folder to watch for the open book's new documents. Resolves with
+   * the folder watched, unchanged if they cancel. Only the desktop app can.
+   */
+  watchFolder?(): Promise<string | null>;
+
+  /** Stops watching the open book's folder. */
+  stopWatching?(): Promise<void>;
 }
 
 /** The engine, with a typed method for each question the interface asks. */
@@ -183,6 +197,23 @@ export class Engine {
 
   onRead(listener: (hash: string) => void): () => void {
     return this.#transport.onRead?.(listener) ?? (() => {});
+  }
+
+  /** Whether a folder can be chosen here to watch for new documents. */
+  get canWatchFolder(): boolean {
+    return this.#transport.watchFolder !== undefined;
+  }
+
+  async watchedFolder(): Promise<string | null> {
+    return (await this.#transport.watchedFolder?.()) ?? null;
+  }
+
+  async watchFolder(): Promise<string | null> {
+    return (await this.#transport.watchFolder?.()) ?? null;
+  }
+
+  async stopWatching(): Promise<void> {
+    await this.#transport.stopWatching?.();
   }
 
   async book(): Promise<BookView> {
@@ -305,6 +336,14 @@ export class Engine {
       await this.#transport.query({ type: "documentReview", id, locale }),
       "documentReview",
     );
+  }
+
+  async keeping(): Promise<KeepingView> {
+    return answerOf(await this.#transport.query({ type: "keeping" }), "keeping");
+  }
+
+  async looseOriginals(): Promise<LooseOriginalsView> {
+    return answerOf(await this.#transport.query({ type: "looseOriginals" }), "looseOriginals");
   }
 
   async documentThumbnail(id: string): Promise<DocumentThumbnailView> {

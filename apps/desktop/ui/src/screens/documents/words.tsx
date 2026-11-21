@@ -141,7 +141,10 @@ export function fileSize(t: Translate, bytes: number, locale: string): string {
   if (bytes < 1024 * 1024) {
     return t("document.size.kilobytes", { size: format(bytes / 1024) });
   }
-  return t("document.size.megabytes", { size: format(bytes / (1024 * 1024)) });
+  if (bytes < 1024 * 1024 * 1024) {
+    return t("document.size.megabytes", { size: format(bytes / (1024 * 1024)) });
+  }
+  return t("document.size.gigabytes", { size: format(bytes / (1024 * 1024 * 1024)) });
 }
 
 /** Why a file was not kept, in words. */

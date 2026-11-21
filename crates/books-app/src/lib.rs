@@ -23,6 +23,7 @@ mod filter;
 mod history;
 mod import;
 mod inbox;
+mod keeping;
 mod learn;
 mod reading;
 mod reconcile;
@@ -33,6 +34,7 @@ mod sample_documents;
 mod sample_statement;
 mod schedules;
 mod statements;
+mod watch;
 
 pub mod api;
 
@@ -43,3 +45,4 @@ pub use error::AppError;
 pub use sample::SampleSpec;
 pub use sample_documents::{DocumentPlan, DocumentPlans, DocumentsSpec};
 pub use sample_statement::{SampleFormat, SampleStatement, StatementSpec};
+pub use watch::{Deliver, FolderWatch, FoundFile};

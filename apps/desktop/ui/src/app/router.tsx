@@ -13,7 +13,11 @@ import {
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
-import { AllDocuments, DocumentsToReview } from "../screens/documents/DocumentsScreen";
+import {
+  AllDocuments,
+  DocumentsToReview,
+  KeepingDocuments,
+} from "../screens/documents/DocumentsScreen";
 import { readDocumentsSearch } from "../screens/documents/data";
 import { HistoryScreen } from "../screens/history/HistoryScreen";
 import { readInboxSearch } from "../screens/inbox/data";
@@ -118,6 +122,14 @@ const allDocumentsRoute = createRoute({
   component: AllDocuments,
 });
 
+/** How long documents are kept, what may go, and the room they take. */
+const keepingDocumentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/documents/keeping",
+  validateSearch: readDocumentsSearch,
+  component: KeepingDocuments,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -135,6 +147,7 @@ const routeTree = rootRoute.addChildren([
   budgetsRoute,
   documentsRoute,
   allDocumentsRoute,
+  keepingDocumentsRoute,
   historyRoute,
 ]);
 

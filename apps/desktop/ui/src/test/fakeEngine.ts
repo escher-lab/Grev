@@ -408,6 +408,9 @@ export interface FakeEngine {
   announceRead: (hash: string) => void;
 }
 
+/** The folder the stand-in desktop app lets a person choose to watch. */
+export const SCANS_FOLDER = "C:\\Users\\Sam\\Scans";
+
 export function fakeEngine(
   options: {
     open?: boolean;
@@ -434,6 +437,7 @@ export function fakeEngine(
   const created: NewBookRequest[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
+  let watched: string | null = null;
   const session = (): Session => ({
     book: book && {
       ...book,
@@ -532,6 +536,14 @@ export function fakeEngine(
 
   const transport: Transport = {
     canChooseBook: options.canChooseBook ?? true,
+    watchedFolder: async () => watched,
+    watchFolder: async () => {
+      watched = SCANS_FOLDER;
+      return watched;
+    },
+    stopWatching: async () => {
+      watched = null;
+    },
     session: async () => session(),
     currencies: async () => CURRENCIES,
     openBook: async () => {

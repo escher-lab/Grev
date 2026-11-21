@@ -6,8 +6,10 @@
 //! every window when the book has changed and when a document has been read.
 //!
 //! Documents are read by this same program, started again with `--read-documents` as the
-//! reading helper: see `main.rs`.
+//! reading helper: see `main.rs`. A folder can be watched for new documents for each book;
+//! which folder is a setting of this computer, kept with the shell's other settings.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -16,7 +18,9 @@ use books_app::api::{
     Answer, Command, CurrencyChoice, ErrorReport, ImportOutcome, NewBookRequest, Outcome, Query,
     Session,
 };
-use books_app::{App, AppError, Identity, NewBook, known_currencies};
+use books_app::{
+    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, known_currencies,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -31,8 +35,14 @@ const DOCUMENTS_READ: &str = "documents-read";
 /// What the desk does to a book it opens so that its documents are read.
 type StartReading = Box<dyn Fn(&mut App) + Send + Sync>;
 
+/// Makes what hands the files found in a watched folder to the open book.
+type MakeDeliver = Box<dyn Fn() -> Deliver + Send + Sync>;
+
 /// Where the shell notes which book was open, so it can be opened again next time.
 const LAST_BOOK_FILE: &str = "last-book.json";
+
+/// Where the shell notes the folder watched for each book, by the book's id.
+const WATCHED_FILE: &str = "watched-folders.json";
 
 /// What every command replies with: the answer, or the engine's own report of why not.
 type Reply<T> = Result<T, ErrorReport>;
@@ -44,6 +54,10 @@ struct Desk {
     config_dir: PathBuf,
     /// Starts reading a book's documents. Tests of the desk go without.
     start_reading: Option<StartReading>,
+    /// The folder watched for the open book's new documents, if any.
+    watching: Mutex<Option<FolderWatch>>,
+    /// Hands what a watched folder holds to the open book. Tests of the desk give their own.
+    deliver: Option<MakeDeliver>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,6 +73,8 @@ impl Desk {
             identity,
             config_dir,
             start_reading: None,
+            watching: Mutex::new(None),
+            deliver: None,
         }
     }
 
@@ -78,16 +94,109 @@ impl Desk {
         Ok(Session { book })
     }
 
-    /// Makes `app` the open book, starts reading its documents, and remembers where it is
-    /// kept.
+    /// Makes `app` the open book, starts reading its documents and watching its folder, and
+    /// remembers where it is kept.
     fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
         if let Some(start) = &self.start_reading {
             start(&mut app);
         }
+        let watched = app
+            .book_view()
+            .ok()
+            .and_then(|book| self.watched_folders().remove(&book.id));
+        self.stop_watching();
         *self.book() = Some(app);
+        // A folder that has gone, or cannot be watched now, is left for the person to choose
+        // again.
+        if let Some(folder) = watched {
+            let _ = self.start_watching(&folder);
+        }
         // Failing to note the book's place costs only the convenience of reopening it.
         let _ = self.remember(Some(dir));
         self.session()
+    }
+
+    /// The folders watched, by book.
+    fn watched_folders(&self) -> BTreeMap<String, PathBuf> {
+        fs::read_to_string(self.config_dir.join(WATCHED_FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Notes the folder watched for the open book, or that none is.
+    fn note_watched(&self, folder: Option<&Path>) -> std::io::Result<()> {
+        let Some(book) = self.book().as_ref().and_then(|app| app.book_view().ok()) else {
+            return Ok(());
+        };
+        let mut folders = self.watched_folders();
+        match folder {
+            Some(folder) => folders.insert(book.id, folder.to_owned()),
+            None => folders.remove(&book.id),
+        };
+        fs::create_dir_all(&self.config_dir)?;
+        fs::write(
+            self.config_dir.join(WATCHED_FILE),
+            serde_json::to_string_pretty(&folders)?,
+        )
+    }
+
+    /// Watches `folder` for the open book, in place of any folder watched before.
+    fn start_watching(&self, folder: &Path) -> Reply<()> {
+        let Some(make) = &self.deliver else {
+            return Ok(());
+        };
+        let watch = FolderWatch::start(folder, make())
+            .map_err(|error| shell_failure("shell.watch", error))?;
+        self.stop_watching();
+        *self.watching.lock().unwrap_or_else(PoisonError::into_inner) = Some(watch);
+        Ok(())
+    }
+
+    /// Stops watching any folder. The watch is taken out before it is stopped, and the book
+    /// is not held meanwhile, since the watch may be handing the book what it found.
+    fn stop_watching(&self) {
+        let watch = self
+            .watching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(watch);
+    }
+
+    /// The folder watched for the open book, if any.
+    fn watched(&self) -> Option<String> {
+        self.watching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|watch| watch.folder().display().to_string())
+    }
+
+    /// Watches `folder` for the open book from now on, and next time it is opened.
+    fn watch(&self, folder: &Path) -> Reply<Option<String>> {
+        if self.book().is_none() {
+            return Err(no_book_open());
+        }
+        self.start_watching(folder)?;
+        let _ = self.note_watched(Some(folder));
+        Ok(self.watched())
+    }
+
+    /// Stops watching the open book's folder, now and next time.
+    fn unwatch(&self) -> Reply<()> {
+        self.stop_watching();
+        let _ = self.note_watched(None);
+        Ok(())
+    }
+
+    /// Adds what a watched folder holds to the open book, and says what changed.
+    fn take_found(&self, files: Vec<FoundFile>) -> Vec<Outcome> {
+        let mut book = self.book();
+        let Some(app) = book.as_mut() else {
+            return Vec::new();
+        };
+        app.add_from_folder(files).unwrap_or_default()
     }
 
     fn open(&self, dir: &Path) -> Reply<Session> {
@@ -113,6 +222,7 @@ impl Desk {
     }
 
     fn close(&self) -> Reply<Session> {
+        self.stop_watching();
         *self.book() = None;
         let _ = self.remember(None);
         self.session()
@@ -316,6 +426,33 @@ fn query(desk: State<'_, Desk>, query: Query) -> Reply<Answer> {
         .map_err(refusal)
 }
 
+/// The folder watched for the open book's new documents, if any.
+#[tauri::command]
+fn watched_folder(desk: State<'_, Desk>) -> Option<String> {
+    desk.watched()
+}
+
+/// Lets the person pick a folder to watch for the open book's new documents. If they pick
+/// nothing, nothing changes.
+#[tauri::command]
+async fn watch_folder(app: AppHandle, desk: State<'_, Desk>) -> Reply<Option<String>> {
+    if desk.book().is_none() {
+        return Err(no_book_open());
+    }
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(desk.watched());
+    };
+    let folder = folder
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    desk.watch(&folder)
+}
+
+#[tauri::command]
+fn stop_watching(desk: State<'_, Desk>) -> Reply<()> {
+    desk.unwatch()
+}
+
 /// Opens a document's original in the system's own app for its kind of file. The original
 /// itself is never changed; the app it opens in may offer to save a copy elsewhere.
 #[tauri::command]
@@ -359,8 +496,24 @@ pub fn run() {
                     }),
                 );
             }));
-            desk.reopen_last();
+            // Files found in a watched folder go to whichever book is open, and every window
+            // hears of what changed.
+            let windows = app.handle().clone();
+            desk.deliver = Some(Box::new(move || {
+                let windows = windows.clone();
+                Box::new(move |files: Vec<FoundFile>| {
+                    let desk = windows.state::<Desk>();
+                    for outcome in desk.take_found(files) {
+                        if let Some(changed) = outcome.changed() {
+                            let _ = windows.emit(BOOK_CHANGED, changed);
+                        }
+                    }
+                })
+            }));
+            // The desk is in place before the last book opens, since watching its folder may
+            // hand it files at once.
             app.manage(desk);
+            app.state::<Desk>().reopen_last();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -372,7 +525,10 @@ pub fn run() {
             close_book,
             dispatch,
             query,
-            open_original
+            open_original,
+            watched_folder,
+            watch_folder,
+            stop_watching
         ])
         .run(tauri::generate_context!())
         .expect("the desktop shell could not start");
@@ -459,6 +615,52 @@ mod tests {
         }
         // Reserved only as a whole name, not as part of one.
         assert_eq!(folder_name("Console"), "Console");
+    }
+
+    #[test]
+    fn a_watched_folder_feeds_the_open_book_and_is_watched_again_next_time() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let scans = tempfile::tempdir().unwrap();
+        let dir = books.path().join("Household");
+        let (found, hear) = std::sync::mpsc::channel();
+        let desk_for = |found: std::sync::mpsc::Sender<Vec<FoundFile>>| {
+            let mut desk = Desk::new(settings.path().to_owned(), identity());
+            desk.deliver = Some(Box::new(move || {
+                let found = found.clone();
+                Box::new(move |files| {
+                    let _ = found.send(files);
+                })
+            }));
+            desk
+        };
+
+        let desk = desk_for(found.clone());
+        assert_eq!(desk.watch(scans.path()).unwrap_err().code, "shell.no_book");
+        desk.create(&dir, &request("Household")).unwrap();
+        assert_eq!(
+            desk.watch(scans.path()).unwrap(),
+            Some(scans.path().display().to_string())
+        );
+        fs::write(scans.path().join("scan.pdf"), b"%PDF-1.4 a scan").unwrap();
+        let files = hear
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(files[0].file_name, "scan.pdf");
+        let added = desk.take_found(files);
+        assert_eq!(added.len(), 1);
+        drop(desk);
+
+        // Started again, the book opens with its folder watched.
+        let desk = desk_for(found);
+        desk.reopen_last();
+        assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
+        desk.unwatch().unwrap();
+        assert_eq!(desk.watched(), None);
+        drop(desk);
+        let desk = Desk::new(settings.path().to_owned(), identity());
+        desk.reopen_last();
+        assert_eq!(desk.watched(), None);
     }
 
     #[test]

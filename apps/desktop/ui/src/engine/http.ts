@@ -48,6 +48,9 @@ export function httpTransport(base = "/api"): Transport {
     closeBook: unsupported,
     dispatch: (command) => call("/dispatch", command),
     query: (query) => call("/query", query),
+    // The development server watches the folder it was started with, if any. Only that
+    // command can change it.
+    watchedFolder: async () => (await call<{ folder: string | null }>("/watch")).folder,
 
     onChanged(listener) {
       const source = new EventSource(`${base}/events`);

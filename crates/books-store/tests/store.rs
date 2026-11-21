@@ -6,13 +6,14 @@ use std::fs;
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
     CommodityKind, CsvLayoutId, Date, DocumentId, DocumentLinkId, ReconcileState, ReconciliationId,
-    RuleId, Scale, Split, SplitId, StatementId, StatementLineId, Transaction, TransactionId,
+    RemovedOriginalId, RetentionRuleId, RuleId, Scale, Split, SplitId, StatementId,
+    StatementLineId, Transaction, TransactionId,
 };
 use books_store::{
-    ChangeKind, ChangeOp, Committed, CsvLayoutRow, Direction, DocumentKind, DocumentOrigin,
-    DocumentRow, DocumentState, DocumentTarget, LineState, NewChangeSet, Problem,
-    ReconciliationRow, RuleRow, SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store,
-    StoreError, TRACKED_TABLES, hash_of,
+    ChangeKind, ChangeOp, Committed, CountedFrom, CsvLayoutRow, Direction, DocumentKind,
+    DocumentOrigin, DocumentRow, DocumentState, DocumentTarget, LineState, NewChangeSet, Problem,
+    ReconciliationRow, RemovedOriginalRow, RetentionRule, RuleRow, SCHEMA_VERSION, Stamp,
+    StatementLineRow, StatementRow, Store, StoreError, TRACKED_TABLES, hash_of,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -2525,4 +2526,111 @@ fn a_reconciliation_keeping_a_document_that_is_not_in_the_book_is_reported() {
             row: reconciliation.to_string(),
         }]
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Keeping documents
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_keeping_period_is_set_changed_and_taken_away_each_as_a_step_undo_takes_back() {
+    let mut book = fixture();
+    let none = book.digest();
+    let first = RetentionRule {
+        id: RetentionRuleId::from_uuid(book.clock.uuid()),
+        kind: DocumentKind::Invoice,
+        years: 10,
+        counted_from: CountedFrom::YearEnd,
+    };
+    let new = book.clock.change("retention.set", "invoice");
+    book.store
+        .write(&new, |writer| writer.set_retention_rule(&first))
+        .unwrap();
+    assert_eq!(book.store.read().retention_rules().unwrap(), [first]);
+    let ten = book.digest();
+
+    // Setting it again changes the period it has, under the same id.
+    let again = RetentionRule {
+        id: RetentionRuleId::from_uuid(book.clock.uuid()),
+        years: 6,
+        counted_from: CountedFrom::Date,
+        ..first
+    };
+    let new = book.clock.change("retention.set", "invoice");
+    book.store
+        .write(&new, |writer| writer.set_retention_rule(&again))
+        .unwrap();
+    assert_eq!(
+        book.store.read().retention_rules().unwrap(),
+        [RetentionRule {
+            id: first.id,
+            ..again
+        }]
+    );
+
+    let new = book.clock.change("retention.set", "invoice");
+    let taken = book
+        .store
+        .write(&new, |writer| {
+            writer.delete_retention_rule(DocumentKind::Invoice)
+        })
+        .unwrap();
+    assert!(taken.value);
+    assert!(book.store.read().retention_rules().unwrap().is_empty());
+    let subjects: Vec<String> = book
+        .store
+        .read()
+        .subject_history(&format!("retention:{}", first.id))
+        .unwrap()
+        .iter()
+        .map(|entry| entry.set.command.clone())
+        .collect();
+    assert_eq!(subjects.len(), 3);
+
+    assert!(book.undo());
+    assert!(book.undo());
+    assert_eq!(book.digest(), ten);
+    assert!(book.undo());
+    assert_eq!(book.digest(), none);
+}
+
+#[test]
+fn the_history_remembers_what_held_an_original_after_its_record_has_gone() {
+    let mut book = fixture();
+    let kept = book.add_document(b"%PDF-1.4 kept", "Kept");
+    let gone = book.add_document(b"%PDF-1.4 gone", "Gone");
+    let new = book.clock.change("document.delete", "Gone");
+    book.store
+        .write(&new, |writer| writer.delete_document(gone.id))
+        .unwrap();
+    let stray = hash_of(b"never in the book");
+
+    let wanted = [gone.hash.clone(), kept.hash.clone(), stray.clone()]
+        .into_iter()
+        .collect();
+    let known = book.store.read().last_known_documents(&wanted).unwrap();
+    assert!(known[&gone.hash].gone);
+    assert!(known[&gone.hash].image.contains("Gone.pdf"));
+    assert!(!known[&kept.hash].gone);
+    assert!(!known.contains_key(&stray));
+
+    let removed = RemovedOriginalRow {
+        id: RemovedOriginalId::from_uuid(book.clock.uuid()),
+        hash: gone.hash.clone(),
+        media_type: "application/pdf".into(),
+        size: 13,
+        file_name: "Gone.pdf".into(),
+        removed_at: book.clock.now(),
+        removed_by: "tester".into(),
+    };
+    let new = book.clock.change("document.remove_originals", "1");
+    book.store
+        .write(&new, |writer| writer.insert_removed_original(&removed))
+        .unwrap();
+    assert_eq!(book.store.read().removed_originals().unwrap(), [removed]);
+    let ever = book.store.read().hashes_ever_known().unwrap();
+    assert!(ever.contains(&kept.hash));
+    assert!(ever.contains(&gone.hash));
+    assert!(!ever.contains(&stray));
+    book.assert_healthy();
 }

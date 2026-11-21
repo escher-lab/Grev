@@ -12,8 +12,8 @@ it goes; accounts are reconciled against statements; transactions that repeat ar
 from schedules; and budgets set what you plan against what you do. Receipts, invoices and
 statements are kept with the book, unchanged, and read on this computer; what each says is
 picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
-be reviewed beside its page. Search and keeping periods come next in this milestone;
-reports and investments after it.
+be reviewed beside its page. They are found again by their words, kept for as long as each
+kind must be, and can arrive from a watched folder. Reports and investments come next.
 
 ## How it is built
 
@@ -207,6 +207,40 @@ without a person confirming it. To run it again:
 cargo run --release -p books-reader --example field-trial -- ./trial
 ```
 
+### Finding and keeping
+
+The documents' filter is the register's language. Words are looked for in each document's
+record and in the text read from it, through a full-text index in the cache: a word is found
+from its start, a "quoted phrase" whole, and every word must be found somewhere. `amount>50`,
+`from:` and `to:` look at the total and the date on it, and `kind:receipt`,
+`supplier:grocer`, `state:waiting` (or filed, superseded) and `linked:no` at the rest. A
+document still waiting to be reviewed is found by what reading found in it, until a person
+says otherwise. In a register, `document:no` keeps the transactions with no receipt or
+invoice linked, and `document:yes` those with one.
+
+Each kind of document can have a keeping period: a number of years, counted from the date on
+it or from the end of its year. A filed document cannot be deleted while its period holds
+it; the refusal says until when, and its details say so too. One still waiting to be
+reviewed can always be deleted, since it is not yet part of the books. The Keeping tab lists
+the documents past their period, which go as any other does, and the room the documents
+folder and the cache take.
+
+A newer version of a document, such as a corrected invoice, takes the older one's place and
+its links; the older one is kept, marked as replaced, and deleting the newer one puts it
+back. Deleting a document leaves its file in the documents folder, so that Undo can bring it
+back. The Keeping tab lists the files no document holds, with what the history last knew of
+each, and removes them for good once asked. That alone cannot be undone, and Undo does not
+go back past it: what came before could bring back a document whose file has gone.
+
+A folder can be watched for new documents, such as the one a scanner saves into. A file is
+added once it stops growing and is left where it is; anything the book holds or has ever
+held is passed over. The desktop app keeps the folder for each book with this computer's
+settings, not in the book; the development server takes one when it starts:
+
+```
+cargo run -p books-cli -- serve ./my-book --watch ./scans
+```
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -282,6 +316,27 @@ cargo run --release -p books-cli -- sample-documents ./receipts --book ./big-doc
 cargo run --release -p books-app --example review-speed -- ./big-docs ./receipts
 ```
 
+With 9,000 more made-up receipts on that book, 10,000 in all, each added and read, the
+`search-speed` example times the list under a filter, after its first answer:
+
+| What                                                               | Measured                |
+| ------------------------------------------------------------------ | ----------------------- |
+| Adding and reading the 9,000 PDFs, 100 at a time                   | 300 s, about 33 ms each |
+| The list's first answer, 10,000 waiting, every proposal            | 1.1 s                   |
+| Later answers, no filter                                           | 14 ms                   |
+| A word, a word's start or a phrase, in the text read               | 19 to 28 ms             |
+| Terms: `supplier:`, `kind:` with `amount>`, `from:` with `linked:` | 20 to 30 ms             |
+| A register of 100,000 transactions, `document:no`                  | 0.6 ms                  |
+
+Each document adds about 1.1 KB to `book.db`, with its history. Its original takes what the
+file takes: 4.5 KB for these receipts. The cache takes far more, about 210 KB a receipt, almost
+all of it the pages drawn for the viewer; the cache's own database, with the words of all
+10,000, is 56 MB. The Keeping tab shows both.
+
+```
+cargo run --release -p books-app --example search-speed -- ./big-docs
+```
+
 ## Working on it
 
 You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build tools.
@@ -350,7 +405,7 @@ Documents from a terminal:
 
 ```
 cargo run -p books-cli -- add-document ./my-book ./receipt.pdf --wait
-cargo run -p books-cli -- documents ./my-book
+cargo run -p books-cli -- documents ./my-book --filter "supplier:grocer linked:no"
 cargo run -p books-cli -- read-documents-again ./my-book
 cargo run -p books-cli -- verify ./my-book --originals
 cargo run -p books-cli -- sample-documents ./made-up --count 12

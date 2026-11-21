@@ -16,6 +16,21 @@ describe("actions in words", () => {
     );
   });
 
+  it("name the kind of document a keeping period is for, and count files removed", () => {
+    expect(describeAction(t, { command: "retention.set", detail: "credit_note" })).toBe(
+      "Change how long credit notes are kept",
+    );
+    expect(describeAction(t, { command: "document.remove_original", detail: "scan.pdf" })).toBe(
+      "Remove “scan.pdf” for good",
+    );
+    expect(describeAction(t, { command: "document.remove_originals", detail: "1" })).toBe(
+      "Remove 1 file for good",
+    );
+    expect(describeAction(t, { command: "document.remove_originals", detail: "4" })).toBe(
+      "Remove 4 files for good",
+    );
+  });
+
   it("name what a budget change was about", () => {
     expect(describeAction(t, { command: "budget.create", detail: "2027" })).toBe(
       "Add the budget “2027”",

@@ -33,6 +33,9 @@ export function tauriTransport(): Transport {
     dispatch: (command) => call("dispatch", { command }),
     query: (query) => call("query", { query }),
     openOriginal: (id) => call("open_original", { id }),
+    watchedFolder: () => call("watched_folder"),
+    watchFolder: () => call("watch_folder"),
+    stopWatching: () => call("stop_watching"),
 
     onChanged(listener) {
       return subscribe<BookChanged>(BOOK_CHANGED, listener);

@@ -6,6 +6,8 @@ import { useLingui } from "@lingui/react";
 import { useCallback } from "react";
 import type { Reversible } from "../engine";
 import { toEngineError } from "../engine";
+import { readerLocale } from "../format/amount";
+import { formatDate } from "../format/entry";
 import { english, isMessageId, type MessageId } from "./en";
 
 export type { MessageId } from "./en";
@@ -40,9 +42,10 @@ export function translateOr(
 /** Words for a recorded action, such as: Post transaction “Weekly shop”. */
 export function describeAction(t: Translate, action: Reversible): string {
   const id = `action.${action.command}`;
-  return isMessageId(id)
-    ? t(id, { detail: action.detail })
-    : t("action.unknown", { command: action.command });
+  // A keeping period's detail is the kind of document, as its code.
+  const kind = `keeping.kindsLower.${action.detail}`;
+  const detail = action.command === "retention.set" && isMessageId(kind) ? t(kind) : action.detail;
+  return isMessageId(id) ? t(id, { detail }) : t("action.unknown", { command: action.command });
 }
 
 /**
@@ -52,7 +55,10 @@ export function describeAction(t: Translate, action: Reversible): string {
 export function describeError(t: Translate, error: unknown): string {
   const failure = toEngineError(error);
   const id = `error.${failure.code}`;
-  return isMessageId(id)
-    ? t(id, { ...failure.details, message: failure.message })
-    : failure.message;
+  const details: Record<string, string> = { ...failure.details };
+  // A day the engine names is shown the reader's way.
+  if (details.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(details.date)) {
+    details.date = formatDate(details.date, readerLocale());
+  }
+  return isMessageId(id) ? t(id, { ...details, message: failure.message }) : failure.message;
 }

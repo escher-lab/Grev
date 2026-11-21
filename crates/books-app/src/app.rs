@@ -90,13 +90,28 @@ pub mod commands {
     pub const DOCUMENT_CONFIRM: &str = "document.confirm";
     /// Every sure match linked at once; the detail is how many.
     pub const DOCUMENT_LINK_SURE: &str = "document.link_sure";
+    /// A document replaced by a newer version; the detail is the older one's title.
+    pub const DOCUMENT_SUPERSEDE: &str = "document.supersede";
+    /// One original removed for good; the detail is its file's name.
+    pub const DOCUMENT_REMOVE_ORIGINAL: &str = "document.remove_original";
+    /// Several originals removed for good; the detail is how many.
+    pub const DOCUMENT_REMOVE_ORIGINALS: &str = "document.remove_originals";
+    /// How long one kind of document is kept; the detail is the kind, as its code.
+    pub const RETENTION_SET: &str = "retention.set";
     /// A statement imported before documents arrived, now with its file kept; the detail is
     /// the file's name.
     pub const STATEMENT_KEEP: &str = "statement.keep";
 
-    /// The actions that bring a book into being. They are never offered for undo:
-    /// undoing one would leave a database with no book in it.
-    pub(crate) const FOUNDING: &[&str] = &[BOOK_CREATE, BOOK_IMPORT];
+    /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
+    /// the founding of a book would leave a database with no book in it; undoing what came
+    /// before originals were removed for good could bring back a document whose file has
+    /// gone.
+    pub(crate) const NEVER_UNDONE: &[&str] = &[
+        BOOK_CREATE,
+        BOOK_IMPORT,
+        DOCUMENT_REMOVE_ORIGINAL,
+        DOCUMENT_REMOVE_ORIGINALS,
+    ];
 }
 
 /// What a recorded change was about, as far as anything worked out from the ledger is
@@ -122,6 +137,8 @@ impl Subject<'_> {
             "schedule:",
             "budget:",
             "document:",
+            "retention:",
+            "original:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -348,6 +365,9 @@ impl App {
             Command::ReadAgain(request) => self.read_again(&request)?,
             Command::ConfirmDocument(request) => self.confirm_document(request)?,
             Command::LinkSureMatches(request) => self.link_sure_matches(&request)?,
+            Command::SupersedeDocument(request) => self.supersede_document(&request)?,
+            Command::SetRetention(request) => self.set_retention(&request)?,
+            Command::RemoveOriginals(request) => self.remove_originals(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -407,6 +427,8 @@ impl App {
             Query::DocumentReview(request) => {
                 Answer::DocumentReview(Box::new(self.document_review(&request)?))
             }
+            Query::Keeping => Answer::Keeping(self.keeping_view()?),
+            Query::LooseOriginals => Answer::LooseOriginals(self.loose_originals_view()?),
         })
     }
 
@@ -538,10 +560,11 @@ impl App {
         self.store.read().book()?.ok_or(AppError::MissingBook)
     }
 
-    /// The change set Undo would reverse. The founding of the book is never offered.
+    /// The change set Undo would reverse. The founding of the book, and the removal of
+    /// originals, are never offered.
     pub(crate) fn undoable(&self) -> Result<Option<ChangeSetRecord>, AppError> {
         let target = self.store.read().undo_target()?;
-        Ok(target.filter(|set| !commands::FOUNDING.contains(&set.command.as_str())))
+        Ok(target.filter(|set| !commands::NEVER_UNDONE.contains(&set.command.as_str())))
     }
 
     pub(crate) fn undo_state(&self) -> Result<UndoState, AppError> {

@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
-import { fakeEngine } from "../../test/fakeEngine";
+import { fakeEngine, SCANS_FOLDER } from "../../test/fakeEngine";
 
 async function openDocuments() {
   const fake = fakeEngine();
@@ -338,5 +338,112 @@ describe("a transaction's documents", () => {
       }),
     );
     expect(await within(section).findByText("Linked “corner-grocer.pdf”")).toBeVisible();
+  });
+});
+
+describe("keeping documents", () => {
+  async function openKeeping() {
+    const opened = await openDocuments();
+    await opened.user.click(screen.getByRole("link", { name: "Keeping" }));
+    expect(
+      await screen.findByRole("heading", { name: "How long each kind is kept" }),
+    ).toBeVisible();
+    return opened;
+  }
+
+  it("sets how long a kind is kept, and deletes what is past its period after asking", async () => {
+    const { user, dispatched } = await openKeeping();
+
+    const years = screen.getByLabelText("Years to keep receipts");
+    expect(years).toHaveValue(6);
+    expect(screen.getByRole("button", { name: "Save the period for receipts" })).toBeDisabled();
+    await user.clear(years);
+    await user.type(years, "7");
+    await user.click(screen.getByRole("button", { name: "Save the period for receipts" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({
+        type: "setRetention",
+        kind: "receipt",
+        years: 7,
+        countedFrom: "date",
+      }),
+    );
+    expect(await screen.findByText("Receipts are kept for 7 years from now on.")).toBeVisible();
+
+    const past = screen.getByRole("table", { name: "Documents past their keeping period" });
+    expect(within(past).getByRole("link", { name: "old-receipt.pdf" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Delete this document" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete this document?" });
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({ type: "deleteDocuments", ids: ["d4"] }),
+    );
+    expect(await screen.findByText("No document is past its period.")).toBeVisible();
+  });
+
+  it("removes files no document holds for good, only once asked", async () => {
+    const { user, dispatched } = await openKeeping();
+
+    const files = await screen.findByRole("table", { name: "Files no document holds" });
+    expect(within(files).getByText("A file the book has no record of")).toBeVisible();
+    const remove = screen.getByRole("button", { name: "Remove 0 files for good" });
+    expect(remove).toBeDisabled();
+    await user.click(within(files).getByRole("checkbox", { name: "Choose old-statement.pdf" }));
+    await user.click(screen.getByRole("button", { name: "Remove 1 file for good" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Remove 1 file for good?" });
+    expect(within(confirm).getByText(/Undo will not go back past it/)).toBeVisible();
+    await user.click(within(confirm).getByRole("button", { name: "Remove for good" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({ type: "removeOriginals", hashes: ["a".repeat(64)] }),
+    );
+    expect(await screen.findByText("Removed 1 file for good, giving back 30 KB.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("old-statement.pdf")).toBeNull());
+  });
+
+  it("watches the folder chosen, and stops", async () => {
+    const { user } = await openKeeping();
+
+    expect(await screen.findByText("No folder is watched.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Choose a folder" }));
+    expect(await screen.findByText(`Watching ${SCANS_FOLDER}`)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Stop watching" }));
+    expect(await screen.findByText("No folder is watched.")).toBeVisible();
+  });
+
+  it("says how long a filed document is kept, and replaces it with a newer version", async () => {
+    const { user, dispatched } = await openAllDocuments();
+
+    await user.click(await rowFor("Electricity, October"));
+    await user.keyboard("{Enter}");
+    const drawer = await screen.findByRole("dialog", { name: "Electricity, October" });
+    expect(
+      within(drawer).getByText("Kept until 01/01/2037. It cannot be deleted before then."),
+    ).toBeVisible();
+    expect(within(drawer).getByRole("button", { name: "Delete" })).toBeDisabled();
+
+    const input = drawer.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) {
+      throw new Error("The drawer has no file field.");
+    }
+    await user.upload(
+      input,
+      new File(["%PDF-1.4 corrected"], "power-october-2.pdf", { type: "application/pdf" }),
+    );
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({
+        type: "supersedeDocument",
+        id: "d3",
+        file: { fileName: "power-october-2.pdf", content: btoa("%PDF-1.4 corrected") },
+        origin: "added",
+      }),
+    );
+    expect(
+      await screen.findByText("Replaced “Electricity, October” with a newer version"),
+    ).toBeVisible();
+    expect(
+      await within(await screen.findByRole("dialog")).findByText(
+        "A newer version of “Electricity, October”",
+      ),
+    ).toBeVisible();
   });
 });

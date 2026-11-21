@@ -95,6 +95,14 @@ pub enum Command {
     ConfirmDocument(ConfirmDocument),
     /// Link every document waiting whose match is sure, in one step.
     LinkSureMatches(LinkSureMatches),
+    /// Replace a document with a newer version of it, which takes over its links. The older
+    /// one is kept, marked as replaced.
+    SupersedeDocument(SupersedeDocument),
+    /// Set how long one kind of document is kept, or that it has no set time.
+    SetRetention(SetRetention),
+    /// Remove originals that no document in the book holds, for good. This cannot be undone,
+    /// and Undo does not go back past it.
+    RemoveOriginals(RemoveOriginals),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -299,6 +307,11 @@ pub enum CommandResult {
     ReadingAgain(Counted),
     DocumentConfirmed(ConfirmedDocument),
     SureMatchesLinked(Counted),
+    /// The newer version, now in the older one's place.
+    DocumentSuperseded(Created),
+    /// The period now set.
+    RetentionSet(SetRetention),
+    OriginalsRemoved(RemovedOriginals),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -394,6 +407,10 @@ pub enum Query {
     DocumentThumbnail(DocumentQuery),
     /// What a document waiting to be reviewed says, and what to do with it.
     DocumentReview(DocumentReviewQuery),
+    /// How long documents are kept, those past their period, and the room documents take.
+    Keeping,
+    /// The originals in the documents folder that no document in the book holds.
+    LooseOriginals,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -402,7 +419,8 @@ pub struct RegisterQuery {
     /// The account, by id or by path.
     pub account: String,
     /// Which transactions to list, in the filter language: words to look for, and
-    /// `account:`, `amount>`, `amount<`, `amount:`, `from:`, `to:` and `state:` terms.
+    /// `account:`, `amount>`, `amount<`, `amount:`, `from:`, `to:`, `state:`, `money:` and
+    /// `document:` terms.
     #[serde(default)]
     pub filter: String,
     /// The first row to return, counting from 0 among the transactions the filter keeps.
@@ -466,6 +484,8 @@ pub enum Answer {
     DocumentPage(DocumentPageView),
     DocumentThumbnail(DocumentThumbnailView),
     DocumentReview(Box<DocumentReviewView>),
+    Keeping(KeepingView),
+    LooseOriginals(LooseOriginalsView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2625,7 +2645,9 @@ pub struct DocumentIds {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentsQuery {
-    /// In the filter language: words, `amount>50`, `from:2026-01` and the like.
+    /// In the filter language: words, looked for in the record and in the text read; and
+    /// `amount>50`, `from:2026-01`, `to:`, `kind:receipt`, `supplier:grocer`,
+    /// `state:waiting` and `linked:no` terms.
     #[serde(default)]
     pub filter: String,
     /// Only documents that stand here.
@@ -2803,6 +2825,8 @@ pub struct DocumentView {
     pub links: Vec<DocumentLinkView>,
     /// Whether its original is in the documents folder at the size recorded.
     pub original_present: bool,
+    /// The first day it may be deleted, while a keeping period holds it.
+    pub kept_until: Option<String>,
     /// What reading it found.
     pub reading: DocumentReadingView,
 }
@@ -3036,6 +3060,136 @@ pub struct LinkSureMatches {
     #[serde(default)]
     #[ts(optional)]
     pub locale: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SupersedeDocument {
+    /// The document the file is a newer version of.
+    pub id: String,
+    pub file: DocumentFile,
+    pub origin: DocumentOrigin,
+}
+
+// ---------------------------------------------------------------------------------------
+// Keeping documents
+// ---------------------------------------------------------------------------------------
+
+/// Where a keeping period is counted from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CountedFrom {
+    /// The date on the document.
+    Date,
+    /// The end of the year it is dated in.
+    YearEnd,
+}
+
+/// How long one kind of document is kept.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetRetention {
+    pub kind: DocumentKind,
+    /// From 1 to 100 years, or none for no set time.
+    pub years: Option<u32>,
+    pub counted_from: CountedFrom,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveOriginals {
+    /// The originals, by hash.
+    pub hashes: Vec<String>,
+}
+
+/// What removing originals did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedOriginals {
+    pub count: u32,
+    /// The room given back.
+    pub kilobytes: u32,
+    /// Originals that could not be taken out of the folder, by hash. They are still listed.
+    pub failed: Vec<String>,
+}
+
+/// How long documents are kept, those that may now go, and the room documents take.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepingView {
+    /// Every kind of document, with its period.
+    pub kinds: Vec<KindKeepingView>,
+    /// Documents past their period, the longest past first. At most 500.
+    pub past: Vec<PastDocumentView>,
+    /// How many documents are past their period in all.
+    pub past_count: u32,
+    /// Every original in the documents folder.
+    pub originals: SpaceView,
+    /// Those no document in the book holds.
+    pub loose: SpaceView,
+    /// What the cache of what reading found takes.
+    pub cache_kilobytes: u32,
+    /// The day the periods were reckoned on.
+    pub today: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct KindKeepingView {
+    pub kind: DocumentKind,
+    /// How many years they are kept, or none for no set time.
+    pub years: Option<u32>,
+    pub counted_from: CountedFrom,
+    /// How many documents of this kind their period still holds.
+    pub kept: u32,
+    /// How many are past it, and may go.
+    pub past: u32,
+}
+
+/// A document past its keeping period.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PastDocumentView {
+    pub id: String,
+    /// The title, or the file's name where it has none.
+    pub title: String,
+    pub kind: DocumentKind,
+    pub state: DocumentState,
+    /// The day its period counts from: the date on it, or the day it was added.
+    pub dated: String,
+    /// The first day it could go.
+    pub may_go_on: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceView {
+    pub count: u32,
+    pub kilobytes: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseOriginalsView {
+    /// Those whose document left the book last come first.
+    pub originals: Vec<LooseOriginalView>,
+}
+
+/// An original no document in the book holds, with what the history last knew of it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseOriginalView {
+    pub hash: String,
+    /// In bytes.
+    pub size: u32,
+    /// The name its file had, or empty where the history knows nothing of it.
+    pub file_name: String,
+    pub title: String,
+    pub kind: Option<DocumentKind>,
+    pub supplier: String,
+    pub issued_on: Option<String>,
+    /// When its document left the book: deleted, or its adding undone.
+    pub left_at: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3310,6 +3464,24 @@ impl From<DocumentOrigin> for books_store::DocumentOrigin {
             DocumentOrigin::Pasted => Stored::Pasted,
             DocumentOrigin::Folder => Stored::Folder,
             DocumentOrigin::Statement => Stored::Statement,
+        }
+    }
+}
+
+impl From<books_store::CountedFrom> for CountedFrom {
+    fn from(from: books_store::CountedFrom) -> Self {
+        match from {
+            books_store::CountedFrom::Date => CountedFrom::Date,
+            books_store::CountedFrom::YearEnd => CountedFrom::YearEnd,
+        }
+    }
+}
+
+impl From<CountedFrom> for books_store::CountedFrom {
+    fn from(from: CountedFrom) -> Self {
+        match from {
+            CountedFrom::Date => books_store::CountedFrom::Date,
+            CountedFrom::YearEnd => books_store::CountedFrom::YearEnd,
         }
     }
 }

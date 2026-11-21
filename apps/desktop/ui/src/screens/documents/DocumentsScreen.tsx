@@ -1,7 +1,7 @@
 // The book's documents: receipts, invoices, statements and other papers kept with it. Files
 // come in by dropping them anywhere on the screen, pasting them, or choosing them. "To
 // review" goes through those not yet dealt with, one at a time beside its page; "All
-// documents" lists every one.
+// documents" lists every one; "Keeping" says how long each kind is kept, and what may go.
 //
 // The filter, the kind, where in review, and the document open live in the address, so a view
 // survives a reload and can be returned to.
@@ -29,13 +29,15 @@ import { DocumentDrawer } from "./DocumentDrawer";
 import { DocumentsTable } from "./DocumentsTable";
 import { addFiles, filesOf, KINDS, useDocumentsSummary } from "./data";
 import { DocumentsEmpty } from "./Empty";
+import { KeepingWorkspace } from "./KeepingScreen";
 import { ReviewWorkspace } from "./ReviewScreen";
 import { addedSentence, KIND_NAMES } from "./words";
 
-type Tab = "review" | "all";
+type Tab = "review" | "all" | "keeping";
 
 const reviewRoute = getRouteApi("/documents");
 const allRoute = getRouteApi("/documents/all");
+const keepingRoute = getRouteApi("/documents/keeping");
 
 export function DocumentsToReview() {
   return <DocumentsScreen tab="review" />;
@@ -45,8 +47,12 @@ export function AllDocuments() {
   return <DocumentsScreen tab="all" />;
 }
 
+export function KeepingDocuments() {
+  return <DocumentsScreen tab="keeping" />;
+}
+
 function DocumentsScreen({ tab }: { tab: Tab }) {
-  const route = tab === "review" ? reviewRoute : allRoute;
+  const route = tab === "review" ? reviewRoute : tab === "all" ? allRoute : keepingRoute;
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const engine = useEngine();
@@ -227,6 +233,12 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
             onAdd={() => inputRef.current?.click()}
             onDelete={(ids) => setDeleting(ids)}
           />
+        ) : tab === "keeping" ? (
+          <KeepingWorkspace
+            announcement={adding ? t("documents.adding") : announcement}
+            announce={announce}
+            onDelete={(ids) => setDeleting(ids)}
+          />
         ) : summary.isError ? (
           <div className="banner banner-negative" role="alert">
             <Icon name="error" />
@@ -337,10 +349,11 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
         </div>
       )}
 
-      {tab === "all" && (
+      {tab !== "review" && (
         <DocumentDrawer
           id={search.doc ?? null}
           onClose={() => setSearch({ doc: "" })}
+          onOpen={(id) => setSearch({ doc: id }, true)}
           onAnnounce={announce}
         />
       )}
@@ -411,6 +424,12 @@ function DocumentsHead(props: {
         </Link>
         <Link to="/documents/all" aria-current={path === "/documents/all" ? "page" : undefined}>
           {t("documents.tab.all")}
+        </Link>
+        <Link
+          to="/documents/keeping"
+          aria-current={path === "/documents/keeping" ? "page" : undefined}
+        >
+          {t("documents.tab.keeping")}
         </Link>
       </nav>
     </>

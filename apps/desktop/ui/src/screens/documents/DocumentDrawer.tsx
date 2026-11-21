@@ -4,29 +4,34 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
-import type {
-  Command,
-  DocumentChange,
-  DocumentHistoryEntry,
-  DocumentKind,
-  DocumentLinkView,
-  DocumentView,
+import {
+  type Command,
+  type DocumentChange,
+  type DocumentHistoryEntry,
+  type DocumentKind,
+  type DocumentLinkView,
+  type DocumentSummary,
+  type DocumentView,
+  EngineError,
 } from "../../engine";
 import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
-import { KINDS } from "./data";
+import { toBase64 } from "../inbox/layout";
+import { KINDS, LARGEST_FILE } from "./data";
 import { DocumentReading } from "./Reading";
 import { DocumentStatus, fileKind, fileSize, KIND_NAMES } from "./words";
 
 export function DocumentDrawer(props: {
   id: string | null;
   onClose: () => void;
+  /** Shows another document in the drawer: a newer or older version of this one. */
+  onOpen: (id: string) => void;
   onAnnounce: (text: string) => void;
 }) {
   return (
@@ -43,7 +48,12 @@ export function DocumentDrawer(props: {
       <Modal className="drawer-modal">
         <Dialog className="drawer drawer-wide document-drawer">
           {props.id !== null && (
-            <DocumentDetails id={props.id} onClose={props.onClose} onAnnounce={props.onAnnounce} />
+            <DocumentDetails
+              id={props.id}
+              onClose={props.onClose}
+              onOpen={props.onOpen}
+              onAnnounce={props.onAnnounce}
+            />
           )}
         </Dialog>
       </Modal>
@@ -54,6 +64,7 @@ export function DocumentDrawer(props: {
 function DocumentDetails(props: {
   id: string;
   onClose: () => void;
+  onOpen: (id: string) => void;
   onAnnounce: (text: string) => void;
 }) {
   const engine = useEngine();
@@ -92,6 +103,7 @@ function DocumentDetails(props: {
           key={JSON.stringify({ ...document.data, reading: null })}
           view={document.data}
           onClose={props.onClose}
+          onOpen={props.onOpen}
           onAnnounce={props.onAnnounce}
         />
       ) : (
@@ -115,6 +127,7 @@ function editable(amount: string | null, locale: string): string {
 function DocumentForm(props: {
   view: DocumentView;
   onClose: () => void;
+  onOpen: (id: string) => void;
   onAnnounce: (text: string) => void;
 }) {
   const { view } = props;
@@ -139,6 +152,7 @@ function DocumentForm(props: {
   const [notes, setNotes] = useState(view.notes);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const replaceRef = useRef<HTMLInputElement>(null);
 
   const figure = (text: string) =>
     text.trim() === "" ? null : evaluateFigure(text, scale, locale);
@@ -165,6 +179,39 @@ function DocumentForm(props: {
       props.onAnnounce(done);
       if (close) {
         props.onClose();
+      }
+    } catch (error) {
+      problems.report(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Keeps a newer version of this document in its place, and shows it. */
+  async function replace(file: File) {
+    if (file.size > LARGEST_FILE) {
+      problems.report(
+        new EngineError({
+          code: "document.too_large",
+          message: `${file.name} is larger than the book keeps.`,
+          details: { file: file.name },
+        }),
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const outcome = await engine.dispatch({
+        type: "supersedeDocument",
+        id: view.id,
+        file: { fileName: file.name, content: toBase64(bytes) },
+        origin: "added",
+      });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onAnnounce(t("document.replaced", { title: displayTitle(view) }));
+      if (outcome.result.type === "documentSuperseded") {
+        props.onOpen(outcome.result.id);
       }
     } catch (error) {
       problems.report(error);
@@ -221,16 +268,52 @@ function DocumentForm(props: {
             </p>
           </div>
           <DocumentStatus state={view.state} t={t} />
-          <button
-            type="button"
-            className="btn"
-            disabled={!view.originalPresent}
-            onClick={() => void engine.openOriginal(view.id).catch(problems.report)}
-          >
-            <Icon name="openOutside" />
-            {t("document.openOriginal")}
-          </button>
+          <div className="document-file-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!view.originalPresent}
+              onClick={() => void engine.openOriginal(view.id).catch(problems.report)}
+            >
+              <Icon name="openOutside" />
+              {t("document.openOriginal")}
+            </button>
+            {view.state !== "superseded" && (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => replaceRef.current?.click()}
+                >
+                  <Icon name="upload" />
+                  {t("document.replace")}
+                </button>
+                <input
+                  ref={replaceRef}
+                  type="file"
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    event.target.value = "";
+                    if (chosen) {
+                      void replace(chosen);
+                    }
+                  }}
+                />
+              </>
+            )}
+          </div>
         </div>
+
+        {view.keptUntil !== null && (
+          <p className="status document-kept" id={id("kept")}>
+            <Icon name="history" size={18} />
+            {t("document.keptUntil", { date: formatDate(view.keptUntil, locale) })}
+          </p>
+        )}
 
         <DocumentReading view={view} title={displayTitle(view)} onAnnounce={props.onAnnounce} />
 
@@ -345,6 +428,7 @@ function DocumentForm(props: {
         </div>
 
         <Links view={view} onAnnounce={props.onAnnounce} />
+        <Versions view={view} onOpen={props.onOpen} />
         <History id={view.id} />
       </form>
       <footer>
@@ -389,7 +473,13 @@ function DocumentForm(props: {
           </button>
         )}
         <span className="grow" />
-        <button type="button" className="btn" disabled={busy} onClick={() => setDeleting(true)}>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || view.keptUntil !== null}
+          aria-describedby={view.keptUntil !== null ? id("kept") : undefined}
+          onClick={() => setDeleting(true)}
+        >
           <Icon name="trash" />
           {t("document.delete")}
         </button>
@@ -411,6 +501,39 @@ function DocumentForm(props: {
         onCancel={() => setDeleting(false)}
       />
     </>
+  );
+}
+
+/** The newer version that replaced this document, and the older ones it replaced. */
+function Versions(props: { view: DocumentView; onOpen: (id: string) => void }) {
+  const t = useT();
+  const headingId = useId();
+  const { supersededBy, supersedes } = props.view;
+  if (supersededBy === null && supersedes.length === 0) {
+    return null;
+  }
+  const line = (version: DocumentSummary, words: string) => (
+    <li key={version.id}>
+      <span className="document-link">
+        <span className="document-mark">
+          <Icon name="history" size={18} />
+        </span>
+        <span>{words}</span>
+      </span>
+      <button type="button" className="btn btn-sm" onClick={() => props.onOpen(version.id)}>
+        {t("document.openVersion")}
+      </button>
+    </li>
+  );
+  return (
+    <section className="document-links" aria-labelledby={headingId}>
+      <h3 id={headingId}>{t("document.versions")}</h3>
+      <ul className="document-link-list">
+        {supersededBy !== null &&
+          line(supersededBy, t("document.supersededBy", { title: supersededBy.title }))}
+        {supersedes.map((older) => line(older, t("document.supersedes", { title: older.title })))}
+      </ul>
+    </section>
   );
 }
 

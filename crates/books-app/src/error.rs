@@ -194,6 +194,29 @@ pub enum AppError {
     DocumentSameAccount,
     #[error("a transaction for a document needs an amount above nothing")]
     DocumentAmountRequired,
+    #[error("`{file_name}` was not kept: {code}")]
+    FileRefused {
+        /// Why: `document.unsupported`, `document.too_large`, `document.empty` or
+        /// `document.not_base64`.
+        code: &'static str,
+        file_name: String,
+    },
+    #[error("the book already holds this file, as `{title}`")]
+    DocumentDuplicate { title: String },
+    #[error("`{title}` has already been replaced by a newer version")]
+    DocumentSuperseded { title: String },
+    #[error("`{title}` is kept until {date}, one of {count} documents asked for that are kept")]
+    DocumentRetained {
+        /// The first document held, and the first day it may go.
+        title: String,
+        date: String,
+        /// How many of those asked for are held.
+        count: u32,
+    },
+    #[error("a keeping period is from 1 to 100 years, not {years}")]
+    RetentionYears { years: u32 },
+    #[error("`{title}` still holds this original")]
+    OriginalInUse { title: String },
 }
 
 impl ErrorCode for AppError {
@@ -272,6 +295,13 @@ impl ErrorCode for AppError {
             AppError::DocumentOtherCommodity { .. } => "document.other_commodity",
             AppError::DocumentSameAccount => "document.same_account",
             AppError::DocumentAmountRequired => "document.amount_required",
+            AppError::FileRefused { code, .. } => code,
+            AppError::DocumentDuplicate { .. } => "document.duplicate",
+            AppError::DocumentSuperseded { .. } => "document.superseded",
+            AppError::DocumentRetained { count, .. } if *count > 1 => "document.retained_many",
+            AppError::DocumentRetained { .. } => "document.retained",
+            AppError::RetentionYears { .. } => "retention.years",
+            AppError::OriginalInUse { .. } => "document.original_in_use",
         }
     }
 }
@@ -386,7 +416,17 @@ impl AppError {
                 ("expected", expected.to_string()),
             ],
             AppError::BudgetMonth { text } => vec![("text", text.clone())],
-            AppError::OriginalMissing { title } => vec![("title", title.clone())],
+            AppError::OriginalMissing { title }
+            | AppError::DocumentDuplicate { title }
+            | AppError::DocumentSuperseded { title }
+            | AppError::OriginalInUse { title } => vec![("title", title.clone())],
+            AppError::FileRefused { file_name, .. } => vec![("file", file_name.clone())],
+            AppError::DocumentRetained { title, date, count } => vec![
+                ("title", title.clone()),
+                ("date", date.clone()),
+                ("count", count.to_string()),
+            ],
+            AppError::RetentionYears { years } => vec![("years", years.to_string())],
             AppError::BudgetAmounts { expected } => vec![("expected", expected.to_string())],
             AppError::Budget(BudgetError::Start { start }) => vec![("start", start.to_string())],
             AppError::Budget(BudgetError::Periods { count }) => vec![("count", count.to_string())],

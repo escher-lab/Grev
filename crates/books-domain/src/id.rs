@@ -138,6 +138,14 @@ typed_id!(
     /// Identifies the link between a document and a transaction it belongs to.
     DocumentLinkId
 );
+typed_id!(
+    /// Identifies how long one kind of document is kept.
+    RetentionRuleId
+);
+typed_id!(
+    /// Identifies the record of an original removed from the documents folder for good.
+    RemovedOriginalId
+);
 
 #[cfg(test)]
 mod tests {

@@ -283,6 +283,45 @@ impl Cache {
         transaction.commit()
     }
 
+    /// Forgets an original's reading and removes the pictures made from it, once the original
+    /// itself has been removed for good.
+    pub fn remove(&mut self, hash: &str) -> rusqlite::Result<()> {
+        if !is_hash(hash) {
+            return Ok(());
+        }
+        self.forget(hash)?;
+        match &self.place {
+            CachePlace::Folder(folder) => {
+                let _ = std::fs::remove_dir_all(folder.join("pages").join(hash));
+                for format in [PictureFormat::Png, PictureFormat::Jpeg] {
+                    let _ = std::fs::remove_file(folder.join(picture_key(hash, None, format)));
+                }
+            }
+            CachePlace::Memory { pictures, .. } => {
+                let page = format!("pages/{hash}/");
+                let thumbnail = format!("thumbs/{hash}.");
+                pictures
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|key, _| !key.starts_with(&page) && !key.starts_with(&thumbnail));
+            }
+        }
+        Ok(())
+    }
+
+    /// How many bytes the cache takes: its database and the pictures made.
+    pub fn size(place: &CachePlace) -> u64 {
+        match place {
+            CachePlace::Folder(folder) => folder_size(folder),
+            CachePlace::Memory { pictures, .. } => pictures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .map(|bytes| bytes.len() as u64)
+                .sum(),
+        }
+    }
+
     /// A picture made while reading: a page, or with no page the thumbnail.
     pub fn picture(
         &self,
@@ -334,6 +373,30 @@ impl Cache {
             .query_map([query], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()
     }
+}
+
+/// Whether text is a hash as the book writes one: 64 lower-case hex digits. Anything else
+/// never names a path here.
+fn is_hash(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The bytes the files in a folder take, and those in the folders within it.
+fn folder_size(folder: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => folder_size(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |metadata| metadata.len()),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Where a picture is kept within the cache's folder: each page under `pages/<hash>/`, and the
@@ -447,6 +510,32 @@ mod tests {
 
         cache.forget(&hash).unwrap();
         assert!(other.known(&[&hash]).unwrap().is_empty());
+
+        // An original removed for good takes its reading and its pictures with it.
+        let before = Cache::size(place);
+        assert!(before > 0);
+        cache
+            .save_read(
+                &hash,
+                &reading(),
+                &[b"page".to_vec(), b"thumb".to_vec()],
+                "Café",
+                "2026-11-20T09:02:00Z",
+                1,
+            )
+            .unwrap();
+        cache.remove(&hash).unwrap();
+        assert!(other.known(&[&hash]).unwrap().is_empty());
+        assert!(other.matching("cafe").unwrap().is_empty());
+        assert_eq!(
+            other.picture(&hash, Some(0), PictureFormat::Png).unwrap(),
+            None
+        );
+        assert_eq!(
+            other.picture(&hash, None, PictureFormat::Jpeg).unwrap(),
+            None
+        );
+        cache.remove("../../escape").unwrap();
     }
 
     #[test]
