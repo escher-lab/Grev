@@ -428,6 +428,7 @@ impl App {
                 Answer::DocumentReview(Box::new(self.document_review(&request)?))
             }
             Query::Keeping => Answer::Keeping(self.keeping_view()?),
+            Query::DocumentSpace => Answer::DocumentSpace(self.document_space_view()?),
             Query::LooseOriginals => Answer::LooseOriginals(self.loose_originals_view()?),
         })
     }

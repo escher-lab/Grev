@@ -19,6 +19,7 @@ import type {
   DocumentOriginalView,
   DocumentPageView,
   DocumentReviewView,
+  DocumentSpaceView,
   DocumentsQuery,
   DocumentsView,
   DocumentThumbnailView,
@@ -340,6 +341,10 @@ export class Engine {
 
   async keeping(): Promise<KeepingView> {
     return answerOf(await this.#transport.query({ type: "keeping" }), "keeping");
+  }
+
+  async documentSpace(): Promise<DocumentSpaceView> {
+    return answerOf(await this.#transport.query({ type: "documentSpace" }), "documentSpace");
   }
 
   async looseOriginals(): Promise<LooseOriginalsView> {

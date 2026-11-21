@@ -407,8 +407,11 @@ pub enum Query {
     DocumentThumbnail(DocumentQuery),
     /// What a document waiting to be reviewed says, and what to do with it.
     DocumentReview(DocumentReviewQuery),
-    /// How long documents are kept, those past their period, and the room documents take.
+    /// How long documents are kept, and those past their period.
     Keeping,
+    /// The room documents take: their originals, those no document holds, and the cache. It
+    /// looks at every file, so it is asked for apart from the rest.
+    DocumentSpace,
     /// The originals in the documents folder that no document in the book holds.
     LooseOriginals,
 }
@@ -485,6 +488,7 @@ pub enum Answer {
     DocumentThumbnail(DocumentThumbnailView),
     DocumentReview(Box<DocumentReviewView>),
     Keeping(KeepingView),
+    DocumentSpace(DocumentSpaceView),
     LooseOriginals(LooseOriginalsView),
 }
 
@@ -3113,7 +3117,7 @@ pub struct RemovedOriginals {
     pub failed: Vec<String>,
 }
 
-/// How long documents are kept, those that may now go, and the room documents take.
+/// How long documents are kept, and those that may now go.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KeepingView {
@@ -3123,14 +3127,20 @@ pub struct KeepingView {
     pub past: Vec<PastDocumentView>,
     /// How many documents are past their period in all.
     pub past_count: u32,
+    /// The day the periods were reckoned on.
+    pub today: String,
+}
+
+/// The room documents take.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSpaceView {
     /// Every original in the documents folder.
     pub originals: SpaceView,
     /// Those no document in the book holds.
     pub loose: SpaceView,
     /// What the cache of what reading found takes.
     pub cache_kilobytes: u32,
-    /// The day the periods were reckoned on.
-    pub today: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]

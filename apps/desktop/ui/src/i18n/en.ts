@@ -1127,6 +1127,7 @@ export const english = {
   "keeping.tile.cache": "Cache",
   "keeping.tile.cache.sub": "What reading found, made again if lost",
   "keeping.loading": "Working out what is kept",
+  "keeping.measuring": "Measuring",
   "keeping.periods.title": "How long each kind is kept",
   "keeping.periods.hint":
     "A filed document cannot be deleted until its period is over. One waiting to be reviewed can always be deleted.",

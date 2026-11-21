@@ -17,9 +17,9 @@ use books_store::{
 use jiff::tz::TimeZone;
 
 use crate::api::{
-    CommandResult, CountedFrom, Created, KeepingView, KindKeepingView, LooseOriginalView,
-    LooseOriginalsView, PastDocumentView, RemoveOriginals, RemovedOriginals, SetRetention,
-    SpaceView, SupersedeDocument,
+    CommandResult, CountedFrom, Created, DocumentSpaceView, KeepingView, KindKeepingView,
+    LooseOriginalView, LooseOriginalsView, PastDocumentView, RemoveOriginals, RemovedOriginals,
+    SetRetention, SpaceView, SupersedeDocument,
 };
 use crate::app::{App, Done, commands};
 use crate::documents::{accept, display_title};
@@ -323,8 +323,7 @@ impl App {
     // Queries
     // -----------------------------------------------------------------------------------
 
-    /// How long each kind of document is kept, the documents past their period, and the room
-    /// documents take.
+    /// How long each kind of document is kept, and the documents past their period.
     pub fn keeping_view(&self) -> Result<KeepingView, AppError> {
         let rows = self.store.read().documents()?;
         let periods = Periods::load(self)?;
@@ -374,6 +373,18 @@ impl App {
             })
             .collect();
 
+        Ok(KeepingView {
+            kinds,
+            past,
+            past_count,
+            today: today.to_string(),
+        })
+    }
+
+    /// The room documents take: every original, those no document holds, and the cache. It
+    /// looks at every file in both folders, so it takes a while for a book of many documents.
+    pub fn document_space_view(&self) -> Result<DocumentSpaceView, AppError> {
+        let rows = self.store.read().documents()?;
         let held: HashSet<&str> = rows.iter().map(|row| row.hash.as_str()).collect();
         let (mut all, mut loose) = ((0, 0_u64), (0, 0_u64));
         for file in self.store.originals().list()? {
@@ -386,14 +397,10 @@ impl App {
             count: count(files),
             kilobytes: kilobytes(bytes),
         };
-        Ok(KeepingView {
-            kinds,
-            past,
-            past_count,
+        Ok(DocumentSpaceView {
             originals: space(all),
             loose: space(loose),
             cache_kilobytes: kilobytes(Cache::size(&self.cache_place)),
-            today: today.to_string(),
         })
     }
 

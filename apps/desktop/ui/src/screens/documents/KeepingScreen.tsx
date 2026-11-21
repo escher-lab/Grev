@@ -57,6 +57,9 @@ export function KeepingWorkspace(props: {
   const engine = useEngine();
   const t = useT();
   const keeping = useQuery({ queryKey: keys.keeping, queryFn: () => engine.keeping() });
+  // The room taken looks at every file, so it follows the rest rather than holding it up.
+  const space = useQuery({ queryKey: keys.documentSpace, queryFn: () => engine.documentSpace() });
+  const room = space.data;
   const loose = useQuery({
     queryKey: keys.looseOriginals,
     queryFn: () => engine.looseOriginals(),
@@ -88,17 +91,17 @@ export function KeepingWorkspace(props: {
         />
         <SizeTile
           label={t("keeping.tile.originals")}
-          kilobytes={view.originals.kilobytes}
-          note={t("keeping.tile.originals.sub", { count: view.originals.count })}
+          kilobytes={room?.originals.kilobytes}
+          note={room ? t("keeping.tile.originals.sub", { count: room.originals.count }) : ""}
         />
         <SizeTile
           label={t("keeping.tile.loose")}
-          kilobytes={view.loose.kilobytes}
-          note={t("keeping.tile.loose.sub", { count: view.loose.count })}
+          kilobytes={room?.loose.kilobytes}
+          note={room ? t("keeping.tile.loose.sub", { count: room.loose.count }) : ""}
         />
         <SizeTile
           label={t("keeping.tile.cache")}
-          kilobytes={view.cacheKilobytes}
+          kilobytes={room?.cacheKilobytes}
           note={t("keeping.tile.cache.sub")}
         />
       </div>
@@ -113,12 +116,17 @@ export function KeepingWorkspace(props: {
   );
 }
 
-function SizeTile(props: { label: string; kilobytes: number; note: string }) {
+/** A size in a tile, or while it is being worked out, a word saying so. */
+function SizeTile(props: { label: string; kilobytes: number | undefined; note: string }) {
   const t = useT();
   return (
-    <div className="tile">
+    <div className="tile" aria-busy={props.kilobytes === undefined || undefined}>
       <span className="label">{props.label}</span>
-      <span className="value">{fileSize(t, props.kilobytes * 1024, readerLocale())}</span>
+      <span className="value">
+        {props.kilobytes === undefined
+          ? t("keeping.measuring")
+          : fileSize(t, props.kilobytes * 1024, readerLocale())}
+      </span>
       <span className="sub">{props.note}</span>
     </div>
   );

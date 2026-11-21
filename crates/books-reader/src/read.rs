@@ -6,7 +6,9 @@
 //!   a time.
 //! - An e-invoice's XML is read exactly, and has no pages.
 //!
-//! Each page is drawn for the viewer, and the first page made into a thumbnail.
+//! Each page is drawn for the viewer, and the first page made into a thumbnail. A page drawn
+//! from a PDF is kept as a PNG with nothing it does not need: most documents are black on
+//! white, and their pages are kept as grey, in a third of the room.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -60,7 +62,7 @@ impl Made {
     fn keep(&mut self, page: Option<u32>, picture: &DynamicImage, format: PictureFormat) {
         let mut bytes = Vec::new();
         match format {
-            PictureFormat::Png => picture
+            PictureFormat::Png => lossless(picture)
                 .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
                 .expect("a picture in memory can always be encoded"),
             PictureFormat::Jpeg => JpegEncoder::new_with_quality(&mut bytes, 85)
@@ -92,6 +94,23 @@ impl Made {
             },
             self.bytes,
         )
+    }
+}
+
+/// A picture as small as it can be kept without losing anything: without its alpha where every
+/// pixel is opaque, as a page drawn on white always is, and as grey where every pixel is.
+fn lossless(picture: &DynamicImage) -> DynamicImage {
+    let rgba = picture.to_rgba8();
+    if rgba.pixels().any(|pixel| pixel[3] != u8::MAX) {
+        return DynamicImage::ImageRgba8(rgba);
+    }
+    if rgba
+        .pixels()
+        .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
+    {
+        DynamicImage::ImageLuma8(picture.to_luma8())
+    } else {
+        DynamicImage::ImageRgb8(picture.to_rgb8())
     }
 }
 
@@ -403,4 +422,46 @@ fn heic(bytes: &[u8]) -> Result<DynamicImage, Failure> {
 #[cfg(not(windows))]
 fn heic(_bytes: &[u8]) -> Result<DynamicImage, Failure> {
     Err(Failure::new(codes::NEEDS_HEIF))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ColorType, Rgba, RgbaImage};
+
+    /// A page as PDFium draws one: opaque, black text on white, perhaps a coloured mark.
+    fn page(mark: Rgba<u8>) -> DynamicImage {
+        let mut page = RgbaImage::from_pixel(40, 60, Rgba([255, 255, 255, 255]));
+        for x in 5..35 {
+            page.put_pixel(x, 10, Rgba([0, 0, 0, 255]));
+            page.put_pixel(x, 11, Rgba([128, 128, 128, 255]));
+        }
+        page.put_pixel(20, 30, mark);
+        DynamicImage::ImageRgba8(page)
+    }
+
+    fn kept(picture: &DynamicImage) -> (ColorType, RgbaImage) {
+        let mut made = Made::default();
+        made.keep(Some(0), picture, PictureFormat::Png);
+        let back = image::load_from_memory(&made.bytes[0]).unwrap();
+        (back.color(), back.to_rgba8())
+    }
+
+    #[test]
+    fn a_page_is_kept_as_grey_or_without_its_alpha_and_loses_nothing() {
+        let black_and_white = page(Rgba([0, 0, 0, 255]));
+        let (colour, back) = kept(&black_and_white);
+        assert_eq!(colour, ColorType::L8);
+        assert_eq!(back, black_and_white.to_rgba8());
+
+        let stamped = page(Rgba([200, 30, 30, 255]));
+        let (colour, back) = kept(&stamped);
+        assert_eq!(colour, ColorType::Rgb8);
+        assert_eq!(back, stamped.to_rgba8());
+
+        let see_through = page(Rgba([0, 0, 0, 0]));
+        let (colour, back) = kept(&see_through);
+        assert_eq!(colour, ColorType::Rgba8);
+        assert_eq!(back, see_through.to_rgba8());
+    }
 }

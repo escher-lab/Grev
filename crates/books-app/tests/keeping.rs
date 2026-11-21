@@ -245,12 +245,13 @@ fn documents_past_their_period_are_listed_with_the_day_they_could_go() {
     assert_eq!(keeping.past[0].id, old);
     assert_eq!(keeping.past[0].dated, "2018-02-10");
     assert_eq!(keeping.past[0].may_go_on, "2023-02-10");
-    assert_eq!(keeping.originals.count, 4);
-    assert_eq!(keeping.loose.count, 0);
+    let space = app.document_space_view().unwrap();
+    assert_eq!(space.originals.count, 4);
+    assert_eq!(space.loose.count, 0);
 
     // Past its period, a document goes as any other does.
     delete(&mut app, &[&old, &waiting]).unwrap();
-    assert_eq!(app.keeping_view().unwrap().loose.count, 2);
+    assert_eq!(app.document_space_view().unwrap().loose.count, 2);
     assert!(delete(&mut app, &[&invoice, &new]).is_err());
 }
 

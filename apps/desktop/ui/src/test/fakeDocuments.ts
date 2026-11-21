@@ -680,13 +680,13 @@ export function fakeDocuments(currency: CommodityView) {
                 ]
               : [];
           });
+          return { type: "keeping", kinds, past, pastCount: past.length, today: TODAY };
+        }
+        case "documentSpace": {
           const kilobytes = (sizes: number[]) =>
             Math.ceil(sizes.reduce((sum, size) => sum + size, 0) / 1024);
           return {
-            type: "keeping",
-            kinds,
-            past,
-            pastCount: past.length,
+            type: "documentSpace",
             originals: {
               count: documents.length + loose.length,
               kilobytes: kilobytes([
@@ -696,7 +696,6 @@ export function fakeDocuments(currency: CommodityView) {
             },
             loose: { count: loose.length, kilobytes: kilobytes(loose.map((file) => file.size)) },
             cacheKilobytes: 2_048,
-            today: TODAY,
           };
         }
         case "looseOriginals":

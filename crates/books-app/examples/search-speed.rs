@@ -3,8 +3,9 @@
 //!   cargo run --release -p books-app --example search-speed -- <book> [<filter>...]
 //!
 //! It times the documents list under each filter, given or a standard few, after a first
-//! answer has worked out what the list keeps; and the register's `document:no` for
-//! Assets:Checking, or the account SEARCH_SPEED_ACCOUNT names. Nothing in the book changes.
+//! answer has worked out what the list keeps; the Keeping tab's answers; and the register's
+//! `document:no` for Assets:Checking, or the account SEARCH_SPEED_ACCOUNT names. Nothing in the
+//! book changes.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -105,6 +106,25 @@ fn main() -> ExitCode {
             found.match_count
         );
     }
+
+    // The Keeping tab: each kind's period and what is past it, the room taken, and the files
+    // no document holds.
+    let (middle, most) = timed(|| {
+        app.keeping_view().expect("the keeping view");
+    });
+    println!("The keeping periods: {middle:.1} ms in the middle, {most:.1} ms at most");
+    let started = Instant::now();
+    let space = app.document_space_view().expect("the room taken");
+    println!(
+        "The room taken, {} originals and a cache of {} MB: {:.0} ms",
+        space.originals.count,
+        space.cache_kilobytes / 1024,
+        milliseconds(started)
+    );
+    let (middle, most) = timed(|| {
+        app.loose_originals_view().expect("the loose originals");
+    });
+    println!("The files no document holds: {middle:.1} ms in the middle, {most:.1} ms at most");
 
     // Spending with no receipt, in the account the receipts were paid from.
     let account =

@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 3, documents, under way.** You can import a GnuCash book, then work in
+**Status: milestone 3, documents, done.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -135,9 +135,11 @@ Documents are read in the background, on this computer, as soon as they arrive:
   (XRechnung, Peppol BIS), on their own or inside a PDF. All 86 files of the XRechnung test
   suite read with their number, date, currency, seller, total and amount due.
 
-Each page is drawn for the viewer and the first made into a thumbnail. What reading finds
-goes in `cache/` beside the book, never in the book itself: deleting the cache costs only
-the time to read everything again.
+Each page is drawn for the viewer and the first made into a thumbnail. A page drawn from a
+PDF is kept as a PNG with nothing it does not need, as grey where it is grey, which most
+documents are: a receipt's page takes about 72 KB, a third of what it took kept in full
+colour. What reading finds goes in `cache/` beside the book, never in the book itself:
+deleting the cache costs only the time to read everything again.
 
 Reading runs in a helper process, the program started again with a hidden argument. It is
 given a file's bytes and answers with what it found; it never sees a path and never opens
@@ -244,19 +246,19 @@ cargo run -p books-cli -- serve ./my-book --watch ./scans
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
-desktop build, WebView2), measured again for milestone 2:
+desktop build, WebView2), measured again for milestone 3:
 
 | What                                  | Measured                                  |
 | ------------------------------------- | ----------------------------------------- |
 | Opening the book                      | under 50 ms                               |
 | Opening the register the first time   | about 0.5 s                               |
 | Any page of 200 rows                  | 1 to 3 ms                                 |
-| Saving, then the register catching up | 6 to 8 ms, then 10 ms                     |
-| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.3 ms |
-| A jump to the middle                  | filled in 30 ms                           |
+| Saving, then the register catching up | 5 to 8 ms, then 10 ms                     |
+| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.4 ms |
+| A jump to the middle                  | filled in 28 ms                           |
 | A key typed, to the screen            | within two frames, at most 31 ms          |
-| A filter over all 100,000             | 2 to 6 ms                                 |
-| Autocomplete                          | 1 to 3 ms, from the first letter          |
+| A filter over all 100,000             | 1 to 5 ms                                 |
+| Autocomplete                          | 1 to 2 ms, from the first letter          |
 
 The engine's own answers (a page, a save, a filter, autocomplete) are timed over the
 development server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app
@@ -327,11 +329,19 @@ With 9,000 more made-up receipts on that book, 10,000 in all, each added and rea
 | A word, a word's start or a phrase, in the text read               | 19 to 28 ms             |
 | Terms: `supplier:`, `kind:` with `amount>`, `from:` with `linked:` | 20 to 30 ms             |
 | A register of 100,000 transactions, `document:no`                  | 0.6 ms                  |
+| The Keeping tab's periods and the documents past them              | 13 ms                   |
+| The room documents take, looking at every file                     | 0.92 s, asked for apart |
 
 Each document adds about 1.1 KB to `book.db`, with its history. Its original takes what the
-file takes: 4.5 KB for these receipts. The cache takes far more, about 210 KB a receipt, almost
-all of it the pages drawn for the viewer; the cache's own database, with the words of all
-10,000, is 56 MB. The Keeping tab shows both.
+file takes: 4.5 KB for these receipts. The cache takes more: the pages drawn for the viewer,
+now about 72 KB a receipt (194 KB as these 10,000 were first read, in full colour; a document
+read before keeps its larger page until it is read again), a 10 KB thumbnail, and its share
+of the cache's own database, 56 MB for the words of all 10,000. The Keeping tab shows both.
+
+The same answers over the development server, with `tools/perf/measure-documents.mjs`, on
+the book of 1,000 receipts: the list's first answer 0.46 s and later ones 4 to 5 ms, a search
+2 to 6 ms, a review 0.9 ms, a page 1.6 ms, the Keeping tab's periods 1.8 ms and the room
+taken 0.17 s, and adding a 2 MB file 17 ms, with the list caught up 0.11 s later.
 
 ```
 cargo run --release -p books-app --example search-speed -- ./big-docs
@@ -418,6 +428,14 @@ seen, each with a file of what it says and the transaction it is for.
 
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
 independent reading of the same GnuCash files.
+
+`THIRD-PARTY-NOTICES.md` gives the licences of what Books ships that others made: PDFium and
+everything built into it, PaddleOCR's models and the typeface, in full, and the crates and
+packages it depends on directly. After `tools/native/fetch.mjs`, write it again with:
+
+```
+node tools/notices/write.mjs
+```
 
 ### Notes
 

@@ -252,6 +252,7 @@ pub fn typescript_bindings() -> String {
         api::RemoveOriginals,
         api::RemovedOriginals,
         api::KeepingView,
+        api::DocumentSpaceView,
         api::KindKeepingView,
         api::PastDocumentView,
         api::SpaceView,
