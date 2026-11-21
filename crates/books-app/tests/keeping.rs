@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AddDocuments, Command, CommandResult, CountedFrom, DocumentFile, DocumentIds, DocumentKind,
-    DocumentLink, DocumentOrigin, DocumentQuery, DocumentState, DocumentTargetRef, EditDocument,
-    NewSplit, PostTransaction, RemoveOriginals, SetRetention, SupersedeDocument, TargetId,
+    AddDocuments, Command, CommandResult, CountedFrom, DeleteTransaction, DocumentFile,
+    DocumentIds, DocumentKind, DocumentLink, DocumentOrigin, DocumentQuery, DocumentState,
+    DocumentTargetRef, EditDocument, NewSplit, PostTransaction, RemoveOriginals, SetRetention,
+    SupersedeDocument, TargetId,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -208,6 +209,62 @@ fn a_keeping_period_holds_a_filed_document_but_never_one_waiting() {
         }))
         .unwrap_err();
     assert_eq!(out_of_range.code(), "retention.years");
+}
+
+#[test]
+fn a_document_a_keeping_period_holds_never_goes_back_to_review() {
+    let mut app = book();
+    keep(
+        &mut app,
+        DocumentKind::Receipt,
+        Some(7),
+        CountedFrom::YearEnd,
+    );
+    let receipt = add(&mut app, "Receipt.pdf", DocumentKind::Receipt, "2026-11-16");
+    let contract = add(
+        &mut app,
+        "Contract.pdf",
+        DocumentKind::Contract,
+        "2026-11-16",
+    );
+    let shop = post(&mut app, "Corner Grocer");
+    for document in [&receipt, &contract] {
+        app.dispatch(Command::LinkDocument(DocumentLink {
+            document: document.clone(),
+            target: DocumentTargetRef::Transaction(TargetId { id: shop.clone() }),
+        }))
+        .unwrap();
+    }
+
+    // Back in review it could be deleted, so it stays filed.
+    let refused = app
+        .dispatch(Command::ReturnDocuments(DocumentIds {
+            ids: vec![receipt.clone(), contract.clone()],
+        }))
+        .unwrap_err();
+    assert_eq!(refused.code(), "document.retained_return");
+    assert_eq!(refused.report().details["title"], "Receipt.pdf");
+    assert_eq!(refused.report().details["date"], "2034-01-01");
+
+    // Nor does its transaction going leave it waiting; a document no period holds goes back.
+    round_trip(
+        &mut app,
+        Command::DeleteTransaction(DeleteTransaction {
+            id: shop,
+            confirm_reconciled: false,
+        }),
+    );
+    let kept = app.document_view(&receipt).unwrap();
+    assert_eq!(kept.state, DocumentState::Filed);
+    assert!(kept.links.is_empty());
+    assert_eq!(
+        app.document_view(&contract).unwrap().state,
+        DocumentState::Waiting
+    );
+    assert_eq!(
+        delete(&mut app, &[&receipt]).unwrap_err().code(),
+        "document.retained"
+    );
 }
 
 #[test]

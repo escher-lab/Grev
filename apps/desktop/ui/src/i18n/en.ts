@@ -1042,6 +1042,9 @@ export const english = {
   "error.document.retained": "“{title}” is kept until {date}, so it cannot be deleted yet.",
   "error.document.retained_many":
     "{count} of these documents are kept for now, so none was deleted. The first, “{title}”, is kept until {date}.",
+  "error.document.retained_return": "“{title}” is kept until {date}, so it stays filed until then.",
+  "error.document.retained_return_many":
+    "{count} of these documents are kept for now, so none was sent back to review. The first, “{title}”, is kept until {date}.",
   "error.document.superseded": "“{title}” has already been replaced by a newer version.",
   "error.document.duplicate": "The book already holds that file, as “{title}”.",
   "error.document.unsupported": "{file} is not a kind of file a book keeps.",
@@ -1366,7 +1369,8 @@ export const english = {
   "document.replace": "Replace with a newer version",
   "document.replacing": "Keeping the newer version",
   "document.replaced": "Replaced “{title}” with a newer version",
-  "document.keptUntil": "Kept until {date}. It cannot be deleted before then.",
+  "document.keptUntil":
+    "Kept until {date}. It cannot be deleted or sent back to review before then.",
   "document.versions": "Versions",
   "document.supersededBy": "Replaced by a newer version: “{title}”",
   "document.supersedes": "A newer version of “{title}”",

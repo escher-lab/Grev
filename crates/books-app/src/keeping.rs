@@ -2,7 +2,9 @@
 //! and removing for good the originals no document holds.
 //!
 //! A keeping period guards against deleting a filed document too soon, by accident. A
-//! document waiting to be reviewed is not yet part of the books, so it can always go.
+//! document waiting to be reviewed is not yet part of the books, so it can always go; and so
+//! one a period holds never goes back to review, whether sent there or left linked to nothing
+//! when its transaction is deleted.
 //! Removing an original cannot be undone, and Undo does not go back past it: what came
 //! before might bring back a document whose file is gone.
 
@@ -124,8 +126,13 @@ impl App {
         ))
     }
 
-    /// Refuses to delete documents a keeping period still holds, naming the first of them.
-    pub(crate) fn check_retention(&self, rows: &[DocumentRow]) -> Result<(), AppError> {
+    /// Refuses to delete documents a keeping period still holds, or to send them back to
+    /// review, naming the first of them.
+    pub(crate) fn check_retention(
+        &self,
+        rows: &[DocumentRow],
+        returning: bool,
+    ) -> Result<(), AppError> {
         let periods = Periods::load(self)?;
         let today = self.local_today();
         let held: Vec<(&DocumentRow, Date)> = rows
@@ -137,9 +144,21 @@ impl App {
                 title: display_title(row),
                 date: end.to_string(),
                 count: count(held.len()),
+                returning,
             }),
             None => Ok(()),
         }
+    }
+
+    /// Of these documents, those a keeping period holds today.
+    pub(crate) fn held(&self, rows: &[DocumentRow]) -> Result<HashSet<DocumentId>, AppError> {
+        let periods = Periods::load(self)?;
+        let today = self.local_today();
+        Ok(rows
+            .iter()
+            .filter(|row| periods.holds(row, today).is_some())
+            .map(|row| row.id)
+            .collect())
     }
 
     pub(crate) fn supersede_document(

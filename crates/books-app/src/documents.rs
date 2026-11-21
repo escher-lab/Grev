@@ -393,6 +393,13 @@ impl App {
     }
 
     pub(crate) fn return_documents(&mut self, request: &DocumentIds) -> Result<Done, AppError> {
+        // Back in review, a document could be deleted: one a keeping period holds stays filed.
+        let filed: Vec<DocumentRow> = self
+            .document_rows(&request.ids)?
+            .into_iter()
+            .filter(|row| row.state == Stored::Filed)
+            .collect();
+        self.check_retention(&filed, true)?;
         let codes = (commands::DOCUMENT_RETURN, commands::DOCUMENT_RETURN_MANY);
         Ok(self
             .move_documents(request, Stored::Filed, Stored::Waiting, codes)?
@@ -401,7 +408,7 @@ impl App {
 
     pub(crate) fn delete_documents(&mut self, request: &DocumentIds) -> Result<Done, AppError> {
         let rows = self.document_rows(&request.ids)?;
-        self.check_retention(&rows)?;
+        self.check_retention(&rows, false)?;
         let new = match rows.as_slice() {
             [only] => self.change(commands::DOCUMENT_DELETE, &display_title(only)),
             many => self.change(commands::DOCUMENT_DELETE_MANY, &many.len().to_string()),
@@ -413,9 +420,10 @@ impl App {
                     hand_back(writer, handover)?;
                 }
                 writer.delete_document(row.id)?;
-                // The version it replaced stands where it stood.
+                // The version it replaced stands where it stood, unless a keeping period holds it.
                 if let Some(handover) = handovers.get(&row.id)
                     && row.state == Stored::Waiting
+                    && !handover.older_held
                 {
                     writer.set_document_state(handover.older, Stored::Waiting)?;
                 }
@@ -438,6 +446,7 @@ impl App {
         let going: HashSet<DocumentId> = rows.iter().map(|row| row.id).collect();
         let read = self.store.read();
         let all = read.documents()?;
+        let held = self.held(&all)?;
         let mut handovers = HashMap::new();
         for row in rows {
             let older = all
@@ -454,6 +463,7 @@ impl App {
                     row.id,
                     Handover {
                         older: older.id,
+                        older_held: held.contains(&older.id),
                         targets,
                         links,
                     },
@@ -819,6 +829,8 @@ impl App {
 /// What a newer version gives back to the version it replaced as it is deleted.
 struct Handover {
     older: DocumentId,
+    /// Whether a keeping period holds the older version, which then stays filed.
+    older_held: bool,
     targets: Vec<DocumentTarget>,
     /// A new link for each target that is a transaction.
     links: Vec<DocumentLinkId>,

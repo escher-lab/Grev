@@ -417,9 +417,12 @@ describe("keeping documents", () => {
     await user.keyboard("{Enter}");
     const drawer = await screen.findByRole("dialog", { name: "Electricity, October" });
     expect(
-      within(drawer).getByText("Kept until 01/01/2037. It cannot be deleted before then."),
+      within(drawer).getByText(
+        "Kept until 01/01/2037. It cannot be deleted or sent back to review before then.",
+      ),
     ).toBeVisible();
     expect(within(drawer).getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(within(drawer).getByRole("button", { name: "Back to review" })).toBeDisabled();
 
     const input = drawer.querySelector<HTMLInputElement>('input[type="file"]');
     if (!input) {

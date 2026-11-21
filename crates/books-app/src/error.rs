@@ -212,6 +212,8 @@ pub enum AppError {
         date: String,
         /// How many of those asked for are held.
         count: u32,
+        /// Whether it was to be sent back to review, rather than deleted.
+        returning: bool,
     },
     #[error("a keeping period is from 1 to 100 years, not {years}")]
     RetentionYears { years: u32 },
@@ -298,8 +300,14 @@ impl ErrorCode for AppError {
             AppError::FileRefused { code, .. } => code,
             AppError::DocumentDuplicate { .. } => "document.duplicate",
             AppError::DocumentSuperseded { .. } => "document.superseded",
-            AppError::DocumentRetained { count, .. } if *count > 1 => "document.retained_many",
-            AppError::DocumentRetained { .. } => "document.retained",
+            AppError::DocumentRetained {
+                count, returning, ..
+            } => match (*returning, *count > 1) {
+                (false, false) => "document.retained",
+                (false, true) => "document.retained_many",
+                (true, false) => "document.retained_return",
+                (true, true) => "document.retained_return_many",
+            },
             AppError::RetentionYears { .. } => "retention.years",
             AppError::OriginalInUse { .. } => "document.original_in_use",
         }
@@ -421,7 +429,9 @@ impl AppError {
             | AppError::DocumentSuperseded { title }
             | AppError::OriginalInUse { title } => vec![("title", title.clone())],
             AppError::FileRefused { file_name, .. } => vec![("file", file_name.clone())],
-            AppError::DocumentRetained { title, date, count } => vec![
+            AppError::DocumentRetained {
+                title, date, count, ..
+            } => vec![
                 ("title", title.clone()),
                 ("date", date.clone()),
                 ("count", count.to_string()),

@@ -490,11 +490,27 @@ export function fakeDocuments(currency: CommodityView) {
         }
         case "fileDocuments":
           return { type: "documentsFiled", count: setState(command.ids, "waiting", "filed") };
-        case "returnDocuments":
+        case "returnDocuments": {
+          const held = command.ids
+            .map(find)
+            .filter((document) => document.state === "filed" && keptUntil(document) !== null);
+          const first = held[0];
+          if (first) {
+            throw {
+              code: held.length > 1 ? "document.retained_return_many" : "document.retained_return",
+              message: `${titleOf(first)} is kept`,
+              details: {
+                title: titleOf(first),
+                date: keptUntil(first) ?? "",
+                count: String(held.length),
+              },
+            };
+          }
           return {
             type: "documentsReturned",
             count: setState(command.ids, "filed", "waiting"),
           };
+        }
         case "deleteDocuments": {
           const held = command.ids.map(find).filter((document) => keptUntil(document) !== null);
           const first = held[0];

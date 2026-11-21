@@ -223,9 +223,10 @@ invoice linked, and `document:yes` those with one.
 Each kind of document can have a keeping period: a number of years, counted from the date on
 it or from the end of its year. A filed document cannot be deleted while its period holds
 it; the refusal says until when, and its details say so too. One still waiting to be
-reviewed can always be deleted, since it is not yet part of the books. The Keeping tab lists
-the documents past their period, which go as any other does, and the room the documents
-folder and the cache take.
+reviewed can always be deleted, since it is not yet part of the books; so one a period holds
+is never sent back to review, and deleting the transaction it belongs to leaves it filed.
+The Keeping tab lists the documents past their period, which go as any other does, and the
+room the documents folder and the cache take.
 
 A newer version of a document, such as a corrected invoice, takes the older one's place and
 its links; the older one is kept, marked as replaced, and deleting the newer one puts it

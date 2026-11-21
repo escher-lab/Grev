@@ -2,9 +2,10 @@
 
 use books_domain::commodity::known_currency;
 use books_domain::{
-    Account, AccountId, Amount, Commodity, CommodityId, CommodityKind, Date, ReconcileState, Split,
-    SplitId, Transaction, TransactionError, TransactionId,
+    Account, AccountId, Amount, Commodity, CommodityId, CommodityKind, Date, DocumentId,
+    ReconcileState, Split, SplitId, Transaction, TransactionError, TransactionId,
 };
+use books_store::{DocumentState, StoreError};
 
 use crate::accounts::AccountIndex;
 use crate::api::{
@@ -180,10 +181,27 @@ impl App {
             guard_reconciled(&existing, None, &index)?;
         }
 
+        // Its documents are taken off it, and one left linked to nothing goes back to review;
+        // but one a keeping period holds stays filed, since in review it could be deleted.
+        let documents = self.store.read().transaction_documents(id)?;
+        let held: Vec<DocumentId> = self
+            .held(&documents)?
+            .into_iter()
+            .filter(|held| {
+                documents
+                    .iter()
+                    .any(|row| row.id == *held && row.state == DocumentState::Filed)
+            })
+            .collect();
+
         let new = self.change(commands::TRANSACTION_DELETE, &existing.description);
-        let committed = self
-            .store
-            .write(&new, |writer| writer.delete_transaction(id))?;
+        let committed = self.store.write(&new, |writer| {
+            writer.delete_transaction(id)?;
+            for document in &held {
+                writer.set_document_state(*document, DocumentState::Filed)?;
+            }
+            Ok::<_, StoreError>(())
+        })?;
 
         Ok((
             CommandResult::TransactionDeleted(Created { id: id.to_string() }),

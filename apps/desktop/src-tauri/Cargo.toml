@@ -25,7 +25,8 @@ books-reader = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tauri = { version = "=2.12.5", features = [] }
-tauri-plugin-dialog = "2.8"
+# The shell's own pickers for books, files and folders. Pinned to the release in use.
+tauri-plugin-dialog = "=2.8.4"
 # Opens a document's original in the system's own app. Pinned: added for milestone 3.
 tauri-plugin-opener = "=2.7.3"
 

@@ -460,7 +460,8 @@ function DocumentForm(props: {
           <button
             type="button"
             className="btn"
-            disabled={busy}
+            disabled={busy || view.keptUntil !== null}
+            aria-describedby={view.keptUntil !== null ? id("kept") : undefined}
             onClick={() =>
               void run(
                 { type: "returnDocuments", ids: [view.id] },
