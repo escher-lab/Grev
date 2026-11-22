@@ -3,7 +3,8 @@
 // It answers with fixed data and records what it was asked to do. The real engine's
 // behaviour is tested in Rust; these tests are about what the interface shows and sends.
 // Its ledger is just enough for the register: three transactions in Checking, which can be
-// posted to, changed, cleared and deleted.
+// posted to, changed, cleared and deleted. An account's register can show the accounts below
+// it too, and keep only the dates and words its filter asks for.
 
 import type {
   AccountKind,
@@ -24,6 +25,7 @@ import type {
   Query,
   ReconcileState,
   ReconcileView,
+  RegisterQuery,
   RegisterRow,
   RegisterView,
   Session,
@@ -37,6 +39,7 @@ import { canonical, toMinor } from "../format/entry";
 import { fakeBudgets } from "./fakeBudgets";
 import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
+import { fakeReports } from "./fakeReports";
 import { fakeSchedules } from "./fakeSchedules";
 
 export const USD: CommodityView = {
@@ -201,74 +204,96 @@ function ledger(): FakeTransaction[] {
 
 const minor = (decimal: string) => toMinor(decimal, 2) ?? 0n;
 
-/** The register's figures for one account, as the engine works them out. */
-function registerOf(
-  transactions: FakeTransaction[],
-  accountId: string,
-  filter: string,
-  offset: number,
-  limit: number,
-): RegisterView {
+/**
+ * The register's figures for one account, as the engine works them out: with the accounts
+ * below it, a row for each of them in each transaction; with `with`, only transactions that
+ * also touch one of those accounts. The filter understands `from:` and `to:`, and words.
+ */
+function registerOf(transactions: FakeTransaction[], query: RegisterQuery): RegisterView {
+  const accountId = query.account;
   const found = ACCOUNTS.accounts.find((candidate) => candidate.id === accountId);
   if (!found) {
     throw report("account.not_found", `\`${accountId}\` does not name an account`, {
       reference: accountId,
     });
   }
+  const inScope = (path: string) =>
+    path === accountId || (query.subaccounts && path.startsWith(`${accountId}:`));
   const ordered = [...transactions]
-    .filter((transaction) => transaction.splits.some((split) => split.account === accountId))
+    .filter((transaction) => transaction.splits.some((split) => inScope(split.account)))
+    .filter(
+      (transaction) =>
+        query.with.length === 0 ||
+        transaction.splits.some((split) => query.with.includes(split.account)),
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
   let balance = 0n;
   let cleared = 0n;
   let reconciled = 0n;
   const rows: RegisterRow[] = [];
   for (const transaction of ordered) {
-    const own = transaction.splits.filter((split) => split.account === accountId);
-    const amount = own.reduce((sum, split) => sum + minor(split.quantity), 0n);
-    balance += amount;
-    const state = own[0]?.state ?? "unreconciled";
-    if (state !== "unreconciled") {
-      cleared += amount;
+    // One row for each account in the register's scope that the transaction touches.
+    const touched = [...new Set(transaction.splits.map((split) => split.account).filter(inScope))];
+    for (const path of touched) {
+      const own = transaction.splits.filter((split) => split.account === path);
+      const amount = own.reduce((sum, split) => sum + minor(split.quantity), 0n);
+      balance += amount;
+      const state = own[0]?.state ?? "unreconciled";
+      if (state !== "unreconciled") {
+        cleared += amount;
+      }
+      if (state === "reconciled") {
+        reconciled += amount;
+      }
+      const others = transaction.splits.filter((split) => split.account !== path);
+      rows.push({
+        transactionId: transaction.id,
+        index: 0,
+        date: transaction.date,
+        number: transaction.number,
+        description: transaction.description,
+        memo: own[0]?.memo ?? "",
+        amount: canonical(amount, 2),
+        balance: canonical(balance, 2),
+        state,
+        other:
+          others.length === 1 && others[0]
+            ? { type: "account", id: others[0].account, path: others[0].account }
+            : others.length === 0
+              ? { type: "none" }
+              : { type: "split", count: others.length },
+        simple: true,
+        documents: 0,
+        account: query.subaccounts ? { id: path, path } : null,
+        commodity: null,
+      });
     }
-    if (state === "reconciled") {
-      reconciled += amount;
-    }
-    const others = transaction.splits.filter((split) => split.account !== accountId);
-    rows.push({
-      transactionId: transaction.id,
-      index: 0,
-      date: transaction.date,
-      number: transaction.number,
-      description: transaction.description,
-      memo: own[0]?.memo ?? "",
-      amount: canonical(amount, 2),
-      balance: canonical(balance, 2),
-      state,
-      other:
-        others.length === 1 && others[0]
-          ? { type: "account", id: others[0].account, path: others[0].account }
-          : others.length === 0
-            ? { type: "none" }
-            : { type: "split", count: others.length },
-      simple: true,
-      documents: 0,
-    });
   }
-  const words = filter.toLowerCase();
+  const terms = query.filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const from = terms.find((term) => term.startsWith("from:"))?.slice(5);
+  const to = terms.find((term) => term.startsWith("to:"))?.slice(3);
+  const words = terms.filter((term) => !term.startsWith("from:") && !term.startsWith("to:"));
   const kept = rows
-    .filter((row) => words === "" || row.description.toLowerCase().includes(words))
+    .filter(
+      (row) =>
+        (from === undefined || row.date >= from) &&
+        (to === undefined || row.date <= to) &&
+        words.every((word) => row.description.toLowerCase().includes(word)),
+    )
     .map((row, index) => ({ ...row, index }));
   return {
     account: found,
     totalCount: rows.length,
     matchCount: kept.length,
-    offset,
-    rows: kept.slice(offset, offset + limit),
+    offset: query.offset,
+    rows: kept.slice(query.offset, query.offset + query.limit),
     balance: canonical(balance, 2),
     cleared: canonical(cleared, 2),
     reconciled: canonical(reconciled, 2),
     ignored: [],
     waiting: 0,
+    subaccounts: query.subaccounts,
+    with: query.with.map(refOf),
   };
 }
 
@@ -432,6 +457,7 @@ export function fakeEngine(
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
+  const reports = fakeReports(refOf, USD, EUR);
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
@@ -715,7 +741,8 @@ export function fakeEngine(
             inbox.dispatch(command) ??
             schedules.dispatch(command) ??
             budgets.dispatch(command) ??
-            documents.dispatch(command);
+            documents.dispatch(command) ??
+            reports.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
           }
@@ -745,13 +772,7 @@ export function fakeEngine(
         case "verify":
           return { type: "verify", healthy: true, problems: [] };
         case "register": {
-          const view = registerOf(
-            transactions,
-            query.account,
-            query.filter,
-            query.offset,
-            query.limit,
-          );
+          const view = registerOf(transactions, query);
           return {
             type: "register",
             ...view,
@@ -794,7 +815,8 @@ export function fakeEngine(
             inbox.query(query) ??
             schedules.query(query) ??
             budgets.query(query) ??
-            documents.query(query);
+            documents.query(query) ??
+            reports.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);
           }

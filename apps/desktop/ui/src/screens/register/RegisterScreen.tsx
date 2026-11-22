@@ -11,7 +11,8 @@ import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import type { AccountView } from "../../engine";
 import { describeError, useT } from "../../i18n";
-import { useDebounced, useRegisterSummary } from "./data";
+import { reportTitle } from "../reports/ReportsScreen";
+import { type RegisterScope, useDebounced, useRegisterSummary } from "./data";
 import { RegisterTable, type RegisterTableHandle } from "./RegisterTable";
 import { TransactionDrawer } from "./TransactionDrawer";
 
@@ -28,7 +29,13 @@ export function RegisterScreen() {
   const filter = useDebounced(typed.trim(), 250);
 
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
-  const summary = useRegisterSummary(accountId, filter);
+  // A report's figure can open an account with the accounts below it, and only the
+  // transactions that also touch some others.
+  const scope: RegisterScope = {
+    subaccounts: search.sub === 1,
+    withAccounts: search.with ?? "",
+  };
+  const summary = useRegisterSummary(accountId, filter, scope);
   const tableRef = useRef<RegisterTableHandle>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -72,6 +79,7 @@ export function RegisterScreen() {
 
   const data = summary.data;
   const view = data?.view;
+  const sub = view?.subaccounts === true;
 
   return (
     <>
@@ -97,17 +105,37 @@ export function RegisterScreen() {
             </p>
           ) : (
             <>
+              {search.report && (
+                <p className="register-from">
+                  <Icon name="question" size={18} />
+                  <span>{t("register.fromReport", { report: reportTitle(t, search.report) })}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => window.history.back()}
+                  >
+                    <Icon name="chevronLeft" size={18} />
+                    {t("register.backToReport")}
+                  </button>
+                </p>
+              )}
               <div className="page-head">
                 <div>
-                  <h1>{view.account.name}</h1>
+                  <h1>
+                    {sub
+                      ? t("register.sub.title", { account: view.account.name })
+                      : view.account.name}
+                  </h1>
                   <p>
-                    {t("register.subtitle", {
-                      path: view.account.path,
-                      commodity: view.account.commodity.code,
-                    })}
+                    {sub
+                      ? t("register.sub.subtitle")
+                      : t("register.subtitle", {
+                          path: view.account.path,
+                          commodity: view.account.commodity.code,
+                        })}
                   </p>
                 </div>
-                {!view.account.placeholder && (
+                {!view.account.placeholder && !sub && (
                   <div className="page-actions">
                     <Link
                       to="/account/$accountId/reconcile"
@@ -121,7 +149,16 @@ export function RegisterScreen() {
                 )}
               </div>
 
-              {view.waiting > 0 && (
+              {view.with.length > 0 && (
+                <p className="register-waiting">
+                  <Icon name="link" size={18} />
+                  {t("register.with", {
+                    accounts: view.with.map((account) => account.path).join(", "),
+                  })}
+                </p>
+              )}
+
+              {view.waiting > 0 && !sub && (
                 <p className="register-waiting">
                   <Icon name="inbox" size={18} />
                   <Link to="/inbox" search={{ account: view.account.id }}>
@@ -174,7 +211,7 @@ export function RegisterScreen() {
                 <span className="register-note" role="status">
                   {announcement}
                 </span>
-                {!view.account.placeholder && (
+                {!view.account.placeholder && !sub && (
                   <button
                     type="button"
                     className="btn"
@@ -188,10 +225,11 @@ export function RegisterScreen() {
 
               <RegisterTable
                 // Each account starts afresh: its own new line, nothing open.
-                key={view.account.id}
+                key={`${view.account.id}-${sub}`}
                 ref={tableRef}
                 view={view}
                 filter={data.filter}
+                scope={scope}
                 accounts={accounts.data?.accounts ?? []}
                 onAnnounce={setAnnouncement}
                 onShowTransaction={setShown}

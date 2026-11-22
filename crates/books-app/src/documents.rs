@@ -977,6 +977,7 @@ impl Facts {
             date: self.date,
             state: ReconcileState::Unreconciled,
             links: self.links,
+            closing: false,
             document: Some(DocumentFacts {
                 kind: self.kind,
                 state: self.state,

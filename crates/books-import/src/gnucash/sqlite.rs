@@ -18,6 +18,7 @@ use super::{
 use crate::error::ImportError;
 
 /// GnuCash's numbers for the kinds of value a slot holds.
+const SLOT_INT64: i64 = 1;
 const SLOT_STRING: i64 = 4;
 const SLOT_FRAME: i64 = 9;
 const SLOT_GDATE: i64 = 10;
@@ -140,6 +141,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
 
     let posted_dates = date_slots(&conn, "date-posted")?;
     let void_reasons = string_slots(&conn, "void-reason")?;
+    let closing = marked_slots(&conn, "book_closing")?;
     let template_slots = template_slots(&conn)?;
 
     let mut statement = conn.prepare(
@@ -197,6 +199,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             entered: entered_text.as_deref().and_then(stored_time),
             description: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             voided,
+            closing: closing.contains(&guid),
             splits,
             guid,
         });
@@ -448,6 +451,20 @@ fn string_slots(conn: &Connection, name: &str) -> Result<HashMap<String, String>
         })
         .collect::<Result<_, _>>()?;
     Ok(slots)
+}
+
+/// The guids of the objects with a whole-number slot of this name that is not nought.
+fn marked_slots(
+    conn: &Connection,
+    name: &str,
+) -> Result<std::collections::HashSet<String>, ImportError> {
+    let mut statement = conn.prepare(
+        "SELECT obj_guid FROM slots WHERE name = ?1 AND slot_type = ?2 AND int64_val <> 0",
+    )?;
+    let marked = statement
+        .query_map(rusqlite::params![name, SLOT_INT64], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(marked)
 }
 
 /// Every top-level calendar-date slot with this name, by the guid of its object.

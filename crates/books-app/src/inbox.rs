@@ -1403,6 +1403,7 @@ fn line_candidate<'a>(line: &StatementLineRow, accounts: &'a [String]) -> Candid
         date: line.post_date,
         state: ReconcileState::Unreconciled,
         links: 0,
+        closing: false,
         document: None,
         found: 0,
     }

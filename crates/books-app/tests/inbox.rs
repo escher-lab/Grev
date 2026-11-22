@@ -415,6 +415,7 @@ fn rules_come_first_and_earlier_transactions_teach_the_rest() {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(cash.rows.len(), 1);
@@ -454,6 +455,7 @@ fn a_transfer_seen_on_both_statements_is_entered_once() {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(savings.balance, "500.00");
@@ -577,6 +579,7 @@ fn deleting_an_entered_transaction_puts_its_line_back_and_undo_relinks_it() {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     let id = dining.rows[0].transaction_id.clone();

@@ -282,6 +282,7 @@ impl App {
                     date: earlier.date,
                     state: ReconcileState::Unreconciled,
                     links: 0,
+                    closing: false,
                     document: None,
                     found: 0,
                 };
@@ -332,6 +333,7 @@ impl App {
                     date: line.post_date,
                     state: ReconcileState::Unreconciled,
                     links: 0,
+                    closing: false,
                     document: None,
                     found: 0,
                 };

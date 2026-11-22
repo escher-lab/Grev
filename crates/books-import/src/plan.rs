@@ -43,6 +43,8 @@ pub struct ImportPlan {
     pub accounts: Vec<(Account, i64)>,
     /// Each with when it was entered.
     pub transactions: Vec<(Transaction, Timestamp)>,
+    /// The transactions GnuCash marked as closing entries.
+    pub closing: Vec<TransactionId>,
     /// What each account's own balance must be once everything is written, debits
     /// positive. Checked after writing.
     pub expected_balances: HashMap<AccountId, i64>,
@@ -151,6 +153,7 @@ pub fn plan(
         drafts: Vec::new(),
         account_ids: HashMap::new(),
         imbalance_accounts: HashMap::new(),
+        closing: Vec::new(),
     };
 
     planner.plan_commodities(book);
@@ -182,6 +185,7 @@ pub fn plan(
         commodities,
         accounts,
         transactions,
+        closing: std::mem::take(&mut planner.closing),
         expected_balances: balances,
         schedules,
         budgets,
@@ -223,6 +227,8 @@ struct Planner<'a> {
     account_ids: HashMap<String, (AccountId, usize)>,
     /// One `Imbalance-<currency>` account per currency, once one is needed.
     imbalance_accounts: HashMap<usize, AccountId>,
+    /// The transactions GnuCash marked as closing entries.
+    closing: Vec<TransactionId>,
 }
 
 impl Planner<'_> {
@@ -690,6 +696,10 @@ impl Planner<'_> {
             split_count += transaction.splits.len() as u64;
             if source.voided {
                 self.notes.add("import.voided", &source.description);
+            }
+            if source.closing {
+                self.notes.add("import.closing", &source.description);
+                self.closing.push(transaction.id);
             }
             transactions.push((transaction, source.entered.unwrap_or(now)));
         }

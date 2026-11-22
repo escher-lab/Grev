@@ -36,7 +36,7 @@ import { toEngineError } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { type Translate, useT } from "../../i18n";
-import { useRegisterRows } from "./data";
+import { ALONE, type RegisterScope, useRegisterRows } from "./data";
 import { draftFromView, emptyDraft } from "./draft";
 import { Editor, type EditorHandle, type EditorState, type FieldName, StateMark } from "./Editor";
 import { COLUMN_NAMES, holdsMoney } from "./kinds";
@@ -55,13 +55,13 @@ interface OpenEdit {
   focus: FieldName;
 }
 
-const COLUMNS = 8;
-
 export function RegisterTable(props: {
   ref?: Ref<RegisterTableHandle>;
   view: RegisterView;
   /** The filter `view` was made with. */
   filter: string;
+  /** Whether the accounts below come too, and which others the transactions must touch. */
+  scope?: RegisterScope;
   /** Every account in the book. */
   accounts: readonly AccountView[];
   onAnnounce: (text: string) => void;
@@ -77,6 +77,11 @@ export function RegisterTable(props: {
   const keysId = useId();
   const names = COLUMN_NAMES[account.kind];
   const money = holdsMoney(account.kind);
+  // With the accounts below it, each row is that account's own and is changed in its own
+  // register: here a row opens in full, and nothing new is entered.
+  const sub = view.subaccounts;
+  const scope = props.scope ?? ALONE;
+  const columns = sub ? 9 : 8;
 
   const postable = useMemo(
     () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
@@ -84,7 +89,7 @@ export function RegisterTable(props: {
   );
   const dataCount = view.matchCount;
   // A placeholder only groups other accounts, so nothing is entered in its register.
-  const entryIndex = account.placeholder ? null : dataCount;
+  const entryIndex = account.placeholder || sub ? null : dataCount;
   const count = dataCount + (entryIndex === null ? 0 : 1);
 
   // --- what is open, and where the cursor is -----------------------------------------
@@ -178,6 +183,7 @@ export function RegisterTable(props: {
     filter,
     items.filter((item) => item.index < dataCount).map((item) => item.index),
     dataCount,
+    scope,
   );
 
   // --- moving the cursor --------------------------------------------------------------
@@ -253,7 +259,7 @@ export function RegisterTable(props: {
     if (!(await leaveEdit())) {
       return;
     }
-    if (!row.simple) {
+    if (!row.simple || sub) {
       // Money moving between currencies is shown, not edited, until investments arrive.
       props.onShowTransaction(row.transactionId);
       return;
@@ -283,7 +289,8 @@ export function RegisterTable(props: {
       await engine.dispatch({
         type: "setCleared",
         transaction: row.transactionId,
-        account: account.id,
+        // With the accounts below, the row is its own account's.
+        account: row.account?.id ?? account.id,
         cleared,
       });
       await queryClient.invalidateQueries({ queryKey: keys.book });
@@ -498,6 +505,8 @@ export function RegisterTable(props: {
         commodity={account.commodity}
         money={money}
         locale={locale}
+        columns={columns}
+        root={sub ? account.path : null}
         measureRef={virtualizer.measureElement}
       />
     );
@@ -509,14 +518,16 @@ export function RegisterTable(props: {
   let reached = headHeight;
   for (const item of items) {
     if (item.start > reached) {
-      bodies.push(<Spacer key={`gap-${item.index}`} height={item.start - reached} />);
+      bodies.push(
+        <Spacer key={`gap-${item.index}`} height={item.start - reached} columns={columns} />,
+      );
     }
     bodies.push(renderItem(item.index, item.key));
     reached = item.end;
   }
   const rest = virtualizer.getTotalSize() + headHeight - reached;
   if (rest > 0) {
-    bodies.push(<Spacer key="rest" height={rest} />);
+    bodies.push(<Spacer key="rest" height={rest} columns={columns} />);
   }
 
   return (
@@ -539,6 +550,7 @@ export function RegisterTable(props: {
           <col className="col-date" />
           <col className="col-number" />
           <col className="col-description" />
+          {sub && <col className="col-account" />}
           <col className="col-account" />
           <col className="col-status" />
           <col className="col-figure" />
@@ -550,6 +562,7 @@ export function RegisterTable(props: {
             <th scope="col">{t("register.column.date")}</th>
             <th scope="col">{t("register.column.number")}</th>
             <th scope="col">{t("register.column.description")}</th>
+            {sub && <th scope="col">{t("register.column.own")}</th>}
             <th scope="col">{t("register.column.account")}</th>
             <th scope="col">{t("register.column.status")}</th>
             <th scope="col" className="num">
@@ -566,7 +579,7 @@ export function RegisterTable(props: {
         {dataCount === 0 && (
           <tbody>
             <tr>
-              <td colSpan={COLUMNS} className="register-empty">
+              <td colSpan={columns} className="register-empty">
                 {filter ? (
                   <>
                     <strong>{t("register.noMatch.title")}</strong> {t("register.noMatch.body")}
@@ -606,11 +619,11 @@ export function RegisterTable(props: {
 }
 
 /** Empty space standing in for rows that are not drawn. */
-function Spacer({ height }: { height: number }) {
+function Spacer({ height, columns }: { height: number; columns: number }) {
   return (
     <tbody className="register-spacer" aria-hidden="true">
       <tr style={{ height }}>
-        <td colSpan={COLUMNS} />
+        <td colSpan={columns} />
       </tr>
     </tbody>
   );
@@ -627,10 +640,15 @@ const RowBody = memo(function RowBody(props: {
   commodity: CommodityView;
   money: boolean;
   locale: string;
+  columns: number;
+  /** With the accounts below shown, the path of the account above them all. */
+  root: string | null;
   measureRef: (element: HTMLTableSectionElement | null) => void;
 }) {
   const t = useT();
-  const { row, index, commodity, locale } = props;
+  const { row, index, locale } = props;
+  // A row of an account below in another commodity shows its amount in that commodity.
+  const commodity = row?.commodity ?? props.commodity;
   const rowProps = {
     "data-row-index": index,
     "aria-rowindex": index + 2,
@@ -642,7 +660,7 @@ const RowBody = memo(function RowBody(props: {
     return (
       <tbody ref={props.measureRef} data-index={index}>
         <tr className="register-row" aria-busy="true" {...rowProps}>
-          <td colSpan={COLUMNS} className="muted">
+          <td colSpan={props.columns} className="muted">
             {t("register.loadingRow")}
           </td>
         </tr>
@@ -669,6 +687,11 @@ const RowBody = memo(function RowBody(props: {
             </span>
           )}
         </td>
+        {props.root !== null && (
+          <td className="register-text">
+            {row.account ? ownName(row.account.path, props.root) : null}
+          </td>
+        )}
         <td data-field="account" className="register-text">
           <OtherSide row={row} t={t} />
         </td>
@@ -682,12 +705,17 @@ const RowBody = memo(function RowBody(props: {
           {!zero && shown.negative && shown.magnitude}
         </td>
         <td className="num">
-          <Figure amount={row.balance} commodity={commodity} />
+          <Figure amount={row.balance} commodity={props.commodity} />
         </td>
       </tr>
     </tbody>
   );
 });
+
+/** An account's path below the account the register is of: Fresh for Expenses:Food:Fresh. */
+function ownName(path: string, root: string): string {
+  return path.startsWith(`${root}:`) ? path.slice(root.length + 1) : path;
+}
 
 function OtherSide({ row, t }: { row: RegisterRow; t: Translate }) {
   switch (row.other.type) {

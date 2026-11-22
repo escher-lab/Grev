@@ -21,6 +21,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (8, include_str!("migrations/0008_budgets.sql")),
     (9, include_str!("migrations/0009_documents.sql")),
     (10, include_str!("migrations/0010_keeping.sql")),
+    (11, include_str!("migrations/0011_reports.sql")),
 ];
 
 /// The schema version this build reads and writes.

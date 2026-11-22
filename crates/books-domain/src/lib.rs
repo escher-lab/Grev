@@ -11,6 +11,7 @@ pub mod budget;
 pub mod commodity;
 pub mod error;
 pub mod id;
+pub mod period;
 pub mod recurrence;
 pub mod transaction;
 
@@ -25,6 +26,7 @@ pub use id::{
     RetentionRuleId, RuleId, ScheduleId, ScheduleSplitId, SplitId, StatementId, StatementLineId,
     TransactionId,
 };
+pub use period::{Compare, DateRange, PeriodError, Preset, Step, YearStart};
 pub use recurrence::{MonthDay, Recurrence, RecurrenceError, Repeat, Weekend};
 pub use transaction::{
     AccountFacts, AccountLookup, ReconcileState, Split, Transaction, TransactionError,

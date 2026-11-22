@@ -123,6 +123,7 @@ fn checking(app: &App) -> Vec<(String, String, String)> {
         filter: String::new(),
         offset: 0,
         limit: 100,
+        ..Default::default()
     })
     .unwrap()
     .rows

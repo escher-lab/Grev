@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "budget",
+  "measure": "flow",
+  "closing": "exclude",
+  "layout": "budget",
+  "sections": [
+    { "id": "income", "accounts": { "kinds": ["income"] }, "sign": "credit" },
+    { "id": "expenses", "accounts": { "kinds": ["expense"] }, "sign": "debit" },
+    {
+      "id": "transfers",
+      "accounts": { "kinds": ["asset", "liability", "equity"] },
+      "sign": "debit"
+    }
+  ],
+  "totals": [{ "id": "net-income", "add": ["income"], "subtract": ["expenses"] }],
+  "tiles": ["income", "expenses", "net-income"]
+}

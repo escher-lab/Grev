@@ -304,6 +304,7 @@ fn a_receipt_linked_to_a_transaction_shows_in_its_register_and_its_history() {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(register.rows[0].documents, 1);

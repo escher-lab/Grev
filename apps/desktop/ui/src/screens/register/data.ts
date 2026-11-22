@@ -10,26 +10,64 @@ import type { RegisterRow } from "../../engine";
 /** Rows per request. A screenful is a few dozen, so one or two pages cover what is shown. */
 export const PAGE_SIZE = 200;
 
-/** What the register's address can say: a filter, in the filter language. */
+/**
+ * What the register's address can say: a filter, in the filter language; whether the
+ * accounts below come too; only the transactions that also touch some accounts, by id, comma
+ * between; and the report whose figure led here.
+ */
 export interface RegisterSearch {
   q?: string;
+  sub?: 1;
+  with?: string;
+  report?: string;
 }
 
 export function readRegisterSearch(search: Record<string, unknown>): RegisterSearch {
-  return typeof search.q === "string" && search.q !== "" ? { q: search.q } : {};
+  const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+  const q = text(search.q);
+  const withAccounts = text(search.with);
+  const report = text(search.report);
+  return {
+    ...(q ? { q } : {}),
+    ...(search.sub === 1 || search.sub === "1" || search.sub === true ? { sub: 1 as const } : {}),
+    ...(withAccounts ? { with: withAccounts } : {}),
+    ...(report ? { report } : {}),
+  };
+}
+
+/** Which rows a register holds, beyond its filter. */
+export interface RegisterScope {
+  subaccounts: boolean;
+  /** Ids, comma between; empty for no limit. */
+  withAccounts: string;
+}
+
+export const ALONE: RegisterScope = { subaccounts: false, withAccounts: "" };
+
+function scopeQuery(scope: RegisterScope) {
+  return {
+    subaccounts: scope.subaccounts,
+    with: scope.withAccounts === "" ? [] : scope.withAccounts.split(","),
+  };
 }
 
 /**
  * The account's figures and the filter's count, without rows, together with the filter
  * they were worked out for.
  */
-export function useRegisterSummary(account: string, filter: string) {
+export function useRegisterSummary(account: string, filter: string, scope: RegisterScope = ALONE) {
   const engine = useEngine();
   return useQuery({
-    queryKey: [...keys.register(account, filter), "summary"],
+    queryKey: [...keys.register(account, filter, scope.subaccounts, scope.withAccounts), "summary"],
     queryFn: async () => ({
       filter,
-      view: await engine.register({ account, filter, offset: 0, limit: 0 }),
+      view: await engine.register({
+        account,
+        filter,
+        offset: 0,
+        limit: 0,
+        ...scopeQuery(scope),
+      }),
     }),
     // While a new filter is worked out, keep showing this account's last answer rather
     // than emptying the screen.
@@ -47,6 +85,7 @@ export function useRegisterRows(
   filter: string,
   indexes: readonly number[],
   count: number,
+  scope: RegisterScope = ALONE,
 ): (index: number) => RegisterRow | undefined {
   const engine = useEngine();
   const wanted = new Set(indexes.map((index) => Math.floor(index / PAGE_SIZE)));
@@ -69,9 +108,19 @@ export function useRegisterRows(
 
   const results = useQueries({
     queries: pages.map((page) => ({
-      queryKey: [...keys.register(account, filter), "page", page],
+      queryKey: [
+        ...keys.register(account, filter, scope.subaccounts, scope.withAccounts),
+        "page",
+        page,
+      ],
       queryFn: () =>
-        engine.register({ account, filter, offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
+        engine.register({
+          account,
+          filter,
+          offset: page * PAGE_SIZE,
+          limit: PAGE_SIZE,
+          ...scopeQuery(scope),
+        }),
       // Pages scrolled past are let go after a minute.
       gcTime: 60_000,
     })),

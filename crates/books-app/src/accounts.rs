@@ -205,6 +205,26 @@ impl AccountIndex {
             .unwrap_or_default()
     }
 
+    /// An account and every account below it, in display order.
+    pub(crate) fn subtree(&self, id: AccountId) -> Vec<AccountId> {
+        let order = self.preorder();
+        let Some(start) = order
+            .iter()
+            .position(|(index, _)| self.rows[*index].account.id == id)
+        else {
+            return Vec::new();
+        };
+        let depth = order[start].1;
+        std::iter::once(id)
+            .chain(
+                order[start + 1..]
+                    .iter()
+                    .take_while(|(_, below)| *below > depth)
+                    .map(|(index, _)| self.rows[*index].account.id),
+            )
+            .collect()
+    }
+
     /// Every account with its depth, parents before their children, siblings in display
     /// order.
     pub(crate) fn in_order(&self) -> Vec<(&AccountRow, u32)> {

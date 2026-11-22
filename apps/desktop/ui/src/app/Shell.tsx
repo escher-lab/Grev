@@ -106,6 +106,7 @@ export function Shell() {
   const inAccounts = path === "/" || path.startsWith("/account/");
   const inInbox = path === "/inbox" || path.startsWith("/inbox/");
   const inDocuments = path === "/documents" || path.startsWith("/documents/");
+  const inReports = path === "/reports" || path.startsWith("/reports/");
   const waiting = book.data?.waitingLines ?? 0;
   const due = book.data?.dueSchedules ?? 0;
   const toReview = book.data?.documentsToReview ?? 0;
@@ -156,6 +157,13 @@ export function Shell() {
           </Link>
           <Link to="/budgets" className="topbar-section">
             {t("nav.budgets")}
+          </Link>
+          <Link
+            to="/reports"
+            className="topbar-section"
+            aria-current={inReports ? "page" : undefined}
+          >
+            {t("nav.reports")}
           </Link>
           <Link to="/history" className="topbar-section">
             {t("nav.history")}

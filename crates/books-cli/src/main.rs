@@ -13,18 +13,19 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
     AccountKind, AccountsView, AddDocuments, AddedDocuments, BookView, BudgetInput,
-    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, Command,
-    CommandResult, CreateAccount, DocumentFile, DocumentIds, DocumentKind, DocumentOrigin,
-    DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
+    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, ColumnKind,
+    Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
+    DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
     FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
     InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
     ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery,
-    RegisterView, RepeatView, ReviewStatus, ScheduleDay, SchedulesView, StatementFile,
-    StatementReading, TargetId, VerifyView,
+    RegisterView, RepeatView, ReportBy, ReportCompare, ReportLayout, ReportMeasure, ReportQuery,
+    ReportRowKind, ReportView, ReviewStatus, ScheduleDay, SchedulesView, SetYearStart,
+    StatementFile, StatementReading, TargetId, VerifyView,
 };
 use books_app::{
-    App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, StatementSpec,
-    typescript_bindings,
+    App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
+    StatementSpec, typescript_bindings,
 };
 use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -198,6 +199,7 @@ enum Commands {
     },
     /// Make a book of made-up household transactions, every one through Assets:Checking,
     /// for measuring speed and for showing the app. The same seed makes the same book.
+    /// With --spread, a household with a small business, over many accounts and years.
     Sample {
         /// The folder to create the new book in.
         dir: PathBuf,
@@ -206,6 +208,12 @@ enum Commands {
         transactions: u32,
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// Spread over some ninety accounts and several years, for reports.
+        #[arg(long)]
+        spread: bool,
+        /// With --spread, over how many years, ending today.
+        #[arg(long, default_value_t = 8, requires = "spread")]
+        years: u16,
     },
     /// List an account's transactions with the balance after each.
     Register {
@@ -327,6 +335,59 @@ enum Commands {
         #[arg(long, requires = "create")]
         from_last_year: bool,
     },
+    /// Work out a statement: balance-sheet, income-statement, cash-flow, trial-balance or
+    /// budget. Without dates, a balance is today's and a flow is this financial year's.
+    Report {
+        dir: PathBuf,
+        /// Which statement.
+        report: String,
+        /// Dates by name: today, this-month, last-month, this-quarter, last-quarter,
+        /// this-year, last-year, year-to-date or last-12-months.
+        #[arg(long, value_enum, conflicts_with_all = ["from", "to", "on"])]
+        period: Option<PresetArgument>,
+        /// The first date, as YYYY-MM-DD.
+        #[arg(long)]
+        from: Option<String>,
+        /// The last date, as YYYY-MM-DD.
+        #[arg(long)]
+        to: Option<String>,
+        /// For a balance, the one date, as YYYY-MM-DD.
+        #[arg(long, conflicts_with_all = ["from", "to"])]
+        on: Option<String>,
+        /// A column for each month, quarter or year of the dates.
+        #[arg(long, value_enum)]
+        by: Option<PeriodArgument>,
+        /// Set one column against the period before, or the same dates a year before.
+        #[arg(long, value_enum)]
+        compare: Option<CompareArgument>,
+        /// Show this many levels of accounts.
+        #[arg(long)]
+        depth: Option<u32>,
+        /// Show accounts with nothing too.
+        #[arg(long)]
+        zero: bool,
+        /// Only what the register's filter keeps, such as "amount>50".
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// For the cash flow, an account that counts as cash. Give it once for each.
+        #[arg(long)]
+        cash: Vec<String>,
+        /// For the budget report, the budget, by name or id.
+        #[arg(long)]
+        budget: Option<String>,
+        /// Count from this day, as YYYY-MM-DD, instead of today.
+        #[arg(long)]
+        today: Option<String>,
+        /// Say how long the engine took.
+        #[arg(long)]
+        time: bool,
+    },
+    /// Show the day the financial year starts on, or set it, as MM-DD.
+    YearStart {
+        dir: PathBuf,
+        /// The month and day, such as 04-06.
+        start: Option<String>,
+    },
     /// Write the TypeScript definitions of the engine's commands and queries.
     Bindings {
         /// The file to write. Prints to the terminal if left out.
@@ -392,6 +453,42 @@ impl From<DocumentKindArgument> for DocumentKind {
             DocumentKindArgument::Other => DocumentKind::Other,
         }
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PresetArgument {
+    Today,
+    ThisMonth,
+    LastMonth,
+    ThisQuarter,
+    LastQuarter,
+    ThisYear,
+    LastYear,
+    YearToDate,
+    #[value(name = "last-12-months")]
+    Last12Months,
+}
+
+impl From<PresetArgument> for DatePreset {
+    fn from(preset: PresetArgument) -> Self {
+        match preset {
+            PresetArgument::Today => DatePreset::Today,
+            PresetArgument::ThisMonth => DatePreset::ThisMonth,
+            PresetArgument::LastMonth => DatePreset::LastMonth,
+            PresetArgument::ThisQuarter => DatePreset::ThisQuarter,
+            PresetArgument::LastQuarter => DatePreset::LastQuarter,
+            PresetArgument::ThisYear => DatePreset::ThisYear,
+            PresetArgument::LastYear => DatePreset::LastYear,
+            PresetArgument::YearToDate => DatePreset::YearToDate,
+            PresetArgument::Last12Months => DatePreset::Last12Months,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CompareArgument {
+    Previous,
+    Year,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -828,6 +925,36 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             dir,
             transactions,
             seed,
+            spread: true,
+            years,
+        } => {
+            let started = std::time::Instant::now();
+            App::create_spread_sample(
+                dir,
+                &SpreadSpec {
+                    transactions: *transactions,
+                    years: *years,
+                    seed: *seed,
+                    until: jiff::ZonedDateTime::now().date(),
+                },
+                identity()?,
+            )?;
+            let seconds = started.elapsed().as_secs_f64();
+            print(json, &seconds, || {
+                format!(
+                    "Made a sample book in {} with about {} transactions over {} years and some ninety accounts, in {seconds:.1} s.
+",
+                    dir.display(),
+                    transactions,
+                    years
+                )
+            });
+        }
+        Commands::Sample {
+            dir,
+            transactions,
+            seed,
+            ..
         } => {
             let spec = SampleSpec {
                 transactions: *transactions,
@@ -863,6 +990,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 filter: filter.clone(),
                 offset,
                 limit: *limit,
+                ..Default::default()
             };
             // The latest rows: find how many there are, then read the last of them.
             let count = app.register_view(&query(0))?.match_count;
@@ -1086,6 +1214,89 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     let view = app.budgets_view()?;
                     print(json, &view, || render_budgets(&view));
                 }
+            }
+        }
+        Commands::Report {
+            dir,
+            report,
+            period,
+            from,
+            to,
+            on,
+            by,
+            compare,
+            depth,
+            zero,
+            filter,
+            cash,
+            budget,
+            today,
+            time,
+        } => {
+            let app = open(dir)?;
+            let budget = match budget {
+                Some(wanted) => {
+                    let wanted = wanted.trim().to_lowercase();
+                    Some(
+                        app.budgets_view()?
+                            .budgets
+                            .into_iter()
+                            .find(|found| found.id == wanted || found.name.to_lowercase() == wanted)
+                            .ok_or_else(|| Failure::usage("no budget has that name or id"))?
+                            .id,
+                    )
+                }
+                None => None,
+            };
+            let query = ReportQuery {
+                report: report.clone(),
+                preset: period.map(Into::into),
+                from: from.clone(),
+                to: on.clone().or_else(|| to.clone()),
+                by: match by {
+                    None => ReportBy::One,
+                    Some(PeriodArgument::Month) => ReportBy::Month,
+                    Some(PeriodArgument::Quarter) => ReportBy::Quarter,
+                    Some(PeriodArgument::Year) => ReportBy::Year,
+                },
+                compare: match compare {
+                    None => ReportCompare::Nothing,
+                    Some(CompareArgument::Previous) => ReportCompare::Previous,
+                    Some(CompareArgument::Year) => ReportCompare::Year,
+                },
+                depth: *depth,
+                zero: *zero,
+                filter: filter.clone(),
+                cash: cash.clone(),
+                budget,
+                today: today.clone(),
+            };
+            let started = std::time::Instant::now();
+            let view = app.statement_view(&query)?;
+            let seconds = started.elapsed().as_secs_f64();
+            print(json, &view, || {
+                let mut text = render_report(&view);
+                if *time {
+                    let _ = writeln!(text, "\nWorked out in {:.1} ms.", seconds * 1000.0);
+                }
+                text
+            });
+        }
+        Commands::YearStart { dir, start } => {
+            let mut app = open(dir)?;
+            if let Some(start) = start {
+                let outcome = app.dispatch(Command::SetYearStart(SetYearStart {
+                    year_start: start.clone(),
+                }))?;
+                print(json, &outcome, || render_outcome(&outcome));
+            } else {
+                let view = app.reports_view()?;
+                print(json, &view, || {
+                    format!(
+                        "The financial year starts on {} (month-day).\n",
+                        view.year_start
+                    )
+                });
             }
         }
         Commands::SampleStatement {
@@ -1423,6 +1634,104 @@ fn render_inbox(view: &InboxView) -> String {
             out,
             "{}  {:>12}  {:<32}  {:<10}  {}",
             row.date, row.amount, row.payee, level, proposal
+        );
+    }
+    out
+}
+
+/// A statement as a plain table: each row's name, indented by its level, and its figures
+/// under each column's dates.
+fn render_report(view: &ReportView) -> String {
+    let mut out = String::new();
+    let dates = match &view.from {
+        Some(from) => format!("{from} to {}", view.to),
+        None => format!("on {}", view.to),
+    };
+    let _ = writeln!(
+        out,
+        "{}, {dates}, in {}.\n",
+        view.report, view.currency.code
+    );
+    if view.layout == ReportLayout::Budget && view.budget.is_none() {
+        out.push_str("No budgets yet.\n");
+        return out;
+    }
+    let heads: Vec<String> = view
+        .columns
+        .iter()
+        .map(|column| match column.kind {
+            ColumnKind::Period if view.measure == ReportMeasure::Balance => column.to.clone(),
+            ColumnKind::Period => format!("{}..{}", column.from, column.to),
+            ColumnKind::Total => "Total".to_owned(),
+            ColumnKind::Compare if view.measure == ReportMeasure::Balance => column.to.clone(),
+            ColumnKind::Compare => format!("{}..{}", column.from, column.to),
+            ColumnKind::Change => "Change".to_owned(),
+            ColumnKind::Debit => "Debit".to_owned(),
+            ColumnKind::Credit => "Credit".to_owned(),
+            ColumnKind::Planned => format!("Planned {}", column.period.map_or(0, |p| p + 1)),
+            ColumnKind::Actual => format!("Actual {}", column.period.map_or(0, |p| p + 1)),
+            ColumnKind::Difference => format!("Left {}", column.period.map_or(0, |p| p + 1)),
+        })
+        .collect();
+    let rows: Vec<(String, Vec<String>)> = view
+        .rows
+        .iter()
+        .map(|row| {
+            let name = match (&row.account, row.kind) {
+                (Some(account), _) => format!(
+                    "{}{}",
+                    "  ".repeat(row.depth as usize + 1),
+                    account.path.rsplit(':').next().unwrap_or_default()
+                ),
+                (None, ReportRowKind::Section) => row.key.clone(),
+                (None, ReportRowKind::Total) => format!("Total {}", row.key),
+                (None, ReportRowKind::Check) => format!("Check: {}", row.key),
+                (None, _) => format!("  {}", row.key),
+            };
+            let figures = row
+                .figures
+                .iter()
+                .map(|figure| figure.clone().unwrap_or_default())
+                .collect();
+            (name, figures)
+        })
+        .collect();
+    let name_width = widest(rows.iter().map(|row| row.0.as_str()).chain([""]));
+    let figure_width = widest(
+        rows.iter()
+            .flat_map(|row| row.1.iter().map(String::as_str))
+            .chain(heads.iter().map(String::as_str)),
+    );
+    let _ = write!(out, "{:<name_width$}", "");
+    for head in &heads {
+        let _ = write!(out, "  {head:>figure_width$}");
+    }
+    out.push('\n');
+    for (name, figures) in &rows {
+        let _ = write!(out, "{name:<name_width$}");
+        for figure in figures {
+            let _ = write!(out, "  {figure:>figure_width$}");
+        }
+        out.push('\n');
+    }
+    for left_out in &view.notes.left_out {
+        let _ = writeln!(
+            out,
+            "\n{} account(s) in {} are not added into the totals.",
+            left_out.accounts, left_out.commodity.code
+        );
+    }
+    if view.notes.closing_left_out {
+        out.push_str("\nClosing entries in these dates are left out.\n");
+    }
+    if view.notes.cash_lines_left_out {
+        out.push_str("\nOpening and closing cash are not shown under a filter.\n");
+    }
+    if !view.notes.ignored.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nNot understood, and left out of the filter: {}",
+            view.notes.ignored.join(" ")
         );
     }
     out
@@ -1824,6 +2133,12 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::BudgetEdited(_) => format!("Changed the budget `{detail}`.\n"),
         CommandResult::BudgetDeleted(_) => format!("Deleted the budget `{detail}`.\n"),
         CommandResult::BudgetAmountsSet(_) => format!("Changed the budget for `{detail}`.\n"),
+        CommandResult::YearStartSet(set) => {
+            format!(
+                "The financial year now starts on {} (month-day).\n",
+                set.year_start
+            )
+        }
         CommandResult::DocumentsAdded(added) => render_added(added),
         CommandResult::DocumentEdited(_) => format!("Changed the document `{detail}`.\n"),
         CommandResult::DocumentLinked(_) => format!("Linked the document `{detail}`.\n"),

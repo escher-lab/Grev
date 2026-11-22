@@ -57,6 +57,7 @@ fn checking(app: &App, limit: u32) -> RegisterView {
         filter: String::new(),
         offset: 0,
         limit,
+        ..Default::default()
     })
     .unwrap()
 }
@@ -76,6 +77,7 @@ fn every_transaction_runs_through_checking_and_the_book_is_sound() {
             filter: String::new(),
             offset: 1_999,
             limit: 1,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(latest.rows[0].date, "2026-11-17");

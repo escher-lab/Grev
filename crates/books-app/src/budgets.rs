@@ -23,6 +23,7 @@ use crate::api::{
 };
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
+use crate::reports::Rules;
 
 impl App {
     /// Every budget, by name.
@@ -57,7 +58,7 @@ impl App {
         let book = self.book()?;
         let index = AccountIndex::load(self.store.read())?;
         let base = index.commodity(book.base_currency)?;
-        let flows = self.store.read().flows(from, to)?;
+        let flows = self.flows_between(&index, from, to)?;
         // What is planned for each account over the periods shown, debits positive.
         let planned: HashMap<AccountId, i128> = budget
             .lines
@@ -69,7 +70,7 @@ impl App {
                 (line.account, total)
             })
             .collect();
-        let actual = |id: AccountId| i128::from(flows.get(&id).copied().unwrap_or(0));
+        let actual = |id: AccountId| flows.get(&id).copied().unwrap_or(0);
 
         let order = index.in_order();
         // An account is shown for itself when the budget plans for it, or when it is one
@@ -374,8 +375,8 @@ impl App {
         else {
             return Ok(Vec::new());
         };
-        let flows = self.store.read().flows(from, to)?;
         let index = AccountIndex::load(self.store.read())?;
+        let flows = self.flows_between(&index, from, to)?;
         let months = i128::from(periods.period().months());
 
         let mut lines = Vec::new();
@@ -389,7 +390,7 @@ impl App {
             };
             let places = index.commodity(account.commodity)?.scale.places();
             let unit = 10_i128.pow(u32::from(places));
-            let per_period = rounded_division(i128::from(*total) * months, 12 * unit) * unit;
+            let per_period = rounded_division(*total * months, 12 * unit) * unit;
             if per_period == 0 {
                 continue;
             }
@@ -408,6 +409,30 @@ impl App {
             });
         }
         Ok(lines)
+    }
+
+    /// What each account's splits add up to from one date to another, closing entries left
+    /// out, as the reports work it out. Accounts with nothing are left out.
+    fn flows_between(
+        &self,
+        index: &AccountIndex,
+        from: Date,
+        to: Date,
+    ) -> Result<HashMap<AccountId, i128>, AppError> {
+        let figures = self.flows(
+            index,
+            &[books_domain::DateRange { from, to }],
+            &Rules {
+                skip_closing: true,
+                filter: "",
+                through: None,
+            },
+        )?;
+        Ok(figures
+            .into_iter()
+            .map(|(account, figures)| (account, figures[0]))
+            .filter(|(_, total)| *total != 0)
+            .collect())
     }
 
     fn stored_budget(&self, id: BudgetId) -> Result<BudgetRow, AppError> {
@@ -449,7 +474,7 @@ fn first_of_month(text: &str) -> Result<Date, AppError> {
     })
 }
 
-fn summary(row: &BudgetRow) -> BudgetSummary {
+pub(crate) fn summary(row: &BudgetRow) -> BudgetSummary {
     BudgetSummary {
         id: row.id.to_string(),
         name: row.name.clone(),

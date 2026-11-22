@@ -27,6 +27,9 @@ import { StatementsScreen } from "../screens/inbox/StatementsScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
+import { readReportSearch } from "../screens/reports/data";
+import { ReportScreen } from "../screens/reports/ReportScreen";
+import { ReportsScreen } from "../screens/reports/ReportsScreen";
 import { SchedulesScreen } from "../screens/schedules/SchedulesScreen";
 import { Shell } from "./Shell";
 
@@ -130,6 +133,21 @@ const keepingDocumentsRoute = createRoute({
   component: KeepingDocuments,
 });
 
+/** Every report there is. */
+const reportsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports",
+  component: ReportsScreen,
+});
+
+/** One report, with its dates, columns, filter and the rest in the address. */
+const reportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/$report",
+  validateSearch: readReportSearch,
+  component: ReportScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -148,6 +166,8 @@ const routeTree = rootRoute.addChildren([
   documentsRoute,
   allDocumentsRoute,
   keepingDocumentsRoute,
+  reportsRoute,
+  reportRoute,
   historyRoute,
 ]);
 

@@ -16,7 +16,9 @@
 //! - **`money:in`** and **`money:out`** keep amounts that went into the account, or out of
 //!   it: debits and credits, as a bank account sees them.
 //! - In a register, **`document:yes`** and **`document:no`** keep transactions with a
-//!   document linked, or without one: spending with no receipt.
+//!   document linked, or without one: spending with no receipt. **`closing:no`** leaves out
+//!   closing entries, the year-end transactions that move income and expenses into equity, as
+//!   an income statement does; **`closing:yes`** keeps only them.
 //! - For documents, **`kind:receipt`** (or invoice, credit_note, statement, contract,
 //!   other), **`supplier:grocer`**, **`state:waiting`** (or filed, superseded) and
 //!   **`linked:no`** or **`linked:yes`**. `amount` is the total, and `from:` and `to:` the
@@ -48,7 +50,9 @@ impl Language {
                 key,
                 "account" | "amount" | "from" | "to" | "state" | "money"
             ),
-            Language::Register => Language::Lines.knows(key) || key == "document",
+            Language::Register => {
+                Language::Lines.knows(key) || key == "document" || key == "closing"
+            }
             Language::Documents => matches!(
                 key,
                 "amount" | "from" | "to" | "state" | "kind" | "supplier" | "linked"
@@ -60,6 +64,7 @@ impl Language {
 /// Every key some list understands. Another word before a colon is part of a word.
 const KEYS: &[&str] = &[
     "account", "amount", "from", "to", "state", "money", "document", "kind", "supplier", "linked",
+    "closing",
 ];
 
 /// The most words whose finding in a document's text a candidate can carry.
@@ -115,6 +120,8 @@ pub(crate) struct Filter {
     directions: Vec<i64>,
     /// Whether something is linked: a document to a transaction, or a document to anything.
     linked: Vec<bool>,
+    /// Whether a transaction is a closing entry.
+    closing: Vec<bool>,
     kinds: Vec<DocumentKind>,
     suppliers: Vec<String>,
     document_states: Vec<DocumentState>,
@@ -136,6 +143,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) state: ReconcileState,
     /// How many documents a transaction has, or how many things a document is linked to.
     pub(crate) links: u32,
+    /// Whether the transaction is a closing entry.
+    pub(crate) closing: bool,
     /// A document's own facts, where documents are filtered.
     pub(crate) document: Option<DocumentFacts<'a>>,
     /// Which words were found in a document's text, each by its place among the filter's
@@ -159,6 +168,16 @@ impl Filter {
         filter
     }
 
+    /// Whether it has words to look for, so that the text a candidate carries matters.
+    pub(crate) fn has_words(&self) -> bool {
+        !self.words.is_empty()
+    }
+
+    /// Whether it has `account:` terms, so that the other accounts a candidate carries matter.
+    pub(crate) fn has_accounts(&self) -> bool {
+        !self.accounts.is_empty()
+    }
+
     /// Whether the filter keeps everything.
     pub(crate) fn is_empty(&self) -> bool {
         self.words.is_empty()
@@ -169,6 +188,7 @@ impl Filter {
             && self.states.is_empty()
             && self.directions.is_empty()
             && self.linked.is_empty()
+            && self.closing.is_empty()
             && self.kinds.is_empty()
             && self.suppliers.is_empty()
             && self.document_states.is_empty()
@@ -228,6 +248,7 @@ impl Filter {
             && (self.states.is_empty() || self.states.contains(&candidate.state))
             && (self.directions.is_empty() || self.directions.contains(&candidate.direction))
             && (self.linked.is_empty() || self.linked.contains(&(candidate.links > 0)))
+            && (self.closing.is_empty() || self.closing.contains(&candidate.closing))
             && (self.kinds.is_empty()
                 || document.is_some_and(|facts| self.kinds.contains(&facts.kind)))
             && self.suppliers.iter().all(|wanted| {
@@ -265,6 +286,7 @@ impl Filter {
                             }
                             "state" => self.add_state(value),
                             "document" | "linked" => self.add_linked(value),
+                            "closing" => self.add_closing(value),
                             "kind" => self.add_kind(value),
                             _ => self.add_supplier(value),
                         }
@@ -295,6 +317,18 @@ impl Filter {
         };
         if !self.linked.contains(&linked) {
             self.linked.push(linked);
+        }
+        true
+    }
+
+    fn add_closing(&mut self, value: &str) -> bool {
+        let closing = match value.trim().to_lowercase().as_str() {
+            "yes" | "y" | "true" => true,
+            "no" | "n" | "false" => false,
+            _ => return false,
+        };
+        if !self.closing.contains(&closing) {
+            self.closing.push(closing);
         }
         true
     }
@@ -373,20 +407,22 @@ impl Filter {
         }
     }
 
+    /// Like every term, each `from:` must hold, so the latest one given counts.
     fn add_from(&mut self, value: &str) -> bool {
         match period(value) {
             Some((first, _)) => {
-                self.from = Some(first);
+                self.from = Some(self.from.map_or(first, |from| from.max(first)));
                 true
             }
             None => false,
         }
     }
 
+    /// Each `to:` must hold too, so the earliest one given counts.
     fn add_to(&mut self, value: &str) -> bool {
         match period(value) {
             Some((_, last)) => {
-                self.to = Some(last);
+                self.to = Some(self.to.map_or(last, |to| to.min(last)));
                 true
             }
             None => false,
@@ -514,6 +550,7 @@ mod tests {
             date: row.date,
             state: row.state,
             links: 0,
+            closing: false,
             document: None,
             found: 0,
         })
@@ -576,6 +613,9 @@ mod tests {
         assert!(keeps(&parse("from:2026 to:2026"), &shop()));
         assert!(!keeps(&parse("from:2026-04"), &shop()));
         assert!(!keeps(&parse("to:2026-02"), &shop()));
+        // Every term must hold: a second `from:` or `to:` narrows, never widens.
+        assert!(!keeps(&parse("from:2026-03-15 from:2026-01"), &shop()));
+        assert!(!keeps(&parse("to:2026-03-13 to:2026-12"), &shop()));
         assert_eq!(
             period("2024-02"),
             Some((Date::constant(2024, 2, 1), Date::constant(2024, 2, 29)))
@@ -637,6 +677,7 @@ mod tests {
             date: Date::constant(2026, 3, 14),
             state: ReconcileState::Unreconciled,
             links,
+            closing: false,
             document: Some(DocumentFacts {
                 kind: DocumentKind::Receipt,
                 state: DocumentState::Filed,

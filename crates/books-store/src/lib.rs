@@ -21,6 +21,7 @@ mod keeping;
 mod originals;
 mod queries;
 mod reconciliations;
+mod reports;
 mod schedules;
 mod schema;
 mod statements;
@@ -45,6 +46,7 @@ pub use queries::{
 pub use reconciliations::{
     ReconciliationRow, ReconciliationSummary, SplitState, UnreconciledSplit,
 };
+pub use reports::{LedgerSplit, LedgerTransaction, MonthTotal, Total};
 pub use schedules::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
 pub use statements::{

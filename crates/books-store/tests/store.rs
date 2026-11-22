@@ -7,7 +7,7 @@ use books_domain::{
     Account, AccountId, AccountKind, Amount, BookId, ChangeSetId, Commodity, CommodityId,
     CommodityKind, CsvLayoutId, Date, DocumentId, DocumentLinkId, ReconcileState, ReconciliationId,
     RemovedOriginalId, RetentionRuleId, RuleId, Scale, Split, SplitId, StatementId,
-    StatementLineId, Transaction, TransactionId,
+    StatementLineId, Transaction, TransactionId, YearStart,
 };
 use books_store::{
     ChangeKind, ChangeOp, Committed, CountedFrom, CsvLayoutRow, Direction, DocumentKind,
@@ -733,6 +733,239 @@ fn kept_balances_follow_every_edit_and_undo_and_a_wrong_one_is_detected() {
 }
 
 #[test]
+fn monthly_totals_follow_dates_accounts_and_closing_marks_and_a_wrong_one_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut book = fixture_in(Store::create(dir.path()).unwrap());
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let mut shop = book.transaction(
+        "Shop",
+        &[(checking, -5_420, -5_420), (groceries, 5_420, 5_420)],
+    );
+    shop.post_date = Date::constant(2026, 1, 31);
+    book.try_post(&shop).unwrap();
+    book.transfer("Pay", salary, checking, 250_000);
+    let month = |book: &Fixture, account: AccountId, year: i16, month: i8| {
+        book.store
+            .read()
+            .month_totals(
+                Date::constant(year, month, 1),
+                Date::constant(year, month, 1),
+            )
+            .unwrap()
+            .into_iter()
+            .filter(|total| total.account == account)
+            .map(|total| (total.quantity, total.closing))
+            .next()
+            .unwrap_or_default()
+    };
+    assert_eq!(month(&book, groceries, 2026, 1), (5_420, 0));
+    assert_eq!(month(&book, checking, 2026, 11), (250_000, 0));
+
+    // Moved into February: January empties and February takes it.
+    let mut moved = shop.clone();
+    moved.post_date = Date::constant(2026, 2, 1);
+    book.try_edit(&moved).unwrap();
+    assert_eq!(month(&book, groceries, 2026, 1), (0, 0));
+    assert_eq!(month(&book, groceries, 2026, 2), (5_420, 0));
+    book.assert_healthy();
+
+    // Marked as a closing entry: its part is kept apart, and undo takes the mark back.
+    let new = book.clock.change("transaction.closing", "Shop");
+    book.store
+        .write(&new, |writer| writer.set_closing(shop.id, true))
+        .unwrap();
+    assert_eq!(month(&book, groceries, 2026, 2), (5_420, 5_420));
+    assert!(
+        book.store
+            .read()
+            .transaction(shop.id)
+            .unwrap()
+            .unwrap()
+            .closing
+    );
+    book.assert_healthy();
+    assert!(book.undo());
+    assert_eq!(month(&book, groceries, 2026, 2), (5_420, 0));
+    assert!(book.undo());
+    assert_eq!(month(&book, groceries, 2026, 1), (5_420, 0));
+    book.assert_healthy();
+
+    // Someone changes a kept total behind the store's back.
+    let outsider = rusqlite::Connection::open(dir.path().join(Store::DATABASE_FILE)).unwrap();
+    outsider
+        .execute(
+            "UPDATE account_month SET quantity = quantity + 1 WHERE month = '2026-01'",
+            [],
+        )
+        .unwrap();
+    drop(outsider);
+    let problems = book.store.verify().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| matches!(problem, Problem::MonthOutOfStep { .. })),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn the_financial_year_is_kept_with_the_book_and_undone_like_anything_else() {
+    let mut book = fixture();
+    let read = |book: &Fixture| book.store.read().book().unwrap().unwrap().year_start;
+    assert_eq!(read(&book), YearStart::JANUARY);
+    let april = YearStart::parse("04-06").unwrap();
+    let new = book.clock.change("book.year_start", "04-06");
+    book.store
+        .write(&new, |writer| writer.set_year_start(april))
+        .unwrap();
+    assert_eq!(read(&book), april);
+    assert!(book.undo());
+    assert_eq!(read(&book), YearStart::JANUARY);
+}
+
+#[derive(Clone, Debug)]
+enum MonthAction {
+    Post {
+        month: i8,
+        day: i8,
+        from: usize,
+        to: usize,
+        amount: i64,
+    },
+    Move {
+        which: usize,
+        month: i8,
+    },
+    Retarget {
+        which: usize,
+        to: usize,
+        amount: i64,
+    },
+    Delete {
+        which: usize,
+    },
+    Closing {
+        which: usize,
+        closing: bool,
+    },
+    Undo,
+    Redo,
+}
+
+fn month_action() -> impl Strategy<Value = MonthAction> {
+    prop_oneof![
+        4 => (1..=12_i8, 1..=28_i8, 0..4_usize, 0..4_usize, 1..1_000_000_i64).prop_map(
+            |(month, day, from, to, amount)| MonthAction::Post { month, day, from, to, amount }
+        ),
+        2 => (0..8_usize, 1..=12_i8).prop_map(|(which, month)| MonthAction::Move { which, month }),
+        2 => (0..8_usize, 0..4_usize, 1..1_000_000_i64)
+            .prop_map(|(which, to, amount)| MonthAction::Retarget { which, to, amount }),
+        1 => (0..8_usize).prop_map(|which| MonthAction::Delete { which }),
+        1 => (0..8_usize, any::<bool>())
+            .prop_map(|(which, closing)| MonthAction::Closing { which, closing }),
+        2 => Just(MonthAction::Undo),
+        1 => Just(MonthAction::Redo),
+    ]
+}
+
+impl Fixture {
+    /// A transaction posted earlier, as it now stands, if it still exists.
+    fn still(&self, posted: &[TransactionId], which: usize) -> Option<Transaction> {
+        let id = posted.get(which).copied()?;
+        Some(self.store.read().transaction(id).unwrap()?.transaction)
+    }
+
+    fn act(&mut self, action: &MonthAction, posted: &mut Vec<TransactionId>) {
+        let accounts = [self.checking, self.savings, self.groceries, self.salary];
+        match action {
+            MonthAction::Post {
+                month,
+                day,
+                from,
+                to,
+                amount,
+            } => {
+                let mut transaction = self.transaction(
+                    "Move",
+                    &[
+                        (accounts[*to], *amount, *amount),
+                        (accounts[*from], -amount, -amount),
+                    ],
+                );
+                transaction.post_date = Date::constant(2025, *month, *day);
+                self.try_post(&transaction).unwrap();
+                posted.push(transaction.id);
+            }
+            MonthAction::Move { which, month } => {
+                if let Some(mut moved) = self.still(posted, *which) {
+                    moved.post_date = Date::constant(2025, *month, 15);
+                    self.try_edit(&moved).unwrap();
+                }
+            }
+            MonthAction::Retarget { which, to, amount } => {
+                if let Some(mut changed) = self.still(posted, *which) {
+                    changed.splits[0].account = accounts[*to];
+                    changed.splits[0].value = Amount::from_minor(*amount);
+                    changed.splits[0].quantity = Amount::from_minor(*amount);
+                    changed.splits[1].value = Amount::from_minor(-amount);
+                    changed.splits[1].quantity = Amount::from_minor(-amount);
+                    self.try_edit(&changed).unwrap();
+                }
+            }
+            MonthAction::Delete { which } => {
+                if let Some(gone) = self.still(posted, *which) {
+                    let new = self.clock.change("transaction.delete", "Move");
+                    self.store
+                        .write(&new, |writer| writer.delete_transaction(gone.id))
+                        .unwrap();
+                }
+            }
+            MonthAction::Closing { which, closing } => {
+                if let Some(marked) = self.still(posted, *which) {
+                    let new = self.clock.change("transaction.closing", "Move");
+                    self.store
+                        .write(&new, |writer| writer.set_closing(marked.id, *closing))
+                        .unwrap();
+                }
+            }
+            // Undo stops short of the book's creation, which is not what this is about.
+            MonthAction::Undo => {
+                let target = self.store.read().undo_target().unwrap();
+                if target.is_some_and(|set| set.command != "book.create") {
+                    self.undo();
+                }
+            }
+            MonthAction::Redo => {
+                self.redo();
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Whatever is posted, moved between months, changed, deleted, marked as a closing entry,
+    /// undone or redone, every kept monthly total is what the splits add up to.
+    #[test]
+    fn monthly_totals_always_equal_the_splits(
+        actions in proptest::collection::vec(month_action(), 1..30),
+    ) {
+        let mut book = fixture();
+        let mut posted = Vec::new();
+        for action in &actions {
+            book.act(action, &mut posted);
+            prop_assert_eq!(
+                book.store.verify().unwrap(),
+                Vec::<Problem>::new(),
+                "after {:?}",
+                action
+            );
+        }
+    }
+}
+
+#[test]
 fn removing_a_change_set_from_the_middle_of_history_is_detected() {
     let dir = tempfile::tempdir().unwrap();
     let mut book = fixture_in(Store::create(dir.path()).unwrap());
@@ -1291,24 +1524,41 @@ fn rows(conn: &rusqlite::Connection, sql: &str) -> Vec<Vec<Value>> {
         .unwrap()
 }
 
-/// Every row of every table that makes up the book. A table that an earlier version did
-/// not have yet reads as empty, as it is just after the upgrade makes it.
-fn book_rows(conn: &rusqlite::Connection) -> Vec<Vec<Vec<Value>>> {
+/// The columns each table that makes up the book has, in order; none for a table it does
+/// not have yet.
+fn book_columns(conn: &rusqlite::Connection) -> Vec<Vec<String>> {
     TRACKED_TABLES
         .iter()
         .map(|table| {
-            let exists: bool = conn
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-                    [table],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            if exists {
-                rows(conn, &format!("SELECT * FROM \"{table}\" ORDER BY id"))
-            } else {
-                Vec::new()
+            conn.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")
+                .unwrap()
+                .query_map([table], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        })
+        .collect()
+}
+
+/// Every row of every table that makes up the book, each with the columns given for its
+/// table, so that a book upgraded since can be compared with what it held before. A table
+/// with no columns given reads as empty, as it is just after the upgrade makes it.
+fn book_rows(conn: &rusqlite::Connection, columns: &[Vec<String>]) -> Vec<Vec<Vec<Value>>> {
+    TRACKED_TABLES
+        .iter()
+        .zip(columns)
+        .map(|(table, columns)| {
+            if columns.is_empty() {
+                return Vec::new();
             }
+            let list: Vec<String> = columns
+                .iter()
+                .map(|column| format!("\"{column}\""))
+                .collect();
+            rows(
+                conn,
+                &format!("SELECT {} FROM \"{table}\" ORDER BY id", list.join(", ")),
+            )
         })
         .collect()
 }
@@ -1317,10 +1567,12 @@ fn book_rows(conn: &rusqlite::Connection) -> Vec<Vec<Vec<Value>>> {
 fn a_book_from_schema_version_three_upgrades_with_its_history_and_seals_intact() {
     let dir = version_three_book("");
     let file = dir.path().join(Store::DATABASE_FILE);
-    let (book, sets, changes) = {
+    let (columns, book, sets, changes) = {
         let old = rusqlite::Connection::open(&file).unwrap();
+        let columns = book_columns(&old);
         (
-            book_rows(&old),
+            columns.clone(),
+            book_rows(&old, &columns),
             rows(&old, "SELECT * FROM change_set ORDER BY seq"),
             rows(
                 &old,
@@ -1341,8 +1593,17 @@ fn a_book_from_schema_version_three_upgrades_with_its_history_and_seals_intact()
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
     // The book and its change sets are untouched, and every change is where it was, in
-    // the same change set, now named by its position.
-    assert_eq!(book_rows(&new), book);
+    // the same change set, now named by its position. Columns added since hold their
+    // defaults: no closing entries, and a financial year from 1 January.
+    assert_eq!(book_rows(&new, &columns), book);
+    assert_eq!(
+        rows(&new, "SELECT DISTINCT closing FROM txn"),
+        [[Value::Integer(0)]]
+    );
+    assert_eq!(
+        rows(&new, "SELECT year_start FROM book"),
+        [[Value::Text("01-01".into())]]
+    );
     assert_eq!(rows(&new, "SELECT * FROM change_set ORDER BY seq"), sets);
     assert_eq!(
         rows(
@@ -2210,21 +2471,38 @@ fn what_accounts_did_is_added_up_between_two_dates() {
         &[(checking, 385_000, 385_000), (salary, -385_000, -385_000)],
     );
 
+    let quantity = |totals: &HashMap<AccountId, books_store::Total>, account: AccountId| {
+        totals.get(&account).map(|total| total.quantity)
+    };
     let february = book
         .store
         .read()
-        .flows(Date::constant(2027, 2, 1), Date::constant(2027, 2, 28))
+        .day_totals(Date::constant(2027, 2, 1), Date::constant(2027, 2, 28))
         .unwrap();
-    assert_eq!(february.get(&groceries), Some(&2_500));
-    assert_eq!(february.get(&salary), Some(&-385_000));
-    assert_eq!(february.get(&checking), Some(&382_500));
+    assert_eq!(quantity(&february, groceries), Some(2_500));
+    assert_eq!(quantity(&february, salary), Some(-385_000));
+    assert_eq!(quantity(&february, checking), Some(382_500));
     let january = book
         .store
         .read()
-        .flows(Date::constant(2027, 1, 1), Date::constant(2027, 1, 31))
+        .day_totals(Date::constant(2027, 1, 1), Date::constant(2027, 1, 31))
         .unwrap();
     assert_eq!(january.len(), 2);
-    assert_eq!(january[&groceries], 4_000);
+    assert_eq!(quantity(&january, groceries), Some(4_000));
+    // The kept monthly totals say the same.
+    let months = book
+        .store
+        .read()
+        .month_totals(Date::constant(2027, 1, 1), Date::constant(2027, 2, 1))
+        .unwrap();
+    let kept = |month: i8, account: AccountId| {
+        months
+            .iter()
+            .find(|total| total.month == Date::constant(2027, month, 1) && total.account == account)
+            .map(|total| total.quantity)
+    };
+    assert_eq!(kept(1, groceries), Some(4_000));
+    assert_eq!(kept(2, checking), Some(382_500));
 }
 
 // ---------------------------------------------------------------------------------------

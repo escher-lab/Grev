@@ -1,8 +1,9 @@
 //! Making a new book from a GnuCash file.
 
+use std::collections::HashSet;
 use std::path::Path;
 
-use books_domain::BookId;
+use books_domain::{BookId, TransactionId};
 use books_import::ImportPlan;
 use books_store::{
     BudgetAmountRow, BudgetLineRow, BudgetRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store,
@@ -72,8 +73,13 @@ impl App {
             for (account, position) in &plan.accounts {
                 writer.insert_account(account, *position)?;
             }
+            let closing: HashSet<TransactionId> = plan.closing.iter().copied().collect();
             for (transaction, entered_at) in &plan.transactions {
-                writer.insert_transaction(transaction, *entered_at)?;
+                writer.insert_transaction_marked(
+                    transaction,
+                    *entered_at,
+                    closing.contains(&transaction.id),
+                )?;
             }
             for schedule in &plan.schedules {
                 writer.insert_schedule(&ScheduleRow {

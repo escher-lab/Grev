@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "income-statement",
+  "measure": "flow",
+  "closing": "exclude",
+  "sections": [
+    { "id": "income", "accounts": { "kinds": ["income"] }, "sign": "credit" },
+    { "id": "expenses", "accounts": { "kinds": ["expense"] }, "sign": "debit" }
+  ],
+  "totals": [{ "id": "net-income", "add": ["income"], "subtract": ["expenses"] }],
+  "tiles": ["income", "expenses", "net-income"]
+}

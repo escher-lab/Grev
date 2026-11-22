@@ -13,7 +13,8 @@ from schedules; and budgets set what you plan against what you do. Receipts, inv
 statements are kept with the book, unchanged, and read on this computer; what each says is
 picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
 be reviewed beside its page. They are found again by their words, kept for as long as each
-kind must be, and can arrive from a watched folder. Reports and investments come next.
+kind must be, and can arrive from a watched folder. Reports are under way: the standard
+statements are in, each figure opening the transactions behind it. Investments come next.
 
 ## How it is built
 
@@ -244,6 +245,25 @@ settings, not in the book; the development server takes one when it starts:
 cargo run -p books-cli -- serve ./my-book --watch ./scans
 ```
 
+## Reports
+
+The Reports screen lists the statements: a balance sheet, an income statement, cash flow, a
+trial balance, and a budget set against what happened. Each is a small data file in
+`packs/reports/`, worked out from the ledger whenever it is opened. A statement covers any
+dates, by name (this or last month, quarter or year, the year to date, the last 12 months)
+or typed; shows one column, or one for each month, quarter or year with a total; can be set
+against the period before or the same dates a year before; shows every level of accounts or
+the first one, two or three; and takes the register's filter. What it shows is kept in its
+address, so Back returns to it as it was.
+
+Every figure opens the transactions behind it, and they add up to it exactly. A group's
+figure opens its account with every account below it, each row as that account's own
+register shows it. The financial year starts on 1 January unless it is set to start on
+another day, and the dates by name follow it. Closing entries brought from GnuCash are left
+out of income, spending and cash flow, as GnuCash's reports leave them out. An account in
+another currency shows its own figures and is not added into totals until prices come to
+Books; a statement says when it has left one out.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -348,6 +368,28 @@ taken 0.17 s, and adding a 2 MB file 17 ms, with the list caught up 0.11 s later
 cargo run --release -p books-app --example search-speed -- ./big-docs
 ```
 
+### Reports
+
+On a made-up household book of 99,437 transactions over eight years and 89 accounts
+(`books sample --spread`), the optimized build, each a whole round trip over the
+development server with `tools/perf/measure-reports.mjs`:
+
+| What                                                    | Measured               |
+| ------------------------------------------------------- | ---------------------- |
+| A balance sheet, income statement or trial balance      | 2 to 4 ms              |
+| Cash flow, and the budget against what happened         | 13 ms, and 3 ms        |
+| By month over two years, or set against a year before   | 3 to 6 ms              |
+| With a filter, over a year                              | 13 to 29 ms            |
+| With a filter, over all eight years                     | 128 to 250 ms          |
+| Expenses with every account below it, in the register   | 0.57 s, then 1 to 2 ms |
+| Upgrading the 100,000-transaction book to these reports | 0.85 s, once           |
+
+The first statement after the book opens takes up to 32 ms. Figures come from a total for
+each account and month, kept by the database as each transaction is saved; a save is no
+slower for it (5.2 to 5.4 ms). When the computer has not read the book for a while, the first
+filter over all eight years waits about 1.1 s for the disk, and the first register of
+Expenses 0.82 s.
+
 ## Working on it
 
 You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build tools.
@@ -422,6 +464,20 @@ cargo run -p books-cli -- verify ./my-book --originals
 cargo run -p books-cli -- sample-documents ./made-up --count 12
 cargo run -p books-cli -- sample-documents ./receipts --book ./my-book --count 12
 ```
+
+Reports from a terminal:
+
+```
+cargo run -p books-cli -- report ./my-book balance-sheet --on 2025-12-31
+cargo run -p books-cli -- report ./my-book income-statement --period last-year --by quarter --compare year --depth 2
+cargo run -p books-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
+cargo run -p books-cli -- year-start ./my-book 04-06
+cargo run -p books-cli -- sample ./report-book --spread --years 8
+```
+
+`sample --spread` makes a household with a small business: some ninety accounts, pay with
+tax withheld, a mortgage, cards paid monthly, sales tax, a few transactions in euros,
+budgets, and Checking reconciled month by month, over as many years as asked.
 
 `sample-documents --book` writes made-up receipts for an account of a book: half for
 spending already in it, some from shops it has paid before, some from places it has never

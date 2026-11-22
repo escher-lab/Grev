@@ -281,6 +281,7 @@ fn a_statement_whose_lines_are_all_in_is_offered_and_reconciled_against() {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(register.reconciled, "2445.80");
@@ -344,6 +345,7 @@ fn finishing_needs_nothing_left_to_differ_or_an_adjustment_for_it() {
             filter: "interest".into(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(register.rows.len(), 1);

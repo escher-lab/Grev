@@ -510,6 +510,30 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Sets the month and day the book's financial year starts on.
+    pub fn set_year_start(&self, start: books_domain::YearStart) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE book SET year_start = ?1 WHERE id = 1",
+            [start.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Marks a transaction as a closing entry, or as an ordinary one.
+    pub fn set_closing(&self, id: TransactionId, closing: bool) -> Result<(), StoreError> {
+        let updated = self
+            .conn
+            .prepare_cached("UPDATE txn SET closing = ?2 WHERE id = ?1")?
+            .execute(params![id.to_string(), i64::from(closing)])?;
+        if updated != 1 {
+            return Err(StoreError::NotFound {
+                what: "transaction",
+                id: id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn insert_account(&self, account: &Account, position: i64) -> Result<(), StoreError> {
         self.conn
             .prepare_cached(
@@ -541,11 +565,22 @@ impl Writer<'_> {
         transaction: &Transaction,
         entered_at: Timestamp,
     ) -> Result<(), StoreError> {
+        self.insert_transaction_marked(transaction, entered_at, false)
+    }
+
+    /// Writes a transaction, marked as a closing entry or not.
+    pub fn insert_transaction_marked(
+        &self,
+        transaction: &Transaction,
+        entered_at: Timestamp,
+        closing: bool,
+    ) -> Result<(), StoreError> {
         let id = transaction.id.to_string();
         self.conn
             .prepare_cached(
-                "INSERT INTO txn (id, post_date, currency_id, description, number, entered_at, notes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO txn
+                     (id, post_date, currency_id, description, number, entered_at, notes, closing)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?
             .execute(params![
                 id,
@@ -555,6 +590,7 @@ impl Writer<'_> {
                 transaction.number,
                 entered_at.to_string(),
                 transaction.notes,
+                i64::from(closing),
             ])?;
         for (position, split) in transaction.splits.iter().enumerate() {
             self.insert_split(&id, position, split)?;

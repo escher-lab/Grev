@@ -111,6 +111,9 @@ pub struct GcTransaction {
     pub notes: String,
     /// GnuCash keeps a voided transaction, with its amounts set to zero.
     pub voided: bool,
+    /// Written by GnuCash's "close book": a year-end transaction that moves income and
+    /// expense balances into equity. GnuCash marks it with the slot `book_closing`.
+    pub closing: bool,
     pub splits: Vec<GcSplit>,
 }
 

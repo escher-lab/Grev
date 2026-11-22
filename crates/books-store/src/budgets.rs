@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod, Date, Periods,
+    AccountId, Amount, BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod, Periods,
 };
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -276,33 +276,6 @@ impl Queries<'_> {
             }
         }
         Ok(lines)
-    }
-
-    /// What each account's splits add up to, in its own commodity and debits positive, over
-    /// the transactions dated from `from` to `to`, both included. Accounts with none are
-    /// left out.
-    ///
-    /// The transactions are found by their date, so the cost follows how many fall between
-    /// the two dates, not how long the book's history is.
-    pub fn flows(&self, from: Date, to: Date) -> Result<HashMap<AccountId, i64>, StoreError> {
-        // CROSS JOIN keeps SQLite walking the dates first, through the transactions' date
-        // index, rather than every split of every account.
-        let mut statement = self.conn.prepare_cached(
-            "SELECT s.account_id, SUM(s.quantity)
-               FROM txn t CROSS JOIN split s ON s.txn_id = t.id
-              WHERE t.post_date BETWEEN ?1 AND ?2
-              GROUP BY s.account_id",
-        )?;
-        let mut rows = statement.query([from.to_string(), to.to_string()])?;
-        let mut found = HashMap::new();
-        while let Some(row) = rows.next()? {
-            let account: String = row.get(0)?;
-            let total: i64 = row.get(1)?;
-            if total != 0 {
-                found.insert(parse(&account, "account id")?, total);
-            }
-        }
-        Ok(found)
     }
 }
 

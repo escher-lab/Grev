@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "balance-sheet",
+  "measure": "balance",
+  "sections": [
+    { "id": "assets", "accounts": { "kinds": ["asset"] }, "sign": "debit" },
+    { "id": "liabilities", "accounts": { "kinds": ["liability"] }, "sign": "credit" },
+    {
+      "id": "equity",
+      "accounts": { "kinds": ["equity"] },
+      "sign": "credit",
+      "lines": [{ "id": "earnings", "figure": "earnings" }]
+    }
+  ],
+  "totals": [
+    { "id": "net-worth", "add": ["assets"], "subtract": ["liabilities"] },
+    { "id": "liabilities-and-equity", "add": ["liabilities", "equity"] }
+  ],
+  "check": { "id": "difference", "add": ["assets"], "subtract": ["liabilities-and-equity"] },
+  "tiles": ["assets", "liabilities", "net-worth"]
+}

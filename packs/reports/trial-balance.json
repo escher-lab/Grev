@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "trial-balance",
+  "measure": "balance",
+  "layout": "debit-credit",
+  "sections": [
+    {
+      "id": "accounts",
+      "accounts": { "kinds": ["asset", "liability", "equity", "income", "expense"] },
+      "sign": "debit"
+    }
+  ],
+  "tiles": ["debits", "credits"]
+}

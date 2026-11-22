@@ -74,6 +74,8 @@ pub mod commands {
     pub const BUDGET_DELETE: &str = "budget.delete";
     /// What a budget plans for one account set; the detail is the account's path.
     pub const BUDGET_SET: &str = "budget.set";
+    /// The day the financial year starts on; the detail is it, as MM-DD.
+    pub const BOOK_YEAR_START: &str = "book.year_start";
     /// The detail of each is the document's title, or for several, how many.
     pub const DOCUMENT_ADD: &str = "document.add";
     pub const DOCUMENT_ADD_MANY: &str = "document.add_many";
@@ -355,6 +357,7 @@ impl App {
             Command::EditBudget(request) => self.edit_budget(&request)?,
             Command::DeleteBudget(request) => self.delete_budget(&request)?,
             Command::SetBudgetAmounts(request) => self.set_budget_amounts(&request)?,
+            Command::SetYearStart(request) => self.set_year_start(&request)?,
             Command::AddDocuments(request) => self.add_documents(request)?,
             Command::EditDocument(request) => self.edit_document(request)?,
             Command::LinkDocument(request) => self.link_document(&request)?,
@@ -408,6 +411,8 @@ impl App {
             Query::ScheduleDates(request) => Answer::ScheduleDates(self.schedule_dates(&request)?),
             Query::Budgets => Answer::Budgets(self.budgets_view()?),
             Query::Budget(request) => Answer::Budget(Box::new(self.budget_view(&request)?)),
+            Query::Reports => Answer::Reports(self.reports_view()?),
+            Query::Report(request) => Answer::Report(Box::new(self.statement_view(&request)?)),
             Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
             Query::Document(request) => {
                 Answer::Document(Box::new(self.document_view(&request.id)?))

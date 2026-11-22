@@ -1,0 +1,55 @@
+//! Reports: statements defined as data, worked out from the kept monthly totals or, under a
+//! filter, from each account's transactions as its own register reads them.
+
+mod definitions;
+mod figures;
+mod statement;
+pub(crate) mod tree;
+
+use books_domain::YearStart;
+
+pub(crate) use figures::Rules;
+
+use crate::api::{CommandResult, ReportEntry, ReportMeasure, ReportsView, SetYearStart};
+use crate::app::{App, Done, commands};
+use crate::error::AppError;
+
+impl App {
+    /// Every report there is to open.
+    pub fn reports_view(&self) -> Result<ReportsView, AppError> {
+        let book = self.book()?;
+        Ok(ReportsView {
+            year_start: book.year_start.to_string(),
+            statements: definitions::definitions()
+                .iter()
+                .map(|definition| ReportEntry {
+                    id: definition.id.clone(),
+                    measure: match definition.measure {
+                        definitions::Measure::Balance => ReportMeasure::Balance,
+                        definitions::Measure::Flow => ReportMeasure::Flow,
+                    },
+                })
+                .collect(),
+        })
+    }
+
+    /// Sets the month and day the book's financial year starts on.
+    pub(crate) fn set_year_start(&mut self, request: &SetYearStart) -> Result<Done, AppError> {
+        let start = YearStart::parse(&request.year_start)?;
+        let echo = SetYearStart {
+            year_start: start.to_string(),
+        };
+        if self.book()?.year_start == start {
+            return Ok((CommandResult::YearStartSet(echo), None, Vec::new()));
+        }
+        let new = self.change(commands::BOOK_YEAR_START, &start.to_string());
+        let committed = self
+            .store
+            .write(&new, |writer| writer.set_year_start(start))?;
+        Ok((
+            CommandResult::YearStartSet(echo),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+}

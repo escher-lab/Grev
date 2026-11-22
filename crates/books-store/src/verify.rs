@@ -48,6 +48,14 @@ pub enum Problem {
         kept: i64,
         actual: i64,
     },
+    /// An account's kept total for a month, or the closing entries' part of it, is not what
+    /// its splits in that month add up to.
+    MonthOutOfStep {
+        account: String,
+        month: String,
+        kept: i64,
+        actual: i64,
+    },
     /// A reconciliation still counts a split that is not reconciled, or not in its account.
     ReconciledSplitAstray {
         split: String,
@@ -86,6 +94,7 @@ impl Problem {
             Problem::HistoryUnsealed { .. } => "verify.history_unsealed",
             Problem::OpenChangeSet => "verify.open_change_set",
             Problem::BalanceOutOfStep { .. } => "verify.balance_out_of_step",
+            Problem::MonthOutOfStep { .. } => "verify.month_out_of_step",
             Problem::ReconciledSplitAstray { .. } => "verify.reconciled_split_astray",
             Problem::OriginalMissing { .. } => "verify.original_missing",
             Problem::OriginalWrongSize { .. } => "verify.original_wrong_size",
@@ -127,6 +136,15 @@ impl fmt::Display for Problem {
             } => write!(
                 f,
                 "account {account} is kept at a balance of {kept}, but its splits sum to {actual}"
+            ),
+            Problem::MonthOutOfStep {
+                account,
+                month,
+                kept,
+                actual,
+            } => write!(
+                f,
+                "account {account} is kept at {kept} for {month}, but its splits that month sum to {actual}"
             ),
             Problem::ReconciledSplitAstray { split } => write!(
                 f,
@@ -225,6 +243,54 @@ impl Store {
                 kept: row.get(1)?,
                 actual: row.get(2)?,
             });
+        }
+
+        // Every kept monthly total, and its closing entries' part, against the splits, both
+        // ways round. A month kept at nought with no splits left in it is in step. The
+        // closing part is reported under the month with `:closing` after it.
+        let mut statement = conn.prepare(
+            "WITH actual AS (
+                 SELECT s.account_id, substr(t.post_date, 1, 7) AS month,
+                        SUM(s.quantity) AS quantity,
+                        SUM(CASE WHEN t.closing = 1 THEN s.quantity ELSE 0 END) AS closing
+                   FROM split s JOIN txn t ON t.id = s.txn_id
+                  GROUP BY 1, 2),
+                  both_ways AS (
+                 SELECT account_id, month FROM actual
+                  UNION
+                 SELECT account_id, month FROM account_month)
+             SELECT w.account_id, w.month,
+                    COALESCE(k.quantity, 0), COALESCE(a.quantity, 0),
+                    COALESCE(k.closing, 0), COALESCE(a.closing, 0)
+               FROM both_ways w
+               LEFT JOIN account_month k ON k.account_id = w.account_id AND k.month = w.month
+               LEFT JOIN actual a ON a.account_id = w.account_id AND a.month = w.month
+              WHERE COALESCE(k.quantity, 0) <> COALESCE(a.quantity, 0)
+                 OR COALESCE(k.closing, 0) <> COALESCE(a.closing, 0)
+              ORDER BY 1, 2",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let account: String = row.get(0)?;
+            let month: String = row.get(1)?;
+            let (kept, actual): (i64, i64) = (row.get(2)?, row.get(3)?);
+            let (kept_closing, actual_closing): (i64, i64) = (row.get(4)?, row.get(5)?);
+            if kept != actual {
+                problems.push(Problem::MonthOutOfStep {
+                    account: account.clone(),
+                    month: month.clone(),
+                    kept,
+                    actual,
+                });
+            }
+            if kept_closing != actual_closing {
+                problems.push(Problem::MonthOutOfStep {
+                    account,
+                    month: format!("{month}:closing"),
+                    kept: kept_closing,
+                    actual: actual_closing,
+                });
+            }
         }
 
         // Every split a reconciliation counts is reconciled, in the reconciliation's account.

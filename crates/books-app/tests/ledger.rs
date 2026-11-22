@@ -84,6 +84,7 @@ fn register(app: &App, account: &str, filter: &str) -> RegisterView {
         filter: filter.into(),
         offset: 0,
         limit: 1_000,
+        ..Default::default()
     })
     .unwrap()
 }
@@ -253,6 +254,7 @@ fn the_register_is_read_a_window_at_a_time() {
             filter: String::new(),
             offset: 10,
             limit: 5,
+            ..Default::default()
         })
         .unwrap();
 
@@ -279,6 +281,7 @@ fn the_register_is_read_a_window_at_a_time() {
             filter: String::new(),
             offset: 500,
             limit: 5,
+            ..Default::default()
         })
         .unwrap();
     assert!(beyond.rows.is_empty());

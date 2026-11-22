@@ -5,8 +5,12 @@
 //! scrolls, and each window is answered from memory. When the book changes, only the
 //! transactions the change touched are read again; the running balances are then worked
 //! out afresh in memory, which is quick even for 100,000 rows.
+//!
+//! A register can also show an account with every account below it, as a report's figure
+//! for a parent account is made of theirs. Each row is then the one that sub-account's own
+//! register shows, and the running balance runs over all of them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use books_domain::{
     AccountId, Amount, AmountError, CommodityId, Date, ReconcileState, Scale, TransactionId,
@@ -35,6 +39,12 @@ const CATCH_UP_LIMIT: u32 = 1_000;
 /// One account's register, kept until the book changes.
 pub(crate) struct RegisterCache {
     account: AccountId,
+    /// The accounts whose rows it holds, in the chart's order: the account, and when the
+    /// accounts below it are shown too, those.
+    members: Vec<AccountId>,
+    /// The account's own commodity, which the running balance is kept in. Rows of an account
+    /// below it in another commodity leave the balance as it was.
+    commodity: CommodityId,
     /// The latest change set when it was worked out.
     as_of: i64,
     entries: Vec<Entry>,
@@ -42,12 +52,32 @@ pub(crate) struct RegisterCache {
     balance: i128,
     cleared: i128,
     reconciled: i128,
-    /// The last filter applied: its text, the entries it keeps, and the terms it ignored.
-    filtered: Option<(String, Vec<u32>, Vec<String>)>,
+    /// The last filter applied, kept until the filter or the entries change.
+    filtered: Option<Filtered>,
 }
 
-struct Entry {
+/// What a register's filter kept.
+struct Filtered {
+    /// The filter's text.
+    text: String,
+    /// The accounts its transactions must also touch.
+    with: Vec<AccountId>,
+    /// The positions of the entries it keeps.
+    keep: Vec<u32>,
+    /// The terms it could not understand.
+    ignored: Vec<String>,
+}
+
+/// One row of a register, with what its filter looks at.
+pub(crate) struct Entry {
     stored: RegisterEntry,
+    /// The account the row belongs to.
+    account: AccountId,
+    /// That account's commodity.
+    commodity: CommodityId,
+    /// That account's place among the register's accounts, which orders the rows of one
+    /// transaction.
+    rank: usize,
     /// The account's balance once this entry is counted, debits positive.
     running: i128,
     /// Everything a filter word may be found in, in lower case.
@@ -59,7 +89,15 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(stored: RegisterEntry, index: &AccountIndex, own_commodity: CommodityId) -> Self {
+    pub(crate) fn new(
+        stored: RegisterEntry,
+        index: &AccountIndex,
+        account: AccountId,
+        rank: usize,
+    ) -> Self {
+        let own_commodity = index
+            .facts(account)
+            .map_or(stored.currency, |facts| facts.commodity);
         let accounts: Vec<String> = stored
             .others
             .iter()
@@ -97,6 +135,9 @@ impl Entry {
 
         Self {
             stored,
+            account,
+            commodity: own_commodity,
+            rank,
             running: 0,
             text,
             accounts,
@@ -104,14 +145,73 @@ impl Entry {
         }
     }
 
-    /// Where it comes in the register: the order the store lists transactions in.
-    fn order(&self) -> (Date, &str, TransactionId) {
+    /// What a filter tests it by.
+    pub(crate) fn candidate(&self) -> Candidate<'_> {
+        Candidate {
+            text: &self.text,
+            accounts: &self.accounts,
+            magnitude: self.stored.quantity.minor().saturating_abs(),
+            direction: self.stored.quantity.signum(),
+            date: self.stored.post_date,
+            state: self.stored.state,
+            links: self.stored.documents,
+            closing: self.stored.closing,
+            document: None,
+            found: 0,
+        }
+    }
+
+    /// Where it comes in the register: the order the store lists transactions in, then the
+    /// order of the register's accounts.
+    fn order(&self) -> (Date, &str, TransactionId, usize) {
         (
             self.stored.post_date,
             self.stored.entered_at.as_str(),
             self.stored.transaction,
+            self.rank,
         )
     }
+}
+
+/// Every entry of the transactions `only` names, or of every transaction, for the register's
+/// accounts, in register order.
+fn read_entries(
+    queries: Queries<'_>,
+    index: &AccountIndex,
+    members: &[AccountId],
+    only: Option<TransactionId>,
+) -> Result<Vec<Entry>, AppError> {
+    let mut entries: Vec<Entry> = match (members, only) {
+        ([account], None) => queries
+            .register(*account)?
+            .into_iter()
+            .map(|stored| Entry::new(stored, index, *account, 0))
+            .collect(),
+        ([account], Some(id)) => queries
+            .register_entry(*account, id)?
+            .into_iter()
+            .map(|stored| Entry::new(stored, index, *account, 0))
+            .collect(),
+        _ => {
+            let rank: HashMap<AccountId, usize> = members
+                .iter()
+                .enumerate()
+                .map(|(rank, id)| (*id, rank))
+                .collect();
+            queries
+                .register_set(members, only)?
+                .into_iter()
+                .map(|(account, stored)| {
+                    let rank = rank.get(&account).copied().unwrap_or(usize::MAX);
+                    Entry::new(stored, index, account, rank)
+                })
+                .collect()
+        }
+    };
+    if members.len() > 1 {
+        entries.sort_by(|a, b| a.order().cmp(&b.order()));
+    }
+    Ok(entries)
 }
 
 impl RegisterCache {
@@ -119,18 +219,19 @@ impl RegisterCache {
         app: &App,
         index: &AccountIndex,
         row: &AccountRow,
+        subaccounts: bool,
         as_of: i64,
     ) -> Result<Self, AppError> {
-        let own_commodity = row.account.commodity;
-        let entries = app
-            .store
-            .read()
-            .register(row.account.id)?
-            .into_iter()
-            .map(|stored| Entry::new(stored, index, own_commodity))
-            .collect();
+        let members = if subaccounts {
+            index.subtree(row.account.id)
+        } else {
+            vec![row.account.id]
+        };
+        let entries = read_entries(app.store.read(), index, &members, None)?;
         let mut cache = Self {
             account: row.account.id,
+            members,
+            commodity: row.account.commodity,
             as_of,
             entries,
             balance: 0,
@@ -146,7 +247,11 @@ impl RegisterCache {
     fn total(&mut self) {
         let (mut balance, mut cleared, mut reconciled) = (0_i128, 0_i128, 0_i128);
         for entry in &mut self.entries {
-            let quantity = i128::from(entry.stored.quantity.minor());
+            let quantity = if entry.commodity == self.commodity {
+                i128::from(entry.stored.quantity.minor())
+            } else {
+                0
+            };
             balance += quantity;
             match entry.stored.state {
                 ReconcileState::Unreconciled => {}
@@ -167,13 +272,7 @@ impl RegisterCache {
     /// transactions they touched. False when that will not do: an account, a commodity or
     /// the book itself changed, which can alter how every row reads, or so much changed
     /// that working it out afresh is quicker. The caller then does that.
-    fn catch_up(
-        &mut self,
-        app: &App,
-        index: &AccountIndex,
-        row: &AccountRow,
-        as_of: i64,
-    ) -> Result<bool, AppError> {
+    fn catch_up(&mut self, app: &App, index: &AccountIndex, as_of: i64) -> Result<bool, AppError> {
         let Some(subjects) = app
             .store
             .read()
@@ -197,9 +296,7 @@ impl RegisterCache {
         let queries = app.store.read();
         let mut fresh = Vec::new();
         for id in &changed {
-            if let Some(stored) = queries.register_entry(row.account.id, *id)? {
-                fresh.push(Entry::new(stored, index, row.account.commodity));
-            }
+            fresh.extend(read_entries(queries, index, &self.members, Some(*id))?);
         }
         fresh.sort_by(|a, b| a.order().cmp(&b.order()));
 
@@ -225,43 +322,42 @@ impl RegisterCache {
         Ok(true)
     }
 
-    /// Applies a filter, reusing the last result when the text has not changed.
-    fn apply_filter(&mut self, text: &str, scale: Scale) {
-        if text.is_empty() {
+    /// Applies a filter, and keeps only transactions that also touch one of `with` when it
+    /// names any, reusing the last result when neither has changed.
+    fn apply_filter(&mut self, text: &str, with: &[AccountId], scale: Scale) {
+        if text.is_empty() && with.is_empty() {
             self.filtered = None;
             return;
         }
         if self
             .filtered
             .as_ref()
-            .is_some_and(|(previous, _, _)| previous == text)
+            .is_some_and(|previous| previous.text == text && previous.with == with)
         {
             return;
         }
         let filter = Filter::parse_in(Language::Register, text, scale);
-        let keep: Vec<u32> = if filter.is_empty() {
-            (0..self.entries.len() as u32).collect()
-        } else {
-            self.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| {
-                    filter.matches(&Candidate {
-                        text: &entry.text,
-                        accounts: &entry.accounts,
-                        magnitude: entry.stored.quantity.minor().saturating_abs(),
-                        direction: entry.stored.quantity.signum(),
-                        date: entry.stored.post_date,
-                        state: entry.stored.state,
-                        links: entry.stored.documents,
-                        document: None,
-                        found: 0,
-                    })
-                })
-                .map(|(position, _)| position as u32)
-                .collect()
-        };
-        self.filtered = Some((text.to_owned(), keep, filter.ignored));
+        let keep: Vec<u32> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                (filter.is_empty() || filter.matches(&entry.candidate()))
+                    && (with.is_empty()
+                        || entry
+                            .stored
+                            .others
+                            .iter()
+                            .any(|other| with.contains(&other.account)))
+            })
+            .map(|(position, _)| position as u32)
+            .collect();
+        self.filtered = Some(Filtered {
+            text: text.to_owned(),
+            with: with.to_vec(),
+            keep,
+            ignored: filter.ignored,
+        });
     }
 }
 
@@ -273,25 +369,41 @@ impl App {
         let row = index.resolve(&query.account)?.clone();
         let commodity = index.commodity(row.account.commodity)?.clone();
         let as_of = self.store.read().latest_change()?;
+        // With nothing below it, an account's register with its sub-accounts is its own.
+        let subaccounts = query.subaccounts && index.subtree(row.account.id).len() > 1;
+        let with: Vec<AccountId> = query
+            .with
+            .iter()
+            .map(|reference| index.resolve(reference).map(|found| found.account.id))
+            .collect::<Result<_, _>>()?;
 
         let mut slot = self.register.borrow_mut();
+        let same = |cache: &RegisterCache| {
+            cache.account == row.account.id && (cache.members.len() > 1) == subaccounts
+        };
         let current = match slot.as_mut() {
-            Some(cache) if cache.account == row.account.id && cache.as_of == as_of => true,
-            Some(cache) if cache.account == row.account.id && cache.as_of < as_of => {
-                cache.catch_up(self, &index, &row, as_of)?
+            Some(cache) if same(cache) && cache.as_of == as_of => true,
+            Some(cache) if same(cache) && cache.as_of < as_of => {
+                cache.catch_up(self, &index, as_of)?
             }
             _ => false,
         };
         if !current {
-            *slot = Some(RegisterCache::build(self, &index, &row, as_of)?);
+            *slot = Some(RegisterCache::build(
+                self,
+                &index,
+                &row,
+                subaccounts,
+                as_of,
+            )?);
         }
         let Some(cache) = slot.as_mut() else {
             unreachable!("the register was just worked out");
         };
-        cache.apply_filter(query.filter.trim(), commodity.scale);
+        cache.apply_filter(query.filter.trim(), &with, commodity.scale);
 
         let (matches, ignored) = match &cache.filtered {
-            Some((_, keep, ignored)) => (Some(keep), ignored.clone()),
+            Some(filtered) => (Some(&filtered.keep), filtered.ignored.clone()),
             None => (None, Vec::new()),
         };
         let match_count = matches.map_or(cache.entries.len(), Vec::len);
@@ -307,6 +419,11 @@ impl App {
             let entry_index = matches.map_or(position, |keep| keep[position] as usize);
             let entry = &cache.entries[entry_index];
             let stored = &entry.stored;
+            let own = if entry.commodity == commodity.id {
+                None
+            } else {
+                Some(index.commodity(entry.commodity)?)
+            };
             rows.push(RegisterRow {
                 transaction_id: stored.transaction.to_string(),
                 index: position as u32,
@@ -314,12 +431,19 @@ impl App {
                 number: stored.number.clone(),
                 description: stored.description.clone(),
                 memo: stored.memo.clone(),
-                amount: stored.quantity.to_decimal(scale),
+                amount: stored
+                    .quantity
+                    .to_decimal(own.map_or(scale, |own| own.scale)),
                 balance: amount(entry.running * sign)?.to_decimal(scale),
                 state: stored.state.into(),
                 other: other_side(stored, &index),
                 simple: entry.simple,
                 documents: stored.documents,
+                account: (cache.members.len() > 1).then(|| OtherAccount {
+                    id: entry.account.to_string(),
+                    path: index.path_of(entry.account).unwrap_or_default().to_owned(),
+                }),
+                commodity: own.map(CommodityView::from),
             });
         }
 
@@ -344,6 +468,11 @@ impl App {
             ignored,
             waiting: u32::try_from(self.store.read().waiting_lines(Some(row.account.id))?)
                 .unwrap_or(u32::MAX),
+            subaccounts,
+            with: with
+                .iter()
+                .map(|id| index.account_ref(*id))
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -505,11 +634,10 @@ mod tests {
     /// being worked out afresh.
     fn catches_up(app: &App) -> bool {
         let index = AccountIndex::load(app.store.read()).unwrap();
-        let row = index.resolve("Checking").unwrap().clone();
         let latest = app.store.read().latest_change().unwrap();
         let mut slot = app.register.borrow_mut();
         let cache = slot.as_mut().expect("the register was asked for");
-        cache.catch_up(app, &index, &row, latest).unwrap()
+        cache.catch_up(app, &index, latest).unwrap()
     }
 
     #[test]
@@ -538,6 +666,7 @@ mod tests {
             filter: String::new(),
             offset: 0,
             limit: 10,
+            ..Default::default()
         };
         app.register_view(&query).unwrap();
 

@@ -134,6 +134,7 @@ fn main() -> ExitCode {
         filter: filter.to_owned(),
         offset: 0,
         limit: 100,
+        ..Default::default()
     };
     if app.register_view(&register("")).is_ok() {
         let kept = app

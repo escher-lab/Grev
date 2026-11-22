@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use books_domain::{
-    AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError,
+    AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError, PeriodError,
     RecurrenceError, TransactionError,
 };
 use books_store::StoreError;
@@ -26,6 +26,8 @@ pub enum AppError {
     Recurrence(#[from] RecurrenceError),
     #[error(transparent)]
     Budget(#[from] BudgetError),
+    #[error(transparent)]
+    Period(#[from] PeriodError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -172,6 +174,8 @@ pub enum AppError {
     },
     #[error("there is no budget {id}")]
     BudgetNotFound { id: String },
+    #[error("`{report}` is not a report this version knows")]
+    ReportNotFound { report: String },
     #[error("a budget needs a name")]
     BudgetNameRequired,
     #[error("`{text}` is not a month; write it as YYYY-MM")]
@@ -232,6 +236,7 @@ impl ErrorCode for AppError {
             AppError::Id(error) => error.code(),
             AppError::Recurrence(error) => error.code(),
             AppError::Budget(error) => error.code(),
+            AppError::Period(error) => error.code(),
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
@@ -286,6 +291,7 @@ impl ErrorCode for AppError {
             AppError::ScheduleEnded { .. } => "schedule.ended",
             AppError::ScheduleAmounts { .. } => "schedule.amounts",
             AppError::BudgetNotFound { .. } => "budget.not_found",
+            AppError::ReportNotFound { .. } => "report.not_found",
             AppError::BudgetNameRequired => "budget.name_required",
             AppError::BudgetMonth { .. } => "budget.month",
             AppError::BudgetAmounts { .. } => "budget.amounts",
@@ -440,6 +446,14 @@ impl AppError {
             AppError::BudgetAmounts { expected } => vec![("expected", expected.to_string())],
             AppError::Budget(BudgetError::Start { start }) => vec![("start", start.to_string())],
             AppError::Budget(BudgetError::Periods { count }) => vec![("count", count.to_string())],
+            AppError::Period(PeriodError::YearStart { text }) => vec![("text", text.clone())],
+            AppError::Period(PeriodError::Backwards { from, to }) => {
+                vec![("from", from.to_string()), ("to", to.to_string())]
+            }
+            AppError::Period(PeriodError::TooManyColumns { most }) => {
+                vec![("most", most.to_string())]
+            }
+            AppError::ReportNotFound { report } => vec![("report", report.clone())],
             AppError::Recurrence(RecurrenceError::MonthDay { day }) => {
                 vec![("day", day.to_string())]
             }

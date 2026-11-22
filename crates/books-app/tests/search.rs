@@ -293,6 +293,7 @@ fn the_register_finds_spending_with_no_receipt() {
                 filter: filter.into(),
                 offset: 0,
                 limit: 100,
+                ..Default::default()
             })
             .unwrap();
         let descriptions: Vec<String> = view

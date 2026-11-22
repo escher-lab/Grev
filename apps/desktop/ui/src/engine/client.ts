@@ -40,6 +40,9 @@ import type {
   ReconcileView,
   RegisterQuery,
   RegisterView,
+  ReportQuery,
+  ReportsView,
+  ReportView,
   RulesView,
   RuleTestView,
   ScheduleDatesQuery,
@@ -300,6 +303,14 @@ export class Engine {
 
   async budget(request: BudgetQuery): Promise<BudgetView> {
     return answerOf(await this.#transport.query({ type: "budget", ...request }), "budget");
+  }
+
+  async reports(): Promise<ReportsView> {
+    return answerOf(await this.#transport.query({ type: "reports" }), "reports");
+  }
+
+  async report(request: ReportQuery): Promise<ReportView> {
+    return answerOf(await this.#transport.query({ type: "report", ...request }), "report");
   }
 
   async documents(query: DocumentsQuery): Promise<DocumentsView> {

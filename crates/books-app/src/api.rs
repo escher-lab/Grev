@@ -73,6 +73,8 @@ pub enum Command {
     DeleteBudget(BudgetRef),
     /// Set what a budget plans for one account, or take the account out of it.
     SetBudgetAmounts(SetBudgetAmounts),
+    /// Sets the month and day the financial year starts on.
+    SetYearStart(SetYearStart),
     /// Keep files with the book as documents.
     AddDocuments(AddDocuments),
     /// Change what a document's record says. Its original never changes.
@@ -296,6 +298,7 @@ pub enum CommandResult {
     BudgetEdited(Created),
     BudgetDeleted(Created),
     BudgetAmountsSet(Created),
+    YearStartSet(SetYearStart),
     DocumentsAdded(AddedDocuments),
     DocumentEdited(Created),
     DocumentLinked(Created),
@@ -393,6 +396,10 @@ pub enum Query {
     Budgets,
     /// A budget set against what actually happened.
     Budget(BudgetQuery),
+    /// Every report there is to open.
+    Reports,
+    /// A statement worked out over some dates.
+    Report(Box<ReportQuery>),
     /// One window of the book's documents.
     Documents(DocumentsQuery),
     /// One document in full, with what it is linked to.
@@ -416,7 +423,7 @@ pub enum Query {
     LooseOriginals,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterQuery {
     /// The account, by id or by path.
@@ -430,6 +437,13 @@ pub struct RegisterQuery {
     pub offset: u32,
     /// How many rows to return. At most 1,000.
     pub limit: u32,
+    /// Whether the accounts below it are shown with it: a row for each of them in each
+    /// transaction, as its own register shows it.
+    #[serde(default)]
+    pub subaccounts: bool,
+    /// Only transactions that also touch one of these accounts, by id or by path.
+    #[serde(default)]
+    pub with: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -480,6 +494,8 @@ pub enum Answer {
     ScheduleDates(ScheduleDatesView),
     Budgets(BudgetsView),
     Budget(Box<BudgetView>),
+    Reports(ReportsView),
+    Report(Box<ReportView>),
     Documents(DocumentsView),
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
@@ -517,6 +533,10 @@ pub struct RegisterView {
     pub ignored: Vec<String>,
     /// How many lines from this account's bank statements wait in the inbox.
     pub waiting: u32,
+    /// Whether the accounts below it are shown with it.
+    pub subaccounts: bool,
+    /// The accounts its transactions must also touch, when asked for.
+    pub with: Vec<AccountRef>,
 }
 
 /// One transaction as an account's register shows it.
@@ -543,6 +563,10 @@ pub struct RegisterRow {
     pub simple: bool,
     /// How many documents are linked to it.
     pub documents: u32,
+    /// With the accounts below shown too, the account the row belongs to.
+    pub account: Option<OtherAccount>,
+    /// The commodity its amount is in, where that is not the register's.
+    pub commodity: Option<CommodityView>,
 }
 
 /// Where the money in a register row came from or went.
@@ -2240,6 +2264,305 @@ pub struct BudgetRowView {
     /// What the budget plans for this account itself, for each of its periods, signed as
     /// a person reads them. Empty where it plans nothing for it.
     pub amounts: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Reports
+// ---------------------------------------------------------------------------------------
+
+/// Sets the month and day the book's financial year starts on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetYearStart {
+    /// As MM-DD, the day at most the 28th.
+    pub year_start: String,
+}
+
+/// Every report there is to open.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportsView {
+    /// The month and day the financial year starts on, as MM-DD.
+    pub year_start: String,
+    /// The statements, in the order they are listed.
+    pub statements: Vec<ReportEntry>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportEntry {
+    /// The statement's code, such as `balance-sheet`, which the interface puts into words.
+    pub id: String,
+    pub measure: ReportMeasure,
+}
+
+/// What a statement's figures are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportMeasure {
+    /// Each account's balance at the end of each column's dates.
+    Balance,
+    /// What moved through each account over each column's dates.
+    Flow,
+}
+
+/// How a statement is laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportLayout {
+    /// The account tree, a figure for each column.
+    Tree,
+    /// Every account's balance as a debit or a credit.
+    DebitCredit,
+    /// For each of a budget's periods: what was planned, what happened, and the difference.
+    Budget,
+}
+
+/// A run of dates a report can ask for by name, worked out from today and the financial
+/// year.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DatePreset {
+    Today,
+    ThisMonth,
+    LastMonth,
+    ThisQuarter,
+    LastQuarter,
+    ThisYear,
+    LastYear,
+    YearToDate,
+    #[serde(rename = "last_12_months")]
+    #[ts(rename = "last_12_months")]
+    Last12Months,
+}
+
+/// How a statement's dates are divided into columns.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportBy {
+    /// One column for all of them.
+    #[default]
+    One,
+    Month,
+    Quarter,
+    Year,
+}
+
+/// What a one-column statement is set against.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportCompare {
+    #[default]
+    Nothing,
+    /// The year, quarter or month before, or as many days before.
+    Previous,
+    /// The same dates a year before.
+    Year,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportQuery {
+    /// The statement's code, such as `balance-sheet`.
+    pub report: String,
+    /// Dates by name. Leave out, with `from` and `to`, for this year's flows or today's
+    /// balances.
+    #[serde(default)]
+    #[ts(optional)]
+    pub preset: Option<DatePreset>,
+    /// Dates given outright, as YYYY-MM-DD, in place of a preset. A balance needs only `to`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub by: ReportBy,
+    /// Only with one column.
+    #[serde(default)]
+    pub compare: ReportCompare,
+    /// How many levels of accounts to show; deeper ones are counted in the one above. Leave
+    /// out for every level.
+    #[serde(default)]
+    #[ts(optional)]
+    pub depth: Option<u32>,
+    /// Whether accounts with nothing in any column are shown.
+    #[serde(default)]
+    pub zero: bool,
+    /// In the register's filter language, applied to each account's transactions as its own
+    /// register would.
+    #[serde(default)]
+    pub filter: String,
+    /// For the cash flow: the accounts that count as cash, as references. Leave empty for
+    /// every asset account a statement was imported into or that was reconciled, or else
+    /// every asset account.
+    #[serde(default)]
+    pub cash: Vec<String>,
+    /// For the budget report: which budget. Leave out for the one that covers today, or the
+    /// first.
+    #[serde(default)]
+    #[ts(optional)]
+    pub budget: Option<String>,
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// A statement, worked out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportView {
+    pub report: String,
+    pub measure: ReportMeasure,
+    pub layout: ReportLayout,
+    /// The dates it covers: from (left out for a balance) and to.
+    pub from: Option<String>,
+    pub to: String,
+    pub today: String,
+    /// The month and day the financial year starts on, as MM-DD.
+    pub year_start: String,
+    /// Totals are in this currency; accounts in others are shown, and left out of them.
+    pub currency: CommodityView,
+    pub columns: Vec<ReportColumn>,
+    /// Sections, accounts, lines and totals, in order.
+    pub rows: Vec<ReportRow>,
+    /// The headline figures.
+    pub tiles: Vec<ReportTile>,
+    pub notes: ReportNotes,
+    /// The filter as applied.
+    pub filter: String,
+    /// For the cash flow: the accounts counted as cash.
+    pub cash: Vec<AccountRef>,
+    /// For the budget report: the budget shown, and every budget to choose from.
+    pub budget: Option<BudgetSummary>,
+    pub budgets: Vec<BudgetSummary>,
+}
+
+/// What one column of figures is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnKind {
+    /// The dates asked for, or one period of them.
+    Period,
+    /// All the periods added up.
+    Total,
+    /// The dates it is set against.
+    Compare,
+    /// The first column less the one it is set against.
+    Change,
+    Debit,
+    Credit,
+    Planned,
+    Actual,
+    /// Planned less actual.
+    Difference,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportColumn {
+    pub kind: ColumnKind,
+    /// The dates its figures cover. A balance is at the end of them.
+    pub from: String,
+    pub to: String,
+    /// The register's filter terms that keep the rows behind its figures, such as
+    /// `from:2026-01-01 to:2026-01-31`. Empty where its figures have no rows of their own.
+    pub terms: String,
+    /// For a budget report, the period of the budget it belongs to, counting from 0.
+    pub period: Option<u16>,
+}
+
+/// What a row of a statement is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportRowKind {
+    /// A section's name, such as Assets.
+    Section,
+    Account,
+    /// A figure worked out rather than an account, such as earnings not yet closed.
+    Line,
+    /// A section's total, or one made from sections.
+    Total,
+    /// A figure that must be nought, such as assets less liabilities and equity.
+    Check,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportRow {
+    pub kind: ReportRowKind,
+    /// The section's, line's or total's code, as the statement names it, which the interface
+    /// puts into words. For an account, its section's code.
+    pub key: String,
+    pub account: Option<AccountRef>,
+    /// 0 for the top level of a section.
+    pub depth: u32,
+    /// Whether rows for accounts below it follow.
+    pub has_children: bool,
+    /// One for each column, signed as the statement reads; `null` where there is nothing.
+    pub figures: Vec<Option<String>>,
+    /// Where the rows behind its figures are.
+    pub drill: Option<Drill>,
+    /// How many accounts below it hold another commodity and so are left out of its figures.
+    pub left_out: u32,
+}
+
+/// Where the rows behind a figure are.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Drill {
+    /// An account's register, with the column's terms and the statement's filter.
+    Register(RegisterDrill),
+    /// Another report, up to the column's last date.
+    Report(ReportDrill),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterDrill {
+    pub account: String,
+    /// Whether the accounts below it come too.
+    pub subaccounts: bool,
+    /// Only transactions that also touch one of these accounts, by id.
+    pub with: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportDrill {
+    pub report: String,
+    /// The first date it covers; the last is the column's.
+    pub from: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTile {
+    /// The code of the section or total it shows.
+    pub key: String,
+    pub figure: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportNotes {
+    /// Accounts holding another commodity than the report's, which no total includes.
+    pub left_out: Vec<LeftOut>,
+    /// Whether closing entries fell in the dates and were left out.
+    pub closing_left_out: bool,
+    /// Filter terms that could not be understood, and were left out.
+    pub ignored: Vec<String>,
+    /// Whether opening and closing cash are left out, as they are under a filter.
+    pub cash_lines_left_out: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    pub commodity: CommodityView,
+    pub accounts: u32,
 }
 
 // ---------------------------------------------------------------------------------------

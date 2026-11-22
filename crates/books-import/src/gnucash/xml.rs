@@ -356,6 +356,9 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 description: node.text_of("trn:description"),
                 notes: node.slot("trn:slots", "notes").unwrap_or_default(),
                 voided,
+                closing: node
+                    .slot("trn:slots", "book_closing")
+                    .is_some_and(|value| value.trim().parse::<i64>().is_ok_and(|n| n != 0)),
                 splits,
             });
         }

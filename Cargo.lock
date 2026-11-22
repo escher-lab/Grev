@@ -457,6 +457,7 @@ dependencies = [
  "directories",
  "jiff 1.0.0",
  "notify",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",

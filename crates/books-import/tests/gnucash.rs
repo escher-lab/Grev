@@ -848,3 +848,44 @@ fn a_sqlite_book_s_budgets_come_across_with_older_signs_turned() {
     assert_eq!(note(&plan, "import.budget_signs"), 1);
     assert_eq!(note(&plan, "import.budget_rounded"), 1);
 }
+
+// ---------------------------------------------------------------------------------------
+// Closing entries
+// ---------------------------------------------------------------------------------------
+
+/// A small XML book whose year was closed in GnuCash.
+fn closed_year() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/closed-year.gnucash")
+}
+
+/// The descriptions of the transactions a plan marks as closing entries.
+fn closing_descriptions(plan: &ImportPlan) -> Vec<String> {
+    plan.transactions
+        .iter()
+        .filter(|(transaction, _)| plan.closing.contains(&transaction.id))
+        .map(|(transaction, _)| transaction.description.clone())
+        .collect()
+}
+
+#[test]
+fn closing_entries_come_across_marked_from_both_kinds_of_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = planned(&closed_year());
+    assert_eq!(plan.transactions.len(), 2);
+    assert_eq!(closing_descriptions(&plan), ["Closing Entries"]);
+    assert_eq!(note(&plan, "import.closing"), 1);
+
+    let sqlite = dir.path().join("closed-sqlite.gnucash");
+    sqlite_book(&sqlite);
+    let conn = rusqlite::Connection::open(&sqlite).unwrap();
+    conn.execute(
+        "INSERT INTO slots (obj_guid, name, slot_type, int64_val)
+         VALUES ('e1000000000000000000000000000002', 'book_closing', 1, 1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let plan = planned(&sqlite);
+    assert_eq!(closing_descriptions(&plan), ["February rent"]);
+    assert_eq!(note(&plan, "import.closing"), 1);
+}

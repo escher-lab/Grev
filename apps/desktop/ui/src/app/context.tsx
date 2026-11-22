@@ -32,8 +32,12 @@ export const keys = {
   bookInfo: ["book", "info"],
   accounts: ["book", "accounts"],
   history: ["book", "history"],
-  /** One account's register, under one filter. */
-  register: (account: string, filter: string) => ["book", "register", account, filter] as const,
+  /**
+   * One account's register, under one filter: alone, or with the accounts below it, and only
+   * the transactions that also touch some others, where asked.
+   */
+  register: (account: string, filter: string, subaccounts = false, withAccounts = "") =>
+    ["book", "register", account, filter, subaccounts, withAccounts] as const,
   transaction: (id: string) => ["book", "transaction", id] as const,
   transactionHistory: (id: string) => ["book", "transactionHistory", id] as const,
   suggest: (account: string, text: string) => ["book", "suggest", account, text] as const,
@@ -54,6 +58,10 @@ export const keys = {
   /** The first dates a way of repeating gives. */
   scheduleDates: (pattern: string) => ["scheduleDates", pattern] as const,
   budgets: ["book", "budgets"],
+  /** Every report there is, and the financial year. */
+  reports: ["book", "reports"],
+  /** One report, as asked for. */
+  report: (query: string) => ["book", "report", query] as const,
   /** One budget against what happened: a period, or the year it falls in, as of a day. */
   budget: (id: string, period: number, span: string, today: string) =>
     ["book", "budget", id, period, span, today] as const,
