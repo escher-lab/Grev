@@ -191,4 +191,54 @@ describe("reports", () => {
       await screen.findByText(/^Counted as cash: Assets:Checking, Assets:Cash$/),
     ).toBeVisible();
   });
+
+  it("saves a statement as a PDF in the screen's words, with the book's figures", async () => {
+    const { user, saved } = await openReport("Balance sheet");
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(await screen.findByRole("menuitem", { name: "PDF document" }));
+    expect(
+      await screen.findByText("Saved C:\\Users\\Sam\\Documents\\Balance sheet 2026-11-21.pdf"),
+    ).toBeVisible();
+
+    expect(saved).toHaveLength(1);
+    const [file] = saved;
+    expect(file?.name).toBe("Balance sheet 2026-11-21");
+    expect(file?.label).toBe("PDF document");
+    expect(file?.query.format).toBe("pdf");
+    const report = file?.query.report;
+    expect(report?.title).toBe("Balance sheet");
+    expect(report?.lines).toEqual(["On 11/21/2026"]);
+    // The reader is in the United States, so the PDF is set on US Letter.
+    expect(report?.paper).toBe("us_letter");
+    expect(report?.columns.map((column) => column.head)).toEqual(["Account", "11/21/2026"]);
+    const byAccount = (path: string) => report?.rows.find((row) => row.account === path);
+    expect(byAccount("Assets:Checking")).toMatchObject({
+      style: "plain",
+      depth: 1,
+      cells: [
+        { text: "Checking" },
+        { text: "1,500.00", negative: false, amount: { value: "1500.00", places: 2, unit: null } },
+      ],
+    });
+    expect(byAccount("Assets:Cash")?.cells[1]).toMatchObject({ text: "(50.00)", negative: true });
+    expect(byAccount("Assets:Euro account")?.cells).toMatchObject([
+      { text: "Euro account · EUR" },
+      { amount: { value: "100.00", unit: "EUR" } },
+    ]);
+    expect(byAccount("Assets")).toMatchObject({
+      style: "group",
+      cells: [{ text: "Assets (1 below in another currency, not added in)" }, {}],
+    });
+    expect(report?.rows.at(-1)).toMatchObject({
+      style: "check",
+      cells: [{ text: "Assets less liabilities and equity" }, { text: "Balances" }],
+    });
+    expect(report?.notes).toEqual([
+      "1 account in EUR is shown in EUR and not added into the totals, until prices come to Books.",
+    ]);
+    expect(report?.footer).toMatch(
+      /^Made by Books on \d\d\/\d\d\/\d{4} · Page \{page\} of \{pages\}$/,
+    );
+  });
 });

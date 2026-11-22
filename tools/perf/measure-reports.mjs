@@ -1,13 +1,16 @@
 // Times the reports' answers from the engine itself, over the development server: each
 // standard statement, statements by month and compared, filtered statements over a year and
-// over the whole history, and the register of Expenses with every account below it.
+// over the whole history, the register of Expenses with every account below it, and
+// statements made into PDFs, workbooks and CSV files.
 //
 //   1. books sample <dir> --spread            a household book of about 100,000 transactions
 //   2. books serve <dir> --port 4329          an optimized build of the command line
 //   3. node tools/perf/measure-reports.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer: the first time
-// each is asked for, and twice more.
+// each is asked for, and twice more. Last, it makes statements into files of each kind.
+
+import { inflateSync } from "node:zlib";
 
 const base = `http://127.0.0.1:${process.argv[2] ?? "4329"}/api`;
 
@@ -92,6 +95,85 @@ timings.expensesRegister = { first: first.ms, rows: first.answer.matchCount, pag
 const last = Math.max(0, first.answer.matchCount - 200);
 for (const offset of [0, Math.floor(last / 2), last]) {
   timings.expensesRegister.pages.push((await call("/query", expenses(offset))).ms);
+}
+
+// Files: a statement made into a PDF, a workbook and a CSV file. The printed form is put
+// together here plainly, as the interface puts it together in its own words.
+function printed(view) {
+  const cell = (text) => ({ text, negative: false, amount: null, date: null });
+  return {
+    title: view.report,
+    lines: [`${view.from ?? ""} ${view.to}`],
+    columns: [
+      { head: "Account", group: null, kind: "text" },
+      ...view.columns.map((column) => ({ head: column.to, group: null, kind: "figure" })),
+    ],
+    rows: view.rows.map((row) => ({
+      style: row.kind === "account" ? (row.hasChildren ? "group" : "plain") : row.kind,
+      depth: row.depth,
+      account: row.account?.path ?? null,
+      cells: [
+        cell(row.account?.path.split(":").pop() ?? row.key),
+        ...view.columns.map((_, index) => {
+          const figure = row.figures[index];
+          return figure == null
+            ? cell("")
+            : {
+                text: figure,
+                negative: figure.startsWith("-"),
+                amount: { value: figure, places: 2, unit: null },
+                date: null,
+              };
+        }),
+      ],
+    })),
+    notes: [],
+    footer: "Page {page} of {pages}",
+    paper: "a4",
+  };
+}
+
+/** How many pages a PDF has, counted in its compressed streams too. */
+function pageCount(pdf) {
+  let text = pdf.toString("latin1");
+  for (const match of pdf.toString("latin1").matchAll(/stream\r?\n/g)) {
+    const start = match.index + match[0].length;
+    const end = pdf.indexOf("endstream", start);
+    try {
+      text += inflateSync(pdf.subarray(start, end)).toString("latin1");
+    } catch {
+      // Not a compressed stream.
+    }
+  }
+  return (text.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
+}
+
+timings.files = {};
+for (const [name, options] of [
+  ["balance-sheet", {}],
+  ["income-statement", { preset: "last_year" }],
+  ["income-statement by month", { preset: "last_year", by: "month" }],
+]) {
+  const view = (await call("/query", report(name.split(" ")[0], options))).answer;
+  for (const format of ["pdf", "xlsx", "csv"]) {
+    const runs = [];
+    let made;
+    for (let run = 0; run < 3; run++) {
+      const answer = await call("/query", {
+        type: "reportFile",
+        format,
+        report: printed(view),
+      });
+      runs.push(answer.ms);
+      made = answer.answer;
+    }
+    const bytes = Buffer.from(made.content, "base64");
+    timings.files[`${name} as ${format}`] = {
+      runs,
+      bytes: bytes.length,
+      ...(format === "pdf" ? { pages: pageCount(bytes) } : {}),
+    };
+  }
 }
 
 console.log(JSON.stringify(timings, null, 2));

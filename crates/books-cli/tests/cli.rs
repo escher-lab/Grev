@@ -427,3 +427,57 @@ fn a_budget_is_made_from_last_year_and_set_against_what_happened() {
     ]);
     assert!(line_for(&year, "Groceries").contains("60.00"), "{year}");
 }
+
+#[test]
+fn a_statement_is_written_as_a_csv_file_a_workbook_or_a_pdf() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    let november = ["--from", "2026-11-01", "--to", "2026-11-30"];
+
+    let csv = sandbox.path("income.csv");
+    let mut arguments = vec!["report", &book, "income-statement"];
+    arguments.extend(november);
+    arguments.extend(["--format", "csv", "--out", &csv]);
+    let said = sandbox.ok(&arguments);
+    assert!(said.starts_with("Wrote "), "{said}");
+    let text = std::fs::read_to_string(&csv).unwrap();
+    assert_eq!(text.lines().next(), Some("Account,Nov 2026"), "{text}");
+    for line in [
+        "Income,\r\n",
+        "Income:Salary,2500.00\r\n",
+        "Total income,2500.00\r\n",
+        "Expenses:Groceries,54.20\r\n",
+        "Net income,2445.80\r\n",
+    ] {
+        assert!(text.contains(line), "{line:?} is missing from {text}");
+    }
+
+    let workbook = sandbox.path("income.xlsx");
+    let mut arguments = vec!["report", &book, "income-statement"];
+    arguments.extend(november);
+    arguments.extend(["--format", "xlsx", "--out", &workbook]);
+    sandbox.ok(&arguments);
+    assert!(std::fs::read(&workbook).unwrap().starts_with(b"PK"));
+
+    let pdf = sandbox.path("balance.pdf");
+    let said = sandbox.ok(&[
+        "report",
+        &book,
+        "balance-sheet",
+        "--on",
+        "2026-11-30",
+        "--format",
+        "pdf",
+        "--out",
+        &pdf,
+        "--paper",
+        "letter",
+        "--time",
+    ]);
+    assert!(said.contains("made into the file in"), "{said}");
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+
+    // A file needs somewhere to go.
+    let output = sandbox.run(&["report", &book, "balance-sheet", "--format", "pdf"]);
+    assert!(!output.status.success());
+}

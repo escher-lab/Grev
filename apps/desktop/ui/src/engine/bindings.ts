@@ -135,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
 
 export type HistoryQuery = { 
 /**
@@ -184,7 +184,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -1611,6 +1611,94 @@ ignored: Array<string>,
 cashLinesLeftOut: boolean, };
 
 export type LeftOut = { commodity: CommodityView, accounts: number, };
+
+export type PrintedReport = { 
+/**
+ * What it is, such as "Balance sheet".
+ */
+title: string, 
+/**
+ * Lines under the title: the dates, the currency, the filter.
+ */
+lines: Array<string>, columns: Array<PrintedColumn>, rows: Array<PrintedRow>, 
+/**
+ * What the reader should know about the figures, a sentence each.
+ */
+notes: Array<string>, 
+/**
+ * Said at the foot of each page of a PDF, where `{page}` and `{pages}` become the page's
+ * number and how many there are.
+ */
+footer: string, paper: Paper, };
+
+export type PrintedColumn = { head: string, 
+/**
+ * A head over this column and those after it that share it, such as a budget's period
+ * over what was planned, what happened and what is left.
+ */
+group: string | null, kind: PrintedColumnKind, };
+
+export type PrintedColumnKind = "text" | "figure";
+
+export type PrintedRow = { style: PrintedRowStyle, 
+/**
+ * How far down the tree of accounts it is, 0 at the top.
+ */
+depth: number, 
+/**
+ * For a row that is one account, its full path.
+ */
+account: string | null, 
+/**
+ * One for each column.
+ */
+cells: Array<PrintedCell>, };
+
+export type PrintedRowStyle = "plain" | "section" | "group" | "line" | "total" | "check";
+
+export type PrintedCell = { 
+/**
+ * As the reader reads it, such as "(1,234.56)", "14 Nov 2026" or "Balances".
+ */
+text: string, 
+/**
+ * Shown in the negative colour, as the screen shows it.
+ */
+negative: boolean, 
+/**
+ * A figure as the book keeps it, for a spreadsheet to hold as a number.
+ */
+amount: PrintedAmount | null, 
+/**
+ * A day as YYYY-MM-DD, for a spreadsheet to hold as a date.
+ */
+date: string | null, };
+
+export type PrintedAmount = { 
+/**
+ * Decimal text, such as "-1234.56".
+ */
+value: string, 
+/**
+ * How many decimal places its commodity has.
+ */
+places: number, 
+/**
+ * The commodity's code, where it is not the report's own.
+ */
+unit: string | null, };
+
+export type Paper = "a4" | "us_letter";
+
+export type FileFormat = "csv" | "xlsx" | "pdf";
+
+export type ReportFileQuery = { format: FileFormat, report: PrintedReport, };
+
+export type ReportFileView = { mediaType: string, 
+/**
+ * The file's bytes, as base64.
+ */
+content: string, };
 
 export type DocumentKind = "receipt" | "invoice" | "credit_note" | "statement" | "contract" | "other";
 

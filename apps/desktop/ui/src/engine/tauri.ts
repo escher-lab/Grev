@@ -33,6 +33,7 @@ export function tauriTransport(): Transport {
     dispatch: (command) => call("dispatch", { command }),
     query: (query) => call("query", { query }),
     openOriginal: (id) => call("open_original", { id }),
+    saveReportFile: (query, name, label) => call("save_report_file", { query, name, label }),
     watchedFolder: () => call("watched_folder"),
     watchFolder: () => call("watch_folder"),
     stopWatching: () => call("stop_watching"),

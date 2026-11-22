@@ -13,6 +13,7 @@ import type {
 } from "../../engine";
 import { formatDate } from "../../format/entry";
 import type { Translate } from "../../i18n";
+import { isMessageId } from "../../i18n/en";
 
 const PRESETS: readonly DatePreset[] = [
   "today",
@@ -97,6 +98,25 @@ export function datesOf(t: Translate, view: ReportView, locale: string): string 
     from: formatDate(view.from, locale),
     to: formatDate(view.to, locale),
   });
+}
+
+/** A row's name: a section's, a line's, a total's, or an account's own. */
+export function rowName(t: Translate, view: ReportView, row: ReportRow): string {
+  if (row.account) {
+    return view.layout === "debit_credit"
+      ? row.account.path
+      : (row.account.path.split(":").pop() ?? row.account.path);
+  }
+  const prefix =
+    row.kind === "section"
+      ? "report.section."
+      : row.kind === "line"
+        ? "report.line."
+        : row.kind === "check"
+          ? "report.check."
+          : "report.total.";
+  const id = `${prefix}${row.key}`;
+  return isMessageId(id) ? t(id) : row.key;
 }
 
 /** A column's heading. */

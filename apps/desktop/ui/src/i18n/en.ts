@@ -761,6 +761,18 @@ export const english = {
   "report.unfold": "Unfold {account}",
   "report.open.figure": "Transactions behind {figure}: {row}, {dates}",
   "report.open.plan": "What the budget plans for {row}",
+  "report.print.filter": "Only what the filter keeps: {filter}",
+  "report.print.footer": "Made by Books on {date} · Page {page} of {pages}",
+  "report.print.differs": "Differs by {amount}",
+
+  // Saving a report, or a register's rows, as a file.
+  "export.button": "Export",
+  "export.making": "Making the file…",
+  "export.menu": "Export as",
+  "export.pdf": "PDF document",
+  "export.xlsx": "Excel workbook",
+  "export.csv": "CSV file",
+  "export.saved": "Saved {place}",
 
   // Budgets: what is planned for each account, set against what happened.
   "budgets.title": "Budgets",
@@ -1115,6 +1127,10 @@ export const english = {
     "A report shows at most {most} periods side by side. Choose fewer dates, or longer periods.",
   "error.report.year_start":
     "A financial year starts on a day of a month from the 1st to the 28th, not {text}.",
+  "error.report.printer_missing": "Reports cannot be made into files here.",
+  "error.report.print_failed": "The file could not be made: {detail}",
+  "error.report.too_long_to_print":
+    "A PDF holds at most {most, number} rows, and this has {rows, number}. Choose fewer dates or a narrower filter, or save it as an Excel workbook or a CSV file.",
   "error.import.not_gnucash": "That file is not a GnuCash book.",
   "error.import.first_format":
     "That book uses GnuCash’s first file format. Open it in GnuCash and save it again, then import it.",
@@ -1223,6 +1239,7 @@ export const english = {
   "error.document.cache":
     "What the book’s documents say could not be looked up. Reading them again makes it afresh.",
   "error.shell.open": "The original could not be opened.",
+  "error.shell.save": "The file could not be saved: {message}",
 
   // Documents: receipts, invoices, statements and other papers kept with the book.
   "documents.title": "Documents",

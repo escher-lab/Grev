@@ -176,6 +176,12 @@ pub enum AppError {
     BudgetNotFound { id: String },
     #[error("`{report}` is not a report this version knows")]
     ReportNotFound { report: String },
+    #[error("reports cannot be made into files here")]
+    PrinterMissing,
+    #[error("the file could not be made: {detail}")]
+    PrintFailed { detail: String },
+    #[error("a PDF takes at most {most} rows, and this report has {rows}")]
+    TooLongToPrint { rows: usize, most: usize },
     #[error("a budget needs a name")]
     BudgetNameRequired,
     #[error("`{text}` is not a month; write it as YYYY-MM")]
@@ -292,6 +298,9 @@ impl ErrorCode for AppError {
             AppError::ScheduleAmounts { .. } => "schedule.amounts",
             AppError::BudgetNotFound { .. } => "budget.not_found",
             AppError::ReportNotFound { .. } => "report.not_found",
+            AppError::PrinterMissing => "report.printer_missing",
+            AppError::PrintFailed { .. } => "report.print_failed",
+            AppError::TooLongToPrint { .. } => "report.too_long_to_print",
             AppError::BudgetNameRequired => "budget.name_required",
             AppError::BudgetMonth { .. } => "budget.month",
             AppError::BudgetAmounts { .. } => "budget.amounts",
@@ -454,6 +463,10 @@ impl AppError {
                 vec![("most", most.to_string())]
             }
             AppError::ReportNotFound { report } => vec![("report", report.clone())],
+            AppError::PrintFailed { detail } => vec![("detail", detail.clone())],
+            AppError::TooLongToPrint { rows, most } => {
+                vec![("rows", rows.to_string()), ("most", most.to_string())]
+            }
             AppError::Recurrence(RecurrenceError::MonthDay { day }) => {
                 vec![("day", day.to_string())]
             }

@@ -21,6 +21,7 @@ tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
 books-app = { workspace = true }
+books-print = { workspace = true }
 books-reader = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

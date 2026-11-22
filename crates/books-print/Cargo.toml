@@ -1,0 +1,27 @@
+[package]
+name = "books-print"
+description = "Reports as files: CSV, spreadsheet workbooks, and PDFs set by Typst. Kept apart from the engine, which the command line and the desktop app hand it to."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+books-app = { workspace = true }
+# Typst's memo of earlier work, trimmed after each PDF. MIT or Apache-2.0. Pinned to the
+# release Typst uses.
+comemo = "=0.5.1"
+# Spreadsheet workbooks. MIT or Apache-2.0. Pinned: added for milestone 4.
+rust_xlsxwriter = { version = "=0.103.0", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Sets PDFs. Apache-2.0. Pinned: added for milestone 4.
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
+
+[dev-dependencies]
+# Opens the workbooks the tests write, with the features rust_xlsxwriter already uses.
+zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }

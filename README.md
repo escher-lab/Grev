@@ -14,7 +14,8 @@ statements are kept with the book, unchanged, and read on this computer; what ea
 picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
 be reviewed beside its page. They are found again by their words, kept for as long as each
 kind must be, and can arrive from a watched folder. Reports are under way: the standard
-statements are in, each figure opening the transactions behind it. Investments come next.
+statements are in, each figure opening the transactions behind it, and any statement or
+register saves as a PDF, an Excel workbook or a CSV file. Investments come next.
 
 ## How it is built
 
@@ -264,6 +265,28 @@ out of income, spending and cash flow, as GnuCash's reports leave them out. An a
 another currency shows its own figures and is not added into totals until prices come to
 Books; a statement says when it has left one out.
 
+Export saves a statement, or every row a register's filter keeps, as a file: the desktop app
+asks where, and a browser downloads it. Each file says what the screen says, in its words and
+the reader's way of writing dates and figures, with every row, folded or not.
+
+- **PDF:** set by Typst in Hanken Grotesk at 12 points, on A4 or US Letter by the reader's
+  country, turned on its side when the table is wide. Totals are strong over a thin ink
+  line, and figures below nought are red and in brackets, so a black and white print still
+  shows them. A table too wide even then is set in parts, each with the names again. A PDF
+  holds at most 5,000 rows.
+- **Excel workbook:** one sheet; figures are numbers with their currency's decimal places,
+  negatives red in brackets, days are dates, accounts are indented by level, and the heads
+  stay in view.
+- **CSV:** data for other programs: UTF-8, commas, plain decimals with a minus sign, days as
+  YYYY-MM-DD, and each account by its full name.
+
+The template every PDF is set with is `crates/books-print/templates/report.typ`; edit it to
+change how every report prints. A test sets it with a report of every shape, so a change that
+breaks it fails the build. Typst sees only the template, the report and the typeface, never a
+file from the disk or a package from the internet. It is built into the command line and the
+desktop app, which hand it to the engine as they hand it the document reader, so the engine
+and its tests go without it.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -383,12 +406,18 @@ development server with `tools/perf/measure-reports.mjs`:
 | With a filter, over all eight years                     | 128 to 250 ms          |
 | Expenses with every account below it, in the register   | 0.57 s, then 1 to 2 ms |
 | Upgrading the 100,000-transaction book to these reports | 0.85 s, once           |
+| A PDF of one page, of six, of seventeen                 | 10, 57 and 162 ms      |
+| A statement as a workbook, or as a CSV file             | 1 to 4 ms, 0.5 to 2 ms |
 
 The first statement after the book opens takes up to 32 ms. Figures come from a total for
 each account and month, kept by the database as each transaction is saved; a save is no
 slower for it (5.2 to 5.4 ms). When the computer has not read the book for a while, the first
 filter over all eight years waits about 1.1 s for the disk, and the first register of
 Expenses 0.82 s.
+
+A PDF takes about 9 ms a page, each different from the last; one asked for again comes back
+sooner, from what Typst kept. Typst makes each program that sets PDFs 41 MB larger: the
+optimized command line is 62 MB, against 20 MB without it.
 
 ## Working on it
 
@@ -473,7 +502,12 @@ cargo run -p books-cli -- report ./my-book income-statement --period last-year -
 cargo run -p books-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
 cargo run -p books-cli -- year-start ./my-book 04-06
 cargo run -p books-cli -- sample ./report-book --spread --years 8
+cargo run -p books-cli -- report ./my-book balance-sheet --format pdf --out balance.pdf --paper letter
+cargo run -p books-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
 ```
+
+`--format` writes the statement to `--out` as a PDF, a workbook or a CSV file, in the command
+line's own words in English, with days as YYYY-MM-DD.
 
 `sample --spread` makes a household with a small business: some ninety accounts, pay with
 tax withheld, a mortgage, cards paid monthly, sales tax, a few transactions in euros,

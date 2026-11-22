@@ -40,6 +40,8 @@ import type {
   ReconcileView,
   RegisterQuery,
   RegisterView,
+  ReportFileQuery,
+  ReportFileView,
   ReportQuery,
   ReportsView,
   ReportView,
@@ -141,6 +143,13 @@ export interface Transport {
    * desktop app can; elsewhere the engine sends the file to open in the browser instead.
    */
   openOriginal?(id: string): Promise<void>;
+
+  /**
+   * Makes a report into a file and saves it where the person chooses, offering `name` and
+   * `label` for the kind of file. Resolves with where it went, or null if they chose
+   * nowhere. Only the desktop app can; elsewhere the browser downloads the file.
+   */
+  saveReportFile?(query: ReportFileQuery, name: string, label: string): Promise<string | null>;
 
   /** The folder watched for the open book's new documents, or null if none is. */
   watchedFolder?(): Promise<string | null>;
@@ -311,6 +320,36 @@ export class Engine {
 
   async report(request: ReportQuery): Promise<ReportView> {
     return answerOf(await this.#transport.query({ type: "report", ...request }), "report");
+  }
+
+  /** A report made into a CSV file, a workbook or a PDF. */
+  async reportFile(request: ReportFileQuery): Promise<ReportFileView> {
+    return answerOf(await this.#transport.query({ type: "reportFile", ...request }), "reportFile");
+  }
+
+  /**
+   * Makes a report into a file and saves it: where the person chooses in the desktop app,
+   * and as a download in a browser. Resolves with where it went, or null if they chose
+   * nowhere.
+   */
+  async saveReportFile(
+    request: ReportFileQuery,
+    name: string,
+    label: string,
+  ): Promise<string | null> {
+    if (this.#transport.saveReportFile) {
+      return this.#transport.saveReportFile(request, name, label);
+    }
+    const file = await this.reportFile(request);
+    const bytes = Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: file.mediaType }));
+    const fileName = `${name}.${request.format}`;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return fileName;
   }
 
   async documents(query: DocumentsQuery): Promise<DocumentsView> {

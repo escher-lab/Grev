@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
@@ -21,7 +22,6 @@ import type { CommodityView, DatePreset, ReportRow, ReportView } from "../../eng
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate, parseDate, today } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
-import { isMessageId } from "../../i18n/en";
 import { useDebounced } from "../register/data";
 import { CashDrawer } from "./CashDrawer";
 import {
@@ -32,9 +32,11 @@ import {
   queryOf,
   type ReportSearch,
   rangeLabel,
+  rowName,
   shifted,
   targetOf,
 } from "./data";
+import { fileName, printedStatement } from "./print";
 import { reportTitle } from "./ReportsScreen";
 
 const route = getRouteApi("/reports/$report");
@@ -72,6 +74,16 @@ export function ReportScreen() {
     placeholderData: (previous) => (previous?.report === report ? previous : undefined),
   });
   const view = shown.data;
+  const [saved, setSaved] = useState("");
+
+  // Where a file went is said once, and shown for a little while.
+  useEffect(() => {
+    if (saved === "") {
+      return;
+    }
+    const timer = setTimeout(() => setSaved(""), 10_000);
+    return () => clearTimeout(timer);
+  }, [saved]);
 
   /** Changes what the address says, keeping the rest. */
   function change(patch: Partial<ReportSearch>, replace = false) {
@@ -104,7 +116,21 @@ export function ReportScreen() {
             <h1>{reportTitle(t, report)}</h1>
             <p>{view ? datesOf(t, view, locale) : " "}</p>
           </div>
+          {view && !(view.layout === "budget" && view.budget === null) && (
+            <div className="page-actions">
+              <ExportMenu
+                prepare={async () => ({
+                  report: printedStatement(t, view, locale, day),
+                  name: fileName(reportTitle(t, view.report), view.from, view.to),
+                })}
+                onSaved={setSaved}
+              />
+            </div>
+          )}
         </div>
+        <p className="register-note" role="status">
+          {saved}
+        </p>
 
         {shown.isError ? (
           <div className="banner banner-negative" role="alert">
@@ -436,25 +462,6 @@ function Tiles(props: { t: Translate; locale: string; view: ReportView }) {
       ))}
     </div>
   );
-}
-
-/** A row's name: a section's, a line's, a total's, or an account's own. */
-function rowName(t: Translate, view: ReportView, row: ReportRow): string {
-  if (row.account) {
-    return view.layout === "debit_credit"
-      ? row.account.path
-      : (row.account.path.split(":").pop() ?? row.account.path);
-  }
-  const prefix =
-    row.kind === "section"
-      ? "report.section."
-      : row.kind === "line"
-        ? "report.line."
-        : row.kind === "check"
-          ? "report.check."
-          : "report.total.";
-  const id = `${prefix}${row.key}`;
-  return isMessageId(id) ? t(id) : row.key;
 }
 
 /** The rows to draw: every row, less those inside a folded account. */

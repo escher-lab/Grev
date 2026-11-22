@@ -6,13 +6,18 @@ import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import type { AccountView } from "../../engine";
+import { readerLocale } from "../../format/amount";
+import { today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { fileName } from "../reports/print";
 import { reportTitle } from "../reports/ReportsScreen";
 import { type RegisterScope, useDebounced, useRegisterSummary } from "./data";
+import { printedRegister } from "./print";
 import { RegisterTable, type RegisterTableHandle } from "./RegisterTable";
 import { TransactionDrawer } from "./TransactionDrawer";
 
@@ -135,8 +140,31 @@ export function RegisterScreen() {
                         })}
                   </p>
                 </div>
-                {!view.account.placeholder && !sub && (
-                  <div className="page-actions">
+                <div className="page-actions">
+                  <ExportMenu
+                    prepare={async (format) => {
+                      const day = today();
+                      return {
+                        report: await printedRegister(
+                          engine,
+                          t,
+                          readerLocale(),
+                          {
+                            account: accountId,
+                            filter: data.filter,
+                            subaccounts: scope.subaccounts,
+                            with: scope.withAccounts === "" ? [] : scope.withAccounts.split(","),
+                          },
+                          view,
+                          format,
+                          day,
+                        ),
+                        name: fileName(view.account.name, null, day),
+                      };
+                    }}
+                    onSaved={setAnnouncement}
+                  />
+                  {!view.account.placeholder && !sub && (
                     <Link
                       to="/account/$accountId/reconcile"
                       params={{ accountId: view.account.id }}
@@ -145,8 +173,8 @@ export function RegisterScreen() {
                       <Icon name="checkCircle" />
                       {t("register.reconcile")}
                     </Link>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               {view.with.length > 0 && (

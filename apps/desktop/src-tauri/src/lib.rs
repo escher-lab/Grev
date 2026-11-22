@@ -12,14 +12,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use books_app::api::{
     Answer, Command, CurrencyChoice, ErrorReport, ImportOutcome, NewBookRequest, Outcome, Query,
-    Session,
+    ReportFileQuery, Session,
 };
 use books_app::{
-    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, known_currencies,
+    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
+    known_currencies,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -58,6 +59,8 @@ struct Desk {
     watching: Mutex<Option<FolderWatch>>,
     /// Hands what a watched folder holds to the open book. Tests of the desk give their own.
     deliver: Option<MakeDeliver>,
+    /// Makes reports into files for whichever book is open. Tests of the desk go without.
+    printer: Option<Arc<dyn PrintReports>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -75,6 +78,7 @@ impl Desk {
             start_reading: None,
             watching: Mutex::new(None),
             deliver: None,
+            printer: None,
         }
     }
 
@@ -99,6 +103,9 @@ impl Desk {
     fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
         if let Some(start) = &self.start_reading {
             start(&mut app);
+        }
+        if let Some(printer) = &self.printer {
+            app.set_printer(Arc::clone(printer));
         }
         let watched = app
             .book_view()
@@ -397,6 +404,43 @@ async fn import_book(app: AppHandle, desk: State<'_, Desk>) -> Reply<ImportOutco
     desk.import(&file, &parent.join(folder_name(&name)))
 }
 
+/// Makes a report into a file and saves it where the person chooses, offering the name the
+/// interface suggests, and `label` for the kind of file. Nothing is made if they choose
+/// nowhere. Answers where it went.
+#[tauri::command]
+async fn save_report_file(
+    app: AppHandle,
+    desk: State<'_, Desk>,
+    query: ReportFileQuery,
+    name: String,
+    label: String,
+) -> Reply<Option<String>> {
+    if desk.book().is_none() {
+        return Err(no_book_open());
+    }
+    let extension = query.format.extension();
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_file_name(format!("{}.{extension}", folder_name(&name)))
+        .add_filter(label, &[extension])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    let bytes = desk
+        .book()
+        .as_ref()
+        .ok_or_else(no_book_open)?
+        .report_file(&query)
+        .map_err(refusal)?;
+    fs::write(&path, bytes).map_err(|error| shell_failure("shell.save", error))?;
+    Ok(Some(path.display().to_string()))
+}
+
 #[tauri::command]
 fn close_book(desk: State<'_, Desk>) -> Reply<Session> {
     desk.close()
@@ -480,6 +524,7 @@ pub fn run() {
                 .ok_or("this system has no folder for application settings")?;
             let identity = Identity::load_or_create(&config_dir)?;
             let mut desk = Desk::new(config_dir, identity);
+            desk.printer = Some(Arc::new(books_print::Printer::new()));
             let handle = app.handle().clone();
             desk.start_reading = Some(Box::new(move |book: &mut App| {
                 let Ok(program) = std::env::current_exe() else {
@@ -526,6 +571,7 @@ pub fn run() {
             dispatch,
             query,
             open_original,
+            save_report_file,
             watched_folder,
             watch_folder,
             stop_watching

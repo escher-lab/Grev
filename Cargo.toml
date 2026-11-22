@@ -12,6 +12,7 @@ books-domain = { path = "crates/books-domain" }
 books-store = { path = "crates/books-store" }
 books-app = { path = "crates/books-app" }
 books-docs = { path = "crates/books-docs" }
+books-print = { path = "crates/books-print" }
 books-reader = { path = "crates/books-reader" }
 books-import = { path = "crates/books-import" }
 
@@ -66,6 +67,64 @@ opt-level = 3
 [profile.dev.package.png]
 opt-level = 3
 [profile.dev.package.fdeflate]
+opt-level = 3
+
+# Setting a PDF is the same: thirty pages took 2.9 s unoptimised, and take 0.26 s with these.
+[profile.dev.package.typst]
+opt-level = 3
+[profile.dev.package.typst-eval]
+opt-level = 3
+[profile.dev.package.typst-layout]
+opt-level = 3
+[profile.dev.package.typst-library]
+opt-level = 3
+[profile.dev.package.typst-pdf]
+opt-level = 3
+[profile.dev.package.typst-realize]
+opt-level = 3
+[profile.dev.package.typst-syntax]
+opt-level = 3
+[profile.dev.package.typst-utils]
+opt-level = 3
+[profile.dev.package.comemo]
+opt-level = 3
+[profile.dev.package.ecow]
+opt-level = 3
+[profile.dev.package.krilla]
+opt-level = 3
+[profile.dev.package.pdf-writer]
+opt-level = 3
+[profile.dev.package.subsetter]
+opt-level = 3
+[profile.dev.package.rustybuzz]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.font-types]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.kurbo]
+opt-level = 3
+[profile.dev.package.icu_segmenter]
+opt-level = 3
+[profile.dev.package.hypher]
+opt-level = 3
+[profile.dev.package.unicode-bidi]
+opt-level = 3
+[profile.dev.package.unicode-segmentation]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.siphasher]
+opt-level = 3
+[profile.dev.package.rustc-hash]
+opt-level = 3
+[profile.dev.package.smallvec]
 opt-level = 3
 
 [profile.release]

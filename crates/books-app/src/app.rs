@@ -235,6 +235,8 @@ pub struct App {
     /// The proposals for the documents waiting to be reviewed, kept until the book, a reading,
     /// or the reader's locale or day changes.
     pub(crate) review: RefCell<ReviewCache>,
+    /// What makes reports into files, once whoever opened the book has handed one over.
+    pub(crate) printer: Option<std::sync::Arc<dyn crate::print::PrintReports>>,
 }
 
 impl App {
@@ -261,6 +263,7 @@ impl App {
             reading: None,
             read_here: Cell::new(0),
             review: RefCell::new(ReviewCache::default()),
+            printer: None,
         }
     }
 
@@ -413,6 +416,7 @@ impl App {
             Query::Budget(request) => Answer::Budget(Box::new(self.budget_view(&request)?)),
             Query::Reports => Answer::Reports(self.reports_view()?),
             Query::Report(request) => Answer::Report(Box::new(self.statement_view(&request)?)),
+            Query::ReportFile(request) => Answer::ReportFile(self.report_file_view(&request)?),
             Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
             Query::Document(request) => {
                 Answer::Document(Box::new(self.document_view(&request.id)?))

@@ -23,6 +23,7 @@ base64 = "0.23"
 books-app = { workspace = true }
 books-docs = { workspace = true }
 books-domain = { workspace = true }
+books-print = { workspace = true }
 books-reader = { workspace = true }
 clap = { workspace = true }
 jiff = { workspace = true }

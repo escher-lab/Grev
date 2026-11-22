@@ -336,4 +336,45 @@ describe("importing from GnuCash", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
   });
+
+  it("saves every row the filter keeps as a CSV file, in the register's own columns", async () => {
+    const { user, saved } = await openRegister();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(await screen.findByRole("menuitem", { name: "CSV file" }));
+    expect(
+      await screen.findByText(`Saved C:\\Users\\Sam\\Documents\\Checking ${today()}.csv`),
+    ).toBeVisible();
+
+    const report = saved[0]?.query.report;
+    expect(saved[0]?.query.format).toBe("csv");
+    expect(report?.title).toBe("Checking");
+    expect(report?.columns.map((column) => column.head)).toEqual([
+      "Date",
+      "No.",
+      "Description",
+      "Account",
+      "Status",
+      "In",
+      "Out",
+      "Balance",
+    ]);
+    expect(report?.rows.map((row) => row.cells[2]?.text)).toEqual([
+      "Opening deposit",
+      "Weekly shop",
+      "Dinner",
+    ]);
+    const shop = report?.rows[1];
+    const day = shop?.cells[0]?.date ?? "";
+    expect(shop?.cells[0]?.text).toBe(formatDate(day, "en-US"));
+    expect(shop?.cells[4]?.text).toBe("");
+    expect(shop?.cells[5]?.text).toBe("");
+    // Money out of a bank account is in the negative colour, as on screen, and unsigned.
+    expect(shop?.cells[6]).toMatchObject({
+      text: "54.20",
+      negative: true,
+      amount: { value: "54.20" },
+    });
+    expect(shop?.cells[7]).toMatchObject({ text: "1,580.00", amount: { value: "1580.00" } });
+  });
 });

@@ -16,12 +16,12 @@ use books_app::api::{
     BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, ColumnKind,
     Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
     DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
-    FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
-    InboxView, NewSplit, OtherSide, Outcome, PostTransaction, Proposal, ProposalLevel,
-    ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, RegisterQuery,
-    RegisterView, RepeatView, ReportBy, ReportCompare, ReportLayout, ReportMeasure, ReportQuery,
-    ReportRowKind, ReportView, ReviewStatus, ScheduleDay, SchedulesView, SetYearStart,
-    StatementFile, StatementReading, TargetId, VerifyView,
+    FileFormat, FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery,
+    InboxShow, InboxView, NewSplit, OtherSide, Outcome, Paper, PostTransaction, Proposal,
+    ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef,
+    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
+    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus, ScheduleDay,
+    SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId, VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -31,6 +31,7 @@ use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
 
@@ -381,6 +382,15 @@ enum Commands {
         /// Say how long the engine took.
         #[arg(long)]
         time: bool,
+        /// Write the statement to a file of this kind, rather than showing it.
+        #[arg(long, value_enum, requires = "out")]
+        format: Option<FileArgument>,
+        /// The file to write it to.
+        #[arg(long, requires = "format")]
+        out: Option<PathBuf>,
+        /// The paper a PDF is set on.
+        #[arg(long, value_enum, default_value = "a4")]
+        paper: PaperArgument,
     },
     /// Show the day the financial year starts on, or set it, as MM-DD.
     YearStart {
@@ -496,6 +506,38 @@ enum PeriodArgument {
     Month,
     Quarter,
     Year,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FileArgument {
+    Csv,
+    Xlsx,
+    Pdf,
+}
+
+impl From<FileArgument> for FileFormat {
+    fn from(format: FileArgument) -> Self {
+        match format {
+            FileArgument::Csv => FileFormat::Csv,
+            FileArgument::Xlsx => FileFormat::Xlsx,
+            FileArgument::Pdf => FileFormat::Pdf,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PaperArgument {
+    A4,
+    Letter,
+}
+
+impl From<PaperArgument> for Paper {
+    fn from(paper: PaperArgument) -> Self {
+        match paper {
+            PaperArgument::A4 => Paper::A4,
+            PaperArgument::Letter => Paper::UsLetter,
+        }
+    }
 }
 
 impl From<PeriodArgument> for BudgetPeriodKind {
@@ -1232,8 +1274,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             budget,
             today,
             time,
+            format,
+            out,
+            paper,
         } => {
-            let app = open(dir)?;
+            let mut app = open(dir)?;
             let budget = match budget {
                 Some(wanted) => {
                     let wanted = wanted.trim().to_lowercase();
@@ -1274,6 +1319,37 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let started = std::time::Instant::now();
             let view = app.statement_view(&query)?;
             let seconds = started.elapsed().as_secs_f64();
+            if let (Some(format), Some(out)) = (format, out) {
+                let made_on = jiff::ZonedDateTime::now().date().to_string();
+                let report = printed::statement(&view, (*paper).into(), &made_on);
+                app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
+                let started = std::time::Instant::now();
+                let bytes = app.report_file(&ReportFileQuery {
+                    format: (*format).into(),
+                    report,
+                })?;
+                let made = started.elapsed().as_secs_f64();
+                std::fs::write(out, &bytes).map_err(|error| {
+                    Failure::usage(&format!("could not write {}: {error}", out.display()))
+                })?;
+                let written = WrittenFile {
+                    path: out.display().to_string(),
+                    bytes: bytes.len(),
+                };
+                print(json, &written, || {
+                    let mut text = format!("Wrote {} ({} bytes).\n", written.path, written.bytes);
+                    if *time {
+                        let _ = writeln!(
+                            text,
+                            "Worked out in {:.1} ms, and made into the file in {:.1} ms.",
+                            seconds * 1000.0,
+                            made * 1000.0
+                        );
+                    }
+                    text
+                });
+                return Ok(ExitCode::SUCCESS);
+            }
             print(json, &view, || {
                 let mut text = render_report(&view);
                 if *time {
@@ -1445,6 +1521,13 @@ fn print<T: Serialize>(json: bool, value: &T, render: impl FnOnce() -> String) {
 // ---------------------------------------------------------------------------------------
 
 /// What `books sample` made, for `--json`.
+/// A file the command line wrote.
+#[derive(Serialize)]
+struct WrittenFile {
+    path: String,
+    bytes: usize,
+}
+
 #[derive(Serialize)]
 struct SampleReport {
     transactions: u32,

@@ -400,6 +400,8 @@ pub enum Query {
     Reports,
     /// A statement worked out over some dates.
     Report(Box<ReportQuery>),
+    /// A report made into a CSV file, a spreadsheet workbook or a PDF.
+    ReportFile(Box<ReportFileQuery>),
     /// One window of the book's documents.
     Documents(DocumentsQuery),
     /// One document in full, with what it is linked to.
@@ -496,6 +498,7 @@ pub enum Answer {
     Budget(Box<BudgetView>),
     Reports(ReportsView),
     Report(Box<ReportView>),
+    ReportFile(ReportFileView),
     Documents(DocumentsView),
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
@@ -2563,6 +2566,149 @@ pub struct ReportNotes {
 pub struct LeftOut {
     pub commodity: CommodityView,
     pub accounts: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// Reports as files
+// ---------------------------------------------------------------------------------------
+
+/// A report as a file shows it: its words as the reader reads them, put together by whoever
+/// asks from what they show, and its figures as the book keeps them, for spreadsheets.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedReport {
+    /// What it is, such as "Balance sheet".
+    pub title: String,
+    /// Lines under the title: the dates, the currency, the filter.
+    pub lines: Vec<String>,
+    pub columns: Vec<PrintedColumn>,
+    pub rows: Vec<PrintedRow>,
+    /// What the reader should know about the figures, a sentence each.
+    pub notes: Vec<String>,
+    /// Said at the foot of each page of a PDF, where `{page}` and `{pages}` become the page's
+    /// number and how many there are.
+    pub footer: String,
+    pub paper: Paper,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedColumn {
+    pub head: String,
+    /// A head over this column and those after it that share it, such as a budget's period
+    /// over what was planned, what happened and what is left.
+    pub group: Option<String>,
+    pub kind: PrintedColumnKind,
+}
+
+/// Text reads from the left; figures line up on the right, and a spreadsheet keeps them as
+/// numbers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintedColumnKind {
+    Text,
+    Figure,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedRow {
+    pub style: PrintedRowStyle,
+    /// How far down the tree of accounts it is, 0 at the top.
+    pub depth: u32,
+    /// For a row that is one account, its full path.
+    pub account: Option<String>,
+    /// One for each column.
+    pub cells: Vec<PrintedCell>,
+}
+
+/// How a row stands out, as the screen shows it: a section's name, an account with others
+/// below it, a line of its own such as opening cash, a total, or a check that must be nought.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintedRowStyle {
+    Plain,
+    Section,
+    Group,
+    Line,
+    Total,
+    Check,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedCell {
+    /// As the reader reads it, such as "(1,234.56)", "14 Nov 2026" or "Balances".
+    pub text: String,
+    /// Shown in the negative colour, as the screen shows it.
+    #[serde(default)]
+    pub negative: bool,
+    /// A figure as the book keeps it, for a spreadsheet to hold as a number.
+    pub amount: Option<PrintedAmount>,
+    /// A day as YYYY-MM-DD, for a spreadsheet to hold as a date.
+    pub date: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintedAmount {
+    /// Decimal text, such as "-1234.56".
+    pub value: String,
+    /// How many decimal places its commodity has.
+    pub places: u8,
+    /// The commodity's code, where it is not the report's own.
+    pub unit: Option<String>,
+}
+
+/// The paper a PDF is set on: A4, or US Letter where the reader's country uses it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Paper {
+    A4,
+    UsLetter,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileFormat {
+    Csv,
+    Xlsx,
+    Pdf,
+}
+
+impl FileFormat {
+    pub fn media_type(self) -> &'static str {
+        match self {
+            FileFormat::Csv => "text/csv",
+            FileFormat::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            FileFormat::Pdf => "application/pdf",
+        }
+    }
+
+    /// The end of a file's name, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            FileFormat::Csv => "csv",
+            FileFormat::Xlsx => "xlsx",
+            FileFormat::Pdf => "pdf",
+        }
+    }
+}
+
+/// A report made into a file.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportFileQuery {
+    pub format: FileFormat,
+    pub report: PrintedReport,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportFileView {
+    pub media_type: String,
+    /// The file's bytes, as base64.
+    pub content: String,
 }
 
 // ---------------------------------------------------------------------------------------

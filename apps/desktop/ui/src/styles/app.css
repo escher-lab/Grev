@@ -2076,3 +2076,41 @@ input[type="month"] {
   inline-size: 1.25rem;
   block-size: 1.25rem;
 }
+
+/* --- menus --------------------------------------------------------------------------------- */
+
+/* A menu floats above the page, so it alone has a shadow. Each choice is a full-size target in
+ * the reading size; the one the pointer or the keyboard is on takes the accent. */
+.menu-popover {
+  min-inline-size: 14rem;
+  padding-block: var(--space-1);
+  background: var(--surface);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+/* The menu holds focus only on its way to a choice, which shows the ring itself. */
+.menu,
+.menu:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--target-min);
+  padding-inline: var(--space-4);
+  color: var(--ink);
+  font-size: var(--text-base);
+  cursor: default;
+  outline: none;
+}
+.menu-item[data-hovered],
+.menu-item[data-focused] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.menu-item[data-focus-visible] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}

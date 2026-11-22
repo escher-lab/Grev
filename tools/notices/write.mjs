@@ -1,8 +1,8 @@
 // Writes THIRD-PARTY-NOTICES.md at the top of the project: the licences of what others made
-// that Books ships. PDFium, with everything built into it, PaddleOCR's models and the
-// interface's typeface are given in full, from the licences that come with them. The crates and
-// packages Books depends on directly are listed with their licences. The notices of every crate
-// and package, those they depend on too, are made for the first release.
+// that Books ships. PDFium, with everything built into it, PaddleOCR's models, the typeface, and
+// the data Typst carries inside the program are given in full, from the licences that come with
+// them. The crates and packages Books depends on directly are listed with their licences. The
+// notices of every crate and package, those they depend on too, are made for the first release.
 //
 //   node tools/native/fetch.mjs        once, for PDFium's licences
 //   node tools/notices/write.mjs
@@ -109,6 +109,21 @@ const typeface = read(
   ),
 );
 
+// What Typst's assets build into every program that sets PDFs, from the notice that comes with
+// them. Its typefaces are left out of Books, so their parts of the notice are too; the parts
+// for what is built in are kept, in the order the notice gives them.
+const typstAssets = metadata.packages.find((pkg) => pkg.name === "typst-assets");
+if (!typstAssets) {
+  throw new Error("typst-assets is not among the crates: has books-print gone?");
+}
+const typstNotice = read(join(dirname(typstAssets.manifest_path), "NOTICE"))
+  .split(/^=+\s*$/m)
+  .map((part) => part.trim())
+  .filter((part) => /files\/(html|mathml)\/|Foxit\*?/.test(part) && !/files\/icc\//.test(part));
+if (typstNotice.length !== 3) {
+  throw new Error(`typst-assets' notice has changed: ${typstNotice.length} parts matched, not 3.`);
+}
+
 // A table with its columns lined up, as the formatter keeps Markdown.
 function table(rows) {
   const lines = [
@@ -169,10 +184,31 @@ They are run by rten, in Rust, so no other program is shipped to run them.
 
 ## Hanken Grotesk
 
-The interface is set in Hanken Grotesk, which travels inside it, under the SIL Open Font
+The interface is set in Hanken Grotesk, which travels inside it, and so are the PDFs Books
+makes, from the face's variable fonts built into the program. It is under the SIL Open Font
 License 1.1:
 
 ${fence(typeface)}
+
+## Typst, and the data it carries
+
+Books sets PDFs with Typst (typst.app), under the Apache License 2.0, whose text is given in full
+under Abseil, above. Typst carries data inside every program that has it, which cannot be left
+out though Books uses little of it:
+
+- Citation styles and locales from the Citation Style Language project, in the hayagriva crate,
+  under Creative Commons Attribution-ShareAlike 3.0 (creativecommons.org/licenses/by-sa/3.0/).
+  That licence covers the styles and locales alone, not Books.
+- Syntax definitions for showing code, from the bat project, in the two-face crate, each under
+  its own permissive licence, as two-face's acknowledgements list them.
+- Hyphenation patterns, in the hypher crate, each under the licence it states: the LPPL, MPL,
+  MIT or BSD-3-Clause.
+- Unicode's line-breaking data, from ICU, under the Unicode License V3, whose text is given in
+  full under ICU, above.
+- Colour profiles under Creative Commons Zero 1.0, and the parts below, in the typst-assets
+  crate, as its notice gives them:
+
+${typstNotice.map(fence).join("\n\n")}
 
 ## Crates
 

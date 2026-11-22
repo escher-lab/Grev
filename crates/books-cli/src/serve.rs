@@ -67,6 +67,8 @@ pub fn serve(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Reports are made into files here, as the desktop app makes them.
+    app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
     runtime.block_on(async move {
         let (changes, _) = broadcast::channel(64);
         // Documents are read in the background, and the screens told as each is done.

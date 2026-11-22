@@ -28,6 +28,7 @@ import type {
   RegisterQuery,
   RegisterRow,
   RegisterView,
+  ReportFileQuery,
   Session,
   TransactionHistoryView,
   TransactionView,
@@ -421,10 +422,22 @@ export const IMPORTED: ImportOutcome["report"] = {
   ],
 };
 
+/** A report the stand-in desktop app was asked to save as a file. */
+export interface SavedFile {
+  query: ReportFileQuery;
+  name: string;
+  label: string;
+}
+
+/** Where the stand-in desktop app saves files, as if the person chose this folder. */
+export const SAVE_FOLDER = "C:\\Users\\Sam\\Documents";
+
 export interface FakeEngine {
   engine: Engine;
   /** Every command the interface sent, oldest first. */
   dispatched: Command[];
+  /** Every report saved as a file, oldest first. */
+  saved: SavedFile[];
   /** Every request to create a book. */
   created: NewBookRequest[];
   /** Tells the interface the book has changed, as the real engine does. */
@@ -461,6 +474,7 @@ export function fakeEngine(
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
+  const saved: SavedFile[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
   let watched: string | null = null;
@@ -569,6 +583,10 @@ export function fakeEngine(
     },
     stopWatching: async () => {
       watched = null;
+    },
+    saveReportFile: async (query, name, label) => {
+      saved.push({ query, name, label });
+      return `${SAVE_FOLDER}\\${name}.${query.format}`;
     },
     session: async () => session(),
     currencies: async () => CURRENCIES,
@@ -837,6 +855,7 @@ export function fakeEngine(
   return {
     engine: new Engine(transport),
     dispatched,
+    saved,
     created,
     announceChange: () => {
       const change: BookChanged = {
