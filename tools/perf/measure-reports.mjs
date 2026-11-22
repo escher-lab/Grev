@@ -1,7 +1,7 @@
-// Times the reports' answers from the engine itself, over the development server: each
-// standard statement, statements by month and compared, filtered statements over a year and
-// over the whole history, the register of Expenses with every account below it, and
-// statements made into PDFs, workbooks and CSV files.
+// Times the reports' answers from the engine itself, over the development server: the
+// Overview, each standard statement, statements by month and compared, filtered statements
+// over a year and over the whole history, the register of Expenses with every account below
+// it, and statements made into PDFs, workbooks and CSV files.
 //
 //   1. books sample <dir> --spread            a household book of about 100,000 transactions
 //   2. books serve <dir> --port 4329          an optimized build of the command line
@@ -50,6 +50,8 @@ const report = (name, options = {}) => ({
 const today = new Date().toISOString().slice(0, 10);
 const year = Number(today.slice(0, 4));
 const timings = {};
+
+timings.overview = await thrice({ type: "overview" });
 
 timings.statements = {};
 for (const name of ["balance-sheet", "income-statement", "cash-flow", "trial-balance", "budget"]) {

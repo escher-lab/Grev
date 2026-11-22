@@ -266,6 +266,7 @@ describe("the register", () => {
   it("says when lines for the account wait in the inbox, and leads there", async () => {
     const user = userEvent.setup();
     render(<App engine={fakeEngine().engine} />);
+    await user.click(await screen.findByRole("link", { name: "Accounts" }));
     await user.click(await screen.findByRole("link", { name: "Checking" }));
 
     await user.click(

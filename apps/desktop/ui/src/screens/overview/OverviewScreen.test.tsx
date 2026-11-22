@@ -1,0 +1,133 @@
+// The Overview as a person meets it, with a stand-in for the engine. Its book spent 134.20 in
+// November 2026, on groceries and dining out, nothing was earned this year, and its budget
+// plans 300.00 for the month, 50.00 of it for groceries.
+
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { App } from "../../app/App";
+import { fakeEngine } from "../../test/fakeEngine";
+
+async function openOverview() {
+  const fake = fakeEngine();
+  const user = userEvent.setup();
+  render(<App engine={fake.engine} />);
+  expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  // The figures come once the engine answers.
+  await screen.findByText("Net worth", { selector: ".tile .label" });
+  return { ...fake, user };
+}
+
+/** A tile, by its name. */
+function tile(label: string): HTMLElement {
+  const found = screen.getByText(label, { selector: ".tile .label" }).closest(".tile");
+  if (!(found instanceof HTMLElement)) {
+    throw new Error(`There is no tile ${label}.`);
+  }
+  return found;
+}
+
+describe("the Overview", () => {
+  it("is where a book opens, first in the bar, with the headline figures", async () => {
+    await openOverview();
+
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(tile("Net worth")).toHaveTextContent("$1,370.00");
+    expect(tile("Net worth")).toHaveTextContent("Up 1,370.00 since 01/01/2026");
+    expect(tile("Income this month")).toHaveTextContent("$0.00");
+    expect(tile("Spending this month")).toHaveTextContent("$134.20");
+    expect(tile("Spending this month")).toHaveTextContent("Last month 0.00");
+    expect(tile("Left to spend")).toHaveTextContent("$165.80");
+    expect(tile("Left to spend")).toHaveTextContent("Of 300.00 planned for Nov 2026");
+    expect(
+      screen.getByText(
+        "1 account in EUR is shown in EUR and not added into the totals, until prices come to Books.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("says what needs attention, each leading to where it is dealt with", async () => {
+    const { user, engine } = await openOverview();
+    const book = (await engine.session()).book;
+    const attention = within(await screen.findByRole("region", { name: "Needs attention" }));
+
+    if ((book?.waitingLines ?? 0) > 0) {
+      expect(attention.getByRole("link", { name: /in the inbox$/ })).toHaveAttribute(
+        "href",
+        "/#/inbox",
+      );
+    }
+    if ((book?.documentsToReview ?? 0) > 0) {
+      expect(attention.getByRole("link", { name: /to be reviewed$/ })).toHaveAttribute(
+        "href",
+        "/#/documents",
+      );
+    }
+    const over = attention.getByRole("link", {
+      name: "Expenses:Groceries is over its plan: 54.20 spent of 50.00",
+    });
+    await user.click(over);
+    expect(await screen.findByRole("heading", { name: "Budgets", level: 1 })).toBeVisible();
+  });
+
+  it("draws net worth over the year, moved through by keyboard, with its figures as a table", async () => {
+    const { user } = await openOverview();
+    const chart = within(screen.getByRole("figure", { name: "Net worth" }));
+
+    // One mark is reached with Tab, the latest; the arrow keys move between them.
+    const latest = chart.getByRole("link", {
+      name: "Net worth on 11/21/2026: 1,370.00. Opens the balance sheet.",
+    });
+    expect(latest).toHaveAttribute("tabindex", "0");
+    expect(latest).toHaveAttribute("href", expect.stringContaining("/reports/balance-sheet"));
+    latest.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(
+      chart.getByRole("link", {
+        name: "Net worth on 10/31/2026: 1,504.20. Opens the balance sheet.",
+      }),
+    ).toHaveFocus();
+
+    await user.click(chart.getByRole("button", { name: "Table" }));
+    expect(chart.getByRole("cell", { name: "10/31/2026" })).toBeVisible();
+    // A heading row, and one for each of twelve months.
+    expect(chart.getAllByRole("row")).toHaveLength(13);
+  });
+
+  it("shows income and spending month by month, each month opening its income statement", async () => {
+    const { user } = await openOverview();
+    const chart = within(screen.getByRole("figure", { name: "Income and spending" }));
+
+    // Two series have a legend.
+    expect(chart.getByText("Income")).toBeVisible();
+    expect(chart.getByText("Spending")).toBeVisible();
+    await user.click(
+      chart.getByRole("link", {
+        name: "November 2026: income 0.00, spending 134.20. Opens the income statement.",
+      }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Income statement", level: 1 }),
+    ).toBeVisible();
+    expect(
+      screen.getByText("11/01/2026 to 11/21/2026", { selector: ".page-head p" }),
+    ).toBeVisible();
+  });
+
+  it("ranks this month's spending by category, each opening its register", async () => {
+    const { user } = await openOverview();
+    const chart = within(screen.getByRole("figure", { name: "Spending by category" }));
+
+    expect(chart.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Dining out80.00",
+      "Groceries54.20",
+    ]);
+    await user.click(chart.getByRole("link", { name: /^Dining out/ }));
+    expect(
+      await screen.findByRole("heading", {
+        name: "Dining out and the accounts below it",
+        level: 1,
+      }),
+    ).toBeVisible();
+  });
+});

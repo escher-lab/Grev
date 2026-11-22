@@ -402,6 +402,8 @@ pub enum Query {
     Report(Box<ReportQuery>),
     /// A report made into a CSV file, a spreadsheet workbook or a PDF.
     ReportFile(Box<ReportFileQuery>),
+    /// The book at a glance.
+    Overview(OverviewQuery),
     /// One window of the book's documents.
     Documents(DocumentsQuery),
     /// One document in full, with what it is linked to.
@@ -499,6 +501,7 @@ pub enum Answer {
     Reports(ReportsView),
     Report(Box<ReportView>),
     ReportFile(ReportFileView),
+    Overview(Box<OverviewView>),
     Documents(DocumentsView),
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
@@ -2709,6 +2712,113 @@ pub struct ReportFileView {
     pub media_type: String,
     /// The file's bytes, as base64.
     pub content: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// The Overview
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewQuery {
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// The book at a glance, in its own currency: where it stands, how it got there over the
+/// last year, this month's spending by category, and what needs attention. Months are
+/// calendar months, this one so far; closing entries are left out of income and spending,
+/// as the statements leave them out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewView {
+    pub today: String,
+    pub currency: CommodityView,
+    /// Net worth today: what the accounts that hold money own, less what they owe.
+    pub net_worth: String,
+    /// Net worth on the day before the financial year began.
+    pub net_worth_before: String,
+    /// The day the financial year began.
+    pub year_began: String,
+    /// This month so far, and last month whole.
+    pub this_month: OverviewMonth,
+    pub last_month: OverviewMonth,
+    /// What a budget covering today plans for this period's spending, and what is left.
+    pub budget: Option<OverviewBudget>,
+    /// Net worth at the end of each of the last twelve months, the last on today.
+    pub net_worth_by_month: Vec<OverviewPoint>,
+    /// Income and spending in each of those months, oldest first, this one so far.
+    pub months: Vec<OverviewMonth>,
+    /// What was spent in each category this month so far, largest first. A category is an
+    /// account one level below the top of the spending accounts, with every account below
+    /// it. Only categories with spending are listed.
+    pub categories: Vec<OverviewCategory>,
+    pub attention: OverviewAttention,
+    /// Accounts in other currencies, left out of every figure here until prices come.
+    pub left_out: Vec<LeftOut>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewPoint {
+    /// The day, as YYYY-MM-DD.
+    pub on: String,
+    pub figure: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewMonth {
+    /// The first day counted, and the last.
+    pub from: String,
+    pub to: String,
+    /// What was earned, and what was spent, each as a person reads it.
+    pub income: String,
+    pub spending: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewCategory {
+    pub account: AccountRef,
+    pub figure: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewBudget {
+    pub id: String,
+    pub name: String,
+    /// The budget's period that today falls in.
+    pub from: String,
+    pub to: String,
+    /// What it plans to spend over that period, what has been spent, and what is left.
+    pub planned: String,
+    pub spent: String,
+    pub left: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewAttention {
+    /// Lines from bank statements waiting in the inbox.
+    pub waiting_lines: u32,
+    /// Documents waiting to be reviewed.
+    pub documents_to_review: u32,
+    /// Dates of schedules that are due and wait to be entered.
+    pub due_schedules: u32,
+    /// The accounts the budget plans for whose spending this period is over its plan.
+    pub over_budget: Vec<OverBudget>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverBudget {
+    pub account: AccountRef,
+    pub planned: String,
+    pub spent: String,
 }
 
 // ---------------------------------------------------------------------------------------

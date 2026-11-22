@@ -3399,6 +3399,8 @@ The packages the interface depends on directly:
 | @tanstack/react-router              | 1.170.46 | MIT               |
 | @tanstack/react-virtual             | 3.14.26  | MIT               |
 | @tauri-apps/api                     | 2.12.4   | Apache-2.0 OR MIT |
+| d3-scale                            | 4.0.3    | ISC               |
+| d3-shape                            | 3.2.1    | ISC               |
 | react                               | 19.3.1   | MIT               |
 | react-aria-components               | 1.22.1   | Apache-2.0        |
 | react-dom                           | 19.3.1   | MIT               |

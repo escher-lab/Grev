@@ -11,6 +11,7 @@ async function openRegister() {
   const fake = fakeEngine();
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
+  await user.click(await screen.findByRole("link", { name: "Accounts" }));
   await user.click(await screen.findByRole("link", { name: "Checking" }));
   expect(await screen.findByRole("heading", { name: "Checking", level: 1 })).toBeVisible();
   return { ...fake, user };
@@ -334,7 +335,7 @@ describe("importing from GnuCash", () => {
     const [close] = within(report).getAllByRole("button", { name: "Close" });
     await user.click(close as HTMLElement);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   });
 
   it("saves every row the filter keeps as a CSV file, in the register's own columns", async () => {

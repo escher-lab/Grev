@@ -1,7 +1,8 @@
-// A tile: one headline figure, its name, and a line about it. Tiles sit in `.tiles`,
-// where they share their dividing lines.
+// A tile: one headline figure, its name, a line about it, and perhaps its small trend. Tiles
+// sit in `.tiles`, where they share their dividing lines.
 
 import type { CommodityView } from "../engine";
+import { Sparkline } from "./charts/Sparkline";
 import { Figure } from "./Figure";
 
 export function Tile(props: {
@@ -9,6 +10,8 @@ export function Tile(props: {
   amount: string;
   commodity: CommodityView;
   note?: string;
+  /** The same figure over the last months, oldest first, drawn small under it. */
+  trend?: readonly number[];
 }) {
   return (
     <div className="tile">
@@ -17,6 +20,7 @@ export function Tile(props: {
         <Figure amount={props.amount} commodity={props.commodity} withSymbol />
       </span>
       {props.note && <span className="sub">{props.note}</span>}
+      {props.trend && <Sparkline values={props.trend} />}
     </div>
   );
 }

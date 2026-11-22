@@ -205,6 +205,7 @@ describe("schedules", () => {
   it("can be made from a transaction with Repeat this", async () => {
     const user = userEvent.setup();
     render(<App engine={fakeEngine().engine} />);
+    await user.click(await screen.findByRole("link", { name: "Accounts" }));
     await user.click(await screen.findByRole("link", { name: "Checking" }));
     await user.click(await screen.findByRole("row", { name: /Weekly shop/ }));
     await user.keyboard("h");

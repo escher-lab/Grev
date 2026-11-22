@@ -317,6 +317,7 @@ describe("a transaction's documents", () => {
     const fake = fakeEngine();
     const user = userEvent.setup();
     render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: "Accounts" }));
     await user.click(await screen.findByRole("link", { name: "Checking" }));
     await user.click(await screen.findByRole("row", { name: /Weekly shop/ }));
     await user.keyboard("h");

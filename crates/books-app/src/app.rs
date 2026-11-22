@@ -417,6 +417,7 @@ impl App {
             Query::Reports => Answer::Reports(self.reports_view()?),
             Query::Report(request) => Answer::Report(Box::new(self.statement_view(&request)?)),
             Query::ReportFile(request) => Answer::ReportFile(self.report_file_view(&request)?),
+            Query::Overview(request) => Answer::Overview(Box::new(self.overview_view(&request)?)),
             Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
             Query::Document(request) => {
                 Answer::Document(Box::new(self.document_view(&request.id)?))

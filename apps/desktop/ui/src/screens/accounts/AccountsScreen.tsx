@@ -13,7 +13,7 @@ import type { AccountKind, AccountView, CommodityView } from "../../engine";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { ACCOUNT_KINDS, countByKind, visibleAccounts } from "./tree";
 
-const route = getRouteApi("/");
+const route = getRouteApi("/accounts");
 
 const KIND_NAMES: Record<AccountKind, MessageId> = {
   asset: "accounts.kind.asset",

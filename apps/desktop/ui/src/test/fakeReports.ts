@@ -1,5 +1,5 @@
-// The stand-in engine's reports: the statements to list, the financial year, and answers for
-// an income statement, a balance sheet, a trial balance and a cash flow.
+// The stand-in engine's reports: the statements to list, the financial year, answers for an
+// income statement, a balance sheet, a trial balance and a cash flow, and the Overview.
 //
 // The flows follow the stand-in's own ledger: 54.20 of groceries on 14 November 2026 and 80.00
 // dining out the day after, both paid from Checking. Balances are fixed. The day the reports are
@@ -12,6 +12,8 @@ import type {
   CommodityView,
   ErrorReport,
   Outcome,
+  OverviewMonth,
+  OverviewView,
   Query,
   ReportColumn,
   ReportQuery,
@@ -21,6 +23,13 @@ import type {
 
 /** The day the stand-in's reports count from. */
 export const REPORT_DAY = "2026-11-21";
+
+/** What waits for the reader, as the stand-in's session counts it. */
+export interface Waiting {
+  waitingLines: number;
+  documentsToReview: number;
+  dueSchedules: number;
+}
 
 export interface FakeReports {
   dispatch: (command: Command) => Outcome["result"] | null;
@@ -60,6 +69,7 @@ export function fakeReports(
   refOf: (path: string) => AccountRef,
   currency: CommodityView,
   euro: CommodityView,
+  waiting: () => Waiting = () => ({ waitingLines: 0, documentsToReview: 0, dueSchedules: 0 }),
 ): FakeReports {
   let yearStart = "01-01";
 
@@ -292,6 +302,58 @@ export function fakeReports(
     });
   }
 
+  /**
+   * The book at a glance: nothing earned this year, the November spending on groceries and
+   * dining out, net worth as the balance sheet has it, and a budget that plans 300.00 for
+   * November, 50.00 of it for groceries.
+   */
+  function overview(): OverviewView {
+    const months: OverviewMonth[] = Array.from({ length: 12 }, (_, at) => {
+      const month = at === 0 ? 12 : at;
+      const year = at === 0 ? 2025 : 2026;
+      const from = `${year}-${String(month).padStart(2, "0")}-01`;
+      const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return {
+        from,
+        to: at === 11 ? REPORT_DAY : `${from.slice(0, 8)}${last}`,
+        income: "0.00",
+        spending: at === 11 ? "134.20" : "0.00",
+      };
+    });
+    return {
+      today: REPORT_DAY,
+      currency,
+      netWorth: "1370.00",
+      netWorthBefore: "0.00",
+      yearBegan: "2026-01-01",
+      thisMonth: months[11] as OverviewMonth,
+      lastMonth: months[10] as OverviewMonth,
+      budget: {
+        id: "budget-2026",
+        name: "Household 2026",
+        from: "2026-11-01",
+        to: "2026-11-30",
+        planned: "300.00",
+        spent: "134.20",
+        left: "165.80",
+      },
+      netWorthByMonth: months.map((month, at) => ({
+        on: month.to,
+        figure: at === 11 ? "1370.00" : at === 10 ? "1504.20" : "0.00",
+      })),
+      months,
+      categories: [
+        { account: refOf("Expenses:Dining out"), figure: "80.00" },
+        { account: refOf("Expenses:Groceries"), figure: "54.20" },
+      ],
+      attention: {
+        ...waiting(),
+        overBudget: [{ account: refOf("Expenses:Groceries"), planned: "50.00", spent: "54.20" }],
+      },
+      leftOut: [{ commodity: euro, accounts: 1 }],
+    };
+  }
+
   return {
     dispatch: (command) => {
       if (command.type === "setYearStart") {
@@ -328,6 +390,8 @@ export function fakeReports(
               throw failure("report.not_found", { report: query.report });
           }
         }
+        case "overview":
+          return { type: "overview", ...overview() };
         default:
           return null;
       }

@@ -470,7 +470,11 @@ export function fakeEngine(
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
-  const reports = fakeReports(refOf, USD, EUR);
+  const reports = fakeReports(refOf, USD, EUR, () => ({
+    waitingLines: inbox.waiting(),
+    documentsToReview: documents.waiting(),
+    dueSchedules: schedules.dueToAsk(),
+  }));
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];

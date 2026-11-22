@@ -135,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
 
 export type HistoryQuery = { 
 /**
@@ -184,7 +184,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -1699,6 +1699,100 @@ export type ReportFileView = { mediaType: string,
  * The file's bytes, as base64.
  */
 content: string, };
+
+export type OverviewQuery = { 
+/**
+ * Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+ */
+today?: string, };
+
+export type OverviewView = { today: string, currency: CommodityView, 
+/**
+ * Net worth today: what the accounts that hold money own, less what they owe.
+ */
+netWorth: string, 
+/**
+ * Net worth on the day before the financial year began.
+ */
+netWorthBefore: string, 
+/**
+ * The day the financial year began.
+ */
+yearBegan: string, 
+/**
+ * This month so far, and last month whole.
+ */
+thisMonth: OverviewMonth, lastMonth: OverviewMonth, 
+/**
+ * What a budget covering today plans for this period's spending, and what is left.
+ */
+budget: OverviewBudget | null, 
+/**
+ * Net worth at the end of each of the last twelve months, the last on today.
+ */
+netWorthByMonth: Array<OverviewPoint>, 
+/**
+ * Income and spending in each of those months, oldest first, this one so far.
+ */
+months: Array<OverviewMonth>, 
+/**
+ * What was spent in each category this month so far, largest first. A category is an
+ * account one level below the top of the spending accounts, with every account below
+ * it. Only categories with spending are listed.
+ */
+categories: Array<OverviewCategory>, attention: OverviewAttention, 
+/**
+ * Accounts in other currencies, left out of every figure here until prices come.
+ */
+leftOut: Array<LeftOut>, };
+
+export type OverviewPoint = { 
+/**
+ * The day, as YYYY-MM-DD.
+ */
+on: string, figure: string, };
+
+export type OverviewMonth = { 
+/**
+ * The first day counted, and the last.
+ */
+from: string, to: string, 
+/**
+ * What was earned, and what was spent, each as a person reads it.
+ */
+income: string, spending: string, };
+
+export type OverviewCategory = { account: AccountRef, figure: string, };
+
+export type OverviewBudget = { id: string, name: string, 
+/**
+ * The budget's period that today falls in.
+ */
+from: string, to: string, 
+/**
+ * What it plans to spend over that period, what has been spent, and what is left.
+ */
+planned: string, spent: string, left: string, };
+
+export type OverviewAttention = { 
+/**
+ * Lines from bank statements waiting in the inbox.
+ */
+waitingLines: number, 
+/**
+ * Documents waiting to be reviewed.
+ */
+documentsToReview: number, 
+/**
+ * Dates of schedules that are due and wait to be entered.
+ */
+dueSchedules: number, 
+/**
+ * The accounts the budget plans for whose spending this period is over its plan.
+ */
+overBudget: Array<OverBudget>, };
+
+export type OverBudget = { account: AccountRef, planned: string, spent: string, };
 
 export type DocumentKind = "receipt" | "invoice" | "credit_note" | "statement" | "contract" | "other";
 

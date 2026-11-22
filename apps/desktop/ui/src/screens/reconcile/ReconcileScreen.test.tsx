@@ -11,6 +11,7 @@ import { fakeEngine } from "../../test/fakeEngine";
 async function openReconcile(fake = fakeEngine()) {
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
+  await user.click(await screen.findByRole("link", { name: "Accounts" }));
   await user.click(await screen.findByRole("link", { name: "Checking" }));
   await user.click(await screen.findByRole("link", { name: "Reconcile" }));
   expect(

@@ -34,6 +34,7 @@ import type {
   LooseOriginalsView,
   NewBookRequest,
   Outcome,
+  OverviewView,
   PreviewStatement,
   Query,
   ReconcileQuery,
@@ -320,6 +321,14 @@ export class Engine {
 
   async report(request: ReportQuery): Promise<ReportView> {
     return answerOf(await this.#transport.query({ type: "report", ...request }), "report");
+  }
+
+  /** The book at a glance: on `today` if given, else on the computer's day. */
+  async overview(today?: string): Promise<OverviewView> {
+    return answerOf(
+      await this.#transport.query({ type: "overview", ...(today ? { today } : {}) }),
+      "overview",
+    );
   }
 
   /** A report made into a CSV file, a workbook or a PDF. */

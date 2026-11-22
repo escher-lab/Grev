@@ -41,6 +41,8 @@ export interface ReportSearch {
   budget?: string;
   /** The cash flow's cash accounts, by id, comma between. */
   cash?: string;
+  /** The figures as a chart, rather than the table. */
+  view?: "chart";
 }
 
 const isDate = (value: unknown): value is string =>
@@ -68,6 +70,7 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
     ...(q ? { q } : {}),
     ...(budget ? { budget } : {}),
     ...(cash ? { cash } : {}),
+    ...(search.view === "chart" ? { view: "chart" as const } : {}),
   };
 }
 

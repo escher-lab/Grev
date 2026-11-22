@@ -13,6 +13,7 @@ export const english = {
   "app.retry": "Try again",
 
   "nav.sections": "Sections",
+  "nav.overview": "Overview",
   "nav.accounts": "Accounts",
   "nav.inbox": "Inbox",
   "nav.inbox.waiting": "{count, plural, one {# line waiting} other {# lines waiting}}",
@@ -761,9 +762,60 @@ export const english = {
   "report.unfold": "Unfold {account}",
   "report.open.figure": "Transactions behind {figure}: {row}, {dates}",
   "report.open.plan": "What the budget plans for {row}",
+  "report.view": "Show the figures as",
+  "report.chart.netWorth": "Net worth",
+  "report.chart.netWorth.note": "At the end of each column’s dates",
+  "report.chart.flows": "Income and spending",
+  "report.chart.largestSpending": "The largest spending",
+  "report.chart.largestAssets": "What is owned, the largest first",
   "report.print.filter": "Only what the filter keeps: {filter}",
   "report.print.footer": "Made by Books on {date} · Page {page} of {pages}",
   "report.print.differs": "Differs by {amount}",
+
+  // The Overview: the book at a glance.
+  "overview.title": "Overview",
+  "overview.subtitle": "Your book on {date}",
+  "overview.tile.netWorth": "Net worth",
+  "overview.tile.netWorth.up": "Up {amount} since {date}",
+  "overview.tile.netWorth.down": "Down {amount} since {date}",
+  "overview.tile.netWorth.same": "The same as on {date}",
+  "overview.tile.income": "Income this month",
+  "overview.tile.spending": "Spending this month",
+  "overview.tile.lastMonth": "Last month {amount}",
+  "overview.tile.left": "Left to spend",
+  "overview.tile.left.of": "Of {planned} planned for {dates}",
+  "overview.tile.left.over": "Over the {planned} planned for {dates}",
+  "overview.attention.title": "Needs attention",
+  "overview.attention.none": "Nothing needs your attention.",
+  "overview.attention.lines":
+    "{count, plural, one {# line from a bank statement waits} other {# lines from bank statements wait}} in the inbox",
+  "overview.attention.documents":
+    "{count, plural, one {# document waits} other {# documents wait}} to be reviewed",
+  "overview.attention.schedules":
+    "{count, plural, one {# date of a schedule is} other {# dates of schedules are}} due",
+  "overview.attention.over": "{account} is over its plan: {spent} spent of {planned}",
+  "overview.attention.overMore":
+    "{count, plural, one {# more account is} other {# more accounts are}} over the plan",
+  "overview.netWorth.title": "Net worth",
+  "overview.netWorth.note": "At the end of each month, the last today",
+  "overview.netWorth.point": "Net worth on {date}: {figure}. Opens the balance sheet.",
+  "overview.flows.title": "Income and spending",
+  "overview.flows.note": "Each month, this one so far",
+  "overview.flows.month":
+    "{month}: income {income}, spending {spending}. Opens the income statement.",
+  "overview.income": "Income",
+  "overview.spending": "Spending",
+  "overview.categories.title": "Spending by category",
+  "overview.categories.note": "This month so far, the largest first",
+  "overview.categories.none": "Nothing has been spent this month yet.",
+  "overview.categories.rest": "{count, plural, one {# other category} other {# other categories}}",
+  "overview.table.day": "Day",
+  "overview.table.month": "Month",
+
+  // Charts: each has its figures as a table too.
+  "chart.chart": "Chart",
+  "chart.table": "Table",
+  "chart.show": "Show {chart} as",
 
   // Saving a report, or a register's rows, as a file.
   "export.button": "Export",

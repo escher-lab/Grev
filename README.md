@@ -13,9 +13,10 @@ from schedules; and budgets set what you plan against what you do. Receipts, inv
 statements are kept with the book, unchanged, and read on this computer; what each says is
 picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
 be reviewed beside its page. They are found again by their words, kept for as long as each
-kind must be, and can arrive from a watched folder. Reports are under way: the standard
-statements are in, each figure opening the transactions behind it, and any statement or
-register saves as a PDF, an Excel workbook or a CSV file. Investments come next.
+kind must be, and can arrive from a watched folder. Reports are under way: a book opens on
+an Overview of where it stands, the standard statements are in, each figure opening the
+transactions behind it, and any statement or register saves as a PDF, an Excel workbook or a
+CSV file. Investments come next.
 
 ## How it is built
 
@@ -246,6 +247,24 @@ settings, not in the book; the development server takes one when it starts:
 cargo run -p books-cli -- serve ./my-book --watch ./scans
 ```
 
+## The Overview
+
+A book opens on its Overview. Four figures lead: net worth, and how it has moved since the
+financial year began; income and spending this month, against last month; and, when a budget
+covers today, what is left to spend. Then what needs attention: lines waiting in the inbox,
+documents to review, schedules due, and the accounts a budget plans for that are over their
+plan, each a link to where it is dealt with. Then the last year in charts: net worth at the
+end of each month, income and spending month by month, and this month's spending by
+category, the largest eight and the rest together. Months are calendar months, this one so
+far, whatever day the financial year starts on.
+
+Every mark opens what lies behind it: a month its income statement, a day its balance sheet,
+a category its register. The charts are read with the keyboard as well as the pointer: Tab
+reaches a chart, the arrow keys move between its marks, and each says its figures in words.
+Each chart's figures can be shown as a table instead. Figures come from the statements' own
+figures, so they agree with them, and an account in another currency is left out and said to
+be.
+
 ## Reports
 
 The Reports screen lists the statements: a balance sheet, an income statement, cash flow, a
@@ -256,6 +275,12 @@ or typed; shows one column, or one for each month, quarter or year with a total;
 against the period before or the same dates a year before; shows every level of accounts or
 the first one, two or three; and takes the register's filter. What it shows is kept in its
 address, so Back returns to it as it was.
+
+A balance sheet over several dates can be shown as a line of net worth, an income statement
+over several periods as columns of income and spending, and one period as its largest
+accounts, ranked; the table stays the default. Charts follow Nordic Light and the dataviz
+rules: one axis, thin marks, a legend for two series, text in ink, and colours checked for
+colour blindness in light and dark.
 
 Every figure opens the transactions behind it, and they add up to it exactly. A group's
 figure opens its account with every account below it, each row as that account's own
@@ -399,6 +424,7 @@ development server with `tools/perf/measure-reports.mjs`:
 
 | What                                                    | Measured               |
 | ------------------------------------------------------- | ---------------------- |
+| The Overview, every figure and chart on it              | 6 to 7 ms              |
 | A balance sheet, income statement or trial balance      | 2 to 4 ms              |
 | Cash flow, and the budget against what happened         | 13 ms, and 3 ms        |
 | By month over two years, or set against a year before   | 3 to 6 ms              |
@@ -409,7 +435,8 @@ development server with `tools/perf/measure-reports.mjs`:
 | A PDF of one page, of six, of seventeen                 | 10, 57 and 162 ms      |
 | A statement as a workbook, or as a CSV file             | 1 to 4 ms, 0.5 to 2 ms |
 
-The first statement after the book opens takes up to 32 ms. Figures come from a total for
+The first statement after the book opens takes up to 32 ms, and the first Overview 29 ms, or
+0.28 s when the computer has not read the book for a while. Figures come from a total for
 each account and month, kept by the database as each transaction is saved; a save is no
 slower for it (5.2 to 5.4 ms). When the computer has not read the book for a while, the first
 filter over all eight years waits about 1.1 s for the disk, and the first register of

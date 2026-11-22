@@ -192,6 +192,25 @@ describe("reports", () => {
     ).toBeVisible();
   });
 
+  it("shows a statement's largest figures as a chart, the table one switch away", async () => {
+    const { user } = await openReport("Income statement");
+
+    await user.click(screen.getByRole("button", { name: "Chart" }));
+    const chart = within(await screen.findByRole("figure", { name: "The largest spending" }));
+    expect(chart.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Dining out80.00",
+      "Groceries54.20",
+    ]);
+    // Each opens the transactions behind it, as the table's figure does.
+    expect(chart.getByRole("link", { name: /^Groceries/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining("Groceries"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    expect(await rowOf("Groceries")).toBeVisible();
+  });
+
   it("saves a statement as a PDF in the screen's words, with the book's figures", async () => {
     const { user, saved } = await openReport("Balance sheet");
 

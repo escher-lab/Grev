@@ -38,6 +38,7 @@ import {
 } from "./data";
 import { fileName, printedStatement } from "./print";
 import { reportTitle } from "./ReportsScreen";
+import { chartOf, StatementChart } from "./StatementChart";
 
 const route = getRouteApi("/reports/$report");
 
@@ -149,6 +150,7 @@ export function ReportScreen() {
               view={view}
               search={search}
               typed={typed}
+              chartable={chartOf(view) !== null}
               onChange={change}
             />
             {view.layout === "budget" && view.budget === null ? (
@@ -161,7 +163,16 @@ export function ReportScreen() {
             ) : (
               <>
                 <Tiles t={t} locale={locale} view={view} />
-                <ReportTable t={t} locale={locale} view={view} />
+                {search.view === "chart" && chartOf(view) ? (
+                  <StatementChart
+                    t={t}
+                    view={view}
+                    locale={locale}
+                    kind={chartOf(view) ?? "largest"}
+                  />
+                ) : (
+                  <ReportTable t={t} locale={locale} view={view} />
+                )}
                 <Notes
                   t={t}
                   view={view}
@@ -185,6 +196,8 @@ function Controls(props: {
   view: ReportView;
   search: ReportSearch;
   typed: string;
+  /** Whether a chart says something about these figures. */
+  chartable: boolean;
   onChange: (patch: Partial<ReportSearch>, replace?: boolean) => void;
 }) {
   const { t, view, search, locale } = props;
@@ -397,6 +410,25 @@ function Controls(props: {
           <Icon name="warning" size={18} />
           {t("register.ignored", { terms: view.notes.ignored.join(", ") })}
         </span>
+      )}
+      {props.chartable && (
+        <fieldset className="segmented">
+          <legend className="sr-only">{t("report.view")}</legend>
+          <button
+            type="button"
+            aria-pressed={search.view !== "chart"}
+            onClick={() => props.onChange({ view: undefined })}
+          >
+            {t("chart.table")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={search.view === "chart"}
+            onClick={() => props.onChange({ view: "chart" })}
+          >
+            {t("chart.chart")}
+          </button>
+        </fieldset>
       )}
     </div>
   );

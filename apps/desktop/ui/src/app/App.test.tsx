@@ -12,6 +12,14 @@ async function openApp(options: Parameters<typeof fakeEngine>[0] = {}) {
   return { ...fake, user: userEvent.setup() };
 }
 
+/** The book opened at its accounts, one step on from the Overview it opens on. */
+async function openAccounts(options: Parameters<typeof fakeEngine>[0] = {}) {
+  const opened = await openApp(options);
+  await opened.user.click(await screen.findByRole("link", { name: "Accounts" }));
+  await screen.findByRole("heading", { name: "All accounts", level: 1 });
+  return opened;
+}
+
 function rowFor(name: string): HTMLElement {
   const row = screen.getByText(name, { selector: ".account-name" }).closest("tr");
   if (!row) {
@@ -22,7 +30,7 @@ function rowFor(name: string): HTMLElement {
 
 describe("an open book", () => {
   it("leads with the headline figures, then lists every account", async () => {
-    await openApp();
+    await openAccounts();
 
     expect(await screen.findByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
     expect(screen.getByText("$1,370.00")).toBeVisible();
@@ -36,7 +44,7 @@ describe("an open book", () => {
   });
 
   it("brackets a negative balance and reads it aloud as minus", async () => {
-    await openApp();
+    await openAccounts();
     const cash = await waitFor(() => rowFor("Cash"));
 
     expect(within(cash).getByText("(50.00)")).toHaveAttribute("aria-hidden", "true");
@@ -44,7 +52,7 @@ describe("an open book", () => {
   });
 
   it("names the currency of an account held in another one, and says when figures are left out", async () => {
-    await openApp();
+    await openAccounts();
 
     expect(
       within(await waitFor(() => rowFor("Euro account"))).getByText("100.00 EUR"),
@@ -57,7 +65,7 @@ describe("an open book", () => {
   });
 
   it("filters by kind from the sidebar and keeps the choice in the address", async () => {
-    const { user } = await openApp();
+    const { user } = await openAccounts();
 
     await user.click(await screen.findByRole("button", { name: /^Expenses/ }));
 
@@ -72,7 +80,7 @@ describe("an open book", () => {
   });
 
   it("searches by name, showing each match under its group", async () => {
-    const { user } = await openApp();
+    const { user } = await openAccounts();
 
     await user.type(await screen.findByRole("searchbox", { name: "Search accounts" }), "dining");
 
@@ -83,7 +91,7 @@ describe("an open book", () => {
   });
 
   it("offers to clear a search that matches nothing", async () => {
-    const { user } = await openApp();
+    const { user } = await openAccounts();
 
     await user.type(await screen.findByRole("searchbox", { name: "Search accounts" }), "zzz");
     expect(await screen.findByRole("heading", { name: "No accounts match" })).toBeVisible();
@@ -93,7 +101,7 @@ describe("an open book", () => {
   });
 
   it("folds and unfolds a group", async () => {
-    const { user } = await openApp();
+    const { user } = await openAccounts();
 
     await user.click(await screen.findByRole("button", { name: "Hide the accounts in Assets" }));
     expect(screen.queryByText("Checking")).not.toBeInTheDocument();
@@ -122,7 +130,7 @@ describe("undo and redo", () => {
   });
 
   it("answers Ctrl+Z and Ctrl+Y, but leaves them alone inside a text field", async () => {
-    const { user, dispatched } = await openApp();
+    const { user, dispatched } = await openAccounts();
     await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
 
     await user.click(screen.getByRole("searchbox", { name: "Search accounts" }));
@@ -155,7 +163,8 @@ describe("with no book open", () => {
 
     await user.click(await screen.findByRole("button", { name: "Open a book" }));
 
-    expect(await screen.findByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
+    // A book opens on the Overview.
+    expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   });
 
   it("starts a new book from a name, a currency and a choice of chart", async () => {
@@ -174,15 +183,15 @@ describe("with no book open", () => {
     await waitFor(() =>
       expect(created).toEqual([{ name: "Workshop", currency: "GBP", starterAccounts: false }]),
     );
-    expect(await screen.findByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
-    expect(screen.getByText("Workshop, kept in USD")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Accounts" }));
+    expect(await screen.findByText("Workshop, kept in USD")).toBeVisible();
   });
 });
 
 describe("a change made elsewhere", () => {
   it("makes the screen ask the engine again", async () => {
-    const { engine, announceChange } = await openApp();
-    await screen.findByRole("heading", { name: "All accounts", level: 1 });
+    const { engine, announceChange } = await openAccounts();
 
     let asked = 0;
     const accounts = engine.accounts.bind(engine);

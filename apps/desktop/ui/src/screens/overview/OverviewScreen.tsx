@@ -1,0 +1,430 @@
+// The Overview: the book at a glance, where a book opens. Its headline figures first, then
+// what needs attention, then the last year in charts, each with its figures as a table. Every
+// figure opens what lies behind it: a statement, a register, or the screen that deals with it.
+
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { drawn } from "../../components/charts/axis";
+import { ChartFrame } from "../../components/charts/ChartFrame";
+import { ColumnChart, type ColumnGroup } from "../../components/charts/ColumnChart";
+import { LineChart, type LinePoint } from "../../components/charts/LineChart";
+import { MOST_RANKED, RankedBars, type RankedItem } from "../../components/charts/RankedBars";
+import { Figure } from "../../components/Figure";
+import { Icon } from "../../components/Icon";
+import { Tile } from "../../components/Tile";
+import type { CommodityView, OverviewView } from "../../engine";
+import { formatAmount, readerLocale } from "../../format/amount";
+import { canonical, formatDate, today, toMinor } from "../../format/entry";
+import { describeError, type Translate, useT } from "../../i18n";
+import { rangeLabel } from "../reports/data";
+
+/** The most accounts over their plan named one by one; the rest are counted. */
+const MOST_OVER = 3;
+
+const INCOME = "var(--chart-1)";
+const SPENDING = "var(--chart-2)";
+const ONE = "var(--chart-one)";
+
+export function OverviewScreen() {
+  const engine = useEngine();
+  const t = useT();
+  const locale = readerLocale();
+  const day = today();
+  const shown = useQuery({
+    queryKey: keys.overview(day),
+    queryFn: () => engine.overview(day),
+  });
+  const view = shown.data;
+
+  return (
+    <main className="main">
+      <div className="page overview-page">
+        <ProblemBanner />
+        <div className="page-head">
+          <div>
+            <h1>{t("overview.title")}</h1>
+            <p>{t("overview.subtitle", { date: formatDate(day, locale) })}</p>
+          </div>
+        </div>
+        {shown.isError ? (
+          <div className="banner banner-negative" role="alert">
+            <Icon name="error" />
+            <span>{describeError(t, shown.error)}</span>
+          </div>
+        ) : !view ? (
+          <p className="sr-only" role="status">
+            {t("app.loading")}
+          </p>
+        ) : (
+          <Glance t={t} view={view} locale={locale} />
+        )}
+      </div>
+    </main>
+  );
+}
+
+function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
+  const { t, view, locale } = props;
+  const money = (amount: string) => formatAmount(amount, view.currency, { locale });
+  return (
+    <>
+      <div className="tiles tiles-fit overview-tiles">
+        <Tile
+          label={t("overview.tile.netWorth")}
+          amount={view.netWorth}
+          commodity={view.currency}
+          note={changeWords(t, view, locale)}
+          trend={view.netWorthByMonth.map((point) => drawn(point.figure))}
+        />
+        <Tile
+          label={t("overview.tile.income")}
+          amount={view.thisMonth.income}
+          commodity={view.currency}
+          note={t("overview.tile.lastMonth", { amount: money(view.lastMonth.income).text })}
+        />
+        <Tile
+          label={t("overview.tile.spending")}
+          amount={view.thisMonth.spending}
+          commodity={view.currency}
+          note={t("overview.tile.lastMonth", { amount: money(view.lastMonth.spending).text })}
+        />
+        {view.budget && (
+          <Tile
+            label={t("overview.tile.left")}
+            amount={view.budget.left}
+            commodity={view.currency}
+            note={t(
+              view.budget.left.startsWith("-")
+                ? "overview.tile.left.over"
+                : "overview.tile.left.of",
+              {
+                planned: money(view.budget.planned).text,
+                dates: rangeLabel(t, view.budget.from, view.budget.to, locale),
+              },
+            )}
+          />
+        )}
+      </div>
+
+      <Attention t={t} view={view} />
+
+      <div className="overview-panels">
+        <NetWorthChart t={t} view={view} locale={locale} />
+        <FlowsChart t={t} view={view} locale={locale} />
+        <Categories t={t} view={view} locale={locale} />
+      </div>
+
+      {view.leftOut.length > 0 && (
+        <ul className="report-notes">
+          {view.leftOut.map((leftOut) => (
+            <li key={leftOut.commodity.code}>
+              <Icon name="warning" size={18} />
+              {t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** How net worth has moved since the financial year began, in words that carry the sign. */
+function changeWords(t: Translate, view: OverviewView, locale: string): string {
+  const scale = view.currency.scale;
+  const now = toMinor(view.netWorth, scale) ?? 0n;
+  const before = toMinor(view.netWorthBefore, scale) ?? 0n;
+  const date = formatDate(view.yearBegan, locale);
+  if (now === before) {
+    return t("overview.tile.netWorth.same", { date });
+  }
+  const change = now > before ? now - before : before - now;
+  const amount = formatAmount(canonical(change, scale), view.currency, { locale }).text;
+  return t(now > before ? "overview.tile.netWorth.up" : "overview.tile.netWorth.down", {
+    amount,
+    date,
+  });
+}
+
+/** What needs doing, each with an icon, words and a way there. */
+function Attention(props: { t: Translate; view: OverviewView }) {
+  const { t, view } = props;
+  const attention = view.attention;
+  const items: ReactNode[] = [];
+  if (attention.waitingLines > 0) {
+    items.push(
+      <li key="lines">
+        <Icon name="inbox" />
+        <Link to="/inbox">{t("overview.attention.lines", { count: attention.waitingLines })}</Link>
+      </li>,
+    );
+  }
+  if (attention.documentsToReview > 0) {
+    items.push(
+      <li key="documents">
+        <Icon name="document" />
+        <Link to="/documents">
+          {t("overview.attention.documents", { count: attention.documentsToReview })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.dueSchedules > 0) {
+    items.push(
+      <li key="schedules">
+        <Icon name="repeat" />
+        <Link to="/schedules">
+          {t("overview.attention.schedules", { count: attention.dueSchedules })}
+        </Link>
+      </li>,
+    );
+  }
+  for (const over of attention.overBudget.slice(0, MOST_OVER)) {
+    items.push(
+      <li key={over.account.id}>
+        <Icon name="warning" />
+        <Link to="/budgets">
+          {t("overview.attention.over", {
+            account: over.account.path,
+            spent: formatAmount(over.spent, view.currency, { locale: readerLocale() }).text,
+            planned: formatAmount(over.planned, view.currency, { locale: readerLocale() }).text,
+          })}
+        </Link>
+      </li>,
+    );
+  }
+  const more = attention.overBudget.length - MOST_OVER;
+  if (more > 0) {
+    items.push(
+      <li key="more-over">
+        <Icon name="warning" />
+        <Link to="/budgets">{t("overview.attention.overMore", { count: more })}</Link>
+      </li>,
+    );
+  }
+  return (
+    <section className="attention" aria-labelledby="attention-title">
+      <h2 id="attention-title">{t("overview.attention.title")}</h2>
+      {items.length > 0 ? (
+        <ul className="attention-list">{items}</ul>
+      ) : (
+        <p className="attention-none">
+          <span className="status status-positive">
+            <Icon name="checkCircle" />
+            {t("overview.attention.none")}
+          </span>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** A month's name under an axis, and in full. */
+function monthNames(locale: string) {
+  const short = new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" });
+  const long = new Intl.DateTimeFormat(locale, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const at = (date: string) => {
+    const [year = 2000, month = 1] = date.split("-").map(Number);
+    return Date.UTC(year, month - 1, 1);
+  };
+  return {
+    short: (date: string) => short.format(at(date)),
+    long: (date: string) => long.format(at(date)),
+  };
+}
+
+function NetWorthChart(props: { t: Translate; view: OverviewView; locale: string }) {
+  const { t, view, locale } = props;
+  const names = monthNames(locale);
+  const points: LinePoint[] = view.netWorthByMonth.map((point) => ({
+    key: point.on,
+    label: names.short(point.on),
+    words: formatDate(point.on, locale),
+    value: point.figure,
+    shown: formatAmount(point.figure, view.currency, { locale }).text,
+  }));
+  return (
+    <ChartFrame
+      title={t("overview.netWorth.title")}
+      note={t("overview.netWorth.note")}
+      table={
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">{t("overview.table.day")}</th>
+              <th scope="col" className="num">
+                {t("overview.tile.netWorth")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {view.netWorthByMonth.map((point) => (
+              <tr key={point.on}>
+                <td>{formatDate(point.on, locale)}</td>
+                <td className="num">
+                  <Figure amount={point.figure} commodity={view.currency} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      <LineChart
+        name={t("overview.netWorth.title")}
+        color={ONE}
+        points={points}
+        locale={locale}
+        describe={(point) =>
+          t("overview.netWorth.point", { date: point.words, figure: point.shown })
+        }
+        renderHit={(point, attributes) => (
+          <Link
+            key={point.key}
+            {...attributes}
+            to="/reports/$report"
+            params={{ report: "balance-sheet" }}
+            search={{ to: point.key }}
+          />
+        )}
+      />
+    </ChartFrame>
+  );
+}
+
+function FlowsChart(props: { t: Translate; view: OverviewView; locale: string }) {
+  const { t, view, locale } = props;
+  const names = monthNames(locale);
+  const money = (amount: string) => formatAmount(amount, view.currency, { locale }).text;
+  const groups: (ColumnGroup & { from: string; to: string })[] = view.months.map((month) => ({
+    key: month.from,
+    from: month.from,
+    to: month.to,
+    label: names.short(month.from),
+    words: names.long(month.from),
+    figures: [
+      { value: month.income, shown: money(month.income) },
+      { value: month.spending, shown: money(month.spending) },
+    ],
+  }));
+  const series = [
+    { name: t("overview.income"), color: INCOME },
+    { name: t("overview.spending"), color: SPENDING },
+  ];
+  return (
+    <ChartFrame
+      title={t("overview.flows.title")}
+      note={t("overview.flows.note")}
+      legend={series.map((entry) => ({ ...entry, mark: "bar" as const }))}
+      table={
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">{t("overview.table.month")}</th>
+              <th scope="col" className="num">
+                {t("overview.income")}
+              </th>
+              <th scope="col" className="num">
+                {t("overview.spending")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {view.months.map((month) => (
+              <tr key={month.from}>
+                <td>{names.long(month.from)}</td>
+                <td className="num">
+                  <Figure amount={month.income} commodity={view.currency} />
+                </td>
+                <td className="num">
+                  <Figure amount={month.spending} commodity={view.currency} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      <ColumnChart
+        series={series}
+        groups={groups}
+        locale={locale}
+        describe={(group) =>
+          t("overview.flows.month", {
+            month: group.words,
+            income: group.figures[0]?.shown ?? "",
+            spending: group.figures[1]?.shown ?? "",
+          })
+        }
+        renderHit={(group, attributes) => {
+          const month = groups.find((candidate) => candidate.key === group.key);
+          return (
+            <Link
+              key={group.key}
+              {...attributes}
+              to="/reports/$report"
+              params={{ report: "income-statement" }}
+              search={{ from: month?.from, to: month?.to }}
+            />
+          );
+        }}
+      />
+    </ChartFrame>
+  );
+}
+
+function Categories(props: { t: Translate; view: OverviewView; locale: string }) {
+  const { t, view, locale } = props;
+  const currency: CommodityView = view.currency;
+  const money = (amount: string) => formatAmount(amount, currency, { locale }).text;
+  const items: RankedItem[] = view.categories.slice(0, MOST_RANKED).map((category) => ({
+    key: category.account.id,
+    name: category.account.path.split(":").pop() ?? category.account.path,
+    value: category.figure,
+    shown: money(category.figure),
+  }));
+  const rest = view.categories.slice(MOST_RANKED);
+  let restItem: RankedItem | undefined;
+  if (rest.length > 0) {
+    const total = rest.reduce(
+      (sum, category) => sum + (toMinor(category.figure, currency.scale) ?? 0n),
+      0n,
+    );
+    const value = canonical(total, currency.scale);
+    restItem = {
+      key: "rest",
+      name: t("overview.categories.rest", { count: rest.length }),
+      value,
+      shown: money(value),
+    };
+  }
+  const month = view.thisMonth;
+  return (
+    <ChartFrame title={t("overview.categories.title")} note={t("overview.categories.note")}>
+      {items.length === 0 ? (
+        <p className="muted">{t("overview.categories.none")}</p>
+      ) : (
+        <RankedBars
+          label={t("overview.categories.title")}
+          items={items}
+          {...(restItem ? { rest: restItem } : {})}
+          renderLink={(item, inside) => (
+            <Link
+              className="ranked-row"
+              to="/account/$accountId"
+              params={{ accountId: item.key }}
+              search={{ q: `from:${month.from} to:${month.to}`, sub: 1 }}
+            >
+              {inside}
+            </Link>
+          )}
+        />
+      )}
+    </ChartFrame>
+  );
+}

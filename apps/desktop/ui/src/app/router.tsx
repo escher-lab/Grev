@@ -24,6 +24,7 @@ import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
 import { RulesScreen } from "../screens/inbox/RulesScreen";
 import { StatementsScreen } from "../screens/inbox/StatementsScreen";
+import { OverviewScreen } from "../screens/overview/OverviewScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
@@ -35,9 +36,16 @@ import { Shell } from "./Shell";
 
 const rootRoute = createRootRoute({ component: Shell });
 
-const accountsRoute = createRoute({
+/** The book at a glance, where a book opens. */
+const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  component: OverviewScreen,
+});
+
+const accountsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/accounts",
   validateSearch: readAccountsSearch,
   component: AccountsScreen,
 });
@@ -155,6 +163,7 @@ const historyRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
+  overviewRoute,
   accountsRoute,
   registerRoute,
   reconcileRoute,
