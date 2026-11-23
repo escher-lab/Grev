@@ -5,6 +5,7 @@
 const PATHS = {
   chevron: "M9 6l6 6-6 6",
   chevronLeft: "M15 6l-6 6 6 6",
+  chevronDown: "M6 9l6 6 6-6",
   undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
   redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
   close: "M6 6l12 12M18 6L6 18",
@@ -41,6 +42,10 @@ const PATHS = {
   document: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4",
   zoomIn: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20M10.5 7.5v6M7.5 10.5h6",
   zoomOut: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20M7.5 10.5h6",
+  /** Keeping a report by name: a bookmark. */
+  save: "M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z",
+  /** Exploring: bars of different heights on a baseline. */
+  chart: "M4 20h16M7 16V11M12 16V6M17 16v-7",
 } as const;
 
 export type IconName = keyof typeof PATHS;

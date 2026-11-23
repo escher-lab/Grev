@@ -2,7 +2,9 @@
 //! filter, from each account's transactions as its own register reads them.
 
 mod definitions;
+mod explore;
 mod figures;
+mod saved;
 mod statement;
 pub(crate) mod tree;
 
@@ -30,6 +32,7 @@ impl App {
                     },
                 })
                 .collect(),
+            saved: self.saved_report_entries()?,
         })
     }
 

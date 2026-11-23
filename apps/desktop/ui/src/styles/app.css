@@ -1885,6 +1885,10 @@ input[type="month"] {
 .reports-year {
   margin-block-end: var(--space-5);
 }
+/* Each group of reports stands apart from the one above it. */
+.reports-page section + section {
+  margin-block-start: var(--space-8);
+}
 
 .report-back {
   margin: 0 0 var(--space-2);

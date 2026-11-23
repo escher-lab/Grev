@@ -25,6 +25,8 @@ import type {
   DocumentThumbnailView,
   DocumentView,
   ErrorReport,
+  ExploreQuery,
+  ExploreView,
   HistoryView,
   ImportOutcome,
   InboxLineView,
@@ -48,6 +50,7 @@ import type {
   ReportView,
   RulesView,
   RuleTestView,
+  SavedReportView,
   ScheduleDatesQuery,
   ScheduleDatesView,
   ScheduleDay,
@@ -321,6 +324,16 @@ export class Engine {
 
   async report(request: ReportQuery): Promise<ReportView> {
     return answerOf(await this.#transport.query({ type: "report", ...request }), "report");
+  }
+
+  /** Entries grouped and added up, as the query asks. */
+  async explore(request: ExploreQuery): Promise<ExploreView> {
+    return answerOf(await this.#transport.query({ type: "explore", ...request }), "explore");
+  }
+
+  /** A report kept by name, and what it shows. */
+  async savedReport(id: string): Promise<SavedReportView> {
+    return answerOf(await this.#transport.query({ type: "savedReport", id }), "savedReport");
   }
 
   /** The book at a glance: on `today` if given, else on the computer's day. */

@@ -1,7 +1,8 @@
 // Times the reports' answers from the engine itself, over the development server: the
 // Overview, each standard statement, statements by month and compared, filtered statements
-// over a year and over the whole history, the register of Expenses with every account below
-// it, and statements made into PDFs, workbooks and CSV files.
+// over a year and over the whole history, explorations over a year and over the whole
+// history, the register of Expenses with every account below it, and statements made into
+// PDFs, workbooks and CSV files.
 //
 //   1. books sample <dir> --spread            a household book of about 100,000 transactions
 //   2. books serve <dir> --port 4329          an optimized build of the command line
@@ -79,6 +80,38 @@ for (const filter of ["grocer", "amount>100", "state:cleared"]) {
   );
   timings.filtered[`the whole history: ${filter}`] = await thrice(
     report("income-statement", { from: "2000-01-01", to: today, filter }),
+  );
+}
+
+// The Explorer: spending by category and month; every account by the other account; by
+// description, under a filter; each over a year and over the whole history.
+const explore = (options) => ({
+  type: "explore",
+  measure: "total",
+  accounts: [],
+  filter: "",
+  ...options,
+});
+const explorations = {
+  "spending by category, month by month": {
+    rows: ["account:2"],
+    columns: "month",
+    accounts: ["Expenses"],
+  },
+  "every account by the other account": { rows: ["account", "other"] },
+  "spending by description, amount>50": {
+    rows: ["description"],
+    accounts: ["Expenses"],
+    filter: "amount>50",
+  },
+};
+timings.explore = {};
+for (const [name, options] of Object.entries(explorations)) {
+  timings.explore[`a year: ${name}`] = await thrice(explore({ ...options, preset: "last_year" }));
+  // The whole history has too many months for columns; it is read by year.
+  const whole = options.columns === "month" ? { ...options, columns: "year" } : options;
+  timings.explore[`the whole history: ${name}`] = await thrice(
+    explore({ ...whole, from: "2000-01-01", to: today }),
   );
 }
 

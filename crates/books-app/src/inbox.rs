@@ -1404,6 +1404,8 @@ fn line_candidate<'a>(line: &StatementLineRow, accounts: &'a [String]) -> Candid
         state: ReconcileState::Unreconciled,
         links: 0,
         closing: false,
+        description: "",
+        others: 0,
         document: None,
         found: 0,
     }

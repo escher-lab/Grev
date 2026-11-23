@@ -76,6 +76,10 @@ pub mod commands {
     pub const BUDGET_SET: &str = "budget.set";
     /// The day the financial year starts on; the detail is it, as MM-DD.
     pub const BOOK_YEAR_START: &str = "book.year_start";
+    /// The detail of each is the saved report's name.
+    pub const REPORT_SAVE: &str = "report.save";
+    pub const REPORT_EDIT: &str = "report.edit";
+    pub const REPORT_DELETE: &str = "report.delete";
     /// The detail of each is the document's title, or for several, how many.
     pub const DOCUMENT_ADD: &str = "document.add";
     pub const DOCUMENT_ADD_MANY: &str = "document.add_many";
@@ -141,6 +145,7 @@ impl Subject<'_> {
             "document:",
             "retention:",
             "original:",
+            "report:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -361,6 +366,9 @@ impl App {
             Command::DeleteBudget(request) => self.delete_budget(&request)?,
             Command::SetBudgetAmounts(request) => self.set_budget_amounts(&request)?,
             Command::SetYearStart(request) => self.set_year_start(&request)?,
+            Command::SaveReport(request) => self.save_report(&request)?,
+            Command::EditReport(request) => self.edit_report(&request)?,
+            Command::DeleteReport(request) => self.delete_report(&request)?,
             Command::AddDocuments(request) => self.add_documents(request)?,
             Command::EditDocument(request) => self.edit_document(request)?,
             Command::LinkDocument(request) => self.link_document(&request)?,
@@ -418,6 +426,10 @@ impl App {
             Query::Report(request) => Answer::Report(Box::new(self.statement_view(&request)?)),
             Query::ReportFile(request) => Answer::ReportFile(self.report_file_view(&request)?),
             Query::Overview(request) => Answer::Overview(Box::new(self.overview_view(&request)?)),
+            Query::Explore(request) => Answer::Explore(Box::new(self.explore_view(&request)?)),
+            Query::SavedReport(request) => {
+                Answer::SavedReport(Box::new(self.saved_report_view(&request)?))
+            }
             Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
             Query::Document(request) => {
                 Answer::Document(Box::new(self.document_view(&request.id)?))

@@ -7,10 +7,12 @@
 
 use std::collections::HashMap;
 
-use books_domain::{AccountId, Date, ReconcileState, TransactionId};
+use books_domain::{AccountId, Date, ReconcileState, SavedReportId, TransactionId};
+use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::StoreError;
 use crate::queries::{Queries, parse, read_state};
+use crate::store::Writer;
 
 /// What an account's splits add up to in one month, in its own commodity, debits positive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -272,5 +274,108 @@ impl Queries<'_> {
                 });
         }
         Ok(found)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Saved reports
+// ---------------------------------------------------------------------------------------
+
+/// A report kept by name. What it shows is the engine's to read: the store keeps its kind, the
+/// edition its definition is written in, and the definition as JSON.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SavedReportRow {
+    pub id: SavedReportId,
+    pub name: String,
+    pub notes: String,
+    pub kind: String,
+    pub format: u32,
+    pub definition: String,
+}
+
+const SAVED_REPORT_COLUMNS: &str = "id, name, notes, kind, format, definition";
+
+fn read_saved_report(row: &Row<'_>) -> Result<SavedReportRow, StoreError> {
+    let id: String = row.get(0)?;
+    Ok(SavedReportRow {
+        id: parse(&id, "report id")?,
+        name: row.get(1)?,
+        notes: row.get(2)?,
+        kind: row.get(3)?,
+        format: row.get(4)?,
+        definition: row.get(5)?,
+    })
+}
+
+impl Writer<'_> {
+    pub fn insert_saved_report(&self, row: &SavedReportRow) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO report (id, name, notes, kind, format, definition)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                row.id.to_string(),
+                row.name,
+                row.notes,
+                row.kind,
+                row.format,
+                row.definition,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Changes a saved report's name, notes and definition. Its kind stays as it was saved.
+    pub fn update_saved_report(&self, row: &SavedReportRow) -> Result<(), StoreError> {
+        let updated = self.conn.execute(
+            "UPDATE report SET name = ?2, notes = ?3, format = ?4, definition = ?5 WHERE id = ?1",
+            params![
+                row.id.to_string(),
+                row.name,
+                row.notes,
+                row.format,
+                row.definition,
+            ],
+        )?;
+        if updated != 1 {
+            return Err(StoreError::NotFound {
+                what: "report",
+                id: row.id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn delete_saved_report(&self, id: SavedReportId) -> Result<(), StoreError> {
+        let id = id.to_string();
+        let deleted = self
+            .conn
+            .execute("DELETE FROM report WHERE id = ?1", [&id])?;
+        if deleted != 1 {
+            return Err(StoreError::NotFound { what: "report", id });
+        }
+        Ok(())
+    }
+}
+
+impl Queries<'_> {
+    /// Every saved report, by name.
+    pub fn saved_reports(&self) -> Result<Vec<SavedReportRow>, StoreError> {
+        let sql =
+            format!("SELECT {SAVED_REPORT_COLUMNS} FROM report ORDER BY name COLLATE NOCASE, id");
+        let mut statement = self.conn.prepare(&sql)?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_saved_report(row)?);
+        }
+        Ok(found)
+    }
+
+    pub fn saved_report(&self, id: SavedReportId) -> Result<Option<SavedReportRow>, StoreError> {
+        let sql = format!("SELECT {SAVED_REPORT_COLUMNS} FROM report WHERE id = ?1");
+        self.conn
+            .query_row(&sql, [id.to_string()], |row| Ok(read_saved_report(row)))
+            .optional()?
+            .transpose()
     }
 }

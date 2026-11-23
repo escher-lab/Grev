@@ -29,8 +29,11 @@ import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { readReportSearch } from "../screens/reports/data";
+import { ExploreScreen } from "../screens/reports/ExploreScreen";
+import { readExploreSearch } from "../screens/reports/explore";
 import { ReportScreen } from "../screens/reports/ReportScreen";
 import { ReportsScreen } from "../screens/reports/ReportsScreen";
+import { SavedReportScreen } from "../screens/reports/SavedReportScreen";
 import { SchedulesScreen } from "../screens/schedules/SchedulesScreen";
 import { Shell } from "./Shell";
 
@@ -156,6 +159,21 @@ const reportRoute = createRoute({
   component: ReportScreen,
 });
 
+/** The Explorer: entries grouped and added up, with what it groups by in the address. */
+const exploreRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/explore",
+  validateSearch: readExploreSearch,
+  component: ExploreScreen,
+});
+
+/** A report saved by name, opened on the screen it was saved from. */
+const savedReportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/saved/$id",
+  component: SavedReportScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -176,6 +194,8 @@ const routeTree = rootRoute.addChildren([
   allDocumentsRoute,
   keepingDocumentsRoute,
   reportsRoute,
+  exploreRoute,
+  savedReportRoute,
   reportRoute,
   historyRoute,
 ]);

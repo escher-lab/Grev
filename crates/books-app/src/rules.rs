@@ -283,6 +283,8 @@ impl App {
                     state: ReconcileState::Unreconciled,
                     links: 0,
                     closing: false,
+                    description: "",
+                    others: 0,
                     document: None,
                     found: 0,
                 };
@@ -334,6 +336,8 @@ impl App {
                     state: ReconcileState::Unreconciled,
                     links: 0,
                     closing: false,
+                    description: "",
+                    others: 0,
                     document: None,
                     found: 0,
                 };

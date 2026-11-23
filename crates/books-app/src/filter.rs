@@ -19,6 +19,9 @@
 //!   document linked, or without one: spending with no receipt. **`closing:no`** leaves out
 //!   closing entries, the year-end transactions that move income and expenses into equity, as
 //!   an income statement does; **`closing:yes`** keeps only them.
+//!   **`description:"Corner shop"`** keeps transactions described exactly so, case aside.
+//!   **`split:yes`** keeps transactions split among two or more other accounts, and
+//!   **`split:no`** those with just one other account.
 //! - For documents, **`kind:receipt`** (or invoice, credit_note, statement, contract,
 //!   other), **`supplier:grocer`**, **`state:waiting`** (or filed, superseded) and
 //!   **`linked:no`** or **`linked:yes`**. `amount` is the total, and `from:` and `to:` the
@@ -51,7 +54,8 @@ impl Language {
                 "account" | "amount" | "from" | "to" | "state" | "money"
             ),
             Language::Register => {
-                Language::Lines.knows(key) || key == "document" || key == "closing"
+                Language::Lines.knows(key)
+                    || matches!(key, "document" | "closing" | "description" | "split")
             }
             Language::Documents => matches!(
                 key,
@@ -63,8 +67,19 @@ impl Language {
 
 /// Every key some list understands. Another word before a colon is part of a word.
 const KEYS: &[&str] = &[
-    "account", "amount", "from", "to", "state", "money", "document", "kind", "supplier", "linked",
+    "account",
+    "amount",
+    "from",
+    "to",
+    "state",
+    "money",
+    "document",
+    "kind",
+    "supplier",
+    "linked",
     "closing",
+    "description",
+    "split",
 ];
 
 /// The most words whose finding in a document's text a candidate can carry.
@@ -122,6 +137,10 @@ pub(crate) struct Filter {
     linked: Vec<bool>,
     /// Whether a transaction is a closing entry.
     closing: Vec<bool>,
+    /// Whole descriptions, in lower case, each of which a transaction's must be.
+    descriptions: Vec<String>,
+    /// Whether a transaction is split among several other accounts.
+    split: Vec<bool>,
     kinds: Vec<DocumentKind>,
     suppliers: Vec<String>,
     document_states: Vec<DocumentState>,
@@ -145,6 +164,10 @@ pub(crate) struct Candidate<'a> {
     pub(crate) links: u32,
     /// Whether the transaction is a closing entry.
     pub(crate) closing: bool,
+    /// The transaction's description, in lower case.
+    pub(crate) description: &'a str,
+    /// How many accounts other than the candidate's own the transaction touches.
+    pub(crate) others: u32,
     /// A document's own facts, where documents are filtered.
     pub(crate) document: Option<DocumentFacts<'a>>,
     /// Which words were found in a document's text, each by its place among the filter's
@@ -168,9 +191,15 @@ impl Filter {
         filter
     }
 
-    /// Whether it has words to look for, so that the text a candidate carries matters.
+    /// Whether it looks at what a transaction says, so that the text and description a
+    /// candidate carries matter: words to look for, or whole descriptions.
     pub(crate) fn has_words(&self) -> bool {
-        !self.words.is_empty()
+        !self.words.is_empty() || !self.descriptions.is_empty()
+    }
+
+    /// Whether it says anything about closing entries.
+    pub(crate) fn has_closing(&self) -> bool {
+        !self.closing.is_empty()
     }
 
     /// Whether it has `account:` terms, so that the other accounts a candidate carries matter.
@@ -189,6 +218,8 @@ impl Filter {
             && self.directions.is_empty()
             && self.linked.is_empty()
             && self.closing.is_empty()
+            && self.descriptions.is_empty()
+            && self.split.is_empty()
             && self.kinds.is_empty()
             && self.suppliers.is_empty()
             && self.document_states.is_empty()
@@ -249,6 +280,12 @@ impl Filter {
             && (self.directions.is_empty() || self.directions.contains(&candidate.direction))
             && (self.linked.is_empty() || self.linked.contains(&(candidate.links > 0)))
             && (self.closing.is_empty() || self.closing.contains(&candidate.closing))
+            && self
+                .descriptions
+                .iter()
+                .all(|wanted| candidate.description == wanted)
+            && (self.split.is_empty()
+                || (candidate.others > 0 && self.split.contains(&(candidate.others > 1))))
             && (self.kinds.is_empty()
                 || document.is_some_and(|facts| self.kinds.contains(&facts.kind)))
             && self.suppliers.iter().all(|wanted| {
@@ -287,6 +324,8 @@ impl Filter {
                             "state" => self.add_state(value),
                             "document" | "linked" => self.add_linked(value),
                             "closing" => self.add_closing(value),
+                            "description" => self.add_description(value),
+                            "split" => self.add_split(value),
                             "kind" => self.add_kind(value),
                             _ => self.add_supplier(value),
                         }
@@ -329,6 +368,24 @@ impl Filter {
         };
         if !self.closing.contains(&closing) {
             self.closing.push(closing);
+        }
+        true
+    }
+
+    /// A description is matched whole, spaces and all, so it is kept as written.
+    fn add_description(&mut self, value: &str) -> bool {
+        self.descriptions.push(value.to_lowercase());
+        true
+    }
+
+    fn add_split(&mut self, value: &str) -> bool {
+        let split = match value.trim().to_lowercase().as_str() {
+            "yes" | "y" | "true" => true,
+            "no" | "n" | "false" => false,
+            _ => return false,
+        };
+        if !self.split.contains(&split) {
+            self.split.push(split);
         }
         true
     }
@@ -551,6 +608,8 @@ mod tests {
             state: row.state,
             links: 0,
             closing: false,
+            description: row.text.split('\u{1f}').next().unwrap_or_default(),
+            others: 1,
             document: None,
             found: 0,
         })
@@ -622,6 +681,59 @@ mod tests {
         );
     }
 
+    fn register(text: &str) -> Filter {
+        Filter::parse_in(Language::Register, text, cents())
+    }
+
+    #[test]
+    fn a_description_is_matched_whole_with_case_aside() {
+        assert!(keeps(
+            &register("description:\"weekly shop at the co-op\""),
+            &shop()
+        ));
+        assert!(keeps(
+            &register("description:\"Weekly Shop at the Co-op\""),
+            &shop()
+        ));
+        // A part of it is not the whole of it.
+        assert!(!keeps(&register("description:\"weekly shop\""), &shop()));
+        assert!(!keeps(&register("description:Weekly"), &shop()));
+        // Statement lines have no such key.
+        assert_eq!(
+            parse("description:\"weekly shop\"").ignored,
+            ["description:\"weekly shop\""]
+        );
+        assert!(register("description:\"x\"").has_words());
+    }
+
+    #[test]
+    fn split_says_how_many_other_accounts_a_transaction_touches() {
+        let filter = |text: &str, others: u32| {
+            let row = shop();
+            register(text).matches(&Candidate {
+                text: &row.text,
+                accounts: &row.accounts,
+                magnitude: 5_420,
+                direction: -1,
+                date: row.date,
+                state: row.state,
+                links: 0,
+                closing: false,
+                description: &row.text,
+                others,
+                document: None,
+                found: 0,
+            })
+        };
+        assert!(filter("split:no", 1));
+        assert!(!filter("split:no", 2));
+        assert!(filter("split:yes", 3));
+        assert!(!filter("split:yes", 1));
+        // A transaction that touches no other account is neither.
+        assert!(!filter("split:yes", 0) && !filter("split:no", 0));
+        assert_eq!(register("split:maybe").ignored, ["split:maybe"]);
+    }
+
     #[test]
     fn state_terms_keep_any_of_the_states_named() {
         assert!(keeps(&parse("state:cleared"), &shop()));
@@ -678,6 +790,8 @@ mod tests {
             state: ReconcileState::Unreconciled,
             links,
             closing: false,
+            description: "",
+            others: 0,
             document: Some(DocumentFacts {
                 kind: DocumentKind::Receipt,
                 state: DocumentState::Filed,

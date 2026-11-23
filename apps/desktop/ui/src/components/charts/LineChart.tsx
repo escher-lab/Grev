@@ -36,7 +36,9 @@ export function LineChart(props: {
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
-  const [tabbable, setTabbable] = useState(props.points.length - 1);
+  const [chosen, setTabbable] = useState(props.points.length - 1);
+  // The mark Tab reaches: the one last moved to, or the latest where there are fewer now.
+  const tabbable = Math.min(chosen, props.points.length - 1);
 
   const bottom = TOP + PLOT;
   const { scale: y, ticks } = valueAxis(

@@ -146,6 +146,10 @@ typed_id!(
     /// Identifies the record of an original removed from the documents folder for good.
     RemovedOriginalId
 );
+typed_id!(
+    /// Identifies a report kept by name: a statement with its options, or an exploration.
+    SavedReportId
+);
 
 #[cfg(test)]
 mod tests {

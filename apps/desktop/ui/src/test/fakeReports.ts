@@ -1,5 +1,6 @@
 // The stand-in engine's reports: the statements to list, the financial year, answers for an
-// income statement, a balance sheet, a trial balance and a cash flow, and the Overview.
+// income statement, a balance sheet, a trial balance and a cash flow, the Overview, the
+// Explorer over what was spent, and reports saved by name.
 //
 // The flows follow the stand-in's own ledger: 54.20 of groceries on 14 November 2026 and 80.00
 // dining out the day after, both paid from Checking. Balances are fixed. The day the reports are
@@ -11,6 +12,10 @@ import type {
   Command,
   CommodityView,
   ErrorReport,
+  ExploreKey,
+  ExploreLine,
+  ExploreQuery,
+  ExploreView,
   Outcome,
   OverviewMonth,
   OverviewView,
@@ -19,6 +24,8 @@ import type {
   ReportQuery,
   ReportRow,
   ReportView,
+  SavedDefinition,
+  SavedReportView,
 } from "../engine";
 
 /** The day the stand-in's reports count from. */
@@ -65,6 +72,163 @@ function datesOf(query: ReportQuery, balance: boolean): { from: string; to: stri
   }
 }
 
+/** The last day of the month a day is in. */
+function monthEnd(day: string): string {
+  const [year = 2000, month = 1] = day.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${day.slice(0, 7)}-${String(last).padStart(2, "0")}`;
+}
+
+/** Every month a run of dates covers, by its first day. */
+function monthsOf(from: string, to: string): string[] {
+  const months: string[] = [];
+  let [year = 2000, month = 1] = from.split("-").map(Number);
+  while (`${year}-${String(month).padStart(2, "0")}-01` <= to) {
+    months.push(`${year}-${String(month).padStart(2, "0")}-01`);
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return months;
+}
+
+/**
+ * The stand-in's exploration of what was spent: by account at any level, by description or by
+ * month, with months as columns or none.
+ */
+function exploreOf(
+  query: ExploreQuery,
+  refOf: (path: string) => AccountRef,
+  currency: CommodityView,
+): ExploreView {
+  const { from, to } = datesOf(
+    {
+      report: "explore",
+      by: "one",
+      compare: "nothing",
+      zero: false,
+      filter: "",
+      cash: [],
+      ...(query.preset ? { preset: query.preset } : {}),
+      ...(query.from ? { from: query.from } : {}),
+      ...(query.to ? { to: query.to } : {}),
+    },
+    false,
+  );
+  const roots = query.accounts.map((account) => refOf(account));
+  const inScope = (path: string) =>
+    roots.length === 0 ||
+    roots.some((root) => path === root.path || path.startsWith(`${root.path}:`));
+  const entries = SPENT.filter(
+    (entry) => entry.date >= from && entry.date <= to && inScope(entry.account),
+  ).filter((entry) => {
+    const words = query.filter.trim().toLowerCase();
+    return words === "" || entry.description.toLowerCase().includes(words);
+  });
+  const keyOf = (dimension: string, entry: (typeof SPENT)[number]): ExploreKey => {
+    switch (dimension) {
+      case "description":
+        return {
+          value: { type: "description", text: entry.description },
+          terms: `description:"${entry.description}"`,
+          with: [],
+          register: null,
+          opens: true,
+        };
+      case "month": {
+        const first = `${entry.date.slice(0, 7)}-01`;
+        return periodKey(first);
+      }
+      default: {
+        const path = dimension === "account:1" ? "Expenses" : entry.account;
+        const subaccounts = dimension !== "account";
+        return {
+          value: { type: "account", account: refOf(path), subaccounts },
+          terms: "",
+          with: [],
+          register: { account: path, subaccounts, with: [] },
+          opens: true,
+        };
+      }
+    }
+  };
+  const periodKey = (first: string): ExploreKey => ({
+    value: { type: "period", from: first, to: monthEnd(first) },
+    terms: `from:${first} to:${monthEnd(first)}`,
+    with: [],
+    register: null,
+    opens: true,
+  });
+  const columns = query.columns ?? null;
+  const heads = columns === "month" ? monthsOf(from, to).map(periodKey) : [];
+  const figure = (found: typeof entries): string | null => {
+    if (found.length === 0) {
+      return null;
+    }
+    if (query.measure === "transactions") {
+      return String(found.length);
+    }
+    if (query.measure === "money_out") {
+      return null;
+    }
+    return decimal(found.reduce((all, entry) => all + entry.cents, 0));
+  };
+  const name = (key: ExploreKey) => JSON.stringify(key.value);
+  const groups = new Map<string, { keys: ExploreKey[]; entries: typeof entries }>();
+  for (const entry of entries) {
+    const keys = query.rows.map((dimension) => keyOf(dimension, entry));
+    const id = keys.map(name).join("|");
+    const group = groups.get(id) ?? { keys, entries: [] };
+    group.entries.push(entry);
+    groups.set(id, group);
+  }
+  const lines: ExploreLine[] = [...groups.values()].map((group) => ({
+    keys: group.keys,
+    figures: [
+      ...heads.map((head) =>
+        figure(group.entries.filter((entry) => name(keyOf("month", entry)) === name(head))),
+      ),
+      figure(group.entries),
+    ],
+  }));
+  const [root] = roots;
+  return {
+    from,
+    to,
+    today: REPORT_DAY,
+    yearStart: "01-01",
+    rows: query.rows,
+    columns,
+    measure: query.measure,
+    accounts: roots,
+    currency,
+    currencies: [currency],
+    filter: query.filter.trim(),
+    terms: `from:${from} to:${to}`,
+    measureTerms:
+      query.measure === "money_in" ? "money:in" : query.measure === "money_out" ? "money:out" : "",
+    register: roots.length === 1 && root ? { account: root.id, subaccounts: true, with: [] } : null,
+    heads,
+    lines,
+    totals: [
+      ...heads.map((head) =>
+        figure(entries.filter((entry) => name(keyOf("month", entry)) === name(head))),
+      ),
+      figure(entries),
+    ],
+    notes: {
+      entries: entries.length,
+      leftOut: [],
+      closingLeftOut: 0,
+      ignored: [],
+      rowsTogether: 0,
+      columnsTogether: 0,
+    },
+  };
+}
+
 export function fakeReports(
   refOf: (path: string) => AccountRef,
   currency: CommodityView,
@@ -72,6 +236,35 @@ export function fakeReports(
   waiting: () => Waiting = () => ({ waitingLines: 0, documentsToReview: 0, dueSchedules: 0 }),
 ): FakeReports {
   let yearStart = "01-01";
+  let saved: SavedReportView[] = [];
+  let savedCount = 0;
+
+  /** A definition as it is kept: without the day it was saved on. */
+  const kept = (definition: SavedDefinition): SavedDefinition => {
+    const { today: _today, ...rest } = definition;
+    return rest as SavedDefinition;
+  };
+  const nameOf = (name: string, except?: string): string => {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+      throw failure("report.name_required");
+    }
+    if (
+      saved.some(
+        (report) => report.id !== except && report.name.toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
+      throw failure("report.name_taken", { name: trimmed });
+    }
+    return trimmed;
+  };
+  const savedOf = (id: string): SavedReportView => {
+    const found = saved.find((report) => report.id === id);
+    if (!found) {
+      throw failure("report.not_found", { report: id });
+    }
+    return found;
+  };
 
   const accountRow = (
     key: string,
@@ -356,11 +549,42 @@ export function fakeReports(
 
   return {
     dispatch: (command) => {
-      if (command.type === "setYearStart") {
-        yearStart = command.yearStart;
-        return { type: "yearStartSet", yearStart };
+      switch (command.type) {
+        case "setYearStart":
+          yearStart = command.yearStart;
+          return { type: "yearStartSet", yearStart };
+        case "saveReport": {
+          const name = nameOf(command.name);
+          savedCount += 1;
+          const id = `saved-${savedCount}`;
+          saved = [
+            ...saved,
+            { id, name, notes: command.notes.trim(), definition: kept(command.definition) },
+          ];
+          return { type: "reportSaved", id };
+        }
+        case "editReport": {
+          const found = savedOf(command.id);
+          const name = command.name === undefined ? found.name : nameOf(command.name, found.id);
+          saved = saved.map((report) =>
+            report.id === found.id
+              ? {
+                  ...report,
+                  name,
+                  notes: command.notes?.trim() ?? report.notes,
+                  definition: command.definition ? kept(command.definition) : report.definition,
+                }
+              : report,
+          );
+          return { type: "reportEdited", id: found.id };
+        }
+        case "deleteReport":
+          savedOf(command.id);
+          saved = saved.filter((report) => report.id !== command.id);
+          return { type: "reportDeleted", id: command.id };
+        default:
+          return null;
       }
-      return null;
     },
     query: (query) => {
       switch (query.type) {
@@ -375,6 +599,15 @@ export function fakeReports(
               { id: "trial-balance", measure: "balance" },
               { id: "budget", measure: "flow" },
             ],
+            saved: [...saved]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((report) => ({
+                id: report.id,
+                name: report.name,
+                notes: report.notes,
+                kind: report.definition.kind,
+                report: report.definition.kind === "statement" ? report.definition.report : null,
+              })),
           };
         case "report": {
           switch (query.report) {
@@ -392,6 +625,10 @@ export function fakeReports(
         }
         case "overview":
           return { type: "overview", ...overview() };
+        case "explore":
+          return { type: "explore", ...exploreOf(query, refOf, currency) };
+        case "savedReport":
+          return { type: "savedReport", ...savedOf(query.id) };
         default:
           return null;
       }

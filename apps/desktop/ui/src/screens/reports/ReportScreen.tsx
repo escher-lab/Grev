@@ -36,8 +36,10 @@ import {
   shifted,
   targetOf,
 } from "./data";
+import { kept } from "./explore";
 import { fileName, printedStatement } from "./print";
 import { reportTitle } from "./ReportsScreen";
+import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
 import { chartOf, StatementChart } from "./StatementChart";
 
 const route = getRouteApi("/reports/$report");
@@ -75,16 +77,18 @@ export function ReportScreen() {
     placeholderData: (previous) => (previous?.report === report ? previous : undefined),
   });
   const view = shown.data;
-  const [saved, setSaved] = useState("");
+  const savedReport = useSavedReport(search.saved);
+  const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
+  const [message, setMessage] = useState("");
 
-  // Where a file went is said once, and shown for a little while.
+  // What happened is said once, and shown for a little while.
   useEffect(() => {
-    if (saved === "") {
+    if (message === "") {
       return;
     }
-    const timer = setTimeout(() => setSaved(""), 10_000);
+    const timer = setTimeout(() => setMessage(""), 10_000);
     return () => clearTimeout(timer);
-  }, [saved]);
+  }, [message]);
 
   /** Changes what the address says, keeping the rest. */
   function change(patch: Partial<ReportSearch>, replace = false) {
@@ -114,23 +118,38 @@ export function ReportScreen() {
         </p>
         <div className="page-head">
           <div>
-            <h1>{reportTitle(t, report)}</h1>
-            <p>{view ? datesOf(t, view, locale) : " "}</p>
+            <h1>{saved?.name ?? reportTitle(t, report)}</h1>
+            <p>
+              {view
+                ? saved
+                  ? t("report.savedLine", {
+                      report: reportTitle(t, report),
+                      dates: datesOf(t, view, locale),
+                    })
+                  : datesOf(t, view, locale)
+                : " "}
+            </p>
           </div>
           {view && !(view.layout === "budget" && view.budget === null) && (
             <div className="page-actions">
+              <SavedActions
+                definition={{ kind: "statement", ...kept(query) }}
+                saved={saved}
+                onDone={setMessage}
+                onSaved={(id) => change({ saved: id })}
+              />
               <ExportMenu
                 prepare={async () => ({
-                  report: printedStatement(t, view, locale, day),
-                  name: fileName(reportTitle(t, view.report), view.from, view.to),
+                  report: printedStatement(t, view, locale, day, saved?.name),
+                  name: fileName(saved?.name ?? reportTitle(t, view.report), view.from, view.to),
                 })}
-                onSaved={setSaved}
+                onSaved={setMessage}
               />
             </div>
           )}
         </div>
         <p className="register-note" role="status">
-          {saved}
+          {message}
         </p>
 
         {shown.isError ? (
@@ -435,7 +454,7 @@ function Controls(props: {
 }
 
 /** A day, typed the reader's way, handed on once it reads as a date. */
-function DateField(props: {
+export function DateField(props: {
   label: string;
   value: string;
   locale: string;

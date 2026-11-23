@@ -4,6 +4,8 @@
 
 import type {
   CommodityView,
+  ExploreLine,
+  ExploreView,
   Paper,
   PrintedCell,
   PrintedColumn,
@@ -17,6 +19,7 @@ import { formatAmount } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import type { Translate } from "../../i18n";
 import { columnHead, datesOf, rangeLabel, rowName } from "./data";
+import { counts, dimensionWords, keyWords } from "./explore";
 import { reportTitle } from "./ReportsScreen";
 
 /** The countries that set their papers on US Letter. Everywhere else uses A4. */
@@ -114,6 +117,7 @@ export function printedStatement(
   view: ReportView,
   locale: string,
   day: string,
+  name?: string,
 ): PrintedReport {
   const lines = [datesOf(t, view, locale)];
   if (view.budget) {
@@ -160,12 +164,144 @@ export function printedStatement(
       cells,
     };
   });
+  if (name !== undefined) {
+    lines.unshift(reportTitle(t, view.report));
+  }
   return {
-    title: reportTitle(t, view.report),
+    title: name ?? reportTitle(t, view.report),
     lines,
     columns,
     rows,
     notes: notesOf(t, view),
+    footer: t("report.print.footer", {
+      date: formatDate(day, locale),
+      page: "{page}",
+      pages: "{pages}",
+    }),
+    paper: paperFor(locale),
+  };
+}
+
+/** The account a line of an exploration is about, if one of its groups is an account. */
+function accountOf(line: ExploreLine): string | null {
+  for (const key of line.keys) {
+    if (key.value.type === "account") {
+      return key.value.account.path;
+    }
+  }
+  return null;
+}
+
+/** What an exploration should say beside its figures, as the screen's notes say it. */
+function exploreNotes(t: Translate, view: ExploreView): string[] {
+  const notes = view.notes.leftOut.map((leftOut) =>
+    t("explore.note.leftOut", {
+      count: leftOut.entries,
+      code: leftOut.commodity.code,
+      currency: view.currency.code,
+    }),
+  );
+  if (view.notes.closingLeftOut > 0) {
+    notes.push(t("explore.note.closing"));
+  }
+  if (view.notes.rowsTogether > 0) {
+    notes.push(t("explore.note.rowsTogether", { count: view.notes.rowsTogether }));
+  }
+  if (view.notes.columnsTogether > 0) {
+    notes.push(t("explore.note.columnsTogether", { count: view.notes.columnsTogether }));
+  }
+  if (view.notes.ignored.length > 0) {
+    notes.push(t("register.ignored", { terms: view.notes.ignored.join(", ") }));
+  }
+  return notes;
+}
+
+/**
+ * An exploration as a file shows it, made on `day`: a column for each grouping of its rows,
+ * one for each of its columns, and the total. Counts are whole numbers, money as the book keeps it.
+ */
+export function printedExploration(
+  t: Translate,
+  view: ExploreView,
+  locale: string,
+  day: string,
+  title: string,
+): PrintedReport {
+  const lines = [
+    rangeLabel(t, view.from, view.to, locale),
+    t("explore.print.measure", {
+      measure: t(`explore.measure.${view.measure}` as never),
+      accounts:
+        view.accounts.length === 0
+          ? t("explore.accounts.all")
+          : view.accounts.map((account) => account.path).join(", "),
+      currency: view.currency.code,
+    }),
+  ];
+  if (view.filter.trim() !== "") {
+    lines.push(t("report.print.filter", { filter: view.filter.trim() }));
+  }
+  const count = counts(view);
+  const number: CommodityView = { ...view.currency, scale: 0 };
+  const figure = (value: string | null): PrintedCell => {
+    if (value === null) {
+      return text("");
+    }
+    if (count) {
+      return {
+        text: new Intl.NumberFormat(locale).format(Number(value)),
+        negative: false,
+        amount: { value, places: number.scale, unit: null },
+        date: null,
+      };
+    }
+    return figureCell(value, view.currency, locale, null);
+  };
+  const columns: PrintedColumn[] = [
+    ...view.rows.map(
+      (row): PrintedColumn => ({ head: dimensionWords(t, row), group: null, kind: "text" }),
+    ),
+    ...view.heads.map(
+      (head): PrintedColumn => ({
+        head: keyWords(t, view, head, locale),
+        group: null,
+        kind: "figure",
+      }),
+    ),
+    {
+      head:
+        view.heads.length > 0
+          ? t("report.column.total")
+          : t(`explore.measure.${view.measure}` as never),
+      group: null,
+      kind: "figure",
+    },
+  ];
+  const rows: PrintedRow[] = view.lines.map((line) => ({
+    style: "plain",
+    depth: 0,
+    account: accountOf(line),
+    cells: [
+      ...line.keys.map((key) => text(keyWords(t, view, key, locale))),
+      ...line.figures.map(figure),
+    ],
+  }));
+  rows.push({
+    style: "total",
+    depth: 0,
+    account: null,
+    cells: [
+      text(t("report.column.total")),
+      ...view.rows.slice(1).map(() => text("")),
+      ...view.totals.map(figure),
+    ],
+  });
+  return {
+    title,
+    lines,
+    columns,
+    rows,
+    notes: exploreNotes(t, view),
     footer: t("report.print.footer", {
       date: formatDate(day, locale),
       page: "{page}",

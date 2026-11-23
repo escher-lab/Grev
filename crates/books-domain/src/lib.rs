@@ -23,8 +23,8 @@ pub use error::ErrorCode;
 pub use id::{
     AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
     CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, ReconciliationId, RemovedOriginalId,
-    RetentionRuleId, RuleId, ScheduleId, ScheduleSplitId, SplitId, StatementId, StatementLineId,
-    TransactionId,
+    RetentionRuleId, RuleId, SavedReportId, ScheduleId, ScheduleSplitId, SplitId, StatementId,
+    StatementLineId, TransactionId,
 };
 pub use period::{Compare, DateRange, PeriodError, Preset, Step, YearStart};
 pub use recurrence::{MonthDay, Recurrence, RecurrenceError, Repeat, Weekend};

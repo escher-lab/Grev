@@ -43,6 +43,8 @@ export interface ReportSearch {
   cash?: string;
   /** The figures as a chart, rather than the table. */
   view?: "chart";
+  /** The saved report shown, by id. */
+  saved?: string;
 }
 
 const isDate = (value: unknown): value is string =>
@@ -57,6 +59,7 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
   const q = text(search.q);
   const budget = text(search.budget);
   const cash = text(search.cash);
+  const saved = text(search.saved);
   return {
     ...(preset ? { preset } : {}),
     ...(isDate(search.from) ? { from: search.from } : {}),
@@ -71,6 +74,23 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
     ...(budget ? { budget } : {}),
     ...(cash ? { cash } : {}),
     ...(search.view === "chart" ? { view: "chart" as const } : {}),
+    ...(saved ? { saved } : {}),
+  };
+}
+
+/** The address that shows a saved statement with the options it was saved with. */
+export function reportSearchOf(query: ReportQuery): ReportSearch {
+  return {
+    ...(query.preset ? { preset: query.preset } : {}),
+    ...(query.from ? { from: query.from } : {}),
+    ...(query.to ? { to: query.to } : {}),
+    ...(query.by !== "one" ? { by: query.by } : {}),
+    ...(query.compare !== "nothing" ? { compare: query.compare } : {}),
+    ...(query.depth ? { depth: query.depth } : {}),
+    ...(query.zero ? { zero: 1 as const } : {}),
+    ...(query.filter ? { q: query.filter } : {}),
+    ...(query.budget ? { budget: query.budget } : {}),
+    ...(query.cash.length > 0 ? { cash: query.cash.join(",") } : {}),
   };
 }
 

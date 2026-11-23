@@ -22,6 +22,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (9, include_str!("migrations/0009_documents.sql")),
     (10, include_str!("migrations/0010_keeping.sql")),
     (11, include_str!("migrations/0011_reports.sql")),
+    (12, include_str!("migrations/0012_saved_reports.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -50,6 +51,7 @@ pub const TRACKED_TABLES: &[&str] = &[
     "txn_document",
     "retention_rule",
     "removed_original",
+    "report",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -197,6 +199,7 @@ fn subject_sql(table: &str, row: &str) -> String {
         "retention_rule" => format!("'retention:' || {row}.id"),
         // An original is known by its hash, before and after any document holds it.
         "removed_original" => format!("'original:' || {row}.hash"),
+        "report" => format!("'report:' || {row}.id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -208,7 +211,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// budget's line plans for one account in one budget, and each of its amounts belongs to it.
 /// A document's original never changes, so neither does what the record says about the file;
 /// and a link joins one document to one transaction for life. A keeping period is for one
-/// kind of document, and the record of an original removed says only what was removed.
+/// kind of document, and the record of an original removed says only what was removed. A saved
+/// report stays the kind of report it was saved as.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -233,6 +237,7 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("removed_original", "file_name"),
     ("removed_original", "removed_at"),
     ("removed_original", "removed_by"),
+    ("report", "kind"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

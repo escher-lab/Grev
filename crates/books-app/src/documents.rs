@@ -978,6 +978,8 @@ impl Facts {
             state: ReconcileState::Unreconciled,
             links: self.links,
             closing: false,
+            description: "",
+            others: 0,
             document: Some(DocumentFacts {
                 kind: self.kind,
                 state: self.state,

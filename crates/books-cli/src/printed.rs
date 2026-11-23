@@ -6,9 +6,10 @@
 //! and years by name.
 
 use books_app::api::{
-    ColumnKind, CommodityView, Paper, PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind,
-    PrintedReport, PrintedRow, PrintedRowStyle, ReportColumn, ReportLayout, ReportMeasure,
-    ReportRow, ReportRowKind, ReportView,
+    ColumnKind, CommodityView, ExploreKey, ExploreMeasure, ExploreValue, ExploreView, Paper,
+    PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind, PrintedReport, PrintedRow,
+    PrintedRowStyle, ReconcileState, ReportColumn, ReportLayout, ReportMeasure, ReportRow,
+    ReportRowKind, ReportView,
 };
 
 /// A statement as a file shows it, made on the day given.
@@ -335,6 +336,206 @@ fn notes(view: &ReportView) -> Vec<String> {
             .map(|account| account.path.as_str())
             .collect();
         notes.push(format!("Counted as cash: {}", accounts.join(", ")));
+    }
+    if !view.notes.ignored.is_empty() {
+        notes.push(format!(
+            "Not understood, so left out: {}",
+            view.notes.ignored.join(", ")
+        ));
+    }
+    notes
+}
+
+/// An exploration as a file shows it, made on the day given.
+pub(crate) fn exploration(view: &ExploreView, paper: Paper, made_on: &str) -> PrintedReport {
+    let mut lines = vec![format!("{} to {}", view.from, view.to), explored(view)];
+    if !view.filter.trim().is_empty() {
+        lines.push(format!(
+            "Only what the filter keeps: {}",
+            view.filter.trim()
+        ));
+    }
+    let count = view.measure == ExploreMeasure::Transactions;
+    let mut columns: Vec<PrintedColumn> = view
+        .rows
+        .iter()
+        .map(|dimension| PrintedColumn {
+            head: dimension_words(dimension).to_owned(),
+            group: None,
+            kind: PrintedColumnKind::Text,
+        })
+        .collect();
+    for head in &view.heads {
+        columns.push(PrintedColumn {
+            head: key_words(head),
+            group: None,
+            kind: PrintedColumnKind::Figure,
+        });
+    }
+    columns.push(PrintedColumn {
+        head: if view.heads.is_empty() {
+            measure_words(view.measure).to_owned()
+        } else {
+            "Total".to_owned()
+        },
+        group: None,
+        kind: PrintedColumnKind::Figure,
+    });
+    let figure = |value: &Option<String>| match value {
+        None => text(""),
+        Some(value) if count => figure_cell(value, 0, None),
+        Some(value) => figure_cell(value, view.currency.scale, None),
+    };
+    let mut rows: Vec<PrintedRow> = view
+        .lines
+        .iter()
+        .map(|line| {
+            let mut cells: Vec<PrintedCell> =
+                line.keys.iter().map(|key| text(&key_words(key))).collect();
+            cells.extend(line.figures.iter().map(figure));
+            PrintedRow {
+                style: PrintedRowStyle::Plain,
+                depth: 0,
+                account: line.keys.iter().find_map(|key| match &key.value {
+                    ExploreValue::Account(account) => Some(account.account.path.clone()),
+                    _ => None,
+                }),
+                cells,
+            }
+        })
+        .collect();
+    let mut cells = vec![text("Total")];
+    cells.extend(view.rows.iter().skip(1).map(|_| text("")));
+    cells.extend(view.totals.iter().map(figure));
+    rows.push(PrintedRow {
+        style: PrintedRowStyle::Total,
+        depth: 0,
+        account: None,
+        cells,
+    });
+    PrintedReport {
+        title: "Exploration".to_owned(),
+        lines,
+        columns,
+        rows,
+        notes: explore_notes(view),
+        footer: format!("Made by Books on {made_on} · Page {{page}} of {{pages}}"),
+        paper,
+    }
+}
+
+/// What an exploration adds up, and over which accounts, in words.
+pub(crate) fn explored(view: &ExploreView) -> String {
+    let accounts = if view.accounts.is_empty() {
+        "every account".to_owned()
+    } else {
+        view.accounts
+            .iter()
+            .map(|account| account.path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut by: Vec<&str> = view.rows.iter().map(|row| dimension_words(row)).collect();
+    if let Some(columns) = &view.columns {
+        by.push(dimension_words(columns));
+    }
+    format!(
+        "{} in {}, by {}, in {}",
+        measure_words(view.measure),
+        accounts,
+        by.join(" and ").to_lowercase(),
+        view.currency.code
+    )
+}
+
+pub(crate) fn measure_words(measure: ExploreMeasure) -> &'static str {
+    match measure {
+        ExploreMeasure::Total => "Total",
+        ExploreMeasure::MoneyIn => "Money in",
+        ExploreMeasure::MoneyOut => "Money out",
+        ExploreMeasure::Transactions => "Transactions",
+        ExploreMeasure::Average => "Average",
+    }
+}
+
+pub(crate) fn dimension_words(dimension: &str) -> &str {
+    match dimension {
+        "account" => "Account",
+        "account:1" => "Account, top level",
+        "account:2" => "Account, second level",
+        "account:3" => "Account, third level",
+        "other" => "Other account",
+        "description" => "Description",
+        "year" => "Year",
+        "quarter" => "Quarter",
+        "month" => "Month",
+        "state" => "State",
+        "document" => "Document",
+        other => other,
+    }
+}
+
+/// A row's or column's group in words.
+pub(crate) fn key_words(key: &ExploreKey) -> String {
+    match &key.value {
+        ExploreValue::Account(account) => account.account.path.clone(),
+        ExploreValue::Other(account) => account.path.clone(),
+        ExploreValue::Several => "Split among several".to_owned(),
+        ExploreValue::NoOther => "No other account".to_owned(),
+        ExploreValue::Description(description) if description.text.is_empty() => {
+            "(no description)".to_owned()
+        }
+        ExploreValue::Description(description) => description.text.clone(),
+        ExploreValue::Period(period) => range_label(&period.from, &period.to),
+        ExploreValue::State(state) => match state.state {
+            ReconcileState::Unreconciled => "Not cleared",
+            ReconcileState::Cleared => "Cleared",
+            ReconcileState::Reconciled => "Reconciled",
+        }
+        .to_owned(),
+        ExploreValue::Document(document) => if document.linked {
+            "With a document"
+        } else {
+            "Without a document"
+        }
+        .to_owned(),
+        ExploreValue::Rest(rest) => format!("{} more", rest.count),
+    }
+}
+
+pub(crate) fn explore_notes(view: &ExploreView) -> Vec<String> {
+    let mut notes = Vec::new();
+    for left_out in &view.notes.left_out {
+        let code = &left_out.commodity.code;
+        notes.push(if left_out.entries == 1 {
+            format!(
+                "1 entry in {code} is not added in: the figures are in {}.",
+                view.currency.code
+            )
+        } else {
+            format!(
+                "{} entries in {code} are not added in: the figures are in {}.",
+                left_out.entries, view.currency.code
+            )
+        });
+    }
+    if view.notes.closing_left_out > 0 {
+        notes.push(
+            "Closing entries in these dates are left out, as an income statement leaves them out."
+                .to_owned(),
+        );
+    }
+    if view.notes.rows_together > 0 {
+        notes.push(format!(
+            "The {} smallest rows are put together as one.",
+            view.notes.rows_together
+        ));
+    }
+    if view.notes.columns_together > 0 {
+        notes.push(format!(
+            "The {} smallest columns are put together as one.",
+            view.notes.columns_together
+        ));
     }
     if !view.notes.ignored.is_empty() {
         notes.push(format!(

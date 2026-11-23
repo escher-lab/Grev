@@ -84,6 +84,8 @@ pub(crate) struct Entry {
     text: String,
     /// The other accounts' paths, in lower case.
     accounts: Vec<String>,
+    /// How many accounts other than its own the transaction touches.
+    others: u32,
     /// Whether every split is in the transaction's currency.
     simple: bool,
 }
@@ -125,6 +127,12 @@ impl Entry {
             text.push('\u{1f}');
         }
         let text = text.to_lowercase();
+        let mut distinct: Vec<AccountId> = Vec::new();
+        for other in &stored.others {
+            if !distinct.contains(&other.account) {
+                distinct.push(other.account);
+            }
+        }
 
         let simple = own_commodity == stored.currency
             && stored.others.iter().all(|other| {
@@ -141,6 +149,7 @@ impl Entry {
             running: 0,
             text,
             accounts,
+            others: u32::try_from(distinct.len()).unwrap_or(u32::MAX),
             simple,
         }
     }
@@ -156,6 +165,9 @@ impl Entry {
             state: self.stored.state,
             links: self.stored.documents,
             closing: self.stored.closing,
+            // The text starts with the description, up to the first separator.
+            description: self.text.split('\u{1f}').next().unwrap_or_default(),
+            others: self.others,
             document: None,
             found: 0,
         }

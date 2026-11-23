@@ -176,6 +176,16 @@ pub enum AppError {
     BudgetNotFound { id: String },
     #[error("`{report}` is not a report this version knows")]
     ReportNotFound { report: String },
+    #[error("a saved report needs a name")]
+    ReportNameRequired,
+    #[error("a report is already saved as `{name}`")]
+    ReportNameTaken { name: String },
+    #[error("`{name}` was saved by a later version of Books, which this one cannot read")]
+    NewerDefinition { name: String },
+    #[error("`{text}` is not something entries can be grouped by")]
+    ExploreDimension { text: String },
+    #[error("`{name}` stays the kind of report it was saved as")]
+    ReportKindFixed { name: String },
     #[error("reports cannot be made into files here")]
     PrinterMissing,
     #[error("the file could not be made: {detail}")]
@@ -298,6 +308,11 @@ impl ErrorCode for AppError {
             AppError::ScheduleAmounts { .. } => "schedule.amounts",
             AppError::BudgetNotFound { .. } => "budget.not_found",
             AppError::ReportNotFound { .. } => "report.not_found",
+            AppError::ReportNameRequired => "report.name_required",
+            AppError::ReportNameTaken { .. } => "report.name_taken",
+            AppError::NewerDefinition { .. } => "report.newer_definition",
+            AppError::ExploreDimension { .. } => "explore.dimension",
+            AppError::ReportKindFixed { .. } => "report.kind_fixed",
             AppError::PrinterMissing => "report.printer_missing",
             AppError::PrintFailed { .. } => "report.print_failed",
             AppError::TooLongToPrint { .. } => "report.too_long_to_print",
@@ -463,6 +478,12 @@ impl AppError {
                 vec![("most", most.to_string())]
             }
             AppError::ReportNotFound { report } => vec![("report", report.clone())],
+            AppError::ReportNameTaken { name }
+            | AppError::NewerDefinition { name }
+            | AppError::ReportKindFixed { name } => {
+                vec![("name", name.clone())]
+            }
+            AppError::ExploreDimension { text } => vec![("text", text.clone())],
             AppError::PrintFailed { detail } => vec![("detail", detail.clone())],
             AppError::TooLongToPrint { rows, most } => {
                 vec![("rows", rows.to_string()), ("most", most.to_string())]

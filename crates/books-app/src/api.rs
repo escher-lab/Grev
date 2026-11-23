@@ -75,6 +75,11 @@ pub enum Command {
     SetBudgetAmounts(SetBudgetAmounts),
     /// Sets the month and day the financial year starts on.
     SetYearStart(SetYearStart),
+    /// Keep a statement with its options, or an exploration, by name.
+    SaveReport(SaveReport),
+    /// Rename a saved report, change its notes, or keep what it now shows.
+    EditReport(EditReport),
+    DeleteReport(SavedReportRef),
     /// Keep files with the book as documents.
     AddDocuments(AddDocuments),
     /// Change what a document's record says. Its original never changes.
@@ -299,6 +304,9 @@ pub enum CommandResult {
     BudgetDeleted(Created),
     BudgetAmountsSet(Created),
     YearStartSet(SetYearStart),
+    ReportSaved(Created),
+    ReportEdited(Created),
+    ReportDeleted(Created),
     DocumentsAdded(AddedDocuments),
     DocumentEdited(Created),
     DocumentLinked(Created),
@@ -404,6 +412,10 @@ pub enum Query {
     ReportFile(Box<ReportFileQuery>),
     /// The book at a glance.
     Overview(OverviewQuery),
+    /// Entries grouped by what the query asks: accounts, dates, descriptions and more.
+    Explore(Box<ExploreQuery>),
+    /// A saved report: its name and what it shows.
+    SavedReport(SavedReportRef),
     /// One window of the book's documents.
     Documents(DocumentsQuery),
     /// One document in full, with what it is linked to.
@@ -502,6 +514,8 @@ pub enum Answer {
     Report(Box<ReportView>),
     ReportFile(ReportFileView),
     Overview(Box<OverviewView>),
+    Explore(Box<ExploreView>),
+    SavedReport(Box<SavedReportView>),
     Documents(DocumentsView),
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
@@ -2292,6 +2306,8 @@ pub struct ReportsView {
     pub year_start: String,
     /// The statements, in the order they are listed.
     pub statements: Vec<ReportEntry>,
+    /// The reports kept by name, by name.
+    pub saved: Vec<SavedReportEntry>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -2569,6 +2585,291 @@ pub struct ReportNotes {
 pub struct LeftOut {
     pub commodity: CommodityView,
     pub accounts: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// The Explorer
+// ---------------------------------------------------------------------------------------
+
+/// What the Explorer adds up for each group of entries.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExploreMeasure {
+    /// What the entries add up to, each read as its account reads: income, debts and equity
+    /// positive as they grow, like assets and spending.
+    #[default]
+    Total,
+    /// What went into the accounts: their debits.
+    MoneyIn,
+    /// What went out of them: their credits.
+    MoneyOut,
+    /// How many transactions there are.
+    Transactions,
+    /// The total over the number of transactions.
+    Average,
+}
+
+/// Entries grouped and added up. Each entry is one account's part of a transaction, as that
+/// account's register shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreQuery {
+    /// What each row is, outermost first: one or two of `account` (each account itself),
+    /// `account:1`, `account:2` and `account:3` (accounts counted at that level of the
+    /// tree), `other` (the other account), `description`, `year`, `quarter`, `month`, `state`
+    /// and `document` (whether one is linked).
+    pub rows: Vec<String>,
+    /// What each column is, one of the same. Leave out for a single column.
+    #[serde(default)]
+    #[ts(optional)]
+    pub columns: Option<String>,
+    #[serde(default)]
+    pub measure: ExploreMeasure,
+    /// The accounts explored, each with every account below it, by id or by path. Leave empty
+    /// for every account.
+    #[serde(default)]
+    pub accounts: Vec<String>,
+    /// Dates by name. Leave out, with `from` and `to`, for this financial year.
+    #[serde(default)]
+    #[ts(optional)]
+    pub preset: Option<DatePreset>,
+    /// Dates given outright, as YYYY-MM-DD, in place of a preset.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+    /// In the register's filter language, applied to each entry as its account's register
+    /// would apply it.
+    #[serde(default)]
+    pub filter: String,
+    /// The currency the figures are in, by code. Leave out for the book's. Entries in others
+    /// are counted and left out.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// Entries grouped and added up.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreView {
+    pub from: String,
+    pub to: String,
+    pub today: String,
+    /// The month and day the financial year starts on, as MM-DD.
+    pub year_start: String,
+    /// What each row is, as understood.
+    pub rows: Vec<String>,
+    pub columns: Option<String>,
+    pub measure: ExploreMeasure,
+    /// The accounts explored, each with the accounts below it; empty for every account.
+    pub accounts: Vec<AccountRef>,
+    pub currency: CommodityView,
+    /// Every currency the explored accounts hold, the book's first.
+    pub currencies: Vec<CommodityView>,
+    /// The filter as applied.
+    pub filter: String,
+    /// The register's filter terms every figure's rows share: the dates, and `closing:no` where
+    /// closing entries were left out.
+    pub terms: String,
+    /// The measure's own term, such as `money:in`; empty for none.
+    pub measure_terms: String,
+    /// Where a figure's rows are when its row and column name no account: the account
+    /// explored, with the accounts below it, if just one was.
+    pub register: Option<RegisterDrill>,
+    /// The columns, left to right. Where there are any, a total follows them.
+    pub heads: Vec<ExploreKey>,
+    pub lines: Vec<ExploreLine>,
+    /// For each column, then for all of them.
+    pub totals: Vec<Option<String>>,
+    pub notes: ExploreNotes,
+}
+
+/// One row of an exploration.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreLine {
+    /// One for each of the rows' dimensions.
+    pub keys: Vec<ExploreKey>,
+    /// One for each column, then the row's total where there are columns; `null` where it has
+    /// nothing.
+    pub figures: Vec<Option<String>>,
+}
+
+/// What a row or a column groups: an account, a month, a description.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreKey {
+    pub value: ExploreValue,
+    /// The register's filter terms that keep its entries, such as `state:cleared`; empty for
+    /// none.
+    pub terms: String,
+    /// Accounts its entries' transactions must also touch, by id.
+    pub with: Vec<String>,
+    /// The register its entries are in, where it names one.
+    pub register: Option<RegisterDrill>,
+    /// Whether its entries can be opened. The rest put together, and entries that touch no
+    /// other account, cannot.
+    pub opens: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ExploreValue {
+    /// An account, with the accounts below it where it stands for them too.
+    Account(ExploreAccount),
+    /// The one account other than its own that a transaction touches.
+    Other(AccountRef),
+    /// Transactions split among two or more other accounts.
+    Several,
+    /// Transactions that touch no account but the entry's own.
+    NoOther,
+    Description(ExploreDescription),
+    /// A month, quarter or year, cut to the dates explored.
+    Period(ExplorePeriod),
+    State(ExploreState),
+    Document(ExploreDocument),
+    /// The groups past the most shown, put together.
+    Rest(Counted),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreAccount {
+    pub account: AccountRef,
+    pub subaccounts: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreDescription {
+    /// As the first of its transactions has it.
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorePeriod {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreState {
+    pub state: ReconcileState,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreDocument {
+    pub linked: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreNotes {
+    /// How many entries the figures count.
+    pub entries: u32,
+    /// Entries in other currencies than the figures', which none includes.
+    pub left_out: Vec<EntriesLeftOut>,
+    /// How many closing entries fell in the dates and were left out.
+    pub closing_left_out: u32,
+    /// Filter terms that could not be understood, and were left out.
+    pub ignored: Vec<String>,
+    /// How many groups of rows, and of columns, were put together as the rest.
+    pub rows_together: u32,
+    pub columns_together: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EntriesLeftOut {
+    pub commodity: CommodityView,
+    pub entries: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// Saved reports
+// ---------------------------------------------------------------------------------------
+
+/// What a saved report shows.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedDefinition {
+    /// A statement with its dates, columns, levels and filter.
+    Statement(ReportQuery),
+    /// An exploration.
+    Exploration(ExploreQuery),
+}
+
+/// The kind of report saved.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedKind {
+    Statement,
+    Exploration,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveReport {
+    pub name: String,
+    #[serde(default)]
+    pub notes: String,
+    pub definition: SavedDefinition,
+}
+
+/// Changes a saved report. Anything left out stays as it is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditReport {
+    pub id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    /// What it shows now. It must be of the kind it was saved as.
+    #[serde(default)]
+    #[ts(optional)]
+    pub definition: Option<SavedDefinition>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedReportRef {
+    pub id: String,
+}
+
+/// A saved report, as the list of reports shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedReportEntry {
+    pub id: String,
+    pub name: String,
+    pub notes: String,
+    pub kind: SavedKind,
+    /// For a statement, which, such as `balance-sheet`.
+    pub report: Option<String>,
+}
+
+/// A saved report and what it shows. A report saved by a later version of Books, which this
+/// one cannot read, is refused with `report.newer_definition`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedReportView {
+    pub id: String,
+    pub name: String,
+    pub notes: String,
+    pub definition: SavedDefinition,
 }
 
 // ---------------------------------------------------------------------------------------

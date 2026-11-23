@@ -63,7 +63,9 @@ export function ColumnChart(props: {
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
-  const [tabbable, setTabbable] = useState(props.groups.length - 1);
+  const [chosen, setTabbable] = useState(props.groups.length - 1);
+  // The mark Tab reaches: the one last moved to, or the latest where there are fewer now.
+  const tabbable = Math.min(chosen, props.groups.length - 1);
 
   const bottom = TOP + PLOT;
   const values = props.groups.flatMap((group) => group.figures.map((f) => drawn(f.value)));

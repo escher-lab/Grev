@@ -16,12 +16,14 @@ use books_app::api::{
     BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, ColumnKind,
     Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
     DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
-    FileFormat, FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery,
-    InboxShow, InboxView, NewSplit, OtherSide, Outcome, Paper, PostTransaction, Proposal,
-    ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef,
-    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
-    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus, ScheduleDay,
-    SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId, VerifyView,
+    ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation, HistoryView,
+    ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit, OtherSide, Outcome,
+    Paper, PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
+    ReconcileView, ReconciliationRef, RegisterQuery, RegisterView, RepeatView, ReportBy,
+    ReportCompare, ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind,
+    ReportView, ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView,
+    ScheduleDay, SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId,
+    VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -341,7 +343,11 @@ enum Commands {
     Report {
         dir: PathBuf,
         /// Which statement.
-        report: String,
+        #[arg(required_unless_present = "saved")]
+        report: Option<String>,
+        /// Open a report saved by name, or by id, with the options it was saved with.
+        #[arg(long, conflicts_with = "report")]
+        saved: Option<String>,
         /// Dates by name: today, this-month, last-month, this-quarter, last-quarter,
         /// this-year, last-year, year-to-date or last-12-months.
         #[arg(long, value_enum, conflicts_with_all = ["from", "to", "on"])]
@@ -383,6 +389,57 @@ enum Commands {
         #[arg(long)]
         time: bool,
         /// Write the statement to a file of this kind, rather than showing it.
+        #[arg(long, value_enum, requires = "out")]
+        format: Option<FileArgument>,
+        /// The file to write it to.
+        #[arg(long, requires = "format")]
+        out: Option<PathBuf>,
+        /// The paper a PDF is set on.
+        #[arg(long, value_enum, default_value = "a4")]
+        paper: PaperArgument,
+    },
+    /// List the statements, and the reports saved by name.
+    Reports { dir: PathBuf },
+    /// Group the transactions' entries and add them up. Rows by one or two of account,
+    /// account:1, account:2, account:3, other, description, year, quarter, month, state and
+    /// document; columns by one more. Without dates, this financial year.
+    Explore {
+        dir: PathBuf,
+        /// What each row is. Give it twice for rows within rows.
+        #[arg(long = "rows", default_value = "account:1")]
+        rows: Vec<String>,
+        /// What each column is.
+        #[arg(long)]
+        columns: Option<String>,
+        /// What is added up.
+        #[arg(long, value_enum, default_value = "total")]
+        measure: MeasureArgument,
+        /// An account to explore, with the accounts below it. Give it once for each; every
+        /// account if none.
+        #[arg(long = "account")]
+        accounts: Vec<String>,
+        /// Dates by name, as for `report`.
+        #[arg(long, value_enum, conflicts_with_all = ["from", "to"])]
+        period: Option<PresetArgument>,
+        /// The first date, as YYYY-MM-DD, or a month (YYYY-MM) or year (YYYY) from its start.
+        #[arg(long)]
+        from: Option<String>,
+        /// The last date, as YYYY-MM-DD, or a month or year to its end.
+        #[arg(long)]
+        to: Option<String>,
+        /// Only what the register's filter keeps, such as "amount>50".
+        #[arg(long, default_value = "")]
+        filter: String,
+        /// The currency the figures are in, by code. The book's if left out.
+        #[arg(long)]
+        currency: Option<String>,
+        /// Count from this day, as YYYY-MM-DD, instead of today.
+        #[arg(long)]
+        today: Option<String>,
+        /// Say how long the engine took.
+        #[arg(long)]
+        time: bool,
+        /// Write it to a file of this kind, rather than showing it.
         #[arg(long, value_enum, requires = "out")]
         format: Option<FileArgument>,
         /// The file to write it to.
@@ -499,6 +556,27 @@ impl From<PresetArgument> for DatePreset {
 enum CompareArgument {
     Previous,
     Year,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum MeasureArgument {
+    Total,
+    MoneyIn,
+    MoneyOut,
+    Transactions,
+    Average,
+}
+
+impl From<MeasureArgument> for ExploreMeasure {
+    fn from(measure: MeasureArgument) -> Self {
+        match measure {
+            MeasureArgument::Total => ExploreMeasure::Total,
+            MeasureArgument::MoneyIn => ExploreMeasure::MoneyIn,
+            MeasureArgument::MoneyOut => ExploreMeasure::MoneyOut,
+            MeasureArgument::Transactions => ExploreMeasure::Transactions,
+            MeasureArgument::Average => ExploreMeasure::Average,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -644,7 +722,20 @@ impl Failure {
     }
 }
 
+/// The stack the program runs on. Unoptimised, the parser clap writes for this many commands,
+/// and `run` with every command's locals, need more than Windows gives a program's first thread
+/// (1 MB), so everything runs on a thread with the room Linux gives one.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new().stack_size(STACK).spawn(start) {
+        // A panic has already said what went wrong.
+        Ok(thread) => thread.join().unwrap_or(ExitCode::FAILURE),
+        Err(_) => start(),
+    }
+}
+
+fn start() -> ExitCode {
     let cli = Cli::parse();
     match run(&cli) {
         Ok(code) => code,
@@ -1261,6 +1352,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Report {
             dir,
             report,
+            saved,
             period,
             from,
             to,
@@ -1279,6 +1371,16 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             paper,
         } => {
             let mut app = open(dir)?;
+            let saved_query = match saved {
+                Some(wanted) => match saved_report(&app, wanted)?.definition {
+                    SavedDefinition::Statement(query) => Some(query),
+                    SavedDefinition::Exploration(mut query) => {
+                        query.today = today.clone();
+                        return explore(&mut app, &query, json, *time, *format, out, *paper);
+                    }
+                },
+                None => None,
+            };
             let budget = match budget {
                 Some(wanted) => {
                     let wanted = wanted.trim().to_lowercase();
@@ -1293,28 +1395,33 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 }
                 None => None,
             };
-            let query = ReportQuery {
-                report: report.clone(),
-                preset: period.map(Into::into),
-                from: from.clone(),
-                to: on.clone().or_else(|| to.clone()),
-                by: match by {
-                    None => ReportBy::One,
-                    Some(PeriodArgument::Month) => ReportBy::Month,
-                    Some(PeriodArgument::Quarter) => ReportBy::Quarter,
-                    Some(PeriodArgument::Year) => ReportBy::Year,
-                },
-                compare: match compare {
-                    None => ReportCompare::Nothing,
-                    Some(CompareArgument::Previous) => ReportCompare::Previous,
-                    Some(CompareArgument::Year) => ReportCompare::Year,
-                },
-                depth: *depth,
-                zero: *zero,
-                filter: filter.clone(),
-                cash: cash.clone(),
-                budget,
-                today: today.clone(),
+            let query = if let Some(mut query) = saved_query {
+                query.today = today.clone();
+                query
+            } else {
+                ReportQuery {
+                    report: report.clone().unwrap_or_default(),
+                    preset: period.map(Into::into),
+                    from: from.clone(),
+                    to: on.clone().or_else(|| to.clone()),
+                    by: match by {
+                        None => ReportBy::One,
+                        Some(PeriodArgument::Month) => ReportBy::Month,
+                        Some(PeriodArgument::Quarter) => ReportBy::Quarter,
+                        Some(PeriodArgument::Year) => ReportBy::Year,
+                    },
+                    compare: match compare {
+                        None => ReportCompare::Nothing,
+                        Some(CompareArgument::Previous) => ReportCompare::Previous,
+                        Some(CompareArgument::Year) => ReportCompare::Year,
+                    },
+                    depth: *depth,
+                    zero: *zero,
+                    filter: filter.clone(),
+                    cash: cash.clone(),
+                    budget,
+                    today: today.clone(),
+                }
             };
             let started = std::time::Instant::now();
             let view = app.statement_view(&query)?;
@@ -1357,6 +1464,69 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 }
                 text
             });
+        }
+        Commands::Reports { dir } => {
+            let app = open(dir)?;
+            let view = app.reports_view()?;
+            print(json, &view, || {
+                let mut text = String::from("Statements:\n");
+                for statement in &view.statements {
+                    let _ = writeln!(
+                        text,
+                        "  {:<18} {}",
+                        statement.id,
+                        printed::title(&statement.id)
+                    );
+                }
+                if view.saved.is_empty() {
+                    text.push_str("\nNo reports are saved by name.\n");
+                } else {
+                    text.push_str("\nSaved reports:\n");
+                    for saved in &view.saved {
+                        let what = match (saved.kind, &saved.report) {
+                            (SavedKind::Statement, Some(report)) => printed::title(report),
+                            _ => "Exploration",
+                        };
+                        let _ = writeln!(text, "  {}  ({what})", saved.name);
+                        if !saved.notes.is_empty() {
+                            let _ = writeln!(text, "      {}", saved.notes);
+                        }
+                    }
+                }
+                text
+            });
+        }
+        Commands::Explore {
+            dir,
+            rows,
+            columns,
+            measure,
+            accounts,
+            period,
+            from,
+            to,
+            filter,
+            currency,
+            today,
+            time,
+            format,
+            out,
+            paper,
+        } => {
+            let mut app = open(dir)?;
+            let query = ExploreQuery {
+                rows: rows.clone(),
+                columns: columns.clone(),
+                measure: (*measure).into(),
+                accounts: accounts.clone(),
+                preset: period.map(Into::into),
+                from: from.as_deref().map(|text| whole_day(text, false)),
+                to: to.as_deref().map(|text| whole_day(text, true)),
+                filter: filter.clone(),
+                currency: currency.clone(),
+                today: today.clone(),
+            };
+            return explore(&mut app, &query, json, *time, *format, out, *paper);
         }
         Commands::YearStart { dir, start } => {
             let mut app = open(dir)?;
@@ -1492,6 +1662,163 @@ fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
 
 fn identity() -> Result<Identity, Failure> {
     Identity::for_this_device().map_err(Failure::io("could not read this installation's settings"))
+}
+
+/// A report saved by name, case aside, or by id.
+fn saved_report(app: &App, wanted: &str) -> Result<SavedReportView, Failure> {
+    let wanted = wanted.trim();
+    let found = app
+        .reports_view()?
+        .saved
+        .into_iter()
+        .find(|saved| saved.id == wanted || saved.name.eq_ignore_ascii_case(wanted))
+        .ok_or_else(|| Failure::usage("no report is saved with that name or id"))?;
+    Ok(app.saved_report_view(&SavedReportRef { id: found.id })?)
+}
+
+/// A day from a date, a month or a year: its first day, or with `end`, its last.
+fn whole_day(text: &str, end: bool) -> String {
+    let text = text.trim();
+    let parts: Vec<&str> = text.split('-').collect();
+    let number = |part: &str| part.parse::<i16>().ok();
+    match parts.as_slice() {
+        [year] if year.len() == 4 => {
+            if end {
+                format!("{year}-12-31")
+            } else {
+                format!("{year}-01-01")
+            }
+        }
+        [year, month] if year.len() == 4 && month.len() == 2 => {
+            if !end {
+                return format!("{year}-{month}-01");
+            }
+            match (number(year), number(month)) {
+                (Some(y), Some(m)) => jiff::civil::Date::new(y, m as i8, 1)
+                    .map(|first| first.last_of_month().to_string())
+                    .unwrap_or_else(|_| text.to_owned()),
+                _ => text.to_owned(),
+            }
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// An exploration, shown or written to a file.
+fn explore(
+    app: &mut App,
+    query: &ExploreQuery,
+    json: bool,
+    time: bool,
+    format: Option<FileArgument>,
+    out: &Option<PathBuf>,
+    paper: PaperArgument,
+) -> Result<ExitCode, Failure> {
+    let started = std::time::Instant::now();
+    let view = app.explore_view(query)?;
+    let seconds = started.elapsed().as_secs_f64();
+    if let (Some(format), Some(out)) = (format, out) {
+        let made_on = jiff::ZonedDateTime::now().date().to_string();
+        let report = printed::exploration(&view, paper.into(), &made_on);
+        app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
+        let bytes = app.report_file(&ReportFileQuery {
+            format: format.into(),
+            report,
+        })?;
+        std::fs::write(out, &bytes).map_err(|error| {
+            Failure::usage(&format!("could not write {}: {error}", out.display()))
+        })?;
+        let written = WrittenFile {
+            path: out.display().to_string(),
+            bytes: bytes.len(),
+        };
+        print(json, &written, || {
+            format!("Wrote {} ({} bytes).\n", written.path, written.bytes)
+        });
+        return Ok(ExitCode::SUCCESS);
+    }
+    print(json, &view, || {
+        let mut text = render_explore(&view);
+        if time {
+            let _ = writeln!(text, "\nWorked out in {:.1} ms.", seconds * 1000.0);
+        }
+        text
+    });
+    Ok(ExitCode::SUCCESS)
+}
+
+/// An exploration as a table of text: the rows' groups at the left, figures at the right.
+fn render_explore(view: &ExploreView) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Exploration, {} to {}", view.from, view.to);
+    let _ = writeln!(out, "{}", printed::explored(view));
+    if !view.filter.is_empty() {
+        let _ = writeln!(out, "Only what the filter keeps: {}", view.filter);
+    }
+    out.push('\n');
+    if view.lines.is_empty() {
+        out.push_str("Nothing in these dates.\n");
+        return out;
+    }
+    let count = view.measure == ExploreMeasure::Transactions;
+    let figure = |value: &Option<String>| match value {
+        None => String::new(),
+        Some(value) if count => value.clone(),
+        Some(value) => printed::shown(value),
+    };
+    let mut head: Vec<String> = view
+        .rows
+        .iter()
+        .map(|row| printed::dimension_words(row).to_owned())
+        .collect();
+    head.extend(view.heads.iter().map(printed::key_words));
+    head.push(if view.heads.is_empty() {
+        printed::measure_words(view.measure).to_owned()
+    } else {
+        "Total".to_owned()
+    });
+    let mut table: Vec<Vec<String>> = vec![head];
+    for line in &view.lines {
+        let mut cells: Vec<String> = line.keys.iter().map(printed::key_words).collect();
+        cells.extend(line.figures.iter().map(figure));
+        table.push(cells);
+    }
+    let mut totals = vec!["Total".to_owned()];
+    totals.extend(view.rows.iter().skip(1).map(|_| String::new()));
+    totals.extend(view.totals.iter().map(figure));
+    table.push(totals);
+    let keys = view.rows.len();
+    let widths: Vec<usize> = (0..table[0].len())
+        .map(|column| {
+            table
+                .iter()
+                .map(|row| row.get(column).map_or(0, |cell| cell.chars().count()))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    for row in &table {
+        let cells: Vec<String> = row
+            .iter()
+            .enumerate()
+            .map(|(column, cell)| {
+                if column < keys {
+                    format!("{cell:<width$}", width = widths[column])
+                } else {
+                    format!("{cell:>width$}", width = widths[column])
+                }
+            })
+            .collect();
+        let _ = writeln!(out, "{}", cells.join("  ").trim_end());
+    }
+    let notes = printed::explore_notes(view);
+    if !notes.is_empty() {
+        out.push('\n');
+        for note in notes {
+            let _ = writeln!(out, "{note}");
+        }
+    }
+    out
 }
 
 fn open(dir: &Path) -> Result<App, Failure> {
@@ -2216,6 +2543,9 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::BudgetEdited(_) => format!("Changed the budget `{detail}`.\n"),
         CommandResult::BudgetDeleted(_) => format!("Deleted the budget `{detail}`.\n"),
         CommandResult::BudgetAmountsSet(_) => format!("Changed the budget for `{detail}`.\n"),
+        CommandResult::ReportSaved(_) => format!("Saved the report `{detail}`.\n"),
+        CommandResult::ReportEdited(_) => format!("Changed the saved report `{detail}`.\n"),
+        CommandResult::ReportDeleted(_) => format!("Deleted the saved report `{detail}`.\n"),
         CommandResult::YearStartSet(set) => {
             format!(
                 "The financial year now starts on {} (month-day).\n",

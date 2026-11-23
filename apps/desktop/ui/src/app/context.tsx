@@ -62,6 +62,10 @@ export const keys = {
   reports: ["book", "reports"],
   /** One report, as asked for. */
   report: (query: string) => ["book", "report", query] as const,
+  /** Entries grouped and added up, as asked for. */
+  explore: (query: string) => ["book", "explore", query] as const,
+  /** A report kept by name, and what it shows. */
+  savedReport: (id: string) => ["book", "savedReport", id] as const,
   /** The book at a glance, as of a day. */
   overview: (today: string) => ["book", "overview", today] as const,
   /** One budget against what happened: a period, or the year it falls in, as of a day. */

@@ -89,6 +89,51 @@ export function ReportsScreen() {
                 ))}
               </ul>
             </section>
+
+            <section aria-labelledby="reports-explore">
+              <h2 id="reports-explore">{t("reports.explore")}</h2>
+              <ul className="report-list">
+                <li>
+                  <Link to="/reports/explore" className="report-link">
+                    <span className="report-link-title">{t("explore.title")}</span>
+                    <span className="report-link-about">{t("explore.about")}</span>
+                    <Icon name="chevron" />
+                  </Link>
+                </li>
+              </ul>
+            </section>
+
+            <section aria-labelledby="reports-saved">
+              <h2 id="reports-saved">{t("reports.saved")}</h2>
+              {view.saved.length === 0 ? (
+                <p className="muted">{t("reports.saved.none")}</p>
+              ) : (
+                <ul className="report-list">
+                  {view.saved.map((saved) => (
+                    <li key={saved.id}>
+                      <Link
+                        to="/reports/saved/$id"
+                        params={{ id: saved.id }}
+                        className="report-link"
+                      >
+                        <span className="report-link-title">{saved.name}</span>
+                        <span className="report-link-about">
+                          {[
+                            saved.kind === "statement" && saved.report
+                              ? reportTitle(t, saved.report)
+                              : t("explore.title"),
+                            saved.notes,
+                          ]
+                            .filter((part) => part !== "")
+                            .join(" · ")}
+                        </span>
+                        <Icon name="chevron" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </>
         )}
       </div>

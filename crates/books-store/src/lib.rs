@@ -46,7 +46,7 @@ pub use queries::{
 pub use reconciliations::{
     ReconciliationRow, ReconciliationSummary, SplitState, UnreconciledSplit,
 };
-pub use reports::{LedgerSplit, LedgerTransaction, MonthTotal, Total};
+pub use reports::{LedgerSplit, LedgerTransaction, MonthTotal, SavedReportRow, Total};
 pub use schedules::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};
 pub use statements::{

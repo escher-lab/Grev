@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 01f76c0c9efbc8afb4d529b4208a28642e80aea97f326e5f211967081d25cc1d # shrinks to moves = [(0, 1, 0, 1, 0, false, false)], filter = 4, scope = 0, row = 0, inner = None, column = None, measure = MoneyIn

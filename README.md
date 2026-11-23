@@ -15,8 +15,10 @@ picked out, and it is matched to the transaction it belongs to or one is drafted
 be reviewed beside its page. They are found again by their words, kept for as long as each
 kind must be, and can arrive from a watched folder. Reports are under way: a book opens on
 an Overview of where it stands, the standard statements are in, each figure opening the
-transactions behind it, and any statement or register saves as a PDF, an Excel workbook or a
-CSV file. Investments come next.
+transactions behind it, an Explorer adds transactions up by whatever they are grouped by,
+any report can be saved by name, and any statement, exploration or register saves as a PDF,
+an Excel workbook or a CSV file. Other programs can read the ledger through documented views.
+Investments come next.
 
 ## How it is built
 
@@ -290,7 +292,46 @@ out of income, spending and cash flow, as GnuCash's reports leave them out. An a
 another currency shows its own figures and is not added into totals until prices come to
 Books; a statement says when it has left one out.
 
-Export saves a statement, or every row a register's filter keeps, as a file: the desktop app
+### The Explorer
+
+The Explorer adds up the book's entries (each account's part of each transaction, as its
+register shows it) grouped down the page by one thing, or by one thing and then another, and
+across it by a third: an account itself or counted at the first, second or third level of the
+tree; the other account money came from or went to; the description; the year, quarter or
+month; whether it is cleared or reconciled; and whether a document is linked. It shows the
+total, as each account reads (income and spending both positive), money in or out, the number
+of transactions, or the average per transaction, over the accounts and dates chosen and under
+the register's filter. Spending, by category, month by month, is what it shows first.
+
+Every figure opens exactly the register rows that add up to it, as a statement's do: each
+grouping is one a register can be opened at, by an account with or without the accounts below
+it, the filter's terms, and the other account a transaction must touch. Two terms joined the
+filter for it, and work in every register: `description:"Corner shop"` keeps transactions
+described just so, case aside, and `split:yes` keeps those split among several other
+accounts, `split:no` those with one. Entries in another currency are counted and left out, and
+the Explorer says so; closing entries are left out unless the filter asks for them. Past 200
+rows, the smallest are put together as one; a chart shows ranked bars, or up to eight lines
+over the months, quarters or years.
+
+### Saved reports
+
+Any statement with its dates, columns, levels and filter, or any exploration, can be saved by
+name, with notes, and is then listed on the Reports screen and opened as it was saved, always
+counting from the day it is opened. Changed, it can be saved again or saved as a new report;
+it can be renamed and deleted; and each of these is one change, which Undo takes back. A book
+holds its saved reports, so they travel with it.
+
+### Reading the book from other programs
+
+Four views of the ledger, `report_accounts`, `report_transactions`, `report_splits` and
+`report_months`, let a spreadsheet, a notebook or a query tool read a book without knowing its
+tables. [docs/views.md](docs/views.md) describes them column by column, with examples; a test
+keeps the document and the views in step, and checks that they add up to the engine's figures.
+A later version adds columns to them but never renames or removes one.
+
+### Files
+
+Export saves a statement, an exploration, or every row a register's filter keeps, as a file: the desktop app
 asks where, and a browser downloads it. Each file says what the screen says, in its words and
 the reader's way of writing dates and figures, with every row, folded or not.
 
@@ -430,6 +471,8 @@ development server with `tools/perf/measure-reports.mjs`:
 | By month over two years, or set against a year before   | 3 to 6 ms              |
 | With a filter, over a year                              | 13 to 29 ms            |
 | With a filter, over all eight years                     | 128 to 250 ms          |
+| An exploration over a year                              | 16 to 21 ms            |
+| An exploration over all eight years                     | 150 to 176 ms          |
 | Expenses with every account below it, in the register   | 0.57 s, then 1 to 2 ms |
 | Upgrading the 100,000-transaction book to these reports | 0.85 s, once           |
 | A PDF of one page, of six, of seventeen                 | 10, 57 and 162 ms      |
@@ -531,10 +574,17 @@ cargo run -p books-cli -- year-start ./my-book 04-06
 cargo run -p books-cli -- sample ./report-book --spread --years 8
 cargo run -p books-cli -- report ./my-book balance-sheet --format pdf --out balance.pdf --paper letter
 cargo run -p books-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
+cargo run -p books-cli -- explore ./my-book --account Expenses --rows account:2 --columns month --from 2025-01 --to 2025-12
+cargo run -p books-cli -- explore ./my-book --account Checking --rows other --measure money-out --period last-year
+cargo run -p books-cli -- reports ./my-book
+cargo run -p books-cli -- report ./my-book --saved "Spending by month"
 ```
 
 `--format` writes the statement to `--out` as a PDF, a workbook or a CSV file, in the command
-line's own words in English, with days as YYYY-MM-DD.
+line's own words in English, with days as YYYY-MM-DD. `explore` takes `--rows` once or twice,
+`--columns`, `--measure` (total, money-in, money-out, transactions or average), `--account`
+once for each account explored, and the same dates, filter and `--format` as `report`;
+`--from` and `--to` also take a month or a year.
 
 `sample --spread` makes a household with a small business: some ninety accounts, pay with
 tax withheld, a mortgage, cards paid monthly, sales tax, a few transactions in euros,

@@ -78,7 +78,7 @@ fn column(kind: ColumnKind, range: DateRange, terms: String) -> ReportColumn {
     }
 }
 
-fn preset_of(preset: DatePreset) -> Preset {
+pub(super) fn preset_of(preset: DatePreset) -> Preset {
     match preset {
         DatePreset::Today => Preset::Today,
         DatePreset::ThisMonth => Preset::ThisMonth,
