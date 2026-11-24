@@ -70,7 +70,7 @@ const report = { url: page.url };
 // Open the Checking register from the chart of accounts, and wait for its rows.
 report.open = await run(`(async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  location.hash = "#/";
+  location.hash = "#/accounts";
   for (let i = 0; i < 200 && !document.querySelector("a.account-name"); i++) await wait(25);
   const link = [...document.querySelectorAll("a.account-name")].find((a) => a.textContent === "Checking");
   if (!link) return { error: "There is no Checking account to open." };

@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 3, documents, done.** You can import a GnuCash book, then work in
+**Status: milestone 4, reports, done.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -13,8 +13,8 @@ from schedules; and budgets set what you plan against what you do. Receipts, inv
 statements are kept with the book, unchanged, and read on this computer; what each says is
 picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
 be reviewed beside its page. They are found again by their words, kept for as long as each
-kind must be, and can arrive from a watched folder. Reports are under way: a book opens on
-an Overview of where it stands, the standard statements are in, each figure opening the
+kind must be, and can arrive from a watched folder. As for reports, a book opens on an
+Overview of where it stands, the standard statements are in, each figure opening the
 transactions behind it, an Explorer adds transactions up by whatever they are grouped by, a
 reconciliation can be set out long after it was done, sales tax and the lines of a tax return
 are summed from accounts you choose, any report can be saved by name, and any of them, or a
@@ -379,7 +379,7 @@ and its tests go without it.
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
-desktop build, WebView2), measured again for milestone 3:
+desktop build, WebView2), measured again for milestone 4:
 
 | What                                  | Measured                                  |
 | ------------------------------------- | ----------------------------------------- |
@@ -387,16 +387,17 @@ desktop build, WebView2), measured again for milestone 3:
 | Opening the register the first time   | about 0.5 s                               |
 | Any page of 200 rows                  | 1 to 3 ms                                 |
 | Saving, then the register catching up | 5 to 8 ms, then 10 ms                     |
-| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.4 ms |
-| A jump to the middle                  | filled in 28 ms                           |
-| A key typed, to the screen            | within two frames, at most 31 ms          |
-| A filter over all 100,000             | 1 to 5 ms                                 |
+| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 16.8 ms |
+| A jump to the middle                  | filled in 13 to 26 ms                     |
+| A key typed, to the screen            | 18 ms most often, at most 34 ms           |
+| A filter over all 100,000             | 1 to 10 ms                                |
 | Autocomplete                          | 1 to 2 ms, from the first letter          |
 
 The engine's own answers (a page, a save, a filter, autocomplete) are timed over the
 development server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app
-with `tools/perf/measure-register.mjs`. Not yet measured on macOS or Linux (WebKitGTK),
-where the scrolling target still has to be shown.
+with `tools/perf/measure-register.mjs`. A filter's first answer takes up to 10 ms, and the
+same filter again about 1 ms; a save waits on the disk, so the odd one takes longer. Not yet
+measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
 
 Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
 it in about 15 s. More than half of it is the change history. To see where the bytes go,
@@ -409,21 +410,24 @@ cargo run --release -p books-store --example space -- ./big-book
 ### Everyday money
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
-transactions in all (the optimized build, timed from the command line):
+transactions in all (the optimized build, timed from the command line), measured again for
+milestone 4:
 
-| What                                           | Measured            |
-| ---------------------------------------------- | ------------------- |
-| Importing a 10,000-line OFX file               | 0.6 to 0.7 s        |
-| The inbox's first answer, 10,000 lines waiting | 0.42 to 0.48 s      |
-| Entering 9,036 ready lines                     | 2.25 s              |
-| The reconcile screen's answer                  | 16 to 18 ms         |
-| Reconciling 9,036 splits, then reopening them  | 0.79 s, then 0.29 s |
-| A month of a budget against what happened      | 3 to 4 ms           |
-| A whole year of it                             | 13 ms               |
-| A new budget from last year's figures          | 0.085 s             |
+| What                                           | Measured                    |
+| ---------------------------------------------- | --------------------------- |
+| Importing a 10,000-line OFX file               | 0.6 to 0.7 s                |
+| The inbox's first answer, 10,000 lines waiting | 0.42 to 0.48 s              |
+| Entering 9,036 ready lines                     | 2.5 s                       |
+| The reconcile screen's answer                  | 19 ms                       |
+| Reconciling 9,036 splits, then reopening them  | 0.83 to 0.98 s, then 0.32 s |
+| A month of a budget against what happened      | 1 ms                        |
+| A whole year of it                             | 1 ms                        |
+| A new budget from last year's figures          | 0.064 s                     |
 
 Importing those 10,000 lines adds 12 MB to the book, and entering them 31 MB more, most of
-it the change history that lets each step be undone.
+it the change history that lets each step be undone. Entering is about a tenth slower than
+before reports came (2.25 s), for the monthly total each new transaction adds to; budgets
+read those totals, and are quicker for them (3 to 4 ms a month and 13 ms a year before).
 
 ### Documents
 
@@ -482,7 +486,7 @@ cargo run --release -p books-app --example search-speed -- ./big-docs
 
 ### Reports
 
-On a made-up household book of 99,437 transactions over eight years and 89 accounts
+On a made-up household book of 99,530 transactions over eight years and 89 accounts
 (`books sample --spread`), the optimized build, each a whole round trip over the
 development server with `tools/perf/measure-reports.mjs`:
 
@@ -490,35 +494,36 @@ development server with `tools/perf/measure-reports.mjs`:
 | ------------------------------------------------------- | ---------------------- |
 | The Overview, every figure and chart on it              | 6 to 7 ms              |
 | A balance sheet, income statement or trial balance      | 2 to 4 ms              |
-| Cash flow, and the budget against what happened         | 13 ms, and 3 ms        |
+| Cash flow, and the budget against what happened         | 11 to 16 ms, and 3 ms  |
 | By month over two years, or set against a year before   | 3 to 6 ms              |
-| With a filter, over a year                              | 13 to 29 ms            |
-| With a filter, over all eight years                     | 128 to 250 ms          |
+| With a filter, over a year                              | 14 to 31 ms            |
+| With a filter, over all eight years                     | 137 to 264 ms          |
 | An exploration over a year                              | 16 to 21 ms            |
-| An exploration over all eight years                     | 150 to 176 ms          |
-| Expenses with every account below it, in the register   | 0.57 s, then 1 to 2 ms |
-| Upgrading the 100,000-transaction book to these reports | 0.85 s, once           |
-| A PDF of one page, of six, of seventeen                 | 10, 57 and 162 ms      |
-| A statement as a workbook, or as a CSV file             | 1 to 4 ms, 0.5 to 2 ms |
-| Sales tax over a year by quarter, two years by month    | 17 to 20, 35 to 37 ms  |
-| Sales tax over all eight years, by year                 | 150 to 156 ms          |
+| An exploration over all eight years                     | 155 to 182 ms          |
+| Expenses with every account below it, in the register   | 0.6 s, then 1 to 2 ms  |
+| Upgrading the 100,000-transaction book to these reports | 0.32 s, once           |
+| A PDF of one page, and of six                           | 8 and 49 ms            |
+| A statement as a workbook, or as a CSV file             | 1 to 3 ms, 0.4 to 3 ms |
+| Sales tax over a year by quarter, two years by month    | 15 to 20, 28 to 37 ms  |
+| Sales tax over all eight years, by year                 | 139 to 156 ms          |
 | Tax lines over a year                                   | 2 ms                   |
-| The reconciliation report: the latest, the first of 95  | 33 ms, 119 to 127 ms   |
+| The reconciliation report: the latest, the first of 95  | 34 ms, 116 to 129 ms   |
 
-The first statement after the book opens takes up to 32 ms, and the first Overview 29 ms, or
-0.28 s when the computer has not read the book for a while. Figures come from a total for
-each account and month, kept by the database as each transaction is saved; a save is no
-slower for it (5.2 to 5.4 ms). When the computer has not read the book for a while, the first
-filter over all eight years waits about 1.1 s for the disk, and the first register of
-Expenses 0.82 s.
+The first answer after the book opens, the Overview's, takes 40 ms, or 0.28 s when the
+computer has not read the book for a while. Figures come from a total for each account and
+month, kept by the database as each transaction is saved; a save is no slower for it (5 to
+8 ms, as before). When the computer has not read the book for a while, the first filter over
+all eight years waits about 1.1 s for the disk, and the first register of Expenses 0.82 s.
+The upgrade was timed on a copy of the documents book above, from milestone 3's schema.
 
 A reconciliation report takes longer the more reconciliations came after the one it sets out,
 since any of them may have covered a line the statement did not yet have: the first of 95
 reads the lines of the 94 after it.
 
-A PDF takes about 9 ms a page, each different from the last; one asked for again comes back
-sooner, from what Typst kept. Typst makes each program that sets PDFs 41 MB larger: the
-optimized command line is 62 MB, against 20 MB without it.
+A PDF takes about 8 ms a page, each different from the last: nine pages of an income
+statement by month over two years took 65 ms from the command line. One asked for again
+comes back sooner, from what Typst kept. Typst makes each program that sets PDFs about 41 MB
+larger: the optimized command line is 63 MB, against 20 MB without it.
 
 ## Working on it
 
