@@ -5,6 +5,10 @@
 //! how they are signed, the lines worked out rather than read from an account, the totals
 //! made from sections, a figure that must come to nought, and which figures head the page.
 //! A country's own layout is another file in the same shape, not code.
+//!
+//! A section can also take the accounts a person chooses for a role, such as where sales are
+//! kept, and count only what moves in transactions that also touch the accounts of another
+//! role: the tax charged on sales is what the tax accounts took in the sales' transactions.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -19,6 +23,8 @@ const PACKS: &[&str] = &[
     include_str!("../../../../packs/reports/cash-flow.json"),
     include_str!("../../../../packs/reports/trial-balance.json"),
     include_str!("../../../../packs/reports/budget.json"),
+    include_str!("../../../../packs/reports/sales-tax.json"),
+    include_str!("../../../../packs/reports/tax-lines.json"),
 ];
 
 /// The version of the file format this build reads.
@@ -46,6 +52,9 @@ pub(crate) fn definition(id: &str) -> Option<&'static Definition> {
 pub(crate) struct Definition {
     pub(crate) format: u32,
     pub(crate) id: String,
+    /// Where the Reports screen lists it.
+    #[serde(default)]
+    pub(crate) group: Group,
     pub(crate) measure: Measure,
     /// Whether closing entries count. A balance always counts them.
     #[serde(default)]
@@ -66,6 +75,16 @@ pub(crate) struct Definition {
     /// The sections, lines or totals whose figures head the page.
     #[serde(default)]
     pub(crate) tiles: Vec<String>,
+}
+
+/// Where the Reports screen lists a statement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Group {
+    #[default]
+    Statements,
+    /// With the reconciliation report: what is filed with a bank or a tax office.
+    Tax,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
@@ -92,6 +111,8 @@ pub(crate) enum Layout {
     Tree,
     DebitCredit,
     Budget,
+    /// Lines a person names, each adding up the accounts chosen for it, as a tax return asks.
+    Lines,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
@@ -109,6 +130,10 @@ pub(crate) enum Scope {
 pub(crate) struct Section {
     pub(crate) id: String,
     pub(crate) accounts: Selection,
+    /// Count only what moves in transactions that also touch the accounts of this role. Such
+    /// a section may take accounts another has taken.
+    #[serde(default)]
+    pub(crate) through: Option<Role>,
     pub(crate) sign: Sign,
     /// Lines worked out within the section, after its accounts.
     #[serde(default)]
@@ -128,6 +153,21 @@ pub(crate) struct Selection {
     /// Accounts at these full paths, and every account below them.
     #[serde(default)]
     pub(crate) paths: Vec<String>,
+    /// The accounts chosen for a role, and every account below them.
+    #[serde(default)]
+    pub(crate) role: Option<Role>,
+}
+
+/// What some accounts are for, as the person running a statement chooses them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Role {
+    /// Where sales are kept.
+    Sales,
+    /// Where purchases are kept.
+    Purchases,
+    /// Where sales tax, VAT or GST charged and paid is kept.
+    Tax,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
@@ -293,7 +333,9 @@ mod tests {
                 "income-statement",
                 "cash-flow",
                 "trial-balance",
-                "budget"
+                "budget",
+                "sales-tax",
+                "tax-lines"
             ]
         );
     }

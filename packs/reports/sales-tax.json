@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "sales-tax",
+  "group": "tax",
+  "measure": "flow",
+  "closing": "exclude",
+  "sections": [
+    { "id": "sales", "accounts": { "role": "sales" }, "sign": "credit" },
+    {
+      "id": "tax-on-sales",
+      "accounts": { "role": "tax" },
+      "through": "sales",
+      "sign": "credit"
+    },
+    { "id": "purchases", "accounts": { "role": "purchases" }, "sign": "debit" },
+    {
+      "id": "tax-on-purchases",
+      "accounts": { "role": "tax" },
+      "through": "purchases",
+      "sign": "debit"
+    }
+  ],
+  "totals": [{ "id": "tax-due", "add": ["tax-on-sales"], "subtract": ["tax-on-purchases"] }],
+  "tiles": ["sales", "tax-on-sales", "tax-on-purchases", "tax-due"]
+}

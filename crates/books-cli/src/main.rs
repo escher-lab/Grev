@@ -19,11 +19,11 @@ use books_app::api::{
     ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation, HistoryView,
     ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit, OtherSide, Outcome,
     Paper, PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
-    ReconcileView, ReconciliationRef, RegisterQuery, RegisterView, RepeatView, ReportBy,
-    ReportCompare, ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind,
-    ReportView, ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView,
-    ScheduleDay, SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId,
-    VerifyView,
+    ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
+    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
+    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
+    SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
+    SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput, VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -338,8 +338,9 @@ enum Commands {
         #[arg(long, requires = "create")]
         from_last_year: bool,
     },
-    /// Work out a statement: balance-sheet, income-statement, cash-flow, trial-balance or
-    /// budget. Without dates, a balance is today's and a flow is this financial year's.
+    /// Work out a statement: balance-sheet, income-statement, cash-flow, trial-balance, budget,
+    /// sales-tax or tax-lines. Without dates, a balance is today's and a flow is this financial
+    /// year's.
     Report {
         dir: PathBuf,
         /// Which statement.
@@ -382,6 +383,21 @@ enum Commands {
         /// For the budget report, the budget, by name or id.
         #[arg(long)]
         budget: Option<String>,
+        /// For sales tax, an account sales are kept in. Give it once for each; left out, those
+        /// the tax accounts' transactions touch are found.
+        #[arg(long)]
+        sales: Vec<String>,
+        /// For sales tax, an account purchases are kept in. Give it once for each.
+        #[arg(long)]
+        purchases: Vec<String>,
+        /// For sales tax, an account the tax is kept in. Give it once for each; left out, those
+        /// named for sales tax, VAT or GST are found.
+        #[arg(long)]
+        tax: Vec<String>,
+        /// For tax lines, a line and the accounts it adds up, as "Name=Account,Account". Give
+        /// it once for each line.
+        #[arg(long)]
+        line: Vec<String>,
         /// Count from this day, as YYYY-MM-DD, instead of today.
         #[arg(long)]
         today: Option<String>,
@@ -400,6 +416,29 @@ enum Commands {
     },
     /// List the statements, and the reports saved by name.
     Reports { dir: PathBuf },
+    /// Set out a reconciliation: what it covered, what was not yet on the statement, and how
+    /// its balance comes to the book's. Without one named, the account's latest.
+    Reconciliation {
+        dir: PathBuf,
+        /// The account, by name or path. Left out, the first that has been reconciled.
+        #[arg(long)]
+        account: Option<String>,
+        /// Which reconciliation, by its statement date (YYYY-MM-DD) or id.
+        #[arg(long)]
+        on: Option<String>,
+        /// Say how long the engine took.
+        #[arg(long)]
+        time: bool,
+        /// Write it to a file of this kind, rather than showing it.
+        #[arg(long, value_enum, requires = "out")]
+        format: Option<FileArgument>,
+        /// The file to write it to.
+        #[arg(long, requires = "format")]
+        out: Option<PathBuf>,
+        /// The paper a PDF is set on.
+        #[arg(long, value_enum, default_value = "a4")]
+        paper: PaperArgument,
+    },
     /// Group the transactions' entries and add them up. Rows by one or two of account,
     /// account:1, account:2, account:3, other, description, year, quarter, month, state and
     /// document; columns by one more. Without dates, this financial year.
@@ -1364,6 +1403,10 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             filter,
             cash,
             budget,
+            sales,
+            purchases,
+            tax,
+            line,
             today,
             time,
             format,
@@ -1371,6 +1414,22 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             paper,
         } => {
             let mut app = open(dir)?;
+            let lines = line
+                .iter()
+                .map(|text| {
+                    let (name, accounts) = text.split_once('=').ok_or_else(|| {
+                        Failure::usage("write a tax line as \"Name=Account,Account\"")
+                    })?;
+                    Ok(TaxLineInput {
+                        name: name.trim().to_owned(),
+                        accounts: accounts
+                            .split(',')
+                            .map(|account| account.trim().to_owned())
+                            .filter(|account| !account.is_empty())
+                            .collect(),
+                    })
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
             let saved_query = match saved {
                 Some(wanted) => match saved_report(&app, wanted)?.definition {
                     SavedDefinition::Statement(query) => Some(query),
@@ -1420,6 +1479,10 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     filter: filter.clone(),
                     cash: cash.clone(),
                     budget,
+                    sales: sales.clone(),
+                    purchases: purchases.clone(),
+                    tax: tax.clone(),
+                    lines,
                     today: today.clone(),
                 }
             };
@@ -1492,6 +1555,76 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                             let _ = writeln!(text, "      {}", saved.notes);
                         }
                     }
+                }
+                text
+            });
+        }
+        Commands::Reconciliation {
+            dir,
+            account,
+            on,
+            time,
+            format,
+            out,
+            paper,
+        } => {
+            let mut app = open(dir)?;
+            let mut query = ReconciliationReportQuery {
+                account: account.clone(),
+                reconciliation: None,
+            };
+            if let Some(on) = on {
+                let listed = app.reconciliation_report(&query)?;
+                let wanted = on.trim();
+                query.reconciliation = Some(
+                    listed
+                        .reconciliations
+                        .iter()
+                        .find(|choice| choice.statement_date == wanted || choice.id == wanted)
+                        .ok_or_else(|| {
+                            Failure::usage("no reconciliation has that statement date or id")
+                        })?
+                        .id
+                        .clone(),
+                );
+            }
+            let started = std::time::Instant::now();
+            let view = app.reconciliation_report(&query)?;
+            let seconds = started.elapsed().as_secs_f64();
+            if let (Some(format), Some(out)) = (format, out) {
+                let Some(printed) = printed::reconciliation(
+                    &view,
+                    (*paper).into(),
+                    &jiff::ZonedDateTime::now().date().to_string(),
+                ) else {
+                    return Err(Failure::usage("that account has not been reconciled"));
+                };
+                app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
+                let bytes = app.report_file(&ReportFileQuery {
+                    format: (*format).into(),
+                    report: printed,
+                })?;
+                std::fs::write(out, &bytes).map_err(|error| {
+                    Failure::usage(&format!("could not write {}: {error}", out.display()))
+                })?;
+                let written = WrittenFile {
+                    path: out.display().to_string(),
+                    bytes: bytes.len(),
+                };
+                print(json, &written, || {
+                    format!("Wrote {} ({} bytes).\n", written.path, written.bytes)
+                });
+                return Ok(ExitCode::SUCCESS);
+            }
+            print(json, &view, || {
+                let mut text = render_reconciliation(&view);
+                if *time {
+                    let _ = writeln!(
+                        text,
+                        "
+Worked out in {:.1} ms.",
+                        seconds * 1000.0
+                    );
                 }
                 text
             });
@@ -1745,6 +1878,52 @@ fn explore(
         text
     });
     Ok(ExitCode::SUCCESS)
+}
+
+/// A reconciliation set out as text.
+fn render_reconciliation(view: &ReconciliationReportView) -> String {
+    let mut out = String::new();
+    let (Some(account), Some(report)) = (&view.account, &view.report) else {
+        return "No account has been reconciled yet.\n".to_owned();
+    };
+    let _ = writeln!(
+        out,
+        "{}, reconciled to the statement of {}.",
+        account.path, report.statement_date
+    );
+    if report.changed {
+        out.push_str(
+            "A transaction it covered has been changed or deleted since, so it no longer adds up.\n",
+        );
+    }
+    out.push('\n');
+    for (words, figure) in printed::reconciliation_summary(report, account.kind) {
+        let _ = writeln!(out, "{words:<52} {:>14}", printed::shown(&figure));
+    }
+    for (title, lines) in [
+        ("On the statement", &report.covered),
+        ("Not yet on the statement", &report.outstanding),
+    ] {
+        let _ = writeln!(out, "\n{title}:");
+        if lines.is_empty() {
+            out.push_str("  None.\n");
+        }
+        for line in lines {
+            let later = line
+                .reconciled_on
+                .as_ref()
+                .map(|date| format!("  (on the statement of {date})"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  {}  {:<36} {:>14}{later}",
+                line.date,
+                line.description,
+                printed::shown(&line.amount)
+            );
+        }
+    }
+    out
 }
 
 /// An exploration as a table of text: the rows' groups at the left, figures at the right.
@@ -2088,6 +2267,12 @@ fn render_report(view: &ReportView) -> String {
         .iter()
         .map(|row| {
             let name = match (&row.account, row.kind) {
+                (Some(account), _) if view.layout == ReportLayout::Lines => {
+                    format!("  {}", account.path)
+                }
+                (None, ReportRowKind::Line) if view.layout == ReportLayout::Lines => {
+                    row.key.clone()
+                }
                 (Some(account), _) => format!(
                     "{}{}",
                     "  ".repeat(row.depth as usize + 1),

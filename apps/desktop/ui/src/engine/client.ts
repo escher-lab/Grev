@@ -41,6 +41,8 @@ import type {
   Query,
   ReconcileQuery,
   ReconcileView,
+  ReconciliationReportQuery,
+  ReconciliationReportView,
   RegisterQuery,
   RegisterView,
   ReportFileQuery,
@@ -329,6 +331,16 @@ export class Engine {
   /** Entries grouped and added up, as the query asks. */
   async explore(request: ExploreQuery): Promise<ExploreView> {
     return answerOf(await this.#transport.query({ type: "explore", ...request }), "explore");
+  }
+
+  /** One reconciliation of an account, set out. */
+  async reconciliationReport(
+    request: ReconciliationReportQuery,
+  ): Promise<ReconciliationReportView> {
+    return answerOf(
+      await this.#transport.query({ type: "reconciliationReport", ...request }),
+      "reconciliationReport",
+    );
   }
 
   /** A report kept by name, and what it shows. */

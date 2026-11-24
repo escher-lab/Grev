@@ -135,7 +135,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" };
 
 export type HistoryQuery = { 
 /**
@@ -184,7 +184,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -777,7 +777,15 @@ cash: Array<AccountRef>,
 /**
  * For the budget report: the budget shown, and every budget to choose from.
  */
-budget: BudgetSummary | null, budgets: Array<BudgetSummary>, };
+budget: BudgetSummary | null, budgets: Array<BudgetSummary>, 
+/**
+ * For the sales tax summary: the accounts each role counted.
+ */
+taxAccounts: TaxAccounts | null, 
+/**
+ * For tax lines: each line, with the accounts it adds up.
+ */
+taxLines: Array<TaxLineView>, };
 
 export type BalanceCheck = { book: string, agrees: boolean, };
 
@@ -1442,11 +1450,23 @@ export type ReportEntry = {
 /**
  * The statement's code, such as `balance-sheet`, which the interface puts into words.
  */
-id: string, measure: ReportMeasure, };
+id: string, measure: ReportMeasure, group: ReportGroup, };
+
+export type ReportGroup = "statements" | "tax";
+
+export type TaxLineInput = { name: string, accounts: Array<string>, };
+
+export type TaxLineView = { name: string, accounts: Array<AccountRef>, };
+
+export type TaxAccounts = { sales: Array<AccountRef>, purchases: Array<AccountRef>, tax: Array<AccountRef>, 
+/**
+ * Whether they were found from the book rather than chosen.
+ */
+found: boolean, };
 
 export type ReportMeasure = "balance" | "flow";
 
-export type ReportLayout = "tree" | "debit_credit" | "budget";
+export type ReportLayout = "tree" | "debit_credit" | "budget" | "lines";
 
 export type DatePreset = "today" | "this_month" | "last_month" | "this_quarter" | "last_quarter" | "this_year" | "last_year" | "year_to_date" | "last_12_months";
 
@@ -1497,6 +1517,26 @@ cash: Array<string>,
  * first.
  */
 budget?: string, 
+/**
+ * For the sales tax summary: where sales are kept, each account with the accounts below
+ * it, as references. Leave empty for the income accounts that the tax accounts'
+ * transactions touch over the dates.
+ */
+sales: Array<string>, 
+/**
+ * Where purchases are kept, likewise. Leave empty for the expense accounts that the tax
+ * accounts' transactions touch over the dates.
+ */
+purchases: Array<string>, 
+/**
+ * Where sales tax, VAT or GST is kept. Leave empty for the asset and liability accounts
+ * named for it.
+ */
+tax: Array<string>, 
+/**
+ * For tax lines: each line by name, with the accounts it adds up.
+ */
+lines: Array<TaxLineInput>, 
 /**
  * Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
  */
@@ -1976,6 +2016,102 @@ export type SavedReportEntry = { id: string, name: string, notes: string, kind: 
 report: string | null, };
 
 export type SavedReportView = { id: string, name: string, notes: string, definition: SavedDefinition, };
+
+export type ReconciliationReportQuery = { 
+/**
+ * The account, by id or by path. Leave out for the first account in the chart that has
+ * been reconciled.
+ */
+account?: string, 
+/**
+ * Which of its reconciliations, by id. Leave out for the latest.
+ */
+reconciliation?: string, };
+
+export type ReconciliationReportView = { 
+/**
+ * Every account that has been reconciled, in the chart's order.
+ */
+accounts: Array<AccountRef>, 
+/**
+ * The account shown; `null` where none has been reconciled.
+ */
+account: AccountRef | null, 
+/**
+ * Its reconciliations, latest first.
+ */
+reconciliations: Array<ReconciliationChoice>, 
+/**
+ * The reconciliation shown.
+ */
+report: ReconciliationReport | null, };
+
+export type ReconciliationChoice = { id: string, statementDate: string, 
+/**
+ * The statement's closing balance, signed as the account reads.
+ */
+closing: string, 
+/**
+ * Whether it no longer adds up.
+ */
+changed: boolean, };
+
+export type ReconciliationReport = { id: string, statementDate: string, 
+/**
+ * The reconciled balance before it, and the statement's closing balance.
+ */
+opening: string, closing: string, 
+/**
+ * What the lines it covered added to the balance, and took off it.
+ */
+added: string, takenOff: string, 
+/**
+ * The lines it covered, in the register's order.
+ */
+covered: Array<ReconciledLine>, 
+/**
+ * What was not yet on the statement on its date: lines dated then or before that neither it
+ * nor a reconciliation before it covered.
+ */
+outstanding: Array<ReconciledLine>, 
+/**
+ * From the statement's balance to the book's: what was not yet on the statement, adding to
+ * the balance and taking off it, and what the statement had that the book dates later,
+ * each as it moves the balance.
+ */
+outstandingAdded: string, outstandingTakenOff: string, bookedLater: string, 
+/**
+ * The account's balance in the book at the end of the statement's date.
+ */
+bookBalance: string, 
+/**
+ * The statement's balance and what was outstanding, less the book's balance: nought when
+ * they agree.
+ */
+difference: string, 
+/**
+ * A line it covered has since been changed, deleted or taken out of reconciled.
+ */
+changed: boolean, finishedAt: string, finishedBy: string, 
+/**
+ * The file of the statement it was done against.
+ */
+statementFile: string | null, 
+/**
+ * The bank's statement, kept as a document.
+ */
+document: DocumentSummary | null, };
+
+export type ReconciledLine = { transactionId: string, date: string, number: string | null, description: string, memo: string, 
+/**
+ * As the account reads it.
+ */
+amount: string, 
+/**
+ * For a line not yet on the statement: the date of the later statement that covered it,
+ * if one has.
+ */
+reconciledOn: string | null, };
 
 export type DocumentKind = "receipt" | "invoice" | "credit_note" | "statement" | "contract" | "other";
 

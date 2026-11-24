@@ -44,7 +44,7 @@ pub use queries::{
     SubjectChanges,
 };
 pub use reconciliations::{
-    ReconciliationRow, ReconciliationSummary, SplitState, UnreconciledSplit,
+    ReconciliationRow, ReconciliationSummary, ReportedSplit, SplitState, UnreconciledSplit,
 };
 pub use reports::{LedgerSplit, LedgerTransaction, MonthTotal, SavedReportRow, Total};
 pub use schedules::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};

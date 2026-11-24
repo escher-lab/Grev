@@ -186,6 +186,8 @@ pub enum AppError {
     ExploreDimension { text: String },
     #[error("`{name}` stays the kind of report it was saved as")]
     ReportKindFixed { name: String },
+    #[error("a tax line needs a name")]
+    TaxLineNameRequired,
     #[error("reports cannot be made into files here")]
     PrinterMissing,
     #[error("the file could not be made: {detail}")]
@@ -313,6 +315,7 @@ impl ErrorCode for AppError {
             AppError::NewerDefinition { .. } => "report.newer_definition",
             AppError::ExploreDimension { .. } => "explore.dimension",
             AppError::ReportKindFixed { .. } => "report.kind_fixed",
+            AppError::TaxLineNameRequired => "report.line_name_required",
             AppError::PrinterMissing => "report.printer_missing",
             AppError::PrintFailed { .. } => "report.print_failed",
             AppError::TooLongToPrint { .. } => "report.too_long_to_print",

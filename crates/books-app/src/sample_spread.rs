@@ -5,18 +5,18 @@
 //! cards paid off each month, savings that earn interest, a business that charges and pays
 //! sales tax and hands the difference over each quarter, a few trips paid in euros, and
 //! everyday spending across some fifty categories. Income roughly meets spending, so the
-//! balances look like a real household's. Every name and figure is invented, and the same
-//! seed always makes the same book.
+//! balances look like a real household's. Checking is reconciled against a statement each
+//! month. Every name and figure is invented, and the same seed always makes the same book.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use books_domain::commodity::known_currency;
 use books_domain::{
     Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, Date,
-    ReconcileState, Split, SplitId, Transaction, TransactionId,
+    ReconcileState, ReconciliationId, Split, SplitId, Transaction, TransactionId,
 };
-use books_store::StoreError;
+use books_store::{ReconciliationRow, StoreError};
 use jiff::ToSpan;
 
 use crate::api::{BudgetInput, BudgetPeriodKind, Command};
@@ -603,6 +603,41 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
     }
 }
 
+/// Checking's monthly statements up to `before`, each by its date with the splits it covers
+/// and what they move. A statement covers what reached the bank in its month: a line in a
+/// month's last three days reaches it in the next, unless that month's statement is not yet in.
+fn statements(
+    transactions: &[Transaction],
+    checking: AccountId,
+    before: Date,
+) -> Vec<(Date, Vec<(SplitId, i64)>)> {
+    let mut by_date: BTreeMap<Date, Vec<(SplitId, i64)>> = BTreeMap::new();
+    for transaction in transactions {
+        let date = transaction.post_date;
+        if date >= before {
+            continue;
+        }
+        let month_end = date.last_of_month();
+        let late = date.day() > month_end.day() - 3;
+        let next_end = month_end
+            .checked_add(1.day())
+            .map(|next| next.last_of_month());
+        let statement = match next_end {
+            Ok(next) if late && next < before => next,
+            _ => month_end,
+        };
+        for split in &transaction.splits {
+            if split.account == checking {
+                by_date
+                    .entry(statement)
+                    .or_default()
+                    .push((split.id, split.quantity.minor()));
+            }
+        }
+    }
+    by_date.into_iter().collect()
+}
+
 impl App {
     /// Makes a book of made-up transactions spread over many accounts in `dir`, and opens it.
     pub fn create_spread_sample(
@@ -679,7 +714,11 @@ impl App {
         }
 
         let planned = plan(spec, &ids);
-        let reconciled_before = spec.until.checked_sub(60.days()).unwrap_or(spec.until);
+        // Everything is reconciled to the end of the month before last: Checking against a
+        // statement each month, the other accounts marked reconciled without a record of each,
+        // as a GnuCash book's are.
+        let this_month = spec.until.first_of_month();
+        let reconciled_before = this_month.checked_sub(1.month()).unwrap_or(this_month);
         let mut transactions = Vec::with_capacity(planned.len());
         for planned in planned {
             let state = if planned.date < reconciled_before {
@@ -712,6 +751,31 @@ impl App {
 
         let new = self.change(commands::BOOK_SAMPLE, &transactions.len().to_string());
         let entered = new.stamp.at;
+        let mut reconciliations = Vec::new();
+        let mut balance = 0_i64;
+        for (statement_date, splits) in statements(
+            &transactions,
+            ids["Assets:Current:Checking"],
+            reconciled_before,
+        ) {
+            let moved: i64 = splits.iter().map(|(_, quantity)| quantity).sum();
+            reconciliations.push((
+                ReconciliationRow {
+                    id: ReconciliationId::from_uuid(self.environment.new_uuid()),
+                    account: ids["Assets:Current:Checking"],
+                    statement_date,
+                    opening_balance: Amount::from_minor(balance),
+                    closing_balance: Amount::from_minor(balance + moved),
+                    splits: i64::try_from(splits.len()).unwrap_or(i64::MAX),
+                    statement: None,
+                    document_id: None,
+                    finished_by: new.stamp.actor.clone(),
+                    finished_at: entered,
+                },
+                splits,
+            ));
+            balance += moved;
+        }
         self.store.write(&new, |writer| {
             writer.insert_commodity(&eur)?;
             for (account, position) in &accounts {
@@ -719,6 +783,12 @@ impl App {
             }
             for transaction in &transactions {
                 writer.insert_transaction(transaction, entered)?;
+            }
+            for (reconciliation, splits) in &reconciliations {
+                writer.insert_reconciliation(reconciliation)?;
+                for (split, _) in splits {
+                    writer.reconcile_split(*split, reconciliation.id)?;
+                }
             }
             Ok::<_, StoreError>(())
         })?;

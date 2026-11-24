@@ -41,6 +41,7 @@ import { fileName, printedStatement } from "./print";
 import { reportTitle } from "./ReportsScreen";
 import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
 import { chartOf, StatementChart } from "./StatementChart";
+import { TaxAccountsDrawer, TaxLinesDrawer } from "./TaxDrawers";
 
 const route = getRouteApi("/reports/$report");
 
@@ -80,6 +81,8 @@ export function ReportScreen() {
   const savedReport = useSavedReport(search.saved);
   const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
   const [message, setMessage] = useState("");
+  const [choosingTax, setChoosingTax] = useState(false);
+  const [editingLines, setEditingLines] = useState(false);
 
   // What happened is said once, and shown for a little while.
   useEffect(() => {
@@ -179,6 +182,21 @@ export function ReportScreen() {
                   <p>{t("report.budget.none.body")}</p>
                 </div>
               </div>
+            ) : view.layout === "lines" && view.taxLines.length === 0 ? (
+              <div className="card pattern-blocks">
+                <div className="empty">
+                  <h3>{t("report.lines.none.title")}</h3>
+                  <p>{t("report.lines.none.body")}</p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setEditingLines(true)}
+                  >
+                    <Icon name="plus" />
+                    {t("report.lines.start")}
+                  </button>
+                </div>
+              </div>
             ) : (
               <>
                 <Tiles t={t} locale={locale} view={view} />
@@ -198,12 +216,40 @@ export function ReportScreen() {
                   onChooseCash={(ids) =>
                     change({ cash: ids.length > 0 ? ids.join(",") : undefined })
                   }
+                  onChooseTax={() => setChoosingTax(true)}
+                  onEditLines={() => setEditingLines(true)}
                 />
               </>
             )}
           </>
         )}
       </div>
+      {view?.taxAccounts && (
+        <TaxAccountsDrawer
+          open={choosingTax}
+          chosen={{
+            sales: search.sales?.split(",") ?? [],
+            purchases: search.purchases?.split(",") ?? [],
+            tax: search.tax?.split(",") ?? [],
+          }}
+          onClose={() => setChoosingTax(false)}
+          onChoose={(choice) =>
+            change({
+              sales: choice.sales.join(","),
+              purchases: choice.purchases.join(","),
+              tax: choice.tax.join(","),
+            })
+          }
+        />
+      )}
+      {view?.layout === "lines" && (
+        <TaxLinesDrawer
+          open={editingLines}
+          lines={search.lines ?? []}
+          onClose={() => setEditingLines(false)}
+          onChoose={(lines) => change({ lines: lines.length > 0 ? lines : undefined })}
+        />
+      )}
     </main>
   );
 }
@@ -387,7 +433,7 @@ function Controls(props: {
           </select>
         </label>
       )}
-      {view.layout !== "debit_credit" && (
+      {view.layout !== "debit_credit" && view.layout !== "lines" && (
         <label className="report-control" htmlFor={ids.depth}>
           <span className="label">{t("report.depth")}</span>
           <select
@@ -407,14 +453,16 @@ function Controls(props: {
           </select>
         </label>
       )}
-      <label className="report-zero">
-        <input
-          type="checkbox"
-          checked={search.zero === 1}
-          onChange={(event) => props.onChange({ zero: event.target.checked ? 1 : undefined })}
-        />
-        {t("report.zero")}
-      </label>
+      {view.layout !== "lines" && (
+        <label className="report-zero">
+          <input
+            type="checkbox"
+            checked={search.zero === 1}
+            onChange={(event) => props.onChange({ zero: event.target.checked ? 1 : undefined })}
+          />
+          {t("report.zero")}
+        </label>
+      )}
       <input
         id={ids.filter}
         type="search"
@@ -475,6 +523,7 @@ export function DateField(props: {
     <label className="report-control" htmlFor={id}>
       <span className="label">{props.label}</span>
       <input
+        type="text"
         id={id}
         className="report-date"
         value={text}
@@ -894,10 +943,45 @@ function Notes(props: {
   t: Translate;
   view: ReportView;
   onChooseCash: (ids: readonly string[]) => void;
+  onChooseTax: () => void;
+  onEditLines: () => void;
 }) {
   const { t, view } = props;
   const [choosing, setChoosing] = useState(false);
   const notes: ReactNode[] = [];
+  const paths = (accounts: readonly { path: string }[]) =>
+    accounts.length > 0 ? accounts.map((account) => account.path).join(", ") : t("report.tax.none");
+  if (view.taxAccounts) {
+    const counted = view.taxAccounts;
+    notes.push(
+      <li key="tax-accounts">
+        <Icon name="question" size={18} />
+        <span>
+          {t(counted.found ? "report.tax.found" : "report.tax.chosen", {
+            tax: paths(counted.tax),
+            sales: paths(counted.sales),
+            purchases: paths(counted.purchases),
+          })}{" "}
+          <button type="button" className="btn btn-sm" onClick={props.onChooseTax}>
+            {t("report.tax.change")}
+          </button>
+        </span>
+      </li>,
+    );
+  }
+  if (view.layout === "lines" && view.taxLines.length > 0) {
+    notes.push(
+      <li key="lines">
+        <Icon name="question" size={18} />
+        <span>
+          {t("report.lines.note", { count: view.taxLines.length })}{" "}
+          <button type="button" className="btn btn-sm" onClick={props.onEditLines}>
+            {t("report.lines.edit")}
+          </button>
+        </span>
+      </li>,
+    );
+  }
   for (const leftOut of view.notes.leftOut) {
     notes.push(
       <li key={`left-${leftOut.commodity.code}`}>

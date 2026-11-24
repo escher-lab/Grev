@@ -12,6 +12,7 @@ import type {
   PrintedReport,
   PrintedRow,
   PrintedRowStyle,
+  ReconciliationReportView,
   ReportRow,
   ReportView,
 } from "../../engine";
@@ -21,6 +22,7 @@ import type { Translate } from "../../i18n";
 import { columnHead, datesOf, rangeLabel, rowName } from "./data";
 import { counts, dimensionWords, keyWords } from "./explore";
 import { reportTitle } from "./ReportsScreen";
+import { movementWords, summaryLines } from "./reconciliation";
 
 /** The countries that set their papers on US Letter. Everywhere else uses A4. */
 const LETTER = new Set(["US", "CA", "MX", "PH", "CL", "CO", "VE", "PR", "GT", "CR", "PA", "DO"]);
@@ -302,6 +304,108 @@ export function printedExploration(
     columns,
     rows,
     notes: exploreNotes(t, view),
+    footer: t("report.print.footer", {
+      date: formatDate(day, locale),
+      page: "{page}",
+      pages: "{pages}",
+    }),
+    paper: paperFor(locale),
+  };
+}
+
+/**
+ * A reconciliation as a file shows it, made on `day`: how the statement's balance comes to the
+ * book's, then the lines the statement covered and those not yet on it.
+ */
+export function printedReconciliation(
+  t: Translate,
+  view: ReconciliationReportView,
+  locale: string,
+  day: string,
+): PrintedReport {
+  const account = view.account;
+  const report = view.report;
+  const commodity = account?.commodity;
+  if (!account || !report || !commodity) {
+    throw new Error("Only a reconciliation that exists is printed.");
+  }
+  const date = formatDate(report.statementDate, locale);
+  const columns: PrintedColumn[] = [
+    { head: t("register.column.date"), group: null, kind: "text" },
+    { head: t("register.column.description"), group: null, kind: "text" },
+    { head: t("reconciliation.amount"), group: null, kind: "figure" },
+  ];
+  const row = (
+    style: PrintedRowStyle,
+    when: string,
+    words: string,
+    figure: string | null,
+  ): PrintedRow => ({
+    style,
+    depth: 0,
+    account: null,
+    // A section's heading is its first cell, which the page sets across the table.
+    cells: [
+      text(style === "section" ? words : when),
+      text(style === "section" ? "" : words),
+      figure === null ? text("") : figureCell(figure, commodity, locale, null),
+    ],
+  });
+  const rows: PrintedRow[] = [row("section", "", t("reconciliation.summary"), null)];
+  for (const line of summaryLines(t, report, account.kind, locale)) {
+    rows.push(row(line.balance ? "total" : "plain", "", line.words, line.figure));
+  }
+  const agrees = /^-?0*\.?0*$/.test(report.difference);
+  rows.push({
+    style: "check",
+    depth: 0,
+    account: null,
+    cells: [
+      text(""),
+      text(t("reconciliation.tile.check")),
+      agrees
+        ? text(t("reconciliation.agree"))
+        : {
+            ...text(
+              t("reconciliation.differ", {
+                amount: formatAmount(report.difference, commodity, { locale }).magnitude,
+              }),
+            ),
+            negative: true,
+          },
+    ],
+  });
+  const listed = (title: string, lines: typeof report.covered, later: boolean) => {
+    rows.push(row("section", "", title, null));
+    for (const line of lines) {
+      const reached =
+        later && line.reconciledOn
+          ? ` (${t("reconciliation.reachedOn", { date: formatDate(line.reconciledOn, locale) })})`
+          : "";
+      rows.push(
+        row("plain", formatDate(line.date, locale), `${line.description}${reached}`, line.amount),
+      );
+    }
+  };
+  listed(t("reconciliation.covered", { count: report.covered.length }), report.covered, false);
+  listed(t("reconciliation.outstanding", { date }), report.outstanding, true);
+  const { added, takenOff } = movementWords(t, account.kind);
+  const notes = [t("reconciliation.print.amounts", { added, takenOff })];
+  if (report.changed) {
+    notes.unshift(t("reconciliation.changed"));
+  }
+  notes.push(
+    t("reconciliation.finished", {
+      who: report.finishedBy,
+      when: formatDate(report.finishedAt.slice(0, 10), locale),
+    }),
+  );
+  return {
+    title: t("reconciliation.file", { account: account.path }),
+    lines: [t("reconciliation.line", { account: account.path, date })],
+    columns,
+    rows,
+    notes,
     footer: t("report.print.footer", {
       date: formatDate(day, locale),
       page: "{page}",

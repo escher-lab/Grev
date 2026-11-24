@@ -787,13 +787,25 @@ impl Queries<'_> {
     }
 
     /// An account's balance at the end of a day: the sum of its splits dated then or
-    /// before, in its own commodity, debits positive.
+    /// before, in its own commodity, debits positive. The kept monthly totals give the months
+    /// before the day's month, and the splits the days of it, so the cost does not grow with
+    /// the account's history.
     pub fn balance_on(&self, account: AccountId, date: Date) -> Result<Amount, StoreError> {
+        let month = format!("{:04}-{:02}", date.year(), date.month());
+        // The + keeps SQLite from searching all the account's splits for each transaction of
+        // the month, rather than that transaction's own few.
         let total: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(s.quantity), 0)
-               FROM split s JOIN txn t ON t.id = s.txn_id
-              WHERE s.account_id = ?1 AND t.post_date <= ?2",
-            params![account.to_string(), date.to_string()],
+            "SELECT COALESCE((SELECT SUM(quantity) FROM account_month
+                               WHERE account_id = ?1 AND month < ?3), 0)
+                  + COALESCE((SELECT SUM(s.quantity)
+                                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
+                               WHERE t.post_date BETWEEN ?4 AND ?2 AND +s.account_id = ?1), 0)",
+            params![
+                account.to_string(),
+                date.to_string(),
+                month,
+                date.first_of_month().to_string(),
+            ],
             |row| row.get(0),
         )?;
         Ok(Amount::from_minor(total))

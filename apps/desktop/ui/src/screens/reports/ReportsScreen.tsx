@@ -72,21 +72,29 @@ export function ReportsScreen() {
             <section aria-labelledby="reports-statements">
               <h2 id="reports-statements">{t("reports.statements")}</h2>
               <ul className="report-list">
-                {view.statements.map((statement) => (
-                  <li key={statement.id}>
-                    <Link
-                      to="/reports/$report"
-                      params={{ report: statement.id }}
-                      className="report-link"
-                    >
-                      <span className="report-link-title">{reportTitle(t, statement.id)}</span>
-                      <span className="report-link-about">
-                        {t(`report.${statement.id}.about` as never)}
-                      </span>
-                      <Icon name="chevron" />
-                    </Link>
-                  </li>
-                ))}
+                {view.statements
+                  .filter((statement) => statement.group === "statements")
+                  .map((statement) => (
+                    <StatementLink key={statement.id} id={statement.id} />
+                  ))}
+              </ul>
+            </section>
+
+            <section aria-labelledby="reports-tax">
+              <h2 id="reports-tax">{t("reports.tax")}</h2>
+              <ul className="report-list">
+                <li>
+                  <Link to="/reports/reconciliation" className="report-link">
+                    <span className="report-link-title">{t("reconciliation.title")}</span>
+                    <span className="report-link-about">{t("reconciliation.about")}</span>
+                    <Icon name="chevron" />
+                  </Link>
+                </li>
+                {view.statements
+                  .filter((statement) => statement.group === "tax")
+                  .map((statement) => (
+                    <StatementLink key={statement.id} id={statement.id} />
+                  ))}
               </ul>
             </section>
 
@@ -144,6 +152,20 @@ export function ReportsScreen() {
         onDone={(start) => announce(t("yearStart.saved", { date: yearStartWords(start, locale) }))}
       />
     </main>
+  );
+}
+
+/** A statement in the list: its name and a line about it. */
+function StatementLink(props: { id: string }) {
+  const t = useT();
+  return (
+    <li>
+      <Link to="/reports/$report" params={{ report: props.id }} className="report-link">
+        <span className="report-link-title">{reportTitle(t, props.id)}</span>
+        <span className="report-link-about">{t(`report.${props.id}.about` as never)}</span>
+        <Icon name="chevron" />
+      </Link>
+    </li>
   );
 }
 
@@ -248,6 +270,7 @@ function YearStartForm(props: {
         <div className="field">
           <label htmlFor={ids.day}>{t("yearStart.day")}</label>
           <input
+            type="text"
             id={ids.day}
             inputMode="numeric"
             value={day}

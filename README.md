@@ -15,10 +15,11 @@ picked out, and it is matched to the transaction it belongs to or one is drafted
 be reviewed beside its page. They are found again by their words, kept for as long as each
 kind must be, and can arrive from a watched folder. Reports are under way: a book opens on
 an Overview of where it stands, the standard statements are in, each figure opening the
-transactions behind it, an Explorer adds transactions up by whatever they are grouped by,
-any report can be saved by name, and any statement, exploration or register saves as a PDF,
-an Excel workbook or a CSV file. Other programs can read the ledger through documented views.
-Investments come next.
+transactions behind it, an Explorer adds transactions up by whatever they are grouped by, a
+reconciliation can be set out long after it was done, sales tax and the lines of a tax return
+are summed from accounts you choose, any report can be saved by name, and any of them, or a
+register, saves as a PDF, an Excel workbook or a CSV file. Other programs can read the ledger
+through documented views. Investments come next.
 
 ## How it is built
 
@@ -321,6 +322,28 @@ counting from the day it is opened. Changed, it can be saved again or saved as a
 it can be renamed and deleted; and each of these is one change, which Undo takes back. A book
 holds its saved reports, so they travel with it.
 
+### Reconciliation and tax
+
+The reconciliation report sets out one reconciliation of an account, the latest unless
+another is chosen: the balance reconciled before it and the lines the statement covered, to
+the statement's balance; then what the book had on that date that the statement did not yet,
+each with the later statement that covered it, so that the statement's balance comes to the
+book's, and says that they agree. A reconciliation whose lines have been changed since says it
+no longer adds up, and by how much. Everything reads as the account's statement reads it: money
+in and out of a bank account, charges and payments on a card. Each line opens its transaction.
+
+Sales tax, VAT or GST sets out, month by month or quarter by quarter, the sales and the tax
+charged on them, the purchases and the tax paid on them, and the tax due. It counts the accounts
+you choose, each with the accounts below it; left to itself, it finds the asset and liability
+accounts named for sales tax, VAT or GST, and the income and expense accounts their
+transactions touch. The tax on sales is what the tax accounts took in the sales' transactions,
+so each figure opens exactly its rows, and a sale with no tax on it is still a sale.
+
+Tax lines are the lines of a return: each named as the return names it, adding up the income and
+expense accounts chosen for it over a year, income as earned and spending as spent. Both tax
+summaries are statements, so they take any dates, the filter and export, and are kept by
+saving them by name.
+
 ### Reading the book from other programs
 
 Four views of the ledger, `report_accounts`, `report_transactions`, `report_splits` and
@@ -477,6 +500,10 @@ development server with `tools/perf/measure-reports.mjs`:
 | Upgrading the 100,000-transaction book to these reports | 0.85 s, once           |
 | A PDF of one page, of six, of seventeen                 | 10, 57 and 162 ms      |
 | A statement as a workbook, or as a CSV file             | 1 to 4 ms, 0.5 to 2 ms |
+| Sales tax over a year by quarter, two years by month    | 17 to 20, 35 to 37 ms  |
+| Sales tax over all eight years, by year                 | 150 to 156 ms          |
+| Tax lines over a year                                   | 2 ms                   |
+| The reconciliation report: the latest, the first of 95  | 33 ms, 119 to 127 ms   |
 
 The first statement after the book opens takes up to 32 ms, and the first Overview 29 ms, or
 0.28 s when the computer has not read the book for a while. Figures come from a total for
@@ -484,6 +511,10 @@ each account and month, kept by the database as each transaction is saved; a sav
 slower for it (5.2 to 5.4 ms). When the computer has not read the book for a while, the first
 filter over all eight years waits about 1.1 s for the disk, and the first register of
 Expenses 0.82 s.
+
+A reconciliation report takes longer the more reconciliations came after the one it sets out,
+since any of them may have covered a line the statement did not yet have: the first of 95
+reads the lines of the 94 after it.
 
 A PDF takes about 9 ms a page, each different from the last; one asked for again comes back
 sooner, from what Typst kept. Typst makes each program that sets PDFs 41 MB larger: the
@@ -578,17 +609,25 @@ cargo run -p books-cli -- explore ./my-book --account Expenses --rows account:2 
 cargo run -p books-cli -- explore ./my-book --account Checking --rows other --measure money-out --period last-year
 cargo run -p books-cli -- reports ./my-book
 cargo run -p books-cli -- report ./my-book --saved "Spending by month"
+cargo run -p books-cli -- reconciliation ./my-book --account Checking --on 2025-08-31
+cargo run -p books-cli -- report ./my-book sales-tax --period last-year --by quarter
+cargo run -p books-cli -- report ./my-book tax-lines --period last-year --line "Wages=Salary,Bonus"
 ```
 
 `--format` writes the statement to `--out` as a PDF, a workbook or a CSV file, in the command
 line's own words in English, with days as YYYY-MM-DD. `explore` takes `--rows` once or twice,
 `--columns`, `--measure` (total, money-in, money-out, transactions or average), `--account`
 once for each account explored, and the same dates, filter and `--format` as `report`;
-`--from` and `--to` also take a month or a year.
+`--from` and `--to` also take a month or a year. `reconciliation` takes `--on` a statement's
+date, and `--format` too. `sales-tax` takes `--sales`, `--purchases` and `--tax` once for each
+account, and finds them when left out; `tax-lines` takes `--line "Name=Account,Account"` once
+for each line.
 
 `sample --spread` makes a household with a small business: some ninety accounts, pay with
 tax withheld, a mortgage, cards paid monthly, sales tax, a few transactions in euros,
-budgets, and Checking reconciled month by month, over as many years as asked.
+budgets, and Checking reconciled against a statement each month to the end of the month
+before last, the lines of a month's last days reaching the next statement, over as many years
+as asked.
 
 `sample-documents --book` writes made-up receipts for an account of a book: half for
 spending already in it, some from shops it has paid before, some from places it has never

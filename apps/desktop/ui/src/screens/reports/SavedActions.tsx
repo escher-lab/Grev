@@ -287,6 +287,7 @@ function NameForm(props: {
         <div className="field">
           <label htmlFor={ids.name}>{t("saved.name")}</label>
           <input
+            type="text"
             id={ids.name}
             value={name}
             aria-describedby={ids.hint}

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "tax-lines",
+  "group": "tax",
+  "measure": "flow",
+  "closing": "exclude",
+  "layout": "lines",
+  "sections": [{ "id": "lines", "accounts": {}, "sign": "credit" }]
+}

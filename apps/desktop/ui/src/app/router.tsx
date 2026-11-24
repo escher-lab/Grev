@@ -31,8 +31,10 @@ import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { readReportSearch } from "../screens/reports/data";
 import { ExploreScreen } from "../screens/reports/ExploreScreen";
 import { readExploreSearch } from "../screens/reports/explore";
+import { ReconciliationScreen } from "../screens/reports/ReconciliationScreen";
 import { ReportScreen } from "../screens/reports/ReportScreen";
 import { ReportsScreen } from "../screens/reports/ReportsScreen";
+import { readReconciliationSearch } from "../screens/reports/reconciliation";
 import { SavedReportScreen } from "../screens/reports/SavedReportScreen";
 import { SchedulesScreen } from "../screens/schedules/SchedulesScreen";
 import { Shell } from "./Shell";
@@ -167,6 +169,14 @@ const exploreRoute = createRoute({
   component: ExploreScreen,
 });
 
+/** One reconciliation of an account set out: which account and which reconciliation. */
+const reconciliationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/reconciliation",
+  validateSearch: readReconciliationSearch,
+  component: ReconciliationScreen,
+});
+
 /** A report saved by name, opened on the screen it was saved from. */
 const savedReportRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -195,6 +205,7 @@ const routeTree = rootRoute.addChildren([
   keepingDocumentsRoute,
   reportsRoute,
   exploreRoute,
+  reconciliationRoute,
   savedReportRoute,
   reportRoute,
   historyRoute,

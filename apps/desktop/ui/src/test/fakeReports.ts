@@ -1,6 +1,7 @@
 // The stand-in engine's reports: the statements to list, the financial year, answers for an
-// income statement, a balance sheet, a trial balance and a cash flow, the Overview, the
-// Explorer over what was spent, and reports saved by name.
+// income statement, a balance sheet, a trial balance, a cash flow, sales tax and tax lines, the
+// Overview, the Explorer over what was spent, reports saved by name, and two reconciliations
+// of Checking.
 //
 // The flows follow the stand-in's own ledger: 54.20 of groceries on 14 November 2026 and 80.00
 // dining out the day after, both paid from Checking. Balances are fixed. The day the reports are
@@ -20,6 +21,9 @@ import type {
   OverviewMonth,
   OverviewView,
   Query,
+  ReconciliationReport,
+  ReconciliationReportQuery,
+  ReconciliationReportView,
   ReportColumn,
   ReportQuery,
   ReportRow,
@@ -111,6 +115,10 @@ function exploreOf(
       zero: false,
       filter: "",
       cash: [],
+      sales: [],
+      purchases: [],
+      tax: [],
+      lines: [],
       ...(query.preset ? { preset: query.preset } : {}),
       ...(query.from ? { from: query.from } : {}),
       ...(query.to ? { to: query.to } : {}),
@@ -318,7 +326,207 @@ export function fakeReports(
       cash: [],
       budget: null,
       budgets: [],
+      taxAccounts: null,
+      taxLines: [],
       ...shape,
+    };
+  }
+
+  /**
+   * Sales tax over the dates: the stand-in finds no tax accounts of its own, so it counts what
+   * it is asked to, 10 per cent of each purchase account's spending as the tax paid on it.
+   */
+  function salesTax(query: ReportQuery): ReportView {
+    const { from, to } = datesOf(query, false);
+    const column: ReportColumn = {
+      kind: "period",
+      from,
+      to,
+      terms: `from:${from} to:${to}`,
+      period: null,
+    };
+    const spent = spending(from, to, query.filter);
+    const purchases = query.purchases.map(refOf);
+    const tax = query.tax.map(refOf);
+    const bought = purchases.reduce((sum, account) => sum + (spent.get(account.path) ?? 0), 0);
+    const paid = tax.length > 0 ? Math.round(bought / 10) : 0;
+    const rows: ReportRow[] = [
+      section("sales"),
+      totalRow("sales", "0.00"),
+      section("tax-on-sales"),
+      totalRow("tax-on-sales", "0.00"),
+      section("purchases"),
+      ...purchases.map((account) =>
+        accountRow("purchases", account.path, 0, [decimal(spent.get(account.path) ?? 0)]),
+      ),
+      totalRow("purchases", decimal(bought)),
+      section("tax-on-purchases"),
+      ...tax.map((account) =>
+        accountRow("tax-on-purchases", account.path, 0, [decimal(paid)], {
+          drill: {
+            type: "register",
+            account: account.path,
+            subaccounts: false,
+            with: purchases.map((purchase) => purchase.id),
+          },
+        }),
+      ),
+      totalRow("tax-on-purchases", decimal(paid)),
+      totalRow("tax-due", decimal(-paid)),
+    ];
+    return view(query, {
+      measure: "flow",
+      layout: "tree",
+      columns: [column],
+      rows,
+      tiles: [
+        { key: "sales", figure: "0.00" },
+        { key: "tax-on-sales", figure: "0.00" },
+        { key: "tax-on-purchases", figure: decimal(paid) },
+        { key: "tax-due", figure: decimal(-paid) },
+      ],
+      taxAccounts: {
+        sales: query.sales.map(refOf),
+        purchases,
+        tax,
+        found: query.sales.length + query.purchases.length + query.tax.length === 0,
+      },
+    });
+  }
+
+  /** Tax lines over the dates: each line what was spent in the accounts chosen for it. */
+  function taxLines(query: ReportQuery): ReportView {
+    const { from, to } = datesOf(query, false);
+    const column: ReportColumn = {
+      kind: "period",
+      from,
+      to,
+      terms: `from:${from} to:${to}`,
+      period: null,
+    };
+    const spent = spending(from, to, query.filter);
+    const rows: ReportRow[] = [];
+    for (const line of query.lines) {
+      if (line.name.trim() === "") {
+        throw failure("report.line_name_required");
+      }
+      const accounts = line.accounts.map(refOf);
+      const under = (path: string) =>
+        [...spent.entries()]
+          .filter(([spentIn]) => spentIn === path || spentIn.startsWith(`${path}:`))
+          .reduce((sum, [, cents]) => sum + cents, 0);
+      const total = accounts.reduce((sum, account) => sum + under(account.path), 0);
+      rows.push({
+        ...totalRow(line.name.trim(), decimal(total), "line"),
+        hasChildren: accounts.length > 0,
+      });
+      for (const account of accounts) {
+        rows.push(
+          accountRow(line.name.trim(), account.path, 1, [decimal(under(account.path))], {
+            drill: {
+              type: "register",
+              account: account.path,
+              subaccounts: account.path === "Expenses",
+              with: [],
+            },
+          }),
+        );
+      }
+    }
+    return view(query, {
+      measure: "flow",
+      layout: "lines",
+      columns: [column],
+      rows,
+      tiles: [],
+      taxLines: query.lines.map((line) => ({
+        name: line.name.trim(),
+        accounts: line.accounts.map(refOf),
+      })),
+    });
+  }
+
+  /**
+   * Checking reconciled twice: to 30 September, from nothing to the 1,000.00 opening balance;
+   * and to 31 October, the pay in and the rent out, with a shop and a refund at the month's end
+   * still on their way.
+   */
+  function reconciliationReport(query: ReconciliationReportQuery): ReconciliationReportView {
+    const checking = refOf("Assets:Checking");
+    const line = (
+      date: string,
+      description: string,
+      amount: string,
+      reconciledOn: string | null = null,
+    ) => ({
+      transactionId: `${date}-${description}`,
+      date,
+      number: null,
+      description,
+      memo: "",
+      amount,
+      reconciledOn,
+    });
+    const october: ReconciliationReport = {
+      id: "rec-october",
+      statementDate: "2026-10-31",
+      opening: "1000.00",
+      closing: "2300.00",
+      added: "2500.00",
+      takenOff: "-1200.00",
+      covered: [line("2026-10-01", "Pay", "2500.00"), line("2026-10-03", "Rent", "-1200.00")],
+      outstanding: [
+        line("2026-10-30", "Corner shop", "-54.20"),
+        line("2026-10-31", "Refund", "20.00"),
+      ],
+      outstandingAdded: "20.00",
+      outstandingTakenOff: "-54.20",
+      bookedLater: "0.00",
+      bookBalance: "2265.80",
+      difference: "0.00",
+      changed: false,
+      finishedAt: "2026-11-02T09:30:00Z",
+      finishedBy: "owner",
+      statementFile: "october.ofx",
+      document: null,
+    };
+    const september: ReconciliationReport = {
+      ...october,
+      id: "rec-september",
+      statementDate: "2026-09-30",
+      opening: "0.00",
+      closing: "1000.00",
+      added: "1000.00",
+      takenOff: "0.00",
+      covered: [line("2026-09-01", "Opening", "1000.00")],
+      outstanding: [],
+      outstandingAdded: "0.00",
+      outstandingTakenOff: "0.00",
+      bookBalance: "1000.00",
+      statementFile: null,
+    };
+    if (query.account !== undefined && query.account !== checking.id) {
+      return {
+        accounts: [checking],
+        account: refOf(query.account),
+        reconciliations: [],
+        report: null,
+      };
+    }
+    const report = query.reconciliation === september.id ? september : october;
+    if (query.reconciliation !== undefined && query.reconciliation !== report.id) {
+      throw failure("reconcile.not_found", { id: query.reconciliation });
+    }
+    return {
+      accounts: [checking],
+      account: checking,
+      reconciliations: [october, september].map((one) => ({
+        id: one.id,
+        statementDate: one.statementDate,
+        closing: one.closing,
+        changed: one.changed,
+      })),
+      report,
     };
   }
 
@@ -593,11 +801,13 @@ export function fakeReports(
             type: "reports",
             yearStart,
             statements: [
-              { id: "balance-sheet", measure: "balance" },
-              { id: "income-statement", measure: "flow" },
-              { id: "cash-flow", measure: "flow" },
-              { id: "trial-balance", measure: "balance" },
-              { id: "budget", measure: "flow" },
+              { id: "balance-sheet", measure: "balance", group: "statements" },
+              { id: "income-statement", measure: "flow", group: "statements" },
+              { id: "cash-flow", measure: "flow", group: "statements" },
+              { id: "trial-balance", measure: "balance", group: "statements" },
+              { id: "budget", measure: "flow", group: "statements" },
+              { id: "sales-tax", measure: "flow", group: "tax" },
+              { id: "tax-lines", measure: "flow", group: "tax" },
             ],
             saved: [...saved]
               .sort((a, b) => a.name.localeCompare(b.name))
@@ -619,6 +829,10 @@ export function fakeReports(
               return { type: "report", ...trialBalance(query) };
             case "cash-flow":
               return { type: "report", ...cashFlow(query) };
+            case "sales-tax":
+              return { type: "report", ...salesTax(query) };
+            case "tax-lines":
+              return { type: "report", ...taxLines(query) };
             default:
               throw failure("report.not_found", { report: query.report });
           }
@@ -629,6 +843,8 @@ export function fakeReports(
           return { type: "explore", ...exploreOf(query, refOf, currency) };
         case "savedReport":
           return { type: "savedReport", ...savedOf(query.id) };
+        case "reconciliationReport":
+          return { type: "reconciliationReport", ...reconciliationReport(query) };
         default:
           return null;
       }

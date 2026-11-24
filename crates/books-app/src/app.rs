@@ -430,6 +430,9 @@ impl App {
             Query::SavedReport(request) => {
                 Answer::SavedReport(Box::new(self.saved_report_view(&request)?))
             }
+            Query::ReconciliationReport(request) => {
+                Answer::ReconciliationReport(Box::new(self.reconciliation_report(&request)?))
+            }
             Query::Documents(request) => Answer::Documents(self.documents_view(&request)?),
             Query::Document(request) => {
                 Answer::Document(Box::new(self.document_view(&request.id)?))

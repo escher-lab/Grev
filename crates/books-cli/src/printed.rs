@@ -6,10 +6,11 @@
 //! and years by name.
 
 use books_app::api::{
-    ColumnKind, CommodityView, ExploreKey, ExploreMeasure, ExploreValue, ExploreView, Paper,
-    PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind, PrintedReport, PrintedRow,
-    PrintedRowStyle, ReconcileState, ReportColumn, ReportLayout, ReportMeasure, ReportRow,
-    ReportRowKind, ReportView,
+    AccountKind, ColumnKind, CommodityView, ExploreKey, ExploreMeasure, ExploreValue, ExploreView,
+    Paper, PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind, PrintedReport, PrintedRow,
+    PrintedRowStyle, ReconcileState, ReconciledLine, ReconciliationReport,
+    ReconciliationReportView, ReportColumn, ReportLayout, ReportMeasure, ReportRow, ReportRowKind,
+    ReportView,
 };
 
 /// A statement as a file shows it, made on the day given.
@@ -59,6 +60,8 @@ pub(crate) fn title(report: &str) -> &str {
         "cash-flow" => "Cash flow",
         "trial-balance" => "Trial balance",
         "budget" => "Budget against actual",
+        "sales-tax" => "Sales tax, VAT or GST",
+        "tax-lines" => "Tax lines",
         other => other,
     }
 }
@@ -190,7 +193,7 @@ fn printed_row(view: &ReportView, row: &ReportRow, width: usize) -> PrintedRow {
 /// A row's name: an account's own, or the words for a section, a line, a total or a check.
 pub(crate) fn row_name(view: &ReportView, row: &ReportRow) -> String {
     if let Some(account) = &row.account {
-        return if view.layout == ReportLayout::DebitCredit {
+        return if matches!(view.layout, ReportLayout::DebitCredit | ReportLayout::Lines) {
             account.path.clone()
         } else {
             account
@@ -212,6 +215,10 @@ pub(crate) fn row_name(view: &ReportView, row: &ReportRow) -> String {
         (ReportRowKind::Section, "debts-and-equity") => "Debts and equity",
         (ReportRowKind::Section, "transfers") => "Savings and other accounts",
         (ReportRowKind::Section, "accounts") => "Accounts",
+        (ReportRowKind::Section, "sales") => "Sales",
+        (ReportRowKind::Section, "tax-on-sales") => "Tax on sales",
+        (ReportRowKind::Section, "purchases") => "Purchases",
+        (ReportRowKind::Section, "tax-on-purchases") => "Tax on purchases",
         (ReportRowKind::Total, "assets") => "Total assets",
         (ReportRowKind::Total, "liabilities") => "Total liabilities",
         (ReportRowKind::Total, "equity") => "Total equity",
@@ -222,6 +229,11 @@ pub(crate) fn row_name(view: &ReportView, row: &ReportRow) -> String {
         (ReportRowKind::Total, "debts-and-equity") => "Debts and equity, in all",
         (ReportRowKind::Total, "transfers") => "Savings and other accounts, in all",
         (ReportRowKind::Total, "accounts") => "Totals",
+        (ReportRowKind::Total, "sales") => "Total sales",
+        (ReportRowKind::Total, "tax-on-sales") => "Total tax on sales",
+        (ReportRowKind::Total, "purchases") => "Total purchases",
+        (ReportRowKind::Total, "tax-on-purchases") => "Total tax on purchases",
+        (ReportRowKind::Total, "tax-due") => "Tax due",
         (ReportRowKind::Total, "net-worth") => "Net worth",
         (ReportRowKind::Total, "liabilities-and-equity") => "Liabilities and equity",
         (ReportRowKind::Total, "net-income") => "Net income",
@@ -544,6 +556,191 @@ pub(crate) fn explore_notes(view: &ExploreView) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// What adds to an account's balance and what takes off it, in the words its statement uses.
+fn movements(kind: AccountKind) -> (&'static str, &'static str) {
+    match kind {
+        AccountKind::Asset => ("Money in", "Money out"),
+        AccountKind::Liability => ("Charges", "Payments"),
+        _ => ("Added", "Taken off"),
+    }
+}
+
+/// How a reconciliation's statement balance comes to the book's, line by line, in words, each
+/// figure as the account reads.
+pub(crate) fn reconciliation_summary(
+    report: &ReconciliationReport,
+    kind: AccountKind,
+) -> Vec<(String, String)> {
+    let date = &report.statement_date;
+    let (added, taken_off) = movements(kind);
+    let mut lines = vec![
+        ("Reconciled before".to_owned(), report.opening.clone()),
+        (format!("{added} on the statement"), report.added.clone()),
+        (
+            format!("{taken_off} on the statement"),
+            report.taken_off.clone(),
+        ),
+        (
+            format!("Statement balance on {date}"),
+            report.closing.clone(),
+        ),
+        (
+            format!("{added} not yet on the statement"),
+            report.outstanding_added.clone(),
+        ),
+        (
+            format!("{taken_off} not yet on the statement"),
+            report.outstanding_taken_off.clone(),
+        ),
+    ];
+    if !report
+        .booked_later
+        .trim_start_matches('-')
+        .trim_matches(['0', '.'])
+        .is_empty()
+    {
+        lines.push((
+            "On the statement, dated later in the book".to_owned(),
+            report.booked_later.clone(),
+        ));
+    }
+    lines.push((
+        format!("Balance in the book on {date}"),
+        report.book_balance.clone(),
+    ));
+    lines
+}
+
+/// A reconciliation as a file shows it, made on the day given; `None` where nothing has been
+/// reconciled.
+pub(crate) fn reconciliation(
+    view: &ReconciliationReportView,
+    paper: Paper,
+    made_on: &str,
+) -> Option<PrintedReport> {
+    let account = view.account.as_ref()?;
+    let report = view.report.as_ref()?;
+    let places = account.commodity.scale;
+    let columns = vec![
+        PrintedColumn {
+            head: "Date".to_owned(),
+            group: None,
+            kind: PrintedColumnKind::Text,
+        },
+        PrintedColumn {
+            head: "Description".to_owned(),
+            group: None,
+            kind: PrintedColumnKind::Text,
+        },
+        PrintedColumn {
+            head: "Amount".to_owned(),
+            group: None,
+            kind: PrintedColumnKind::Figure,
+        },
+    ];
+    let row = |style: PrintedRowStyle, date: &str, words: &str, figure: Option<&str>| {
+        // A section's heading is its first cell, which the page sets across the table.
+        let (first, second) = if style == PrintedRowStyle::Section {
+            (words, "")
+        } else {
+            (date, words)
+        };
+        PrintedRow {
+            style,
+            depth: 0,
+            account: None,
+            cells: vec![
+                text(first),
+                text(second),
+                figure.map_or_else(|| text(""), |figure| figure_cell(figure, places, None)),
+            ],
+        }
+    };
+    let mut rows = vec![row(
+        PrintedRowStyle::Section,
+        "",
+        "From the statement to the book",
+        None,
+    )];
+    for (words, figure) in reconciliation_summary(report, account.kind) {
+        let style = if words.starts_with("Statement balance") || words.starts_with("Balance in") {
+            PrintedRowStyle::Total
+        } else {
+            PrintedRowStyle::Plain
+        };
+        rows.push(row(style, "", &words, Some(&figure)));
+    }
+    rows.push(PrintedRow {
+        style: PrintedRowStyle::Check,
+        depth: 0,
+        account: None,
+        cells: vec![
+            text(""),
+            text("Statement and book"),
+            if report
+                .difference
+                .trim_start_matches('-')
+                .trim_matches(['0', '.'])
+                .is_empty()
+            {
+                text("Agree")
+            } else {
+                PrintedCell {
+                    negative: true,
+                    ..text(&format!("Differ by {}", shown(&report.difference)))
+                }
+            },
+        ],
+    });
+    let listed = |rows: &mut Vec<PrintedRow>, title: &str, lines: &[ReconciledLine]| {
+        rows.push(row(PrintedRowStyle::Section, "", title, None));
+        if lines.is_empty() {
+            rows.push(row(PrintedRowStyle::Plain, "", "None", None));
+        }
+        for line in lines {
+            let mut words = line.description.clone();
+            if let Some(later) = &line.reconciled_on {
+                words = format!("{words} (on the statement of {later})");
+            }
+            rows.push(row(
+                PrintedRowStyle::Plain,
+                &line.date,
+                &words,
+                Some(&line.amount),
+            ));
+        }
+    };
+    listed(&mut rows, "On the statement", &report.covered);
+    listed(
+        &mut rows,
+        &format!("Not yet on the statement on {}", report.statement_date),
+        &report.outstanding,
+    );
+    let mut notes = Vec::new();
+    if report.changed {
+        notes.push(
+            "A transaction this reconciliation covered has been changed or deleted since."
+                .to_owned(),
+        );
+    }
+    notes.push(format!(
+        "Amounts are as the account reads: {}, and {} in brackets. Finished by {} on {}.",
+        movements(account.kind).0.to_lowercase(),
+        movements(account.kind).1.to_lowercase(),
+        report.finished_by,
+        report.finished_at.get(..10).unwrap_or(&report.finished_at)
+    ));
+    Some(PrintedReport {
+        title: format!("Reconciliation of {}", account.path),
+        lines: vec![format!("Statement of {}", report.statement_date)],
+        columns,
+        rows,
+        notes,
+        footer: format!("Made by Books on {made_on} · Page {{page}} of {{pages}}"),
+        paper,
+    })
 }
 
 #[cfg(test)]

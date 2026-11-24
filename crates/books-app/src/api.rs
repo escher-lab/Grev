@@ -416,6 +416,9 @@ pub enum Query {
     Explore(Box<ExploreQuery>),
     /// A saved report: its name and what it shows.
     SavedReport(SavedReportRef),
+    /// One reconciliation of an account, set out: what it covered, what was not yet on the
+    /// statement, and how the statement's balance comes to the book's.
+    ReconciliationReport(ReconciliationReportQuery),
     /// One window of the book's documents.
     Documents(DocumentsQuery),
     /// One document in full, with what it is linked to.
@@ -516,6 +519,7 @@ pub enum Answer {
     Overview(Box<OverviewView>),
     Explore(Box<ExploreView>),
     SavedReport(Box<SavedReportView>),
+    ReconciliationReport(Box<ReconciliationReportView>),
     Documents(DocumentsView),
     Document(Box<DocumentView>),
     DocumentOriginal(DocumentOriginalView),
@@ -2316,6 +2320,16 @@ pub struct ReportEntry {
     /// The statement's code, such as `balance-sheet`, which the interface puts into words.
     pub id: String,
     pub measure: ReportMeasure,
+    pub group: ReportGroup,
+}
+
+/// Where the Reports screen lists a statement.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportGroup {
+    Statements,
+    /// With the reconciliation report: what is filed with a bank or a tax office.
+    Tax,
 }
 
 /// What a statement's figures are.
@@ -2338,6 +2352,8 @@ pub enum ReportLayout {
     DebitCredit,
     /// For each of a budget's periods: what was planned, what happened, and the difference.
     Budget,
+    /// Lines a person names, each adding up the accounts chosen for it, as a tax return asks.
+    Lines,
 }
 
 /// A run of dates a report can ask for by name, worked out from today and the financial
@@ -2426,6 +2442,22 @@ pub struct ReportQuery {
     #[serde(default)]
     #[ts(optional)]
     pub budget: Option<String>,
+    /// For the sales tax summary: where sales are kept, each account with the accounts below
+    /// it, as references. Leave empty for the income accounts that the tax accounts'
+    /// transactions touch over the dates.
+    #[serde(default)]
+    pub sales: Vec<String>,
+    /// Where purchases are kept, likewise. Leave empty for the expense accounts that the tax
+    /// accounts' transactions touch over the dates.
+    #[serde(default)]
+    pub purchases: Vec<String>,
+    /// Where sales tax, VAT or GST is kept. Leave empty for the asset and liability accounts
+    /// named for it.
+    #[serde(default)]
+    pub tax: Vec<String>,
+    /// For tax lines: each line by name, with the accounts it adds up.
+    #[serde(default)]
+    pub lines: Vec<TaxLineInput>,
     /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
     #[serde(default)]
     #[ts(optional)]
@@ -2460,6 +2492,37 @@ pub struct ReportView {
     /// For the budget report: the budget shown, and every budget to choose from.
     pub budget: Option<BudgetSummary>,
     pub budgets: Vec<BudgetSummary>,
+    /// For the sales tax summary: the accounts each role counted.
+    pub tax_accounts: Option<TaxAccounts>,
+    /// For tax lines: each line, with the accounts it adds up.
+    pub tax_lines: Vec<TaxLineView>,
+}
+
+/// A line of a tax return: its name, and the accounts it adds up, each with the accounts below
+/// it, by id or by path.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxLineInput {
+    pub name: String,
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxLineView {
+    pub name: String,
+    pub accounts: Vec<AccountRef>,
+}
+
+/// The accounts a sales tax summary counted, each with the accounts below it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxAccounts {
+    pub sales: Vec<AccountRef>,
+    pub purchases: Vec<AccountRef>,
+    pub tax: Vec<AccountRef>,
+    /// Whether they were found from the book rather than chosen.
+    pub found: bool,
 }
 
 /// What one column of figures is.
@@ -2870,6 +2933,104 @@ pub struct SavedReportView {
     pub name: String,
     pub notes: String,
     pub definition: SavedDefinition,
+}
+
+// ---------------------------------------------------------------------------------------
+// The reconciliation report
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationReportQuery {
+    /// The account, by id or by path. Leave out for the first account in the chart that has
+    /// been reconciled.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// Which of its reconciliations, by id. Leave out for the latest.
+    #[serde(default)]
+    #[ts(optional)]
+    pub reconciliation: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationReportView {
+    /// Every account that has been reconciled, in the chart's order.
+    pub accounts: Vec<AccountRef>,
+    /// The account shown; `null` where none has been reconciled.
+    pub account: Option<AccountRef>,
+    /// Its reconciliations, latest first.
+    pub reconciliations: Vec<ReconciliationChoice>,
+    /// The reconciliation shown.
+    pub report: Option<ReconciliationReport>,
+}
+
+/// A reconciliation to choose.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationChoice {
+    pub id: String,
+    pub statement_date: String,
+    /// The statement's closing balance, signed as the account reads.
+    pub closing: String,
+    /// Whether it no longer adds up.
+    pub changed: bool,
+}
+
+/// One reconciliation, set out. Every balance and amount is signed as the account reads, as its
+/// statement reads it: for a bank account, money in positive and money out negative; for a
+/// card, charges positive and payments negative.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationReport {
+    pub id: String,
+    pub statement_date: String,
+    /// The reconciled balance before it, and the statement's closing balance.
+    pub opening: String,
+    pub closing: String,
+    /// What the lines it covered added to the balance, and took off it.
+    pub added: String,
+    pub taken_off: String,
+    /// The lines it covered, in the register's order.
+    pub covered: Vec<ReconciledLine>,
+    /// What was not yet on the statement on its date: lines dated then or before that neither it
+    /// nor a reconciliation before it covered.
+    pub outstanding: Vec<ReconciledLine>,
+    /// From the statement's balance to the book's: what was not yet on the statement, adding to
+    /// the balance and taking off it, and what the statement had that the book dates later,
+    /// each as it moves the balance.
+    pub outstanding_added: String,
+    pub outstanding_taken_off: String,
+    pub booked_later: String,
+    /// The account's balance in the book at the end of the statement's date.
+    pub book_balance: String,
+    /// The statement's balance and what was outstanding, less the book's balance: nought when
+    /// they agree.
+    pub difference: String,
+    /// A line it covered has since been changed, deleted or taken out of reconciled.
+    pub changed: bool,
+    pub finished_at: String,
+    pub finished_by: String,
+    /// The file of the statement it was done against.
+    pub statement_file: Option<String>,
+    /// The bank's statement, kept as a document.
+    pub document: Option<DocumentSummary>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciledLine {
+    pub transaction_id: String,
+    pub date: String,
+    pub number: Option<String>,
+    pub description: String,
+    pub memo: String,
+    /// As the account reads it.
+    pub amount: String,
+    /// For a line not yet on the statement: the date of the later statement that covered it,
+    /// if one has.
+    pub reconciled_on: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------

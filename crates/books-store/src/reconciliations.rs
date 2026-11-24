@@ -75,6 +75,23 @@ pub struct UnreconciledSplit {
     pub state: ReconcileState,
 }
 
+/// A split a reconciliation report lists: one a reconciliation covered, or one not yet on the
+/// statement on its date.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ReportedSplit {
+    pub split: SplitId,
+    pub transaction: TransactionId,
+    pub post_date: Date,
+    pub number: Option<String>,
+    pub description: String,
+    pub memo: String,
+    /// What it did to the account, in the account's commodity, debits positive.
+    pub quantity: Amount,
+    /// For a split not yet on the statement: the statement date of the reconciliation that
+    /// covered it later, if one has.
+    pub reconciled_on: Option<Date>,
+}
+
 /// A split as reconciling checks it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SplitState {
@@ -324,17 +341,22 @@ impl Queries<'_> {
         &self,
         account: AccountId,
     ) -> Result<Vec<ReconciliationSummary>, StoreError> {
+        // Every reconciliation's lines are added up in one pass, from the account's
+        // reconciliations: they never have more lines than the account has splits.
         let sql = format!(
-            "SELECT {RECONCILIATION_COLUMNS},
-                    (SELECT COUNT(*) FROM reconciled_split l JOIN split s ON s.id = l.id
-                      WHERE l.reconciliation_id = r.id AND s.account_id = r.account_id
-                        AND s.reconcile = 'y'),
-                    (SELECT COALESCE(SUM(s.quantity), 0)
-                       FROM reconciled_split l JOIN split s ON s.id = l.id
-                      WHERE l.reconciliation_id = r.id AND s.account_id = r.account_id
-                        AND s.reconcile = 'y'),
+            "WITH standing (id, covered, total) AS (
+                 SELECT l.reconciliation_id, COUNT(*), SUM(s.quantity)
+                   FROM reconciliation c
+                  CROSS JOIN reconciled_split l ON l.reconciliation_id = c.id
+                  CROSS JOIN split s ON s.id = l.id
+                  WHERE c.account_id = ?1 AND s.account_id = c.account_id AND s.reconcile = 'y'
+                  GROUP BY l.reconciliation_id)
+             SELECT {RECONCILIATION_COLUMNS},
+                    COALESCE(g.covered, 0),
+                    COALESCE(g.total, 0),
                     (SELECT file_name FROM statement WHERE id = r.statement_id)
                FROM reconciliation r
+               LEFT JOIN standing g ON g.id = r.id
               WHERE r.account_id = ?1
               ORDER BY r.statement_date DESC, r.finished_at DESC, r.id DESC"
         );
@@ -401,6 +423,160 @@ impl Queries<'_> {
                 self.statements_where(&condition, [])
             }
         }
+    }
+}
+
+/// SQL that holds where reconciliation `r` comes no later than the one given as ?2 (its
+/// statement date), ?3 (when it was finished) and ?4 (its id): reconciliations are ordered by
+/// statement date, then by when they were finished.
+const NO_LATER: &str = "(r.statement_date < ?2
+     OR (r.statement_date = ?2 AND (r.finished_at < ?3 OR (r.finished_at = ?3 AND r.id <= ?4))))";
+
+/// SQL for the splits in account ?1, dated as `dated` says against ?2, that neither the
+/// reconciliation given as ?2, ?3 and ?4 nor an earlier one of the account covered: each row
+/// is `unreconciled` for a split not reconciled now, and `later` for one a later
+/// reconciliation covered. A split reconciled outside any reconciliation Books keeps, as a
+/// GnuCash book's splits are, counts as reconciled before any of Books' own, so these are all
+/// there are. Each kind is found through what it is, the first through the index of splits
+/// not reconciled and the second through the later reconciliations, rather than by walking
+/// every split of the account; CROSS JOIN holds SQLite to that order.
+fn not_covered(unreconciled: &str, later: &str, dated: &str) -> String {
+    format!(
+        "SELECT {unreconciled}
+           FROM split s INDEXED BY split_unreconciled
+          CROSS JOIN txn t ON t.id = s.txn_id
+          WHERE s.account_id = ?1 AND s.reconcile <> 'y' AND t.post_date {dated}
+            AND NOT EXISTS (SELECT 1 FROM reconciled_split l
+                              JOIN reconciliation r ON r.id = l.reconciliation_id
+                             WHERE l.id = s.id AND r.account_id = ?1 AND {NO_LATER})
+         UNION ALL
+         SELECT {later}
+           FROM reconciliation r
+          CROSS JOIN reconciled_split l ON l.reconciliation_id = r.id
+          CROSS JOIN split s ON s.id = l.id
+          CROSS JOIN txn t ON t.id = s.txn_id
+          WHERE r.account_id = ?1 AND s.account_id = ?1 AND s.reconcile = 'y'
+            AND t.post_date {dated} AND NOT {NO_LATER}"
+    )
+}
+
+fn read_reported(row: &Row<'_>) -> Result<ReportedSplit, StoreError> {
+    let split: String = row.get(0)?;
+    let transaction: String = row.get(1)?;
+    let date: String = row.get(2)?;
+    let later: Option<String> = row.get(7)?;
+    Ok(ReportedSplit {
+        split: parse(&split, "split id")?,
+        transaction: parse(&transaction, "transaction id")?,
+        post_date: parse(&date, "posting date")?,
+        number: row.get(3)?,
+        description: row.get(4)?,
+        memo: row.get(5)?,
+        quantity: Amount::from_minor(row.get(6)?),
+        reconciled_on: later
+            .as_deref()
+            .map(|date| parse(date, "statement date"))
+            .transpose()?,
+    })
+}
+
+impl Queries<'_> {
+    /// The accounts that have been reconciled.
+    pub fn reconciled_accounts(&self) -> Result<Vec<AccountId>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT DISTINCT account_id FROM reconciliation")?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let account: String = row.get(0)?;
+            found.push(parse(&account, "account id")?);
+        }
+        Ok(found)
+    }
+
+    /// The splits a reconciliation covered that are still in its account, in register order.
+    pub fn covered_splits(
+        &self,
+        reconciliation: &ReconciliationRow,
+    ) -> Result<Vec<ReportedSplit>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT s.id, s.txn_id, t.post_date, t.number, t.description, s.memo, s.quantity,
+                    NULL
+               FROM reconciled_split l
+               JOIN split s ON s.id = l.id
+               JOIN txn t ON t.id = s.txn_id
+              WHERE l.reconciliation_id = ?1 AND s.account_id = ?2
+              ORDER BY t.post_date, t.entered_at, s.txn_id, s.position",
+        )?;
+        let mut rows = statement.query([
+            reconciliation.id.to_string(),
+            reconciliation.account.to_string(),
+        ])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_reported(row)?);
+        }
+        Ok(found)
+    }
+
+    /// What was not yet on the statement on a reconciliation's date: the splits in its account
+    /// dated on or before it that neither it nor an earlier reconciliation covered, with the
+    /// date of the later one that did, where one has.
+    pub fn outstanding_splits(
+        &self,
+        reconciliation: &ReconciliationRow,
+    ) -> Result<Vec<ReportedSplit>, StoreError> {
+        // Ordered as the register orders them: by date, when entered, transaction and place.
+        let sql = format!(
+            "{} ORDER BY 3, 9, 2, 10",
+            not_covered(
+                "s.id, s.txn_id, t.post_date, t.number, t.description, s.memo, s.quantity,
+                 (SELECT r.statement_date FROM reconciled_split l
+                    JOIN reconciliation r ON r.id = l.reconciliation_id
+                   WHERE l.id = s.id AND r.account_id = ?1),
+                 t.entered_at, s.position",
+                "s.id, s.txn_id, t.post_date, t.number, t.description, s.memo, s.quantity,
+                 r.statement_date, t.entered_at, s.position",
+                "<= ?2",
+            )
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query(params![
+            reconciliation.account.to_string(),
+            reconciliation.statement_date.to_string(),
+            reconciliation.finished_at.to_string(),
+            reconciliation.id.to_string(),
+        ])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_reported(row)?);
+        }
+        Ok(found)
+    }
+
+    /// What the splits covered by a reconciliation or an earlier one, but dated after its
+    /// statement date in the book, add up to: on the statement, booked later.
+    pub fn covered_after(&self, reconciliation: &ReconciliationRow) -> Result<Amount, StoreError> {
+        // Everything dated after the statement, from the kept monthly totals, less what neither
+        // it nor an earlier reconciliation covered: those are few, where the splits dated after
+        // an old statement are most of the account's.
+        let sql = format!(
+            "SELECT COALESCE((SELECT SUM(quantity) FROM account_month WHERE account_id = ?1), 0),
+                    COALESCE((SELECT SUM(q) FROM ({})), 0)",
+            not_covered("s.quantity AS q", "s.quantity", "> ?2"),
+        );
+        let (all, open): (i64, i64) = self.conn.prepare_cached(&sql)?.query_row(
+            params![
+                reconciliation.account.to_string(),
+                reconciliation.statement_date.to_string(),
+                reconciliation.finished_at.to_string(),
+                reconciliation.id.to_string(),
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let before = self.balance_on(reconciliation.account, reconciliation.statement_date)?;
+        Ok(Amount::from_minor(all - before.minor() - open))
     }
 }
 

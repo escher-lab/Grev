@@ -10,6 +10,7 @@ import type {
   ReportQuery,
   ReportRow,
   ReportView,
+  TaxLineInput,
 } from "../../engine";
 import { formatDate } from "../../format/entry";
 import type { Translate } from "../../i18n";
@@ -45,6 +46,35 @@ export interface ReportSearch {
   view?: "chart";
   /** The saved report shown, by id. */
   saved?: string;
+  /** For sales tax: the accounts each role counts, by id, comma between. */
+  sales?: string;
+  purchases?: string;
+  tax?: string;
+  /** For tax lines: each line's name, and the accounts it adds up by id. */
+  lines?: TaxLineInput[];
+}
+
+/** Tax lines as an address holds them, checked. */
+function readLines(value: unknown): TaxLineInput[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const lines = value.flatMap((line): TaxLineInput[] => {
+    if (line === null || typeof line !== "object") {
+      return [];
+    }
+    const { name, accounts } = line as Record<string, unknown>;
+    if (typeof name !== "string" || !Array.isArray(accounts)) {
+      return [];
+    }
+    return [
+      {
+        name,
+        accounts: accounts.filter((account): account is string => typeof account === "string"),
+      },
+    ];
+  });
+  return lines.length > 0 ? lines : undefined;
 }
 
 const isDate = (value: unknown): value is string =>
@@ -60,6 +90,10 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
   const budget = text(search.budget);
   const cash = text(search.cash);
   const saved = text(search.saved);
+  const sales = text(search.sales);
+  const purchases = text(search.purchases);
+  const tax = text(search.tax);
+  const lines = readLines(search.lines);
   return {
     ...(preset ? { preset } : {}),
     ...(isDate(search.from) ? { from: search.from } : {}),
@@ -75,6 +109,10 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
     ...(cash ? { cash } : {}),
     ...(search.view === "chart" ? { view: "chart" as const } : {}),
     ...(saved ? { saved } : {}),
+    ...(sales ? { sales } : {}),
+    ...(purchases ? { purchases } : {}),
+    ...(tax ? { tax } : {}),
+    ...(lines ? { lines } : {}),
   };
 }
 
@@ -91,6 +129,10 @@ export function reportSearchOf(query: ReportQuery): ReportSearch {
     ...(query.filter ? { q: query.filter } : {}),
     ...(query.budget ? { budget: query.budget } : {}),
     ...(query.cash.length > 0 ? { cash: query.cash.join(",") } : {}),
+    ...(query.sales.length > 0 ? { sales: query.sales.join(",") } : {}),
+    ...(query.purchases.length > 0 ? { purchases: query.purchases.join(",") } : {}),
+    ...(query.tax.length > 0 ? { tax: query.tax.join(",") } : {}),
+    ...(query.lines.length > 0 ? { lines: query.lines } : {}),
   };
 }
 
@@ -108,6 +150,10 @@ export function queryOf(report: string, search: ReportSearch, day: string): Repo
     filter: search.q?.trim() ?? "",
     cash: search.cash ? search.cash.split(",") : [],
     ...(search.budget ? { budget: search.budget } : {}),
+    sales: search.sales ? search.sales.split(",") : [],
+    purchases: search.purchases ? search.purchases.split(",") : [],
+    tax: search.tax ? search.tax.split(",") : [],
+    lines: search.lines ?? [],
     today: day,
   };
 }
@@ -126,7 +172,7 @@ export function datesOf(t: Translate, view: ReportView, locale: string): string 
 /** A row's name: a section's, a line's, a total's, or an account's own. */
 export function rowName(t: Translate, view: ReportView, row: ReportRow): string {
   if (row.account) {
-    return view.layout === "debit_credit"
+    return view.layout === "debit_credit" || view.layout === "lines"
       ? row.account.path
       : (row.account.path.split(":").pop() ?? row.account.path);
   }

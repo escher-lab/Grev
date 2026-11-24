@@ -4,6 +4,7 @@
 mod definitions;
 mod explore;
 mod figures;
+mod reconciliation;
 mod saved;
 mod statement;
 pub(crate) mod tree;
@@ -12,7 +13,9 @@ use books_domain::YearStart;
 
 pub(crate) use figures::Rules;
 
-use crate::api::{CommandResult, ReportEntry, ReportMeasure, ReportsView, SetYearStart};
+use crate::api::{
+    CommandResult, ReportEntry, ReportGroup, ReportMeasure, ReportsView, SetYearStart,
+};
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
 
@@ -29,6 +32,10 @@ impl App {
                     measure: match definition.measure {
                         definitions::Measure::Balance => ReportMeasure::Balance,
                         definitions::Measure::Flow => ReportMeasure::Flow,
+                    },
+                    group: match definition.group {
+                        definitions::Group::Statements => ReportGroup::Statements,
+                        definitions::Group::Tax => ReportGroup::Tax,
                     },
                 })
                 .collect(),

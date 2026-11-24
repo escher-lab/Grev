@@ -2362,3 +2362,73 @@ a.ranked-row:hover .ranked-name {
   border: var(--border-width) solid var(--border);
   margin: 0 calc(-1 * var(--border-width)) calc(-1 * var(--border-width)) 0;
 }
+
+/* --- the reconciliation report ---------------------------------------------------------- */
+
+/* Each part stands apart from the one above it, and every table is one reading width, so the
+ * figures of each line up at the same edge, close to their words. */
+.reconciliation-section {
+  margin-block-start: var(--space-8);
+}
+.reconciliation-section h2 {
+  margin-block-end: var(--space-3);
+}
+.reconciliation-page .table,
+.reconciliation-page .report-table.reconciliation-summary {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 52rem;
+  /* The surface the names are held on, under the figures too. */
+  background: var(--surface);
+}
+.reconciliation-page .reconciliation-lines td:first-child,
+.reconciliation-page .reconciliation-lines th:first-child,
+.reconciliation-page .reconciliation-lines .num {
+  inline-size: 1%;
+  white-space: nowrap;
+}
+.reconciliation-status .status {
+  font-size: var(--text-lg);
+}
+
+/* --- tax summaries ------------------------------------------------------------------------ */
+
+/* Each group of accounts to tick is named in the strong weight, and stands apart. */
+.tax-choices {
+  margin-block-start: var(--space-5);
+}
+.tax-choices legend {
+  padding: 0;
+  margin-block-end: var(--space-2);
+  font-weight: var(--weight-strong);
+}
+
+/* A tax line: its name and the way to remove it on one line, then the accounts it adds up.
+ * Each line is divided from the next by a hairline. */
+.tax-lines-form {
+  display: grid;
+  gap: var(--space-5);
+  align-content: start;
+}
+.tax-line {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--border-width) solid var(--border);
+}
+.tax-line-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+.tax-line-head .field {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+.tax-line .tax-choices {
+  margin-block-start: var(--space-2);
+}
+.tax-lines-form > .btn {
+  justify-self: start;
+}

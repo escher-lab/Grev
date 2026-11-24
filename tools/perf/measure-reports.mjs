@@ -1,8 +1,8 @@
 // Times the reports' answers from the engine itself, over the development server: the
 // Overview, each standard statement, statements by month and compared, filtered statements
 // over a year and over the whole history, explorations over a year and over the whole
-// history, the register of Expenses with every account below it, and statements made into
-// PDFs, workbooks and CSV files.
+// history, the register of Expenses with every account below it, sales tax, tax lines and the
+// reconciliation report, and statements made into PDFs, workbooks and CSV files.
 //
 //   1. books sample <dir> --spread            a household book of about 100,000 transactions
 //   2. books serve <dir> --port 4329          an optimized build of the command line
@@ -131,6 +131,36 @@ const last = Math.max(0, first.answer.matchCount - 200);
 for (const offset of [0, Math.floor(last / 2), last]) {
   timings.expensesRegister.pages.push((await call("/query", expenses(offset))).ms);
 }
+
+// Reconciliation and tax: sales tax with its accounts found from the book, by quarter over a
+// year, by month over two years and by year over eight; tax lines over a year, one adding up
+// all income and one all spending; and the reconciliation report, of the latest
+// reconciliation and of the first, whose later ones are most of the account's history.
+timings.salesTax = {
+  "a year by quarter": await thrice(report("sales-tax", { preset: "last_year", by: "quarter" })),
+  "two years by month": await thrice(
+    report("sales-tax", { from: `${year - 1}-01-01`, to: `${year}-12-31`, by: "month" }),
+  ),
+  "eight years by year": await thrice(
+    report("sales-tax", { from: `${year - 7}-01-01`, to: today, by: "year" }),
+  ),
+};
+timings.taxLines = await thrice(
+  report("tax-lines", {
+    preset: "last_year",
+    lines: [
+      { name: "Income", accounts: ["Income"] },
+      { name: "Spending", accounts: ["Expenses"] },
+    ],
+  }),
+);
+const reconciled = (await call("/query", { type: "reconciliationReport" })).answer;
+const oldest = reconciled.reconciliations.at(-1);
+timings.reconciliation = {
+  reconciliations: reconciled.reconciliations.length,
+  latest: await thrice({ type: "reconciliationReport" }),
+  first: await thrice({ type: "reconciliationReport", reconciliation: oldest.id }),
+};
 
 // Files: a statement made into a PDF, a workbook and a CSV file. The printed form is put
 // together here plainly, as the interface puts it together in its own words.
