@@ -19,8 +19,9 @@ transactions behind it, an Explorer adds transactions up by whatever they are gr
 reconciliation can be set out long after it was done, sales tax and the lines of a tax return
 are summed from accounts you choose, any report can be saved by name, and any of them, or a
 register, saves as a PDF, an Excel workbook or a CSV file. Other programs can read the ledger
-through documented views. Investments are under way: securities are records of their own, and
-a history of prices and exchange rates is kept, typed, read from a file or brought from GnuCash.
+through documented views. Investments are under way: securities are records of their own, a
+history of prices and exchange rates is kept, typed, read from a file or brought from GnuCash,
+and trades are entered through a guide, with lots and gains worked out from them.
 
 ## How it is built
 
@@ -400,6 +401,38 @@ needs the security chosen, and the preview says which lines would be left out an
 is taken, never an adjusted close. A currency a file names that the book lacks comes in with
 its prices.
 
+### Trades and lots
+
+A trade is entered in a drawer opened from the register of the account that holds the
+security: a purchase, a sale, a dividend paid in money or reinvested, capital returned, a
+position held from before the book began (with the day its shares were bought), or shares
+moved to another account. Each becomes one ordinary transaction that balances, marked with
+what it was, and the drawer shows that transaction as the figures are typed, before anything
+is saved: for a sale, which lots it takes, what they cost, what they bring and the gain. Fees
+add to what shares cost and come off what a sale brings. Tax withheld from a dividend goes to an
+account of its own, and a dividend leaves a line of nothing in the security's account, so its
+register shows it. A saved trade opens again in the drawer from its row, as it was entered, and
+says so if it was changed in the register since.
+
+Lots are not stored: they are worked out from the transactions whenever they are wanted, and
+kept until the book changes. Each purchase opens a lot. A sale takes from the lots by the
+account's way of working out cost: the oldest shares first unless the book or the account
+says otherwise, the newest first, every share at the average cost (with each lot keeping its
+date), or the lots chosen for the sale, the rest from the oldest. Moved shares keep their lots'
+dates and cost. Capital returned lowers what the shares cost, and beyond that is a gain. A sale
+typed by hand, or brought from GnuCash, counts the same way, and a gain posted beside it to an
+account marked as receiving gains is part of what it brought. A trade that would give up more
+shares than the account holds on its date is refused, and one dated before a later sale says
+when it would leave that sale short. `books verify` checks that every account's lots add up to
+the shares it holds.
+
+The register of an account holding a security shows each trade's kind in words, the shares,
+the price, the value in the trade's currency and the shares held after it, below the shares
+held, what they cost, what they are worth at the latest price and the gain not yet taken. The
+investment settings set how the book and each account work out cost, the tax rules (the United
+States': short and long term arrive in the next stage), which accounts are taxed later or never,
+and which income accounts receive gains.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -549,6 +582,33 @@ statement by month over two years took 65 ms from the command line. One asked fo
 comes back sooner, from what Typst kept. Typst makes each program that sets PDFs about 41 MB
 larger: the optimized command line is 63 MB, against 20 MB without it.
 
+### Investments
+
+On a made-up book of 98,592 transactions over ten years, with 60 securities held in 63
+accounts, 13,948 trades, 2,038 lots chosen for sales and 161,800 prices (`books sample
+--spread --years 10 --transactions 85000 --investments --securities 60`), the optimized build,
+each a whole round trip over the development server with `tools/perf/measure-investments.mjs`:
+
+| What                                                | Measured                 |
+| --------------------------------------------------- | ------------------------ |
+| Every holding, its lots worked out after a change   | 84 to 100 ms             |
+| Every holding again, until the book changes         | 1 ms                     |
+| A trade's preview, a purchase or a sale             | 4 to 5 ms                |
+| Saving a trade, once its preview is shown           | 7 to 13 ms               |
+| A security's register, a page of 200 rows           | 2 to 4 ms                |
+| One account's lots and sales                        | 3 to 5 ms                |
+| Every lot and sale in the book                      | 130 to 145 ms            |
+| The securities, and every price list's latest       | 11 to 13 ms, 10 to 11 ms |
+| One security's prices over ten years                | 10 to 22 ms              |
+| Upgrading the 100,000-transaction book to schema 14 | 0.2 s, once              |
+
+A trade's preview and its saving read only that security's own history. The first answer
+after the book has sat unread for hours waits on the disk: the holdings' first took 16.8 s,
+once, on a book just made and left for two hours, and 0.17 s when the computer had read it
+lately. Such a book takes 366 MB on disk. Each price takes about 310 bytes, and about 0.7 KB
+with its share of the change history: the 161,800 prices about 115 MB of it. The upgrade was
+timed on a copy of the 100,000-transaction book above, from milestone 4's schema.
+
 ## Working on it
 
 You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build tools.
@@ -691,6 +751,31 @@ cargo run -p books-cli -- prices ./my-book NWT --from 2026-11-01
 A security is named by its symbol, or as `EXCHANGE:SYMBOL` where two exchanges list it.
 `import-prices` reads a CSV file of a date and a price on each line, with the security and the
 currency where the file names them; `--security` and `--currency` say what the file does not.
+
+Trades and lots from a terminal:
+
+```
+cargo run -p books-cli -- trade ./my-book buy --account Brokerage:NWT --shares 10 --price 150 --fees 4.95 --cash Brokerage:Cash
+cargo run -p books-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --preview
+cargo run -p books-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --lot LOT-ID=4
+cargo run -p books-cli -- trade ./my-book dividend --account Brokerage:NWT --total 12.50 --cash Brokerage:Cash --income Dividends
+cargo run -p books-cli -- trade ./my-book reinvest --account Brokerage:NWT --shares 0.065 --price 192 --income Dividends
+cargo run -p books-cli -- trade ./my-book opening --account Brokerage:NWT --shares 100 --total 5000 --cash "Opening balances" --acquired 2015-06-03
+cargo run -p books-cli -- trade ./my-book move --account Brokerage:NWT --shares 5 --to "Other broker:NWT"
+cargo run -p books-cli -- holdings ./my-book
+cargo run -p books-cli -- lots ./my-book --account Brokerage:NWT
+cargo run -p books-cli -- investing ./my-book --cost-basis fifo --tax-rules us
+cargo run -p books-cli -- investing ./my-book --account Brokerage:NWT --cost-basis chosen
+cargo run -p books-cli -- sample ./invest-book --spread --years 3 --investments --securities 8
+```
+
+`trade` takes the kind first, then what that kind needs; `--preview` shows the transaction it
+would make, and for a sale the lots it takes and the gain, without saving it. `--lot` chooses
+a lot by the id `lots` shows, for an account that chooses its lots. `investing` with nothing
+to change shows how cost is worked out; `--account` changes one account, and `--cost-basis
+book` gives it back to the book's way. `sample --investments` adds a brokerage, a second broker,
+an IRA holding two funds at their average cost, and a share listed in euros, with a price for
+every working day.
 
 ### Notes
 

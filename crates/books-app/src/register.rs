@@ -13,7 +13,8 @@
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, AmountError, CommodityId, Date, ReconcileState, Scale, TransactionId,
+    AccountId, Amount, AmountError, CommodityId, CommodityKind, Date, ReconcileState, Scale,
+    TransactionId,
 };
 use books_store::{AccountRow, Queries, RegisterEntry, StoredTransaction};
 
@@ -436,6 +437,12 @@ impl App {
             } else {
                 Some(index.commodity(entry.commodity)?)
             };
+            let holds = own.unwrap_or(&commodity);
+            let traded = if holds.kind == CommodityKind::Currency {
+                None
+            } else {
+                Some(self.traded(stored, holds, index.commodity(stored.currency)?)?)
+            };
             rows.push(RegisterRow {
                 transaction_id: stored.transaction.to_string(),
                 index: position as u32,
@@ -456,6 +463,10 @@ impl App {
                     path: index.path_of(entry.account).unwrap_or_default().to_owned(),
                 }),
                 commodity: own.map(CommodityView::from),
+                value: traded.as_ref().map(|traded| traded.value.clone()),
+                value_currency: traded.as_ref().map(|traded| traded.currency.clone()),
+                price: traded.as_ref().and_then(|traded| traded.price.clone()),
+                trade: traded.and_then(|traded| traded.kind),
             });
         }
 

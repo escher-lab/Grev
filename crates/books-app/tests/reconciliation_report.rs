@@ -356,6 +356,7 @@ fn the_spread_sample_reconciles_checking_month_by_month_and_each_adds_up() {
             years: 1,
             seed: 7,
             until: books_domain::Date::constant(2026, 11, 20),
+            securities: 0,
         },
         identity,
         Box::<TestEnvironment>::default(),

@@ -33,9 +33,10 @@ import type {
   RegisterView,
 } from "../../engine";
 import { toEngineError } from "../../engine";
-import { formatAmount, readerLocale } from "../../format/amount";
+import { formatAmount, formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { type Translate, useT } from "../../i18n";
+import { tradeWord } from "../investments/TradeDrawer";
 import { ALONE, type RegisterScope, useRegisterRows } from "./data";
 import { draftFromView, emptyDraft } from "./draft";
 import { Editor, type EditorHandle, type EditorState, type FieldName, StateMark } from "./Editor";
@@ -66,6 +67,8 @@ export function RegisterTable(props: {
   accounts: readonly AccountView[];
   onAnnounce: (text: string) => void;
   onShowTransaction: (id: string) => void;
+  /** For an account holding a security: opens a trade, to change it. */
+  onOpenTrade?: (id: string) => void;
 }) {
   const { view, filter } = props;
   const account = view.account;
@@ -81,7 +84,10 @@ export function RegisterTable(props: {
   // register: here a row opens in full, and nothing new is entered.
   const sub = view.subaccounts;
   const scope = props.scope ?? ALONE;
-  const columns = sub ? 9 : 8;
+  // An account holding a security shows its trades: shares, price and value, and the shares
+  // held after each. Trades are entered and changed in the trade drawer, not in the row.
+  const trading = account.commodity.kind !== "currency" && !sub;
+  const columns = trading ? 8 : sub ? 9 : 8;
 
   const postable = useMemo(
     () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
@@ -89,7 +95,7 @@ export function RegisterTable(props: {
   );
   const dataCount = view.matchCount;
   // A placeholder only groups other accounts, so nothing is entered in its register.
-  const entryIndex = account.placeholder || sub ? null : dataCount;
+  const entryIndex = account.placeholder || sub || trading ? null : dataCount;
   const count = dataCount + (entryIndex === null ? 0 : 1);
 
   // --- what is open, and where the cursor is -----------------------------------------
@@ -177,6 +183,17 @@ export function RegisterTable(props: {
     }
   }, [entry.generation]);
 
+  // A trade is entered in its drawer, not on a line here; once one is saved, the list
+  // follows it to the bottom, where the latest are.
+  const counted = useRef(dataCount);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the count grows.
+  useLayoutEffect(() => {
+    if (trading && dataCount > counted.current && counted.current > 0) {
+      virtualizer.scrollToIndex(dataCount - 1, { align: "end" });
+    }
+    counted.current = dataCount;
+  }, [dataCount]);
+
   const items = virtualizer.getVirtualItems();
   const rowAt = useRegisterRows(
     account.id,
@@ -257,6 +274,15 @@ export function RegisterTable(props: {
       return;
     }
     if (!(await leaveEdit())) {
+      return;
+    }
+    if (trading) {
+      setActive(index);
+      if (row.trade !== null && props.onOpenTrade) {
+        props.onOpenTrade(row.transactionId);
+      } else {
+        props.onShowTransaction(row.transactionId);
+      }
       return;
     }
     if (!row.simple || sub) {
@@ -496,6 +522,20 @@ export function RegisterTable(props: {
         />
       );
     }
+    if (trading) {
+      return (
+        <TradeRowBody
+          key={String(key)}
+          index={index}
+          row={rowAt(index)}
+          selected={index === activeIndex}
+          commodity={account.commodity}
+          locale={locale}
+          columns={columns}
+          measureRef={virtualizer.measureElement}
+        />
+      );
+    }
     return (
       <RowBody
         key={String(key)}
@@ -533,7 +573,7 @@ export function RegisterTable(props: {
   return (
     <div className="register-scroll" ref={scrollRef} data-scroll-root="">
       <table
-        className="table register-table"
+        className={trading ? "table register-table register-trading" : "table register-table"}
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard,
         // as in the WAI-ARIA data grid pattern.
@@ -546,35 +586,69 @@ export function RegisterTable(props: {
         onClick={onClick}
         onDoubleClick={onDoubleClick}
       >
-        <colgroup>
-          <col className="col-date" />
-          <col className="col-number" />
-          <col className="col-description" />
-          {sub && <col className="col-account" />}
-          <col className="col-account" />
-          <col className="col-status" />
-          <col className="col-figure" />
-          <col className="col-figure" />
-          <col className="col-balance" />
-        </colgroup>
+        {trading ? (
+          <colgroup>
+            <col className="col-date" />
+            <col className="col-trade" />
+            <col className="col-description" />
+            <col className="col-status" />
+            <col className="col-figure" />
+            <col className="col-figure" />
+            <col className="col-value" />
+            <col className="col-balance" />
+          </colgroup>
+        ) : (
+          <colgroup>
+            <col className="col-date" />
+            <col className="col-number" />
+            <col className="col-description" />
+            {sub && <col className="col-account" />}
+            <col className="col-account" />
+            <col className="col-status" />
+            <col className="col-figure" />
+            <col className="col-figure" />
+            <col className="col-balance" />
+          </colgroup>
+        )}
         <thead ref={headRef}>
-          <tr aria-rowindex={1}>
-            <th scope="col">{t("register.column.date")}</th>
-            <th scope="col">{t("register.column.number")}</th>
-            <th scope="col">{t("register.column.description")}</th>
-            {sub && <th scope="col">{t("register.column.own")}</th>}
-            <th scope="col">{t("register.column.account")}</th>
-            <th scope="col">{t("register.column.status")}</th>
-            <th scope="col" className="num">
-              {t(names.debit)}
-            </th>
-            <th scope="col" className="num">
-              {t(names.credit)}
-            </th>
-            <th scope="col" className="num">
-              {t("register.column.balance")}
-            </th>
-          </tr>
+          {trading ? (
+            <tr aria-rowindex={1}>
+              <th scope="col">{t("register.column.date")}</th>
+              <th scope="col">{t("register.column.trade")}</th>
+              <th scope="col">{t("register.column.description")}</th>
+              <th scope="col">{t("register.column.status")}</th>
+              <th scope="col" className="num">
+                {t("register.column.shares")}
+              </th>
+              <th scope="col" className="num">
+                {t("register.column.price")}
+              </th>
+              <th scope="col" className="num">
+                {t("register.column.value")}
+              </th>
+              <th scope="col" className="num">
+                {t("register.column.held")}
+              </th>
+            </tr>
+          ) : (
+            <tr aria-rowindex={1}>
+              <th scope="col">{t("register.column.date")}</th>
+              <th scope="col">{t("register.column.number")}</th>
+              <th scope="col">{t("register.column.description")}</th>
+              {sub && <th scope="col">{t("register.column.own")}</th>}
+              <th scope="col">{t("register.column.account")}</th>
+              <th scope="col">{t("register.column.status")}</th>
+              <th scope="col" className="num">
+                {t(names.debit)}
+              </th>
+              <th scope="col" className="num">
+                {t(names.credit)}
+              </th>
+              <th scope="col" className="num">
+                {t("register.column.balance")}
+              </th>
+            </tr>
+          )}
         </thead>
         {dataCount === 0 && (
           <tbody>
@@ -703,6 +777,82 @@ const RowBody = memo(function RowBody(props: {
         </td>
         <td data-field="credit" className={props.money ? "num neg" : "num"}>
           {!zero && shown.negative && shown.magnitude}
+        </td>
+        <td className="num">
+          <Figure amount={row.balance} commodity={props.commodity} />
+        </td>
+      </tr>
+    </tbody>
+  );
+});
+
+/**
+ * One transaction of an account holding a security: the kind of trade, the shares it moved,
+ * at what price, what they were worth in the trade's currency, and the shares held after.
+ */
+const TradeRowBody = memo(function TradeRowBody(props: {
+  index: number;
+  row: RegisterRow | undefined;
+  selected: boolean;
+  commodity: CommodityView;
+  locale: string;
+  columns: number;
+  measureRef: (element: HTMLTableSectionElement | null) => void;
+}) {
+  const t = useT();
+  const { row, index, locale } = props;
+  const rowProps = {
+    "data-row-index": index,
+    "aria-rowindex": index + 2,
+    "aria-selected": props.selected,
+    tabIndex: props.selected ? 0 : -1,
+  };
+  if (!row) {
+    return (
+      <tbody ref={props.measureRef} data-index={index}>
+        <tr className="register-row" aria-busy="true" {...rowProps}>
+          <td colSpan={props.columns} className="muted">
+            {t("register.loadingRow")}
+          </td>
+        </tr>
+      </tbody>
+    );
+  }
+  const moved = !/^-?0*\.?0*$/.test(row.amount);
+  return (
+    <tbody ref={props.measureRef} data-index={index}>
+      <tr className="register-row" {...rowProps}>
+        <td data-field="date">{formatDate(row.date, locale)}</td>
+        <td className="register-text">
+          {row.trade ? (
+            tradeWord(t, row.trade)
+          ) : (
+            <span className="muted">{t("register.trade.typed")}</span>
+          )}
+        </td>
+        <td data-field="description" className="register-text">
+          {row.description}
+          {row.memo && <span className="muted"> · {row.memo}</span>}
+          {row.documents > 0 && (
+            <span className="register-clip">
+              <Icon name="paperclip" size={16} />
+              <span className="sr-only">, {t("register.documents", { count: row.documents })}</span>
+            </span>
+          )}
+        </td>
+        <td className="register-state">
+          <StateCell state={row.state} />
+        </td>
+        <td className="num">
+          {moved && <Figure amount={row.amount} commodity={props.commodity} />}
+        </td>
+        <td className="num">
+          {moved && row.price !== null && formatDecimal(row.price, locale).text}
+        </td>
+        <td className="num">
+          {row.value !== null && row.valueCurrency !== null && (
+            <Figure amount={row.value} commodity={row.valueCurrency} showCode />
+          )}
         </td>
         <td className="num">
           <Figure amount={row.balance} commodity={props.commodity} />

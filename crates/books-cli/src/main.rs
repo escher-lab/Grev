@@ -37,6 +37,7 @@ mod invest;
 mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
+mod trades;
 
 #[derive(Parser)]
 #[command(
@@ -218,6 +219,13 @@ enum Commands {
         /// With --spread, over how many years, ending today.
         #[arg(long, default_value_t = 8, requires = "spread")]
         years: u16,
+        /// With --spread, invest too: a brokerage, an IRA and a share listed in euros, with
+        /// their trades and a price for every working day.
+        #[arg(long, requires = "spread")]
+        investments: bool,
+        /// With --investments, how many securities, from 4.
+        #[arg(long, default_value_t = 8, requires = "investments")]
+        securities: u16,
     },
     /// List an account's transactions with the balance after each.
     Register {
@@ -574,6 +582,90 @@ enum Commands {
         #[arg(long)]
         preview: bool,
     },
+    /// Enter a trade: buy, sell, dividend, reinvest, return-of-capital, opening or move.
+    Trade {
+        dir: PathBuf,
+        #[arg(value_enum)]
+        kind: TradeKindArgument,
+        /// The account holding the security.
+        #[arg(long)]
+        account: String,
+        /// The day, as YYYY-MM-DD. Defaults to today.
+        #[arg(long)]
+        date: Option<String>,
+        /// How many shares.
+        #[arg(long)]
+        shares: Option<String>,
+        /// The price of one share. Give this or --total.
+        #[arg(long)]
+        price: Option<String>,
+        /// The money before fees: what shares cost or brought, a dividend before tax, the
+        /// capital returned, or what a position held from before the book began cost.
+        #[arg(long)]
+        total: Option<String>,
+        /// Fees and commission: added to a purchase's cost, taken from a sale's proceeds.
+        #[arg(long)]
+        fees: Option<String>,
+        /// The account the money comes from or goes to; for an opening position, the equity
+        /// account it is set against.
+        #[arg(long)]
+        cash: Option<String>,
+        /// For a dividend, paid or reinvested: the income account.
+        #[arg(long)]
+        income: Option<String>,
+        /// For a dividend: tax withheld from it.
+        #[arg(long)]
+        withheld: Option<String>,
+        /// For a dividend: the account the tax withheld goes to.
+        #[arg(long)]
+        withheld_account: Option<String>,
+        /// For a move: the account the shares go to.
+        #[arg(long = "to")]
+        to_account: Option<String>,
+        /// For an opening position: when the shares were bought, as YYYY-MM-DD.
+        #[arg(long)]
+        acquired: Option<String>,
+        /// For a sale from an account that chooses its lots: a lot, by the id `books lots`
+        /// shows, and how many of its shares. Give it once for each lot.
+        #[arg(long = "lot", value_name = "LOT=SHARES")]
+        lots: Vec<String>,
+        /// The transaction's description. One is made from the trade if left out.
+        #[arg(long, short)]
+        description: Option<String>,
+        #[arg(long)]
+        memo: Option<String>,
+        /// Only show what the trade would be.
+        #[arg(long)]
+        preview: bool,
+    },
+    /// List the lots each account holding a security has, and what each sale took.
+    Lots {
+        dir: PathBuf,
+        /// One account only.
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// List what each account holding a security holds, with its cost and value.
+    Holdings { dir: PathBuf },
+    /// Show or change how cost is worked out, the tax rules, and what accounts are for.
+    Investing {
+        dir: PathBuf,
+        /// The account to change. Leave out to change the book's own settings.
+        #[arg(long)]
+        account: Option<String>,
+        /// fifo, lifo, average or chosen; for an account, also book, to take the book's.
+        #[arg(long)]
+        cost_basis: Option<String>,
+        /// For the book: none, or us for the United States'.
+        #[arg(long)]
+        tax_rules: Option<String>,
+        /// For an account: taxable, deferred (as an IRA) or exempt (as a Roth IRA).
+        #[arg(long)]
+        tax: Option<String>,
+        /// For an income account: gains, when realized gains are posted to it, or none.
+        #[arg(long)]
+        role: Option<String>,
+    },
     /// Serve a book to the interface over a local port. For development and tests only.
     #[cfg(feature = "dev-server")]
     Serve {
@@ -589,6 +681,33 @@ enum Commands {
     /// output. The program starts it itself; a person has no need to.
     #[command(hide = true)]
     ReadDocuments,
+}
+
+/// The kinds of trade `books trade` enters.
+#[derive(Clone, Copy, ValueEnum)]
+enum TradeKindArgument {
+    Buy,
+    Sell,
+    Dividend,
+    Reinvest,
+    ReturnOfCapital,
+    Opening,
+    Move,
+}
+
+impl From<TradeKindArgument> for books_app::api::TradeKind {
+    fn from(kind: TradeKindArgument) -> Self {
+        use books_app::api::TradeKind;
+        match kind {
+            TradeKindArgument::Buy => TradeKind::Buy,
+            TradeKindArgument::Sell => TradeKind::Sell,
+            TradeKindArgument::Dividend => TradeKind::Dividend,
+            TradeKindArgument::Reinvest => TradeKind::Reinvest,
+            TradeKindArgument::ReturnOfCapital => TradeKind::ReturnOfCapital,
+            TradeKindArgument::Opening => TradeKind::Opening,
+            TradeKindArgument::Move => TradeKind::Move,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1173,6 +1292,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             seed,
             spread: true,
             years,
+            investments,
+            securities,
         } => {
             let started = std::time::Instant::now();
             App::create_spread_sample(
@@ -1182,6 +1303,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     years: *years,
                     seed: *seed,
                     until: jiff::ZonedDateTime::now().date(),
+                    securities: if *investments {
+                        (*securities).max(4)
+                    } else {
+                        0
+                    },
                 },
                 identity()?,
             )?;
@@ -1661,6 +1787,68 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             security.as_deref(),
             currency.as_deref(),
             *preview,
+        )?,
+        Commands::Trade {
+            dir,
+            kind,
+            account,
+            date,
+            shares,
+            price,
+            total,
+            fees,
+            cash,
+            income,
+            withheld,
+            withheld_account,
+            to_account,
+            acquired,
+            lots,
+            description,
+            memo,
+            preview,
+        } => trades::trade(
+            dir,
+            json,
+            &trades::TradeArguments {
+                kind: (*kind).into(),
+                account,
+                date: date.as_deref(),
+                shares: shares.as_deref(),
+                price: price.as_deref(),
+                total: total.as_deref(),
+                fees: fees.as_deref(),
+                cash: cash.as_deref(),
+                income: income.as_deref(),
+                withheld: withheld.as_deref(),
+                withheld_account: withheld_account.as_deref(),
+                to_account: to_account.as_deref(),
+                acquired: acquired.as_deref(),
+                lots,
+                description: description.as_deref(),
+                memo: memo.as_deref(),
+                preview: *preview,
+            },
+        )?,
+        Commands::Lots { dir, account } => trades::lots(dir, json, account.as_deref())?,
+        Commands::Holdings { dir } => trades::holdings(dir, json)?,
+        Commands::Investing {
+            dir,
+            account,
+            cost_basis,
+            tax_rules,
+            tax,
+            role,
+        } => trades::investing(
+            dir,
+            json,
+            &trades::InvestingArguments {
+                account: account.as_deref(),
+                cost_basis: cost_basis.as_deref(),
+                tax_rules: tax_rules.as_deref(),
+                tax: tax.as_deref(),
+                role: role.as_deref(),
+            },
         )?,
         Commands::Reports { dir } => {
             let app = open(dir)?;
@@ -2627,6 +2815,10 @@ fn describe(command: &str) -> &str {
         "price.set" => "Record the price of",
         "price.delete" => "Delete prices:",
         "price.import" => "Bring in prices from",
+        "trade.enter" => "Enter trade",
+        "trade.edit" => "Change trade",
+        "investments.settings" => "Work out cost by",
+        "investments.account" => "Change how cost is worked out in",
         other => other,
     }
 }
@@ -2941,6 +3133,20 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::PricesImported(counted) => {
             format!("Brought in {} price(s) from `{detail}`.\n", counted.count)
         }
+        CommandResult::TradeEntered(_) => format!("Entered `{detail}`.\n"),
+        CommandResult::TradeEdited(_) => format!("Changed `{detail}`.\n"),
+        CommandResult::InvestmentSettingsSet(settings) => match &outcome.change_set {
+            Some(_) => format!(
+                "Cost is now worked out {}; tax rules: {}.\n",
+                invest::describe_method(settings.cost_basis),
+                invest::describe_tax_rules(settings.tax_rules)
+            ),
+            None => "Nothing to change.\n".to_owned(),
+        },
+        CommandResult::AccountInvestingSet(_) => match &outcome.change_set {
+            Some(_) => format!("Changed how `{detail}` works out cost and tax.\n"),
+            None => "Nothing to change.\n".to_owned(),
+        },
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -3093,6 +3299,9 @@ fn describe_note(code: &str) -> &str {
 }
 
 fn render_register(view: &RegisterView) -> String {
+    if view.rows.iter().any(|row| row.value.is_some()) {
+        return trades::render_security_register(view);
+    }
     let code = &view.account.commodity.code;
     let mut out = format!(
         "{} ({})  {} of {} transactions\n\n",

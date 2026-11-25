@@ -35,6 +35,7 @@ mod reports;
 mod rules;
 mod sample;
 mod sample_documents;
+mod sample_invest;
 mod sample_spread;
 mod sample_statement;
 mod schedules;

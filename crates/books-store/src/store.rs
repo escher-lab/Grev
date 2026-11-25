@@ -700,6 +700,7 @@ impl Writer<'_> {
             .prepare_cached("DELETE FROM split WHERE id = ?1")?;
         for gone in existing.difference(&kept) {
             self.unlink_split(gone)?;
+            self.unlink_lot_choices_of_split(gone)?;
             delete.execute([gone])?;
         }
 
@@ -740,6 +741,7 @@ impl Writer<'_> {
         // so that undo, which replays in reverse, brings the transaction back before
         // relinking them.
         self.unlink_documents_of(&id)?;
+        self.unlink_trade_of(&id)?;
         self.release_lines(&id)?;
         self.unlink_splits_of(&id)?;
         self.conn

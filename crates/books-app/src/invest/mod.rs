@@ -1,12 +1,21 @@
-//! Investments: securities and their prices.
+//! Investments: securities, their prices, trades, lots and holdings.
 //!
 //! A security is a commodity like a currency, held in units in an account of its own. What
 //! sets it apart is that it is listed somewhere, known by other codes, and has a price that
 //! moves: a history of what one unit was worth, kept as exact fractions with where each figure
 //! came from.
+//!
+//! Trades are ordinary transactions, entered through a guide that knows each kind of event and
+//! marks the transaction with it. The lots and gains are worked out from the transactions
+//! whenever they are wanted, and kept until the book changes.
 
+mod holdings;
+pub(crate) mod lots;
 mod prices;
 mod securities;
+mod trades;
+
+pub(crate) use lots::LotsCache;
 
 use std::collections::HashMap;
 

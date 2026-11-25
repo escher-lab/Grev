@@ -15,6 +15,7 @@ books-docs = { path = "crates/books-docs" }
 books-print = { path = "crates/books-print" }
 books-reader = { path = "crates/books-reader" }
 books-import = { path = "crates/books-import" }
+books-invest = { path = "crates/books-invest" }
 
 axum = "0.8"
 blake3 = "1"

@@ -14,9 +14,9 @@ use std::path::Path;
 use books_domain::commodity::known_currency;
 use books_domain::{
     Account, AccountId, AccountKind, Amount, Commodity, CommodityId, CommodityKind, Date,
-    ReconcileState, ReconciliationId, Split, SplitId, Transaction, TransactionId,
+    LotChoiceId, ReconcileState, ReconciliationId, Split, SplitId, Transaction, TransactionId,
 };
-use books_store::{ReconciliationRow, StoreError};
+use books_store::{BookInvesting, LotChoiceRow, ReconciliationRow, StoreError, TradeRow};
 use jiff::ToSpan;
 
 use crate::api::{BudgetInput, BudgetPeriodKind, Command};
@@ -24,6 +24,7 @@ use crate::app::{App, NewBook, commands, remove_half_made_book};
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
 use crate::sample::Random;
+use crate::sample_invest::Investing;
 
 /// What to make.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +35,9 @@ pub struct SpreadSpec {
     pub years: u16,
     pub seed: u64,
     pub until: Date,
+    /// How many securities to invest in, with their trades and prices: none for a book
+    /// without investments, otherwise at least four.
+    pub securities: u16,
 }
 
 /// The chart: each account's path, kind, and whether it is a placeholder that only groups
@@ -200,15 +204,29 @@ const PAYERS: &[(&str, u64)] = &[
 const SALES_TAX: i64 = 10;
 
 /// What is planned, as dollars or euros, with the transaction's currency.
-struct Planned {
-    date: Date,
-    description: String,
-    euros: bool,
+pub(crate) struct Planned {
+    pub(crate) date: Date,
+    pub(crate) description: String,
+    pub(crate) euros: bool,
     /// (account, value in the transaction's currency, quantity in the account's commodity).
-    splits: Vec<(AccountId, i64, i64)>,
+    pub(crate) splits: Vec<(AccountId, i64, i64)>,
+    /// The splits' ids, where a later transaction names one, as a sale names the lots it
+    /// chose; empty for fresh ones.
+    pub(crate) split_ids: Vec<SplitId>,
+    /// For a trade: what kind it is.
+    pub(crate) mark: Option<Mark>,
 }
 
-struct Planner<'a> {
+/// What a trade was entered as, and the lots a sale chose.
+pub(crate) struct Mark {
+    pub(crate) kind: &'static str,
+    /// What it was entered with, as JSON, as the engine keeps it.
+    pub(crate) details: String,
+    /// The lots chosen for the first split's shares: each by the split that bought it.
+    pub(crate) choices: Vec<(SplitId, i64)>,
+}
+
+pub(crate) struct Planner<'a> {
     random: Random,
     ids: &'a HashMap<&'static str, AccountId>,
     made: Vec<Planned>,
@@ -230,7 +248,19 @@ impl Planner<'_> {
     }
 
     fn balance(&self, path: &str) -> i64 {
-        self.balances.get(&self.id(path)).copied().unwrap_or(0)
+        self.balance_of(self.id(path))
+    }
+
+    pub(crate) fn balance_of(&self, account: AccountId) -> i64 {
+        self.balances.get(&account).copied().unwrap_or(0)
+    }
+
+    /// Adds a planned transaction, counting what it moves.
+    pub(crate) fn push(&mut self, planned: Planned) {
+        for (account, _, quantity) in &planned.splits {
+            *self.balances.entry(*account).or_default() += quantity;
+        }
+        self.made.push(planned);
     }
 
     fn post(&mut self, date: Date, description: &str, splits: &[(&str, i64)]) {
@@ -238,14 +268,13 @@ impl Planner<'_> {
             .iter()
             .map(|(path, amount)| (self.id(path), *amount, *amount))
             .collect();
-        for (account, _, quantity) in &splits {
-            *self.balances.entry(*account).or_default() += quantity;
-        }
-        self.made.push(Planned {
+        self.push(Planned {
             date,
             description: description.to_owned(),
             euros: false,
             splits,
+            split_ids: Vec::new(),
+            mark: None,
         });
     }
 
@@ -268,14 +297,22 @@ impl Planner<'_> {
     }
 }
 
-/// The transactions, oldest first.
-fn plan(spec: &SpreadSpec, ids: &HashMap<&'static str, AccountId>) -> Vec<Planned> {
+/// The first day of the book.
+fn first_day(spec: &SpreadSpec) -> Date {
     let years = i64::from(spec.years.max(1));
-    let first = spec
-        .until
+    spec.until
         .checked_sub(years.years())
         .and_then(|date| date.checked_add(1.day()))
-        .unwrap_or(spec.until);
+        .unwrap_or(spec.until)
+}
+
+/// The transactions, oldest first.
+fn plan(
+    spec: &SpreadSpec,
+    ids: &HashMap<&'static str, AccountId>,
+    mut investing: Option<&mut Investing<'_>>,
+) -> Vec<Planned> {
+    let first = first_day(spec);
     let days = (spec.until - first).get_days().max(0) + 1;
     let months = (i64::from(days) / 30).max(1);
     // About 28 regular transactions each month; the rest are everyday spending.
@@ -310,6 +347,9 @@ fn plan(spec: &SpreadSpec, ids: &HashMap<&'static str, AccountId>) -> Vec<Planne
             ("Equity:Opening balances", -10_000_000),
         ],
     );
+    if let Some(investing) = investing.as_mut() {
+        investing.open(&mut planner, &scaled);
+    }
 
     let mut car_loan = 1_500_000_i64;
     let mut carried = 0.0_f64;
@@ -536,6 +576,15 @@ fn plan(spec: &SpreadSpec, ids: &HashMap<&'static str, AccountId>) -> Vec<Planne
             );
         }
 
+        if let Some(investing) = investing.as_mut() {
+            investing.day(
+                &mut planner,
+                date,
+                usize::try_from(offset).unwrap_or(0),
+                &scaled,
+            );
+        }
+
         carried += per_day;
         let today = carried.floor() as i64;
         carried -= today as f64;
@@ -565,10 +614,9 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
     // euro side holds euros.
     let last = planner.made.pop().expect("just planned");
     let euro = planner.id("Assets:Current:Euro account");
-    planner.made.push(Planned {
-        splits: vec![last.splits[0], (euro, dollars, euros)],
-        ..last
-    });
+    let splits = vec![last.splits[0], (euro, dollars, euros)];
+    *planner.balances.entry(euro).or_default() += euros;
+    planner.made.push(Planned { splits, ..last });
     let mut left = euros;
     for (offset, (category, shop)) in [
         ("Leisure:Travel:Hotels", "Hotel du Port"),
@@ -591,7 +639,7 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
         let expense = planner.id(&format!("Expenses:{category}"));
         // In euros: the euro account gives what was spent; the expense, kept in dollars,
         // takes it at the rate the euros were bought at.
-        planner.made.push(Planned {
+        planner.push(Planned {
             date: day,
             description: (*shop).to_owned(),
             euros: true,
@@ -599,6 +647,8 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
                 (expense, spent, spent * rate / 10_000),
                 (euro, -spent, -spent),
             ],
+            split_ids: Vec::new(),
+            mark: None,
         });
     }
 }
@@ -713,39 +763,79 @@ impl App {
             *position += 1;
         }
 
-        let planned = plan(spec, &ids);
+        let mut investing = if spec.securities > 0 {
+            Some(Investing::new(
+                self.environment.as_ref(),
+                spec.seed,
+                spec.securities,
+                first_day(spec),
+                spec.until,
+                usd,
+                eur.id,
+                &ids,
+            )?)
+        } else {
+            None
+        };
+        let planned = plan(spec, &ids, investing.as_mut());
         // Everything is reconciled to the end of the month before last: Checking against a
         // statement each month, the other accounts marked reconciled without a record of each,
         // as a GnuCash book's are.
         let this_month = spec.until.first_of_month();
         let reconciled_before = this_month.checked_sub(1.month()).unwrap_or(this_month);
         let mut transactions = Vec::with_capacity(planned.len());
+        let mut marks = Vec::new();
+        let mut choices = Vec::new();
         for planned in planned {
-            let state = if planned.date < reconciled_before {
+            // Trades are left unreconciled, so that they can be opened and changed as trades.
+            let state = if planned.date < reconciled_before && planned.mark.is_none() {
                 ReconcileState::Reconciled
             } else {
                 ReconcileState::Unreconciled
             };
+            let id = TransactionId::from_uuid(self.environment.new_uuid());
+            let splits: Vec<Split> = planned
+                .splits
+                .into_iter()
+                .enumerate()
+                .map(|(at, (account, value, quantity))| Split {
+                    id: planned
+                        .split_ids
+                        .get(at)
+                        .copied()
+                        .unwrap_or_else(|| SplitId::from_uuid(self.environment.new_uuid())),
+                    account,
+                    value: Amount::from_minor(value),
+                    quantity: Amount::from_minor(quantity),
+                    memo: String::new(),
+                    action: String::new(),
+                    reconcile: state,
+                })
+                .collect();
+            if let Some(mark) = planned.mark {
+                for (lot, quantity) in mark.choices {
+                    choices.push(LotChoiceRow {
+                        id: LotChoiceId::from_uuid(self.environment.new_uuid()),
+                        txn: id,
+                        split: splits[0].id,
+                        lot_split: lot,
+                        quantity,
+                    });
+                }
+                marks.push(TradeRow {
+                    id,
+                    kind: mark.kind.to_owned(),
+                    details: mark.details,
+                });
+            }
             transactions.push(Transaction {
-                id: TransactionId::from_uuid(self.environment.new_uuid()),
+                id,
                 post_date: planned.date,
                 currency: if planned.euros { eur.id } else { usd },
                 description: planned.description,
                 number: None,
                 notes: String::new(),
-                splits: planned
-                    .splits
-                    .into_iter()
-                    .map(|(account, value, quantity)| Split {
-                        id: SplitId::from_uuid(self.environment.new_uuid()),
-                        account,
-                        value: Amount::from_minor(value),
-                        quantity: Amount::from_minor(quantity),
-                        memo: String::new(),
-                        action: String::new(),
-                        reconcile: state,
-                    })
-                    .collect(),
+                splits,
             });
         }
 
@@ -778,11 +868,37 @@ impl App {
         }
         self.store.write(&new, |writer| {
             writer.insert_commodity(&eur)?;
+            if let Some(investing) = &investing {
+                for commodity in &investing.commodities {
+                    writer.insert_commodity(commodity)?;
+                }
+            }
             for (account, position) in &accounts {
                 writer.insert_account(account, *position)?;
             }
+            if let Some(investing) = &investing {
+                for (account, position) in &investing.accounts {
+                    writer.insert_account(account, *position)?;
+                }
+                for (account, setting) in &investing.settings {
+                    writer.set_account_investing(*account, setting)?;
+                }
+                writer.set_book_investing(&BookInvesting {
+                    cost_basis: "fifo".to_owned(),
+                    tax_rules: "us".to_owned(),
+                })?;
+                for price in &investing.prices {
+                    writer.insert_price(price)?;
+                }
+            }
             for transaction in &transactions {
                 writer.insert_transaction(transaction, entered)?;
+            }
+            for mark in &marks {
+                writer.put_trade(mark)?;
+            }
+            for choice in &choices {
+                writer.insert_lot_choice(choice)?;
             }
             for (reconciliation, splits) in &reconciliations {
                 writer.insert_reconciliation(reconciliation)?;
@@ -793,6 +909,7 @@ impl App {
             Ok::<_, StoreError>(())
         })?;
 
+        drop(investing);
         // A budget for this year and the one before, each from the twelve months before it.
         for year in [spec.until.year() - 1, spec.until.year()] {
             self.dispatch(Command::CreateBudget(BudgetInput {
@@ -829,9 +946,10 @@ mod tests {
             years: 2,
             seed: 3,
             until: Date::constant(2026, 11, 20),
+            securities: 0,
         };
-        let first = plan(&spec, &ids);
-        let again = plan(&spec, &ids);
+        let first = plan(&spec, &ids, None);
+        let again = plan(&spec, &ids, None);
         assert_eq!(first.len(), again.len());
         assert!((1_800..=2_400).contains(&first.len()), "{}", first.len());
         for planned in &first {

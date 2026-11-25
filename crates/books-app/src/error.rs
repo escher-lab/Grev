@@ -266,6 +266,73 @@ pub enum AppError {
     PricesNoCommodity,
     #[error("the file gives no prices that can be brought in")]
     PricesEmpty,
+
+    #[error("`{account}` does not hold a security")]
+    TradeNotSecurity { account: String },
+    #[error("`{account}` holds a security, so money cannot come from it or go to it")]
+    TradeCashAccount { account: String },
+    #[error("`{account}` does not hold {currency}, the currency of the trade's money")]
+    TradeCurrency { account: String, currency: String },
+    #[error("the trade needs {}", needed_words(field))]
+    TradeNeeds {
+        /// `shares`, `price`, `total`, `cash`, `equity`, `income`, `withheld_account` or
+        /// `to_account`.
+        field: &'static str,
+    },
+    #[error("{}", amount_words(field))]
+    TradeAmount {
+        /// `shares`, `price`, `total`, `fees` or `withheld`.
+        field: &'static str,
+    },
+    #[error("the fees are more than the sale brings")]
+    TradeFees,
+    #[error("the shares cannot have been bought after the trade's date")]
+    TradeAcquired,
+    #[error("the account holds {held} shares then, fewer than the {selling} it would give up")]
+    TradeShares { held: String, selling: String },
+    #[error("the lots chosen come to {chosen} shares, more than the {selling} being sold")]
+    TradeLots { chosen: String, selling: String },
+    #[error("a lot chosen is not held then, or holds fewer shares than were chosen from it")]
+    TradeLotsUnmet,
+    #[error("`{account}` does not choose its lots, so none can be chosen for it")]
+    TradeLotsNotChosen { account: String },
+    #[error(
+        "shares can only move to another account holding the same security, and `{account}` does not"
+    )]
+    TradeMoveAccount { account: String },
+    #[error("the transaction {id} was not entered as a trade")]
+    TradeNotATrade { id: String },
+    #[error("`{account}` holds no security, so it has no way of working out cost")]
+    InvestmentsMethod { account: String },
+    #[error("only an income account can receive realized gains, and `{account}` is not one")]
+    InvestmentsGainsAccount { account: String },
+}
+
+/// What a trade lacks, in words, for the English message.
+fn needed_words(field: &str) -> &'static str {
+    match field {
+        "shares" => "a number of shares",
+        "price" => "a price or a total",
+        "total" => "an amount",
+        "cash" => "an account for the money",
+        "equity" => "an account to set the shares against",
+        "income" => "an income account",
+        "withheld_account" => "an account for the tax withheld",
+        "to_account" => "an account to move the shares to",
+        _ => "more details",
+    }
+}
+
+/// Why a trade's figure cannot be, in words, for the English message.
+fn amount_words(field: &str) -> &'static str {
+    match field {
+        "shares" => "the number of shares must be more than nought",
+        "price" => "the price must be more than nought",
+        "total" => "the total must be more than nought",
+        "fees" => "the fees cannot be below nought",
+        "withheld" => "the tax withheld cannot be below nought, nor more than the dividend",
+        _ => "a figure is out of range",
+    }
 }
 
 impl ErrorCode for AppError {
@@ -378,6 +445,21 @@ impl ErrorCode for AppError {
             AppError::PriceNotFound => "price.not_found",
             AppError::PricesNoCommodity => "prices.no_commodity",
             AppError::PricesEmpty => "prices.empty",
+            AppError::TradeNotSecurity { .. } => "trade.not_security",
+            AppError::TradeCashAccount { .. } => "trade.cash_account",
+            AppError::TradeCurrency { .. } => "trade.currency",
+            AppError::TradeNeeds { .. } => "trade.needs",
+            AppError::TradeAmount { .. } => "trade.amount",
+            AppError::TradeFees => "trade.fees",
+            AppError::TradeAcquired => "trade.acquired",
+            AppError::TradeShares { .. } => "trade.shares",
+            AppError::TradeLots { .. } => "trade.lots",
+            AppError::TradeLotsUnmet => "trade.lots_unmet",
+            AppError::TradeLotsNotChosen { .. } => "trade.lots_not_chosen",
+            AppError::TradeMoveAccount { .. } => "trade.move_account",
+            AppError::TradeNotATrade { .. } => "trade.not_a_trade",
+            AppError::InvestmentsMethod { .. } => "investments.method",
+            AppError::InvestmentsGainsAccount { .. } => "investments.gains_account",
         }
     }
 }
@@ -538,6 +620,27 @@ impl AppError {
                 vec![("code", code.clone())]
             }
             AppError::SecurityNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::TradeNotSecurity { account }
+            | AppError::TradeCashAccount { account }
+            | AppError::TradeLotsNotChosen { account }
+            | AppError::TradeMoveAccount { account }
+            | AppError::InvestmentsMethod { account }
+            | AppError::InvestmentsGainsAccount { account } => {
+                vec![("account", account.clone())]
+            }
+            AppError::TradeCurrency { account, currency } => {
+                vec![("account", account.clone()), ("currency", currency.clone())]
+            }
+            AppError::TradeNeeds { field } | AppError::TradeAmount { field } => {
+                vec![("field", (*field).to_owned())]
+            }
+            AppError::TradeShares { held, selling } => {
+                vec![("held", held.clone()), ("selling", selling.clone())]
+            }
+            AppError::TradeLots { chosen, selling } => {
+                vec![("chosen", chosen.clone()), ("selling", selling.clone())]
+            }
+            AppError::TradeNotATrade { id } => vec![("id", id.clone())],
             AppError::Commodity(CommodityError::InvalidCode { code }) => {
                 vec![("code", code.clone())]
             }

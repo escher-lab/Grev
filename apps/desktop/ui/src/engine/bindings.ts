@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "enterTrade" } & TradeInput | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -110,7 +110,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "tradeEntered" } & Created | { "type": "tradeEdited" } & Created | { "type": "investmentSettingsSet" } & InvestmentSettingsInput | { "type": "accountInvestingSet" } & AccountInvestingInput | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -136,7 +136,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" };
 
 export type HistoryQuery = { 
 /**
@@ -185,7 +185,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -256,7 +256,21 @@ account: OtherAccount | null,
 /**
  * The commodity its amount is in, where that is not the register's.
  */
-commodity: CommodityView | null, };
+commodity: CommodityView | null, 
+/**
+ * For an account holding a security: what the shares were worth, in the transaction's
+ * currency, debits positive.
+ */
+value: string | null, valueCurrency: CommodityView | null, 
+/**
+ * For an account holding a security: the price of one share, as the trade gave it, or
+ * else the value over the shares.
+ */
+price: string | null, 
+/**
+ * For an account holding a security: what kind of trade the transaction was entered as.
+ */
+trade: TradeKind | null, };
 
 export type OtherSide = { "type": "account" } & OtherAccount | { "type": "split" } & SplitCount | { "type": "none" };
 
@@ -2888,6 +2902,255 @@ prices: Array<PriceView>,
  * The currencies it has prices in.
  */
 currencies: Array<CommodityView>, };
+
+export type TradeKind = "buy" | "sell" | "dividend" | "reinvest" | "return_of_capital" | "opening" | "move";
+
+export type TradeInput = { kind: TradeKind, date: string, 
+/**
+ * The account holding the security, by id or path.
+ */
+account: string, 
+/**
+ * How many shares, for every kind but a dividend and a return of capital.
+ */
+shares?: string, 
+/**
+ * The price of one share. Give this or `total`.
+ */
+price?: string, 
+/**
+ * The money the shares cost or brought before fees; a dividend's amount before tax; the
+ * capital returned; what shares held before the book began cost.
+ */
+total?: string, 
+/**
+ * Fees and commission: added to a purchase's cost, taken from a sale's proceeds.
+ */
+fees?: string, 
+/**
+ * The account the money comes from or goes to, by id or path; for an opening position, the
+ * equity account it is set against.
+ */
+cash?: string, 
+/**
+ * For a dividend, paid out or reinvested: the income account.
+ */
+income?: string, 
+/**
+ * For a dividend: tax withheld from it, and the account it goes to.
+ */
+withheld?: string, withheldAccount?: string, 
+/**
+ * For a move: the account the shares go to.
+ */
+toAccount?: string, 
+/**
+ * For an opening position: when the shares were bought, where that was before the trade's
+ * date. Their lot keeps it, for how long they have been held.
+ */
+acquired?: string, 
+/**
+ * For a sale from an account that chooses its lots: how many shares from which lots.
+ */
+lots: Array<LotChoiceInput>, 
+/**
+ * The transaction's description. Left out, one is made from the trade.
+ */
+description?: string, memo?: string, };
+
+export type LotChoiceInput = { 
+/**
+ * The lot, by the split that bought it.
+ */
+lot: string, shares: string, };
+
+export type EditTrade = { 
+/**
+ * The trade's transaction.
+ */
+id: string, trade: TradeInput, };
+
+export type TradePreviewQuery = { trade: TradeInput, 
+/**
+ * When changing a trade, its transaction: it is left out of the lots the preview works
+ * from.
+ */
+editing?: string, };
+
+export type TradePreviewView = { description: string, currency: CommodityView, security: CommodityView, 
+/**
+ * The transaction's splits.
+ */
+splits: Array<TradeSplitView>, 
+/**
+ * For a sale or a move: each lot it takes shares from.
+ */
+parts: Array<TradePartView>, 
+/**
+ * For a sale: what it brings after fees, what the shares cost, and the difference.
+ */
+proceeds: string | null, cost: string | null, gain: string | null, 
+/**
+ * The account's shares before and after.
+ */
+heldBefore: string, heldAfter: string, 
+/**
+ * How the account works out cost.
+ */
+method: CostBasis, 
+/**
+ * The account's open lots before the trade, for choosing which a sale takes from.
+ */
+openLots: Array<OpenLotView>, 
+/**
+ * What stands in the trade's way, or would follow from it: `trade.more_than_held` and
+ * `trade.choices_unmet` stop it being entered; `trade.later_short` says a later sale would
+ * then sell more than is held.
+ */
+warnings: Array<string>, };
+
+export type TradeSplitView = { account: AccountRef, 
+/**
+ * The shares it moves, for an account holding the security.
+ */
+shares: string | null, 
+/**
+ * In the trade's currency, debits positive.
+ */
+amount: string, };
+
+export type TradePartView = { 
+/**
+ * The lot, by the split that bought it; `null` for shares beyond what is held.
+ */
+lot: string | null, acquired: string | null, shares: string, cost: string, 
+/**
+ * For a sale: what these shares bring, and the gain.
+ */
+proceeds: string | null, gain: string | null, };
+
+export type OpenLotView = { lot: string, acquired: string, shares: string, cost: string, currency: CommodityView, };
+
+export type TradeDraftQuery = { id: string, };
+
+export type TradeDraftView = { id: string, trade: TradeInput, 
+/**
+ * Whether the transaction was changed in the register after it was entered as a trade, so
+ * that saving the trade again would undo those changes.
+ */
+edited: boolean, };
+
+export type CostBasis = "fifo" | "lifo" | "average" | "chosen";
+
+export type TaxRules = "none" | "us";
+
+export type AccountTax = "taxable" | "deferred" | "exempt";
+
+export type AccountRole = "none" | "gains";
+
+export type InvestmentSettingsInput = { 
+/**
+ * How accounts work out cost unless they say otherwise.
+ */
+costBasis: CostBasis, taxRules: TaxRules, 
+/**
+ * Accounts to change at the same time, so that one undo takes back the lot.
+ */
+accounts: Array<AccountInvestingInput>, };
+
+export type AccountInvestingInput = { 
+/**
+ * The account, by id or path.
+ */
+account: string, 
+/**
+ * Its own way of working out cost; leave out to take the book's.
+ */
+costBasis?: CostBasis, tax: AccountTax, role: AccountRole, };
+
+export type InvestmentSettingsView = { costBasis: CostBasis, taxRules: TaxRules, 
+/**
+ * Every account holding a security, and every income account marked as a gains account.
+ */
+accounts: Array<AccountInvestingView>, };
+
+export type AccountInvestingView = { account: AccountRef, 
+/**
+ * Its own way of working out cost, or `null` to take the book's.
+ */
+costBasis: CostBasis | null, tax: AccountTax, role: AccountRole, };
+
+export type HoldingsView = { holdings: Array<HoldingView>, 
+/**
+ * What the lots could not follow exactly.
+ */
+problems: Array<LotProblemView>, };
+
+export type HoldingView = { account: AccountRef, security: CommodityView, shares: string, 
+/**
+ * What the shares held cost, where it is all in one currency.
+ */
+cost: string | null, currency: CommodityView | null, 
+/**
+ * The latest price, in the cost's currency where there is one.
+ */
+price: PriceView | null, 
+/**
+ * The shares at that price, in its currency.
+ */
+value: string | null, 
+/**
+ * Value less cost, where both are in one currency.
+ */
+gain: string | null, method: CostBasis, 
+/**
+ * How many lots it holds.
+ */
+lots: number, };
+
+export type LotsQuery = { 
+/**
+ * One account, by id or path; leave out for every account.
+ */
+account?: string, };
+
+export type LotsView = { lots: Array<LotView>, sales: Array<SaleView>, problems: Array<LotProblemView>, };
+
+export type LotView = { 
+/**
+ * The split that bought it.
+ */
+id: string, account: AccountRef, security: CommodityView, acquired: string, 
+/**
+ * The transaction that brought it into this account, and its date.
+ */
+opened: string, openedOn: string, shares: string, cost: string, left: string, leftCost: string, currency: CommodityView, closed: string | null, };
+
+export type SaleView = { 
+/**
+ * The sale's transaction.
+ */
+transaction: string, date: string, account: AccountRef, security: CommodityView, 
+/**
+ * The lot, by the split that bought it; `null` for shares beyond what was held, or capital
+ * returned beyond cost.
+ */
+lot: string | null, acquired: string | null, shares: string, proceeds: string, currency: CommodityView, cost: string, costCurrency: CommodityView, 
+/**
+ * Proceeds less cost, where both are in one currency.
+ */
+gain: string | null, };
+
+export type LotProblemView = { 
+/**
+ * `lots.short`, `lots.choice_unmet`, `lots.currencies`, `lots.gains_unshared`,
+ * `lots.negative_cost` or `lots.cost_without_shares`.
+ */
+code: string, transaction: string, account: AccountRef | null, 
+/**
+ * For shares sold beyond what was held: how many.
+ */
+shares: string | null, };
 
 export type ErrorReport = { 
 /**

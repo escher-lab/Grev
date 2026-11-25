@@ -13,6 +13,7 @@ import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { InvestmentsHead, priceText } from "./InvestmentsHead";
 import { type SecurityDraft, SecurityDrawer, securityDraftOf } from "./SecurityDrawer";
+import { SettingsDrawer } from "./SettingsDrawer";
 
 const NEW_SECURITY: SecurityDraft = {
   code: "",
@@ -31,6 +32,7 @@ export function SecuritiesScreen() {
   const securities = useQuery({ queryKey: keys.securities, queryFn: () => engine.securities() });
   const [announcement, announce] = useAnnouncement();
   const [editing, setEditing] = useState<SecurityDraft | null>(null);
+  const [settings, setSettings] = useState(false);
   const list = securities.data?.securities ?? [];
 
   return (
@@ -39,10 +41,16 @@ export function SecuritiesScreen() {
         <ProblemBanner />
         <InvestmentsHead
           actions={
-            <button type="button" className="btn" onClick={() => setEditing(NEW_SECURITY)}>
-              <Icon name="plus" />
-              {t("securities.add")}
-            </button>
+            <>
+              <button type="button" className="btn" onClick={() => setSettings(true)}>
+                <Icon name="settings" />
+                {t("investments.settings")}
+              </button>
+              <button type="button" className="btn" onClick={() => setEditing(NEW_SECURITY)}>
+                <Icon name="plus" />
+                {t("securities.add")}
+              </button>
+            </>
           }
         />
         <p className="register-note" role="status">
@@ -106,6 +114,7 @@ export function SecuritiesScreen() {
         )}
       </div>
       <SecurityDrawer draft={editing} onClose={() => setEditing(null)} onDone={announce} />
+      <SettingsDrawer isOpen={settings} onClose={() => setSettings(false)} onDone={announce} />
     </main>
   );
 }

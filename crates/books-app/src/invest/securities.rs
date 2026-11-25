@@ -94,7 +94,15 @@ impl App {
         let book = self.book()?;
         let index = AccountIndex::load(self.store.read())?;
         let commodities = commodities_by_id(self)?;
-        let latest = latest_by_commodity(self.store.read().latest_prices()?, book.base_currency);
+        let latest_rows = self.store.read().latest_prices()?;
+        // How many prices name each commodity, as what is priced or what it is priced in, from
+        // the counts already found: no second pass over the prices.
+        let mut named: HashMap<CommodityId, u64> = HashMap::new();
+        for found in &latest_rows {
+            *named.entry(found.row.commodity).or_default() += found.count;
+            *named.entry(found.row.currency).or_default() += found.count;
+        }
+        let latest = latest_by_commodity(latest_rows, book.base_currency);
 
         let mut holders: HashMap<CommodityId, Vec<crate::api::AccountRef>> = HashMap::new();
         for (row, _) in index.in_order() {
@@ -118,7 +126,7 @@ impl App {
                 Some((row, count)) => (Some(row), *count),
                 None => (None, 0),
             };
-            let named = self.store.read().prices_naming(security.id)?;
+            let named = named.get(&security.id).copied().unwrap_or(0);
             views.push(SecurityView {
                 commodity: CommodityView::from(security),
                 exchange: security.exchange.clone(),

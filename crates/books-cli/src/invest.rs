@@ -348,3 +348,22 @@ pub(crate) fn yes(text: &str) -> Result<bool, String> {
         other => Err(format!("`{other}` is neither yes nor no")),
     }
 }
+
+/// How a way of working out cost reads in a sentence.
+pub(crate) fn describe_method(method: books_app::api::CostBasis) -> &'static str {
+    use books_app::api::CostBasis;
+    match method {
+        CostBasis::Fifo => "first in, first out",
+        CostBasis::Lifo => "last in, first out",
+        CostBasis::Average => "at the average cost",
+        CostBasis::Chosen => "from the lots chosen",
+    }
+}
+
+pub(crate) fn describe_tax_rules(rules: books_app::api::TaxRules) -> &'static str {
+    use books_app::api::TaxRules;
+    match rules {
+        TaxRules::None => "none",
+        TaxRules::Us => "the United States'",
+    }
+}

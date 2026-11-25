@@ -27,6 +27,7 @@ mod schedules;
 mod schema;
 mod statements;
 mod store;
+mod trades;
 mod verify;
 
 pub use budgets::{BudgetAmountRow, BudgetLineRow, BudgetRow};
@@ -56,4 +57,7 @@ pub use statements::{
     TransactionWords,
 };
 pub use store::{Committed, Reverted, Store, Writer};
+pub use trades::{
+    AccountInvesting, BookInvesting, HistorySplit, HistoryTransaction, LotChoiceRow, TradeRow,
+};
 pub use verify::Problem;

@@ -10,10 +10,11 @@ import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
-import type { AccountView } from "../../engine";
-import { readerLocale } from "../../format/amount";
-import { today } from "../../format/entry";
+import type { AccountView, RegisterView } from "../../engine";
+import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { TradeDrawer, type TradeTarget } from "../investments/TradeDrawer";
 import { fileName } from "../reports/print";
 import { reportTitle } from "../reports/ReportsScreen";
 import { type RegisterScope, useDebounced, useRegisterSummary } from "./data";
@@ -43,6 +44,7 @@ export function RegisterScreen() {
   const summary = useRegisterSummary(accountId, filter, scope);
   const tableRef = useRef<RegisterTableHandle>(null);
   const [shown, setShown] = useState<string | null>(null);
+  const [trade, setTrade] = useState<TradeTarget | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
   // What was just done is said once, and shown for a little while.
@@ -85,6 +87,9 @@ export function RegisterScreen() {
   const data = summary.data;
   const view = data?.view;
   const sub = view?.subaccounts === true;
+  // An account holding a security keeps its trades: they are entered through the trade
+  // drawer, and its figures are shares, what they cost and what they are worth.
+  const trading = view !== undefined && view.account.commodity.kind !== "currency" && !sub;
 
   return (
     <>
@@ -195,25 +200,29 @@ export function RegisterScreen() {
                 </p>
               )}
 
-              <div className="tiles tiles-fit">
-                <Tile
-                  label={t("register.tile.balance")}
-                  amount={view.balance}
-                  commodity={view.account.commodity}
-                  note={t("register.tile.count", { count: view.totalCount })}
-                />
-                <Tile
-                  label={t("register.tile.cleared")}
-                  amount={view.cleared}
-                  commodity={view.account.commodity}
-                  note={t("register.tile.clearedSub")}
-                />
-                <Tile
-                  label={t("register.tile.reconciled")}
-                  amount={view.reconciled}
-                  commodity={view.account.commodity}
-                />
-              </div>
+              {trading ? (
+                <HoldingTiles view={view} />
+              ) : (
+                <div className="tiles tiles-fit">
+                  <Tile
+                    label={t("register.tile.balance")}
+                    amount={view.balance}
+                    commodity={view.account.commodity}
+                    note={t("register.tile.count", { count: view.totalCount })}
+                  />
+                  <Tile
+                    label={t("register.tile.cleared")}
+                    amount={view.cleared}
+                    commodity={view.account.commodity}
+                    note={t("register.tile.clearedSub")}
+                  />
+                  <Tile
+                    label={t("register.tile.reconciled")}
+                    amount={view.reconciled}
+                    commodity={view.account.commodity}
+                  />
+                </div>
+              )}
 
               <div className="control-strip">
                 <input
@@ -239,16 +248,27 @@ export function RegisterScreen() {
                 <span className="register-note" role="status">
                   {announcement}
                 </span>
-                {!view.account.placeholder && !sub && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => tableRef.current?.startNew()}
-                  >
-                    <Icon name="plus" />
-                    {t("register.new")}
-                  </button>
-                )}
+                {!view.account.placeholder &&
+                  !sub &&
+                  (trading ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setTrade({ account: view.account })}
+                    >
+                      <Icon name="plus" />
+                      {t("register.enterTrade")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => tableRef.current?.startNew()}
+                    >
+                      <Icon name="plus" />
+                      {t("register.new")}
+                    </button>
+                  ))}
               </div>
 
               <RegisterTable
@@ -261,6 +281,7 @@ export function RegisterScreen() {
                 accounts={accounts.data?.accounts ?? []}
                 onAnnounce={setAnnouncement}
                 onShowTransaction={setShown}
+                onOpenTrade={(id) => setTrade({ account: view.account, editing: id })}
               />
             </>
           )}
@@ -268,7 +289,60 @@ export function RegisterScreen() {
       </main>
 
       <TransactionDrawer id={shown} onClose={() => setShown(null)} />
+      <TradeDrawer
+        target={trade}
+        accounts={accounts.data?.accounts ?? []}
+        onClose={() => setTrade(null)}
+        onDone={setAnnouncement}
+      />
     </>
+  );
+}
+
+/**
+ * An account holding a security, as figures: the shares it holds, what they cost, what they
+ * are worth at the latest price, and the gain not yet taken.
+ */
+function HoldingTiles({ view }: { view: RegisterView }) {
+  const engine = useEngine();
+  const t = useT();
+  const locale = readerLocale();
+  const holdings = useQuery({ queryKey: keys.holdings, queryFn: () => engine.holdings() });
+  const holding = holdings.data?.holdings.find((found) => found.account.id === view.account.id);
+  const price = holding?.price ?? null;
+  return (
+    <div className="tiles tiles-fit">
+      <Tile
+        label={t("register.tile.shares")}
+        amount={view.balance}
+        commodity={view.account.commodity}
+        note={holding ? t("register.tile.lots", { count: holding.lots }) : undefined}
+      />
+      {holding?.cost && holding.currency && (
+        <Tile label={t("register.tile.cost")} amount={holding.cost} commodity={holding.currency} />
+      )}
+      {price && holding?.value ? (
+        <Tile
+          label={t("register.tile.value")}
+          amount={holding.value}
+          commodity={price.currency}
+          note={t("register.tile.valueAt", {
+            price: `${formatDecimal(price.price, locale).text} ${price.currency.code}`,
+            date: formatDate(price.date, locale),
+          })}
+        />
+      ) : (
+        holdings.data && (
+          <div className="tile">
+            <span className="label">{t("register.tile.value")}</span>
+            <span className="value muted">{t("register.tile.noPrice")}</span>
+          </div>
+        )
+      )}
+      {holding?.gain && price && (
+        <Tile label={t("register.tile.gain")} amount={holding.gain} commodity={price.currency} />
+      )}
+    </div>
   );
 }
 

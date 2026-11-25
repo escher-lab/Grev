@@ -43,6 +43,7 @@ import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
 import { fakeReports } from "./fakeReports";
 import { fakeSchedules } from "./fakeSchedules";
+import { fakeTrades } from "./fakeTrades";
 
 export const USD: CommodityView = {
   id: "usd",
@@ -268,6 +269,10 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
         documents: 0,
         account: query.subaccounts ? { id: path, path } : null,
         commodity: null,
+        value: null,
+        valueCurrency: null,
+        price: null,
+        trade: null,
       });
     }
   }
@@ -459,6 +464,8 @@ export function fakeEngine(
     dueOnOpen?: number;
     /** Whether the book has its budget for 2026. */
     budgets?: boolean;
+    /** Whether the chart has a brokerage holding a made-up share, with its trades. */
+    investing?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -473,6 +480,11 @@ export function fakeEngine(
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
   const invest = fakeInvest(USD, EUR);
+  const trading = fakeTrades(USD);
+  const chart = (): AccountsView =>
+    options.investing
+      ? { ...ACCOUNTS, accounts: [...ACCOUNTS.accounts, ...trading.accounts(USD)] }
+      : ACCOUNTS;
   const reports = fakeReports(refOf, USD, EUR, () => ({
     waitingLines: inbox.waiting(),
     documentsToReview: documents.waiting(),
@@ -767,6 +779,7 @@ export function fakeEngine(
             schedules.dispatch(command) ??
             budgets.dispatch(command) ??
             documents.dispatch(command) ??
+            trading.dispatch(command) ??
             invest.dispatch(command) ??
             reports.dispatch(command);
           if (!result) {
@@ -792,12 +805,16 @@ export function fakeEngine(
             documentsToReview: documents.waiting(),
           };
         case "accounts":
-          return { type: "accounts", ...ACCOUNTS };
+          return { type: "accounts", ...chart() };
         case "history":
           return { type: "history", ...history() };
         case "verify":
           return { type: "verify", healthy: true, problems: [] };
         case "register": {
+          const traded = trading.register(query);
+          if (traded) {
+            return { type: "register", ...traded };
+          }
           const view = registerOf(transactions, query);
           return {
             type: "register",
@@ -842,6 +859,7 @@ export function fakeEngine(
             schedules.query(query) ??
             budgets.query(query) ??
             documents.query(query) ??
+            trading.query(query) ??
             invest.query(query) ??
             reports.query(query);
           if (!answer) {

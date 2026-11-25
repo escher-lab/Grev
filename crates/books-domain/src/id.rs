@@ -154,6 +154,10 @@ typed_id!(
     /// Identifies one price: what a commodity was worth in a currency on a date, by one source.
     PriceId
 );
+typed_id!(
+    /// Identifies how much of one lot a sale takes, where the lots were chosen.
+    LotChoiceId
+);
 
 #[cfg(test)]
 mod tests {

@@ -28,12 +28,16 @@ import type {
   ExploreQuery,
   ExploreView,
   HistoryView,
+  HoldingsView,
   ImportOutcome,
   InboxLineView,
   InboxQuery,
   InboxView,
+  InvestmentSettingsView,
   KeepingView,
   LooseOriginalsView,
+  LotsQuery,
+  LotsView,
   NewBookRequest,
   Outcome,
   OverviewView,
@@ -69,6 +73,9 @@ import type {
   SuggestionsView,
   SuggestQuery,
   TestRule,
+  TradeDraftView,
+  TradePreviewQuery,
+  TradePreviewView,
   TransactionHistoryView,
   TransactionView,
   VerifyView,
@@ -337,6 +344,32 @@ export class Engine {
     return answerOf(
       await this.#transport.query({ type: "previewPrices", ...request }),
       "previewPrices",
+    );
+  }
+
+  async tradePreview(request: TradePreviewQuery): Promise<TradePreviewView> {
+    return answerOf(
+      await this.#transport.query({ type: "tradePreview", ...request }),
+      "tradePreview",
+    );
+  }
+
+  async tradeDraft(id: string): Promise<TradeDraftView> {
+    return answerOf(await this.#transport.query({ type: "tradeDraft", id }), "tradeDraft");
+  }
+
+  async holdings(): Promise<HoldingsView> {
+    return answerOf(await this.#transport.query({ type: "holdings" }), "holdings");
+  }
+
+  async lots(request: LotsQuery): Promise<LotsView> {
+    return answerOf(await this.#transport.query({ type: "lots", ...request }), "lots");
+  }
+
+  async investmentSettings(): Promise<InvestmentSettingsView> {
+    return answerOf(
+      await this.#transport.query({ type: "investmentSettings" }),
+      "investmentSettings",
     );
   }
 

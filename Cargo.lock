@@ -503,6 +503,7 @@ dependencies = [
  "books-docs",
  "books-domain",
  "books-import",
+ "books-invest",
  "books-store",
  "directories",
  "jiff 1.0.0",
@@ -593,6 +594,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "books-invest"
+version = "0.0.0"
+dependencies = [
+ "books-domain",
+ "proptest",
  "uuid",
 ]
 

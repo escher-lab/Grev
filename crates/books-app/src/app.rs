@@ -117,6 +117,14 @@ pub mod commands {
     pub const PRICE_DELETE: &str = "price.delete";
     /// Prices brought in from a file; the detail is the file's name.
     pub const PRICE_IMPORT: &str = "price.import";
+    /// A trade entered or changed; the detail is its transaction's description.
+    pub const TRADE_ENTER: &str = "trade.enter";
+    pub const TRADE_EDIT: &str = "trade.edit";
+    /// How the book works out cost, and its tax rules; the detail is the method's code.
+    pub const INVESTMENTS_SETTINGS: &str = "investments.settings";
+    /// How one account works out cost, whether it is taxed, and what it is for; the detail
+    /// is the account's path.
+    pub const INVESTMENTS_ACCOUNT: &str = "investments.account";
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -253,6 +261,10 @@ pub struct App {
     pub(crate) review: RefCell<ReviewCache>,
     /// What makes reports into files, once whoever opened the book has handed one over.
     pub(crate) printer: Option<std::sync::Arc<dyn crate::print::PrintReports>>,
+    /// The lots and sales as last worked out, kept until the book changes.
+    pub(crate) lots: RefCell<Option<crate::invest::LotsCache>>,
+    /// The holdings as last worked out, and the change they were worked out after.
+    pub(crate) holdings: RefCell<Option<(i64, crate::api::HoldingsView)>>,
 }
 
 impl App {
@@ -280,6 +292,8 @@ impl App {
             read_here: Cell::new(0),
             review: RefCell::new(ReviewCache::default()),
             printer: None,
+            lots: RefCell::new(None),
+            holdings: RefCell::new(None),
         }
     }
 
@@ -399,6 +413,10 @@ impl App {
             Command::SetPrice(request) => self.set_price(&request)?,
             Command::DeletePrices(request) => self.delete_prices(&request)?,
             Command::ImportPrices(request) => self.import_prices(&request)?,
+            Command::EnterTrade(request) => self.enter_trade(*request)?,
+            Command::EditTrade(request) => self.edit_trade(*request)?,
+            Command::SetInvestmentSettings(request) => self.set_investment_settings(request)?,
+            Command::SetAccountInvesting(request) => self.set_account_investing(request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -480,6 +498,15 @@ impl App {
             Query::PreviewPrices(request) => {
                 Answer::PreviewPrices(Box::new(self.preview_prices(&request)?))
             }
+            Query::TradePreview(request) => {
+                Answer::TradePreview(Box::new(self.trade_preview(&request)?))
+            }
+            Query::TradeDraft(request) => Answer::TradeDraft(Box::new(self.trade_draft(&request)?)),
+            Query::Holdings => Answer::Holdings(self.holdings_view()?),
+            Query::Lots(request) => Answer::Lots(self.lots_view(&request)?),
+            Query::InvestmentSettings => {
+                Answer::InvestmentSettings(self.investment_settings_view()?)
+            }
         })
     }
 
@@ -538,9 +565,10 @@ impl App {
         Ok(self.store.content_digest()?)
     }
 
-    /// Checks the whole book for damage.
+    /// Checks the whole book for damage, and that every account's lots add up to the shares
+    /// it holds.
     pub fn verify_view(&self) -> Result<VerifyView, AppError> {
-        let problems: Vec<ProblemView> = self
+        let mut problems: Vec<ProblemView> = self
             .store
             .verify()?
             .iter()
@@ -549,6 +577,10 @@ impl App {
                 message: problem.to_string(),
             })
             .collect();
+        // Lots are worked out from a sound book only.
+        if problems.is_empty() {
+            problems.extend(self.lots_out_of_step()?);
+        }
         Ok(VerifyView {
             healthy: problems.is_empty(),
             problems,

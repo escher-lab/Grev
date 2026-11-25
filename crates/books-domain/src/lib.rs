@@ -23,7 +23,7 @@ pub use commodity::{Commodity, CommodityError, CommodityKind, Listing};
 pub use error::ErrorCode;
 pub use id::{
     AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
-    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, PriceId, ReconciliationId,
+    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, LotChoiceId, PriceId, ReconciliationId,
     RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId, ScheduleSplitId,
     SplitId, StatementId, StatementLineId, TransactionId,
 };

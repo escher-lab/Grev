@@ -381,6 +381,18 @@ a.account-name:hover {
 .register-table .col-balance {
   inline-size: 8.5rem;
 }
+/* An account holding a security: the kind of trade in words, and a value with its
+ * currency's code. */
+.register-table .col-trade {
+  inline-size: 11rem;
+}
+.register-table .col-value {
+  inline-size: 10rem;
+}
+/* Its figures take more room, so the description keeps at least 13rem of its own. */
+.register-table.register-trading {
+  min-inline-size: 70rem;
+}
 
 /* The accounts beside a register are a convenience, and need room the rows need more. In
  * a window narrower than this they give way; the Accounts section is a click away. */
@@ -2453,6 +2465,90 @@ a.ranked-row:hover .ranked-name {
   border: 0;
 }
 .import-prices-columns legend {
+  font-weight: 650;
+  margin-block-end: var(--space-2);
+}
+
+/* A drawer's heading may carry a line under it: the account a trade is in. */
+.drawer-sub {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+}
+/* Two fields side by side where there is room, one above the other where there is not. */
+.trade-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: start;
+}
+/* What a trade would enter, worked out as it is typed, set apart by an ink rule. */
+.trade-preview {
+  display: grid;
+  gap: var(--space-3);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--rule-width) solid var(--ink);
+}
+.trade-preview h3,
+.trade-lots h3,
+.settings-form h3 {
+  margin: 0;
+}
+.trade-preview h4 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.trade-preview p {
+  margin: 0;
+}
+/* What the trade still needs: a question, not a fault. */
+.trade-needs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+.trade-lots {
+  display: grid;
+  gap: var(--space-2);
+}
+/* The shares to take from a lot: room for a figure in the thousands with its places. */
+.trade-take {
+  inline-size: 8rem;
+  text-align: end;
+}
+.settings-accounts select {
+  inline-size: 100%;
+}
+/* Each account's name heads its row, in the row's own type: only the table's head is
+ * ruled. A total's name is set as the total is: bold, over a thin ink line. */
+.settings-accounts th.row-name,
+.trade-parts th.row-name {
+  position: static;
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trade-parts tr.total th.row-name {
+  font-weight: var(--weight-strong);
+  border-top: var(--border-width) solid var(--ink);
+}
+/* The settings set an account's choices beside its name, so they take the room of a wide
+ * table, and every choice is read whole. */
+.drawer.drawer-widest {
+  width: 58rem;
+}
+.settings-gains {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-gains legend {
+  font-size: var(--text-lg);
   font-weight: 650;
   margin-block-end: var(--space-2);
 }

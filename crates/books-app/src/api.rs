@@ -122,6 +122,15 @@ pub enum Command {
     DeletePrices(PriceIds),
     /// Bring in the prices a file gives.
     ImportPrices(Box<PriceFileInput>),
+    /// Enter a trade: a purchase, a sale, a dividend and the like, as one balanced transaction
+    /// marked with its kind.
+    EnterTrade(Box<TradeInput>),
+    /// Change a trade entered as one, as it would be entered now.
+    EditTrade(Box<EditTrade>),
+    /// Set how the book works out cost, and the tax rules it follows.
+    SetInvestmentSettings(InvestmentSettingsInput),
+    /// Set how one account works out cost, whether it is taxed, and what it is for.
+    SetAccountInvesting(AccountInvestingInput),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -344,6 +353,11 @@ pub enum CommandResult {
     PricesDeleted(Counted),
     /// How many prices the file brought in.
     PricesImported(Counted),
+    /// The trade's transaction.
+    TradeEntered(Created),
+    TradeEdited(Created),
+    InvestmentSettingsSet(InvestmentSettingsInput),
+    AccountInvestingSet(AccountInvestingInput),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -469,6 +483,17 @@ pub enum Query {
     PriceHistory(PriceHistoryQuery),
     /// What a file of prices holds, and what importing it would bring in.
     PreviewPrices(Box<PriceFileInput>),
+    /// The transaction a trade would be, and for a sale or a move, what it would take from
+    /// which lots.
+    TradePreview(Box<TradePreviewQuery>),
+    /// A trade as it was entered, to change it.
+    TradeDraft(TradeDraftQuery),
+    /// What each account holding a security holds, what it cost, and what it is worth.
+    Holdings,
+    /// Every lot and every sale, of one account or all.
+    Lots(LotsQuery),
+    /// How the book and each account work out cost, and the tax rules.
+    InvestmentSettings,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -563,6 +588,11 @@ pub enum Answer {
     PriceList(PriceListView),
     PriceHistory(PriceHistoryView),
     PreviewPrices(Box<PricePreview>),
+    TradePreview(Box<TradePreviewView>),
+    TradeDraft(Box<TradeDraftView>),
+    Holdings(HoldingsView),
+    Lots(LotsView),
+    InvestmentSettings(InvestmentSettingsView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -624,6 +654,15 @@ pub struct RegisterRow {
     pub account: Option<OtherAccount>,
     /// The commodity its amount is in, where that is not the register's.
     pub commodity: Option<CommodityView>,
+    /// For an account holding a security: what the shares were worth, in the transaction's
+    /// currency, debits positive.
+    pub value: Option<String>,
+    pub value_currency: Option<CommodityView>,
+    /// For an account holding a security: the price of one share, as the trade gave it, or
+    /// else the value over the shares.
+    pub price: Option<String>,
+    /// For an account holding a security: what kind of trade the transaction was entered as.
+    pub trade: Option<TradeKind>,
 }
 
 /// Where the money in a register row came from or went.
@@ -3713,6 +3752,382 @@ pub struct PriceHistoryView {
     pub prices: Vec<PriceView>,
     /// The currencies it has prices in.
     pub currencies: Vec<CommodityView>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Trades, lots and holdings
+// ---------------------------------------------------------------------------------------
+
+/// What kind of event a trade is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TradeKind {
+    /// Shares bought for money.
+    Buy,
+    /// Shares sold for money.
+    Sell,
+    /// A dividend paid in money.
+    Dividend,
+    /// A dividend paid in new shares.
+    Reinvest,
+    /// Money paid back out of what the shares cost.
+    ReturnOfCapital,
+    /// Shares held before the book began, with what they cost and when they were bought.
+    Opening,
+    /// Shares moved from one account to another, with their lots.
+    Move,
+}
+
+/// A trade as typed. Amounts are canonical decimal text: shares in the security's places,
+/// money in the currency's.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeInput {
+    pub kind: TradeKind,
+    pub date: String,
+    /// The account holding the security, by id or path.
+    pub account: String,
+    /// How many shares, for every kind but a dividend and a return of capital.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shares: Option<String>,
+    /// The price of one share. Give this or `total`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub price: Option<String>,
+    /// The money the shares cost or brought before fees; a dividend's amount before tax; the
+    /// capital returned; what shares held before the book began cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub total: Option<String>,
+    /// Fees and commission: added to a purchase's cost, taken from a sale's proceeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fees: Option<String>,
+    /// The account the money comes from or goes to, by id or path; for an opening position, the
+    /// equity account it is set against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cash: Option<String>,
+    /// For a dividend, paid out or reinvested: the income account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub income: Option<String>,
+    /// For a dividend: tax withheld from it, and the account it goes to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub withheld: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub withheld_account: Option<String>,
+    /// For a move: the account the shares go to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_account: Option<String>,
+    /// For an opening position: when the shares were bought, where that was before the trade's
+    /// date. Their lot keeps it, for how long they have been held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acquired: Option<String>,
+    /// For a sale from an account that chooses its lots: how many shares from which lots.
+    #[serde(default)]
+    pub lots: Vec<LotChoiceInput>,
+    /// The transaction's description. Left out, one is made from the trade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memo: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotChoiceInput {
+    /// The lot, by the split that bought it.
+    pub lot: String,
+    pub shares: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditTrade {
+    /// The trade's transaction.
+    pub id: String,
+    pub trade: TradeInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradePreviewQuery {
+    pub trade: TradeInput,
+    /// When changing a trade, its transaction: it is left out of the lots the preview works
+    /// from.
+    #[serde(default)]
+    #[ts(optional)]
+    pub editing: Option<String>,
+}
+
+/// What a trade would be, as a transaction, and what it would take from which lots.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradePreviewView {
+    pub description: String,
+    pub currency: CommodityView,
+    pub security: CommodityView,
+    /// The transaction's splits.
+    pub splits: Vec<TradeSplitView>,
+    /// For a sale or a move: each lot it takes shares from.
+    pub parts: Vec<TradePartView>,
+    /// For a sale: what it brings after fees, what the shares cost, and the difference.
+    pub proceeds: Option<String>,
+    pub cost: Option<String>,
+    pub gain: Option<String>,
+    /// The account's shares before and after.
+    pub held_before: String,
+    pub held_after: String,
+    /// How the account works out cost.
+    pub method: CostBasis,
+    /// The account's open lots before the trade, for choosing which a sale takes from.
+    pub open_lots: Vec<OpenLotView>,
+    /// What stands in the trade's way, or would follow from it: `trade.more_than_held` and
+    /// `trade.choices_unmet` stop it being entered; `trade.later_short` says a later sale would
+    /// then sell more than is held.
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeSplitView {
+    pub account: AccountRef,
+    /// The shares it moves, for an account holding the security.
+    pub shares: Option<String>,
+    /// In the trade's currency, debits positive.
+    pub amount: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradePartView {
+    /// The lot, by the split that bought it; `null` for shares beyond what is held.
+    pub lot: Option<String>,
+    pub acquired: Option<String>,
+    pub shares: String,
+    pub cost: String,
+    /// For a sale: what these shares bring, and the gain.
+    pub proceeds: Option<String>,
+    pub gain: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenLotView {
+    pub lot: String,
+    pub acquired: String,
+    pub shares: String,
+    pub cost: String,
+    pub currency: CommodityView,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeDraftQuery {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeDraftView {
+    pub id: String,
+    pub trade: TradeInput,
+    /// Whether the transaction was changed in the register after it was entered as a trade, so
+    /// that saving the trade again would undo those changes.
+    pub edited: bool,
+}
+
+/// How an account works out the cost of what it sells.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CostBasis {
+    /// First in, first out.
+    Fifo,
+    /// Last in, first out.
+    Lifo,
+    /// Average cost.
+    Average,
+    /// The lots chosen for each sale.
+    Chosen,
+}
+
+/// The tax rules gains are set out by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TaxRules {
+    None,
+    /// The United States': short and long term at a year.
+    Us,
+}
+
+/// Whether gains in an account are taxed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountTax {
+    Taxable,
+    /// Taxed when money comes out, as in an IRA.
+    Deferred,
+    /// Never taxed, as in a Roth IRA.
+    Exempt,
+}
+
+/// What an account is for, where the engine needs to know.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountRole {
+    None,
+    /// An income account realized gains are posted to.
+    Gains,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentSettingsInput {
+    /// How accounts work out cost unless they say otherwise.
+    pub cost_basis: CostBasis,
+    pub tax_rules: TaxRules,
+    /// Accounts to change at the same time, so that one undo takes back the lot.
+    #[serde(default)]
+    pub accounts: Vec<AccountInvestingInput>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInvestingInput {
+    /// The account, by id or path.
+    pub account: String,
+    /// Its own way of working out cost; leave out to take the book's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cost_basis: Option<CostBasis>,
+    pub tax: AccountTax,
+    pub role: AccountRole,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentSettingsView {
+    pub cost_basis: CostBasis,
+    pub tax_rules: TaxRules,
+    /// Every account holding a security, and every income account marked as a gains account.
+    pub accounts: Vec<AccountInvestingView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInvestingView {
+    pub account: AccountRef,
+    /// Its own way of working out cost, or `null` to take the book's.
+    pub cost_basis: Option<CostBasis>,
+    pub tax: AccountTax,
+    pub role: AccountRole,
+}
+
+/// What every account holding a security holds.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldingsView {
+    pub holdings: Vec<HoldingView>,
+    /// What the lots could not follow exactly.
+    pub problems: Vec<LotProblemView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldingView {
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub shares: String,
+    /// What the shares held cost, where it is all in one currency.
+    pub cost: Option<String>,
+    pub currency: Option<CommodityView>,
+    /// The latest price, in the cost's currency where there is one.
+    pub price: Option<PriceView>,
+    /// The shares at that price, in its currency.
+    pub value: Option<String>,
+    /// Value less cost, where both are in one currency.
+    pub gain: Option<String>,
+    pub method: CostBasis,
+    /// How many lots it holds.
+    pub lots: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotsQuery {
+    /// One account, by id or path; leave out for every account.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotsView {
+    pub lots: Vec<LotView>,
+    pub sales: Vec<SaleView>,
+    pub problems: Vec<LotProblemView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotView {
+    /// The split that bought it.
+    pub id: String,
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub acquired: String,
+    /// The transaction that brought it into this account, and its date.
+    pub opened: String,
+    pub opened_on: String,
+    pub shares: String,
+    pub cost: String,
+    pub left: String,
+    pub left_cost: String,
+    pub currency: CommodityView,
+    pub closed: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaleView {
+    /// The sale's transaction.
+    pub transaction: String,
+    pub date: String,
+    pub account: AccountRef,
+    pub security: CommodityView,
+    /// The lot, by the split that bought it; `null` for shares beyond what was held, or capital
+    /// returned beyond cost.
+    pub lot: Option<String>,
+    pub acquired: Option<String>,
+    pub shares: String,
+    pub proceeds: String,
+    pub currency: CommodityView,
+    pub cost: String,
+    pub cost_currency: CommodityView,
+    /// Proceeds less cost, where both are in one currency.
+    pub gain: Option<String>,
+}
+
+/// Something the lots could not follow exactly.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotProblemView {
+    /// `lots.short`, `lots.choice_unmet`, `lots.currencies`, `lots.gains_unshared`,
+    /// `lots.negative_cost` or `lots.cost_without_shares`.
+    pub code: String,
+    pub transaction: String,
+    pub account: Option<AccountRef>,
+    /// For shares sold beyond what was held: how many.
+    pub shares: Option<String>,
 }
 
 impl From<books_domain::PriceSource> for PriceSourceView {

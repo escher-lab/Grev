@@ -281,7 +281,7 @@ impl App {
         })
     }
 
-    fn stored_transaction(&self, id: TransactionId) -> Result<Transaction, AppError> {
+    pub(crate) fn stored_transaction(&self, id: TransactionId) -> Result<Transaction, AppError> {
         Ok(self
             .store
             .read()
@@ -373,7 +373,7 @@ impl App {
 
 /// Refuses to change or remove a reconciled split. `replacement` is the transaction as it
 /// will be, or `None` when it is being deleted.
-fn guard_reconciled(
+pub(crate) fn guard_reconciled(
     existing: &Transaction,
     replacement: Option<&Transaction>,
     index: &AccountIndex,

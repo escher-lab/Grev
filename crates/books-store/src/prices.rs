@@ -206,6 +206,29 @@ impl Queries<'_> {
             .transpose()
     }
 
+    /// The latest price of a commodity in a currency, from the strongest source that gave one
+    /// that day: a single step down the index.
+    pub fn latest_price(
+        &self,
+        commodity: CommodityId,
+        currency: CommodityId,
+    ) -> Result<Option<PriceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {PRICE_COLUMNS} FROM price
+              WHERE commodity_id = ?1 AND currency_id = ?2
+              ORDER BY date DESC, {SOURCE_RANK}
+              LIMIT 1"
+        );
+        self.conn
+            .prepare_cached(&sql)?
+            .query_row(
+                params![commodity.to_string(), currency.to_string()],
+                |row| Ok(read_price(row)),
+            )
+            .optional()?
+            .transpose()
+    }
+
     /// For each commodity and currency the book has prices for, the latest, with how many
     /// there are.
     pub fn latest_prices(&self) -> Result<Vec<LatestPrice>, StoreError> {

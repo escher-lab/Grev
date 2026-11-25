@@ -65,6 +65,14 @@ export const keys = {
   /** One security's or currency's prices, in one currency or all. */
   priceHistory: (commodity: string, currency: string) =>
     ["book", "priceHistory", commodity, currency] as const,
+  /** What every account holding a security holds. */
+  holdings: ["book", "holdings"],
+  /** How cost is worked out, and what the accounts are for. */
+  investmentSettings: ["book", "investmentSettings"],
+  /** A trade as it would be, worked out from what is typed. */
+  tradePreview: (trade: string) => ["book", "tradePreview", trade] as const,
+  /** A trade as it was entered, to change it. */
+  tradeDraft: (id: string) => ["book", "tradeDraft", id] as const,
   /** Every report there is, and the financial year. */
   reports: ["book", "reports"],
   /** One report, as asked for. */

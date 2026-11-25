@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (11, include_str!("migrations/0011_reports.sql")),
     (12, include_str!("migrations/0012_saved_reports.sql")),
     (13, include_str!("migrations/0013_securities.sql")),
+    (14, include_str!("migrations/0014_trades.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -54,6 +55,8 @@ pub const TRACKED_TABLES: &[&str] = &[
     "removed_original",
     "report",
     "price",
+    "trade",
+    "lot_choice",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -204,6 +207,9 @@ fn subject_sql(table: &str, row: &str) -> String {
         "report" => format!("'report:' || {row}.id"),
         // A commodity's prices share one subject, so its price history is one lookup.
         "price" => format!("'price:' || {row}.commodity_id"),
+        // A trade's mark and the lots chosen for a sale are part of the transaction's history.
+        "trade" => format!("'txn:' || {row}.id"),
+        "lot_choice" => format!("'txn:' || {row}.txn_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -217,7 +223,7 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// and a link joins one document to one transaction for life. A keeping period is for one
 /// kind of document, and the record of an original removed says only what was removed. A saved
 /// report stays the kind of report it was saved as. A price is always of one commodity in one
-/// currency.
+/// currency. A lot chosen for a sale is for that sale's split, from that lot, for life.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -245,6 +251,9 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("report", "kind"),
     ("price", "commodity_id"),
     ("price", "currency_id"),
+    ("lot_choice", "txn_id"),
+    ("lot_choice", "split_id"),
+    ("lot_choice", "lot_split_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {
