@@ -348,7 +348,10 @@ fn a_gnucash_book_is_imported_and_its_register_can_be_read() {
         "{imported}"
     );
     assert!(imported.contains("All 20 accounts hold exactly the balances the file gives them."));
-    assert!(imported.contains("prices, not imported yet"), "{imported}");
+    assert!(
+        imported.contains("2 prices and exchange rates came across."),
+        "{imported}"
+    );
 
     let register = sandbox.ok(&["register", &book, "Checking", "--limit", "2"]);
     assert!(

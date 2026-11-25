@@ -44,7 +44,7 @@ impl App {
         let mut new_commodity = None;
         let commodity = match request.commodity.as_deref().map(str::trim) {
             None | Some("") => parent.map_or(book.base_currency, |row| row.account.commodity),
-            Some(code) => match self.find_commodity(code)? {
+            Some(code) => match self.commodity_named(code).ok() {
                 Some(existing) => existing.id,
                 None => {
                     let known =

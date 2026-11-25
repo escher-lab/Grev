@@ -23,6 +23,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (10, include_str!("migrations/0010_keeping.sql")),
     (11, include_str!("migrations/0011_reports.sql")),
     (12, include_str!("migrations/0012_saved_reports.sql")),
+    (13, include_str!("migrations/0013_securities.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -52,6 +53,7 @@ pub const TRACKED_TABLES: &[&str] = &[
     "retention_rule",
     "removed_original",
     "report",
+    "price",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -200,6 +202,8 @@ fn subject_sql(table: &str, row: &str) -> String {
         // An original is known by its hash, before and after any document holds it.
         "removed_original" => format!("'original:' || {row}.hash"),
         "report" => format!("'report:' || {row}.id"),
+        // A commodity's prices share one subject, so its price history is one lookup.
+        "price" => format!("'price:' || {row}.commodity_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -212,7 +216,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// A document's original never changes, so neither does what the record says about the file;
 /// and a link joins one document to one transaction for life. A keeping period is for one
 /// kind of document, and the record of an original removed says only what was removed. A saved
-/// report stays the kind of report it was saved as.
+/// report stays the kind of report it was saved as. A price is always of one commodity in one
+/// currency.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -238,6 +243,8 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("removed_original", "removed_at"),
     ("removed_original", "removed_by"),
     ("report", "kind"),
+    ("price", "commodity_id"),
+    ("price", "currency_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

@@ -482,16 +482,71 @@ impl Writer<'_> {
     }
 
     pub fn insert_commodity(&self, commodity: &Commodity) -> Result<(), StoreError> {
-        self.conn.execute(
-            "INSERT INTO commodity (id, kind, code, name, scale) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
+        self.conn
+            .prepare_cached(
+                "INSERT INTO commodity
+                     (id, kind, code, name, scale, exchange, identifier, quote_symbol,
+                      quote_currency, fetch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?
+            .execute(params![
                 commodity.id.to_string(),
                 commodity.kind.as_str(),
                 commodity.code,
                 commodity.name,
                 commodity.scale.places(),
-            ],
-        )?;
+                commodity.exchange,
+                commodity.listing.identifier,
+                commodity.listing.quote_symbol,
+                commodity.listing.quote_currency,
+                commodity.listing.fetch,
+            ])?;
+        Ok(())
+    }
+
+    /// Changes a commodity's code, name, scale, exchange and listing. Its id and kind stay.
+    pub fn update_commodity(&self, commodity: &Commodity) -> Result<(), StoreError> {
+        let updated = self
+            .conn
+            .prepare_cached(
+                "UPDATE commodity
+                    SET code = ?2, name = ?3, scale = ?4, exchange = ?5, identifier = ?6,
+                        quote_symbol = ?7, quote_currency = ?8, fetch = ?9
+                  WHERE id = ?1",
+            )?
+            .execute(params![
+                commodity.id.to_string(),
+                commodity.code,
+                commodity.name,
+                commodity.scale.places(),
+                commodity.exchange,
+                commodity.listing.identifier,
+                commodity.listing.quote_symbol,
+                commodity.listing.quote_currency,
+                commodity.listing.fetch,
+            ])?;
+        if updated != 1 {
+            return Err(StoreError::NotFound {
+                what: "commodity",
+                id: commodity.id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Removes a commodity nothing names: no account holds it, no transaction is in it, and
+    /// no price is of it or in it. The database refuses otherwise.
+    pub fn delete_commodity(&self, id: CommodityId) -> Result<(), StoreError> {
+        let id = id.to_string();
+        let deleted = self
+            .conn
+            .execute("DELETE FROM commodity WHERE id = ?1", [&id])?;
+        if deleted != 1 {
+            return Err(StoreError::NotFound {
+                what: "commodity",
+                id,
+            });
+        }
         Ok(())
     }
 

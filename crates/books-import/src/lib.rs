@@ -18,10 +18,11 @@ mod error;
 mod plan;
 
 pub mod gnucash;
+pub mod prices;
 pub mod statement;
 
 pub use error::ImportError;
 pub use plan::{
     ImportNote, ImportPlan, ImportReport, PlannedBudget, PlannedBudgetAmount, PlannedBudgetLine,
-    PlannedSchedule, PlannedScheduleSplit, plan,
+    PlannedPrice, PlannedSchedule, PlannedScheduleSplit, plan,
 };

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use books_domain::{AccountKind, Date, ErrorCode, ReconcileState};
-use books_import::gnucash::{self, Format};
+use books_domain::{AccountKind, Date, ErrorCode, PriceSource, ReconcileState};
+use books_import::gnucash::{self, Format, Rational};
 use books_import::{ImportError, ImportPlan, plan};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -135,8 +135,21 @@ fn an_xml_book_is_read_whole_except_for_templates() {
     );
     assert!(book.transactions[6].voided);
 
+    // The price database, read whole.
+    assert_eq!(book.prices.len(), 2);
+    let first = &book.prices[0];
+    assert_eq!(first.commodity.as_ref().unwrap().code, "ACME");
+    assert_eq!(first.currency.as_ref().unwrap().code, "USD");
+    assert_eq!(first.date, Some(Date::constant(2026, 2, 10)));
+    assert_eq!(first.source, "user:price");
+    assert_eq!(
+        first.value,
+        Some(Rational {
+            num: 15000,
+            den: 100
+        })
+    );
     let left = &book.left_behind;
-    assert_eq!(left.prices, 2);
     // Read whole, for the plan to bring across where it can.
     assert_eq!((book.schedules.len(), book.templates.len()), (1, 1));
     assert_eq!((book.budgets.len(), left.lots), (1, 1));
@@ -163,6 +176,7 @@ fn a_compressed_book_reads_exactly_like_the_plain_one() {
     assert_eq!(packed.accounts, plain.accounts);
     assert_eq!(packed.transactions, plain.transactions);
     assert_eq!(packed.left_behind, plain.left_behind);
+    assert_eq!(packed.prices, plain.prices);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -340,7 +354,6 @@ fn everything_adjusted_or_left_behind_is_in_the_report() {
             ("import.lots", 1),
             ("import.orphan_account", 1),
             ("import.placeholder_cleared", 1),
-            ("import.prices", 2),
             ("import.quantity_aligned", 1),
             ("import.renamed_account", 2),
             ("import.scheduled", 1),
@@ -457,7 +470,8 @@ fn a_sqlite_book_is_read_without_its_template_tree_and_without_being_changed() {
     assert_eq!(book.accounts[1].description, "Main");
     assert_eq!(book.transactions.len(), 2);
     assert_eq!(book.templates.len(), 1);
-    assert_eq!(book.left_behind.prices, 1);
+    assert_eq!(book.prices.len(), 1);
+    assert_eq!(book.prices[0].date, Some(Date::constant(2026, 1, 1)));
     let january = &book.transactions[0];
     assert_eq!(january.posted, Some(Date::constant(2026, 1, 5)));
     assert_eq!(january.entered.unwrap().to_string(), "2026-01-05T12:00:00Z");
@@ -888,4 +902,141 @@ fn closing_entries_come_across_marked_from_both_kinds_of_file() {
     let plan = planned(&sqlite);
     assert_eq!(closing_descriptions(&plan), ["February rent"]);
     assert_eq!(note(&plan, "import.closing"), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Prices
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn prices_and_securities_details_come_across() {
+    let plan = planned(&fixture());
+
+    let acme = plan
+        .commodities
+        .iter()
+        .find(|commodity| commodity.code == "ACME")
+        .unwrap();
+    assert_eq!(acme.exchange, "NASDAQ");
+    let usd = plan
+        .commodities
+        .iter()
+        .find(|commodity| commodity.code == "USD")
+        .unwrap();
+    assert_eq!(usd.exchange, "", "a currency is listed on no exchange");
+
+    assert_eq!(plan.report.prices, 2);
+    let prices: Vec<(Date, String, PriceSource)> = plan
+        .prices
+        .iter()
+        .map(|price| {
+            assert_eq!((price.commodity, price.currency), (acme.id, usd.id));
+            (price.date, price.price.to_string(), price.source)
+        })
+        .collect();
+    assert_eq!(
+        prices,
+        [
+            (
+                Date::constant(2026, 2, 10),
+                "150".to_owned(),
+                PriceSource::Typed
+            ),
+            (
+                Date::constant(2026, 3, 1),
+                "160".to_owned(),
+                PriceSource::Typed
+            ),
+        ]
+    );
+    // GnuCash's own ids are kept.
+    assert_eq!(
+        plan.prices[0].id.as_uuid(),
+        guid("c0000000000000000000000000000001")
+    );
+}
+
+#[test]
+fn a_sqlite_book_s_prices_keep_one_a_day_from_each_source_and_skip_what_cannot_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prices.gnucash");
+    sqlite_book(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"
+        INSERT INTO commodities VALUES
+          ('c1000000000000000000000000000002', 'LSE', 'NWT', 'Northwind Tools (made up)',
+           'XX0000000001', 10000, 1, 'alphavantage', ''),
+          ('c1000000000000000000000000000003', 'CURRENCY', 'EUR', 'Euro', '978', 100, 0, '', '');
+        INSERT INTO prices VALUES
+          ('91000000000000000000000000000002', 'c1000000000000000000000000000002', 'c1000000000000000000000000000001', '2026-03-02 10:59:00', 'Finance::Quote', 'last', 1501, 10),
+          ('91000000000000000000000000000003', 'c1000000000000000000000000000002', 'c1000000000000000000000000000001', '2026-03-02 16:30:00', 'Finance::Quote', 'last', 1525, 10),
+          ('91000000000000000000000000000004', 'c1000000000000000000000000000002', 'c1000000000000000000000000000001', '2026-03-02 10:59:00', 'user:price-editor', 'last', 151, 1),
+          ('91000000000000000000000000000005', 'c1000000000000000000000000000003', 'c1000000000000000000000000000001', '2026-03-02 10:59:00', 'Finance::Quote', 'last', 8592, 10000),
+          ('91000000000000000000000000000006', 'c1000000000000000000000000000002', 'c1000000000000000000000000000001', '2026-03-03 10:59:00', 'Finance::Quote', 'last', 0, 1),
+          ('91000000000000000000000000000007', 'c1000000000000000000000000000001', 'c1000000000000000000000000000002', '2026-03-03 10:59:00', 'user:price-editor', 'last', 1, 151);
+        "#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let plan = planned(&path);
+    let nwt = plan
+        .commodities
+        .iter()
+        .find(|commodity| commodity.code == "NWT")
+        .unwrap();
+    assert_eq!(nwt.exchange, "LSE");
+    assert_eq!(nwt.listing.identifier, "XX0000000001");
+    assert!(nwt.listing.fetch);
+
+    let kept: Vec<(String, String, PriceSource)> = plan
+        .prices
+        .iter()
+        .map(|price| {
+            let code = |id| {
+                plan.commodities
+                    .iter()
+                    .find(|commodity| commodity.id == id)
+                    .unwrap()
+                    .code
+                    .clone()
+            };
+            (
+                format!("{} in {}", code(price.commodity), code(price.currency)),
+                price.price.to_string(),
+                price.source,
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            // Two fetched the same day: the later is kept.
+            (
+                "NWT in GBP".to_owned(),
+                "152.5".to_owned(),
+                PriceSource::GnuCash
+            ),
+            // Typed in GnuCash's price editor: kept as typed, beside the fetched one.
+            (
+                "NWT in GBP".to_owned(),
+                "151".to_owned(),
+                PriceSource::Typed
+            ),
+            (
+                "EUR in GBP".to_owned(),
+                "0.8592".to_owned(),
+                PriceSource::GnuCash
+            ),
+        ]
+    );
+    // A price of nought, a pound priced in shares, and the fixture's pound in pounds.
+    let skipped = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.price_skipped")
+        .unwrap();
+    assert_eq!(skipped.count, 3);
 }

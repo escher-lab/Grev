@@ -77,11 +77,12 @@ fn an_imported_book_opens_with_gnucash_s_accounts_and_balances() {
         ),
         (20, 11, 23, 20)
     );
+    assert_eq!(report.prices, 2);
     assert!(
-        report
+        !report
             .notes
             .iter()
-            .any(|note| note.code == "import.prices" && note.count == 2)
+            .any(|note| note.code.starts_with("import.price"))
     );
 
     let book = app.book_view().unwrap();

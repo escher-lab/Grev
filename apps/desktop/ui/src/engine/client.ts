@@ -38,6 +38,11 @@ import type {
   Outcome,
   OverviewView,
   PreviewStatement,
+  PriceFileInput,
+  PriceHistoryQuery,
+  PriceHistoryView,
+  PriceListView,
+  PricePreview,
   Query,
   ReconcileQuery,
   ReconcileView,
@@ -57,6 +62,7 @@ import type {
   ScheduleDatesView,
   ScheduleDay,
   SchedulesView,
+  SecuritiesView,
   Session,
   StatementPreview,
   StatementsView,
@@ -309,6 +315,28 @@ export class Engine {
     return answerOf(
       await this.#transport.query({ type: "scheduleDates", ...request }),
       "scheduleDates",
+    );
+  }
+
+  async securities(): Promise<SecuritiesView> {
+    return answerOf(await this.#transport.query({ type: "securities" }), "securities");
+  }
+
+  async priceList(): Promise<PriceListView> {
+    return answerOf(await this.#transport.query({ type: "priceList" }), "priceList");
+  }
+
+  async priceHistory(request: PriceHistoryQuery): Promise<PriceHistoryView> {
+    return answerOf(
+      await this.#transport.query({ type: "priceHistory", ...request }),
+      "priceHistory",
+    );
+  }
+
+  async previewPrices(request: PriceFileInput): Promise<PricePreview> {
+    return answerOf(
+      await this.#transport.query({ type: "previewPrices", ...request }),
+      "previewPrices",
     );
   }
 

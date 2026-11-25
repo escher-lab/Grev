@@ -1,8 +1,8 @@
 //! GnuCash's XML file format, plain or compressed.
 //!
 //! The file is read as a stream. Each commodity, account, transaction, scheduled
-//! transaction, template and budget is gathered into a small tree of its own, read, and
-//! dropped; prices are only counted. So a book of any size is read in little memory.
+//! transaction, template, budget and price is gathered into a small tree of its own, read,
+//! and dropped. So a book of any size is read in little memory.
 //!
 //! GnuCash matches elements by their prefixed names, `trn:split` and the like, and always
 //! writes the same prefixes. This reader does the same.
@@ -15,7 +15,7 @@ use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcRecurrence,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcPrice, GcRecurrence,
     GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
     calendar_date, written_time,
 };
@@ -106,13 +106,6 @@ impl Node {
     }
 }
 
-/// The prices, which are only counted.
-struct Counting {
-    /// The depth of the price database.
-    depth: usize,
-    count: u64,
-}
-
 pub(super) fn read(
     source: impl BufRead,
     format: Format,
@@ -125,7 +118,8 @@ pub(super) fn read(
     let mut buffer = Vec::new();
     let mut path_names: Vec<String> = Vec::new();
     let mut building: Vec<Node> = Vec::new();
-    let mut counting: Option<Counting> = None;
+    // The depth of the price database's element, while inside it.
+    let mut prices: Option<usize> = None;
     // The depth of the template transactions' element, while inside it.
     let mut templates: Option<usize> = None;
     let mut saw_root = false;
@@ -159,9 +153,9 @@ pub(super) fn read(
                     if name == "gnc:transaction" {
                         building.push(Node::new(&start));
                     }
-                } else if let Some(counting) = &mut counting {
-                    if depth == counting.depth + 1 && name == "price" {
-                        counting.count += 1;
+                } else if let Some(at) = prices {
+                    if depth == at + 1 && name == "price" {
+                        building.push(Node::new(&start));
                     }
                 } else if holds_records(&path_names) {
                     match name.as_str() {
@@ -169,7 +163,7 @@ pub(super) fn read(
                         | "gnc:schedxaction" | "gnc:budget" | "book:slots" => {
                             building.push(Node::new(&start));
                         }
-                        "gnc:pricedb" => counting = Some(Counting { depth, count: 0 }),
+                        "gnc:pricedb" => prices = Some(depth),
                         "gnc:template-transactions" => templates = Some(depth),
                         "gnc:book" | "gnc:count-data" | "book:id" => {}
                         other => {
@@ -195,12 +189,8 @@ pub(super) fn read(
                     }
                 } else if templates == Some(path_names.len()) {
                     templates = None;
-                } else if counting
-                    .as_ref()
-                    .is_some_and(|counting| counting.depth == path_names.len())
-                    && let Some(done) = counting.take()
-                {
-                    book.left_behind.prices += done.count;
+                } else if prices == Some(path_names.len()) {
+                    prices = None;
                 }
             }
             Event::Text(text) => {
@@ -283,6 +273,23 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 reference: CommodityRef { space, code },
                 name,
                 fraction: node.trimmed("cmdty:fraction").parse().ok(),
+                identifier: node.trimmed("cmdty:xcode"),
+                // GnuCash writes the element, empty, when it fetches the commodity's prices.
+                get_quotes: node.child("cmdty:get_quotes").is_some(),
+            });
+        }
+        "price" => {
+            let written = node
+                .child("price:time")
+                .and_then(|time| written_time(&time.trimmed("ts:date")));
+            book.prices.push(GcPrice {
+                guid: node.trimmed("price:id"),
+                commodity: node.commodity_ref("price:commodity"),
+                currency: node.commodity_ref("price:currency"),
+                date: written.map(|(date, _)| date),
+                time: written.map(|(_, moment)| moment),
+                source: node.trimmed("price:source"),
+                value: Rational::parse(&node.trimmed("price:value")),
             });
         }
         "gnc:account" => {

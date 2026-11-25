@@ -21,11 +21,11 @@
 //! a [`LineProblem`] and left out, and the rest come through.
 
 mod camt;
-mod delimited;
+pub(crate) mod delimited;
 mod mt940;
 mod ofx;
 mod qif;
-mod text;
+pub(crate) mod text;
 mod xml;
 
 use books_domain::{Date, ErrorCode};

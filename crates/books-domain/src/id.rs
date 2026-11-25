@@ -150,6 +150,10 @@ typed_id!(
     /// Identifies a report kept by name: a statement with its options, or an exploration.
     SavedReportId
 );
+typed_id!(
+    /// Identifies one price: what a commodity was worth in a currency on a date, by one source.
+    PriceId
+);
 
 #[cfg(test)]
 mod tests {

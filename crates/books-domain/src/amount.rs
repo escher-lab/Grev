@@ -178,6 +178,63 @@ impl Amount {
     }
 }
 
+impl Amount {
+    /// This amount times `part` over `whole`, rounded by `rounding`: the cost of three shares
+    /// of a lot of seven, say. `None` if `whole` is nought or the answer does not fit.
+    pub fn share(self, part: i64, whole: i64, rounding: Rounding) -> Option<Amount> {
+        if whole == 0 {
+            return None;
+        }
+        let product = i128::from(self.0).checked_mul(i128::from(part))?;
+        let divided = rounding.divide(product, i128::from(whole))?;
+        i64::try_from(divided).ok().map(Amount)
+    }
+}
+
+/// How a figure that falls between two smallest units is rounded.
+///
+/// An exact amount needs rounding only when it is divided: when a price turns shares into
+/// money, or a part of a lot's cost is worked out. Each place that rounds names its rule, so
+/// the same figures always give the same answer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Rounding {
+    /// To the nearer unit, and exactly halfway away from nought: 0.125 becomes 0.13 and
+    /// -0.125 becomes -0.13. The rule for converting amounts, as the interface's own sums
+    /// round.
+    HalfAwayFromZero,
+    /// Toward nought: 0.129 becomes 0.12 and -0.129 becomes -0.12. For share counts after a
+    /// split, where a part of a share is not to be made up.
+    TowardZero,
+}
+
+impl Rounding {
+    /// `numerator` over `denominator`, rounded by this rule. `None` if the denominator is
+    /// nought.
+    pub fn divide(self, numerator: i128, denominator: i128) -> Option<i128> {
+        if denominator == 0 {
+            return None;
+        }
+        let (numerator, denominator) = if denominator < 0 {
+            (numerator.checked_neg()?, denominator.checked_neg()?)
+        } else {
+            (numerator, denominator)
+        };
+        let quotient = numerator / denominator;
+        let remainder = numerator % denominator;
+        Some(match self {
+            Rounding::TowardZero => quotient,
+            Rounding::HalfAwayFromZero => {
+                // Twice the remainder against the divisor says which side of halfway it is.
+                if remainder.unsigned_abs() * 2 >= denominator.unsigned_abs() {
+                    quotient + remainder.signum()
+                } else {
+                    quotient
+                }
+            }
+        })
+    }
+}
+
 impl fmt::Debug for Amount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Amount({})", self.0)
@@ -324,6 +381,37 @@ mod tests {
         );
         assert_eq!(scale(2).units_per_whole(), 100);
         assert_eq!(scale(0).units_per_whole(), 1);
+    }
+
+    #[test]
+    fn rounding_names_its_rule() {
+        let half = Rounding::HalfAwayFromZero;
+        let down = Rounding::TowardZero;
+        assert_eq!(half.divide(125, 10), Some(13));
+        assert_eq!(half.divide(-125, 10), Some(-13));
+        assert_eq!(half.divide(124, 10), Some(12));
+        assert_eq!(half.divide(125, -10), Some(-13));
+        assert_eq!(down.divide(129, 10), Some(12));
+        assert_eq!(down.divide(-129, 10), Some(-12));
+        assert_eq!(half.divide(1, 0), None);
+    }
+
+    #[test]
+    fn a_share_of_an_amount_rounds_by_the_rule_given() {
+        let cost = Amount::from_minor(1_000);
+        assert_eq!(
+            cost.share(1, 3, Rounding::HalfAwayFromZero),
+            Some(Amount::from_minor(333))
+        );
+        assert_eq!(
+            cost.share(2, 3, Rounding::HalfAwayFromZero),
+            Some(Amount::from_minor(667))
+        );
+        assert_eq!(cost.share(1, 0, Rounding::TowardZero), None);
+        assert_eq!(
+            Amount::from_minor(i64::MAX).share(2, 1, Rounding::TowardZero),
+            None
+        );
     }
 
     #[test]

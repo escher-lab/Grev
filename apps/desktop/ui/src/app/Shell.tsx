@@ -105,6 +105,7 @@ export function Shell() {
   // An account's register is part of the accounts section.
   const inOverview = path === "/";
   const inAccounts = path === "/accounts" || path.startsWith("/account/");
+  const inInvestments = path === "/investments" || path.startsWith("/investments/");
   const inInbox = path === "/inbox" || path.startsWith("/inbox/");
   const inDocuments = path === "/documents" || path.startsWith("/documents/");
   const inReports = path === "/reports" || path.startsWith("/reports/");
@@ -131,6 +132,13 @@ export function Shell() {
             aria-current={inAccounts ? "page" : undefined}
           >
             {t("nav.accounts")}
+          </Link>
+          <Link
+            to="/investments"
+            className="topbar-section"
+            aria-current={inInvestments ? "page" : undefined}
+          >
+            {t("nav.investments")}
           </Link>
           <Link to="/inbox" className="topbar-section" aria-current={inInbox ? "page" : undefined}>
             {t("nav.inbox")}

@@ -172,7 +172,8 @@ fn every_documented_column_is_there_in_order_and_nothing_else() {
             "report_accounts",
             "report_transactions",
             "report_splits",
-            "report_months"
+            "report_months",
+            "report_prices"
         ]
     );
     let in_book: BTreeSet<String> = conn

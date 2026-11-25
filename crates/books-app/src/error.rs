@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use books_domain::{
     AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError, PeriodError,
-    RecurrenceError, TransactionError,
+    PriceError, RecurrenceError, TransactionError,
 };
 use books_store::StoreError;
 
@@ -28,6 +28,8 @@ pub enum AppError {
     Budget(#[from] BudgetError),
     #[error(transparent)]
     Period(#[from] PeriodError),
+    #[error(transparent)]
+    Price(#[from] PriceError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -241,6 +243,29 @@ pub enum AppError {
     RetentionYears { years: u32 },
     #[error("`{title}` still holds this original")]
     OriginalInUse { title: String },
+
+    #[error("the book already has a security `{code}` on `{exchange}`")]
+    SecurityCodeTaken { code: String, exchange: String },
+    #[error("`{code}` cannot be deleted: {accounts} accounts hold it and {prices} prices name it")]
+    SecurityInUse {
+        code: String,
+        accounts: u64,
+        prices: u64,
+    },
+    #[error("`{code}` is held already, so its decimal places cannot change")]
+    SecurityPlacesFixed { code: String },
+    #[error("`{reference}` is not a security in this book")]
+    SecurityNotFound { reference: String },
+    #[error("a security or currency cannot be priced in itself")]
+    PriceSameCommodity,
+    #[error("`{code}` is not a currency, so nothing can be priced in it")]
+    PriceNotInCurrency { code: String },
+    #[error("there is no such price")]
+    PriceNotFound,
+    #[error("the file does not say what its prices are of, so a security needs choosing")]
+    PricesNoCommodity,
+    #[error("the file gives no prices that can be brought in")]
+    PricesEmpty,
 }
 
 impl ErrorCode for AppError {
@@ -255,6 +280,7 @@ impl ErrorCode for AppError {
             AppError::Recurrence(error) => error.code(),
             AppError::Budget(error) => error.code(),
             AppError::Period(error) => error.code(),
+            AppError::Price(error) => error.code(),
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
@@ -343,6 +369,15 @@ impl ErrorCode for AppError {
             },
             AppError::RetentionYears { .. } => "retention.years",
             AppError::OriginalInUse { .. } => "document.original_in_use",
+            AppError::SecurityCodeTaken { .. } => "security.code_taken",
+            AppError::SecurityInUse { .. } => "security.in_use",
+            AppError::SecurityPlacesFixed { .. } => "security.places_fixed",
+            AppError::SecurityNotFound { .. } => "security.not_found",
+            AppError::PriceSameCommodity => "price.same_commodity",
+            AppError::PriceNotInCurrency { .. } => "price.not_in_currency",
+            AppError::PriceNotFound => "price.not_found",
+            AppError::PricesNoCommodity => "prices.no_commodity",
+            AppError::PricesEmpty => "prices.empty",
         }
     }
 }
@@ -487,6 +522,28 @@ impl AppError {
                 vec![("name", name.clone())]
             }
             AppError::ExploreDimension { text } => vec![("text", text.clone())],
+            AppError::SecurityCodeTaken { code, exchange } => {
+                vec![("code", code.clone()), ("exchange", exchange.clone())]
+            }
+            AppError::SecurityInUse {
+                code,
+                accounts,
+                prices,
+            } => vec![
+                ("code", code.clone()),
+                ("accounts", accounts.to_string()),
+                ("prices", prices.to_string()),
+            ],
+            AppError::SecurityPlacesFixed { code } | AppError::PriceNotInCurrency { code } => {
+                vec![("code", code.clone())]
+            }
+            AppError::SecurityNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::Commodity(CommodityError::InvalidCode { code }) => {
+                vec![("code", code.clone())]
+            }
+            AppError::Commodity(CommodityError::InvalidExchange { exchange }) => {
+                vec![("exchange", exchange.clone())]
+            }
             AppError::PrintFailed { detail } => vec![("detail", detail.clone())],
             AppError::TooLongToPrint { rows, most } => {
                 vec![("rows", rows.to_string()), ("most", most.to_string())]

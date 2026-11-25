@@ -19,6 +19,7 @@ mod documents;
 mod error;
 mod keeping;
 mod originals;
+mod prices;
 mod queries;
 mod reconciliations;
 mod reports;
@@ -39,6 +40,7 @@ pub use documents::{
 pub use error::StoreError;
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
 pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
+pub use prices::{LatestPrice, PriceRow};
 pub use queries::{
     AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
     SubjectChanges,

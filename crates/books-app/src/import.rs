@@ -5,6 +5,7 @@ use std::path::Path;
 
 use books_domain::{BookId, TransactionId};
 use books_import::ImportPlan;
+use books_store::PriceRow;
 use books_store::{
     BudgetAmountRow, BudgetLineRow, BudgetRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store,
     StoreError,
@@ -72,6 +73,16 @@ impl App {
             writer.insert_book(book_id, &plan.book_name, plan.base_currency, created_at)?;
             for (account, position) in &plan.accounts {
                 writer.insert_account(account, *position)?;
+            }
+            for price in &plan.prices {
+                writer.insert_price(&PriceRow {
+                    id: price.id,
+                    commodity: price.commodity,
+                    currency: price.currency,
+                    date: price.date,
+                    price: price.price,
+                    source: price.source,
+                })?;
             }
             let closing: HashSet<TransactionId> = plan.closing.iter().copied().collect();
             for (transaction, entered_at) in &plan.transactions {
@@ -163,6 +174,7 @@ impl App {
             splits: count(report.splits),
             schedules: count(report.schedules),
             budgets: count(report.budgets),
+            prices: count(report.prices),
             balances_checked: count(accounts.len() as u64),
             notes: report
                 .notes

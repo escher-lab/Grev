@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use books_domain::{
     Account, AccountFacts, AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, Date,
-    ReconcileState, Scale, Split, Transaction, TransactionId, YearStart,
+    Listing, ReconcileState, Scale, Split, Transaction, TransactionId, YearStart,
 };
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -162,7 +162,8 @@ impl<'conn> Queries<'conn> {
         params: P,
     ) -> Result<Vec<Commodity>, StoreError> {
         let sql = format!(
-            "SELECT id, kind, code, name, scale FROM commodity WHERE {condition} ORDER BY kind, code"
+            "SELECT id, kind, code, name, scale, exchange, identifier, quote_symbol, quote_currency, fetch
+               FROM commodity WHERE {condition} ORDER BY kind, code, exchange"
         );
         let mut statement = self.conn.prepare(&sql)?;
         let mut rows = statement.query(params)?;
@@ -805,6 +806,13 @@ fn read_commodity(row: &Row<'_>) -> Result<Commodity, StoreError> {
         code: row.get(2)?,
         name: row.get(3)?,
         scale: Scale::new(scale).map_err(StoreError::corrupt)?,
+        exchange: row.get(5)?,
+        listing: Listing {
+            identifier: row.get(6)?,
+            quote_symbol: row.get(7)?,
+            quote_currency: row.get(8)?,
+            fetch: row.get(9)?,
+        },
     })
 }
 

@@ -19,7 +19,8 @@ transactions behind it, an Explorer adds transactions up by whatever they are gr
 reconciliation can be set out long after it was done, sales tax and the lines of a tax return
 are summed from accounts you choose, any report can be saved by name, and any of them, or a
 register, saves as a PDF, an Excel workbook or a CSV file. Other programs can read the ledger
-through documented views. Investments come next.
+through documented views. Investments are under way: securities are records of their own, and
+a history of prices and exchange rates is kept, typed, read from a file or brought from GnuCash.
 
 ## How it is built
 
@@ -346,8 +347,8 @@ saving them by name.
 
 ### Reading the book from other programs
 
-Four views of the ledger, `report_accounts`, `report_transactions`, `report_splits` and
-`report_months`, let a spreadsheet, a notebook or a query tool read a book without knowing its
+Five views of the ledger, `report_accounts`, `report_transactions`, `report_splits`,
+`report_months` and `report_prices`, let a spreadsheet, a notebook or a query tool read a book without knowing its
 tables. [docs/views.md](docs/views.md) describes them column by column, with examples; a test
 keeps the document and the views in step, and checks that they add up to the engine's figures.
 A later version adds columns to them but never renames or removes one.
@@ -375,6 +376,29 @@ breaks it fails the build. Typst sees only the template, the report and the type
 file from the disk or a package from the internet. It is built into the command line and the
 desktop app, which hand it to the engine as they hand it the document reader, so the engine
 and its tests go without it.
+
+## Investments
+
+A security, such as a share or a fund's units, is a record of its own: its symbol, its name,
+the exchange that lists it, how many decimal places a holding of it has, an ISIN or other code,
+and its symbol at a price service. Two exchanges may list the same symbol; one may not list it
+twice. A security nothing holds or prices can be deleted, and once something is held its decimal
+places stay as they are.
+
+Prices and exchange rates are kept as a history: what one whole unit of a security or currency
+was worth in a currency on a day, as an exact fraction, so a rate read as `1.0823` stays
+10823/10000. Each says where it came from: typed, from a file, or brought from GnuCash. A day
+keeps one price from each source, and where several give one, what was typed is taken first,
+then a file's, then what was fetched, then GnuCash's. Typing a price for a day that has one
+typed takes its place, and like everything else each change is one step Undo takes back.
+
+The Investments screen lists the securities, with where each is held and its latest price, and
+every security and currency with its latest price, each opening its history to add, change or
+delete prices. A file of prices is read as a statement's CSV file is: the columns are proposed
+from the file and can be changed, a file of one security's prices (as a quote site exports it)
+needs the security chosen, and the preview says which lines would be left out and why. A close
+is taken, never an adjusted close. A currency a file names that the book lacks comes in with
+its prices.
 
 ## Speed, measured
 
@@ -565,8 +589,9 @@ cargo run -p books-cli -- sample-statement ./big-book ./statement.ofx --lines 10
 
 `import` makes a new book from a GnuCash file and only reads the file. Every account's
 balance is checked against the file once written; anything adjusted or not brought across
-(prices, lots and business records, for now, and any schedules and budgets Books cannot
-yet repeat or plan by) is listed. `sample-statement` writes a made-up statement for a
+(lots and business records, for now, and any schedules and budgets Books cannot yet repeat or
+plan by) is listed. Prices come across with the securities' exchanges and codes: what was typed
+in GnuCash's price editor as typed, everything else as GnuCash's. `sample-statement` writes a made-up statement for a
 sample book: some lines the book already has, some from shops it knows, some it has never
 seen.
 
@@ -648,6 +673,24 @@ packages it depends on directly. After `tools/native/fetch.mjs`, write it again 
 ```
 node tools/notices/write.mjs
 ```
+
+Securities and prices from a terminal:
+
+```
+cargo run -p books-cli -- security ./my-book --add NWT --name "Northwind Tools" --exchange NYSE --places 4
+cargo run -p books-cli -- security ./my-book --edit NYSE:NWT --identifier XX0000000001
+cargo run -p books-cli -- securities ./my-book
+cargo run -p books-cli -- price ./my-book NWT 2026-11-20 187.45
+cargo run -p books-cli -- price ./my-book EUR 2026-11-20 1.0823 --currency USD
+cargo run -p books-cli -- import-prices ./my-book ./prices.csv --preview
+cargo run -p books-cli -- import-prices ./my-book ./nwt.csv --security NYSE:NWT
+cargo run -p books-cli -- prices ./my-book
+cargo run -p books-cli -- prices ./my-book NWT --from 2026-11-01
+```
+
+A security is named by its symbol, or as `EXCHANGE:SYMBOL` where two exchanges list it.
+`import-prices` reads a CSV file of a date and a price on each line, with the security and the
+currency where the file names them; `--security` and `--currency` say what the file does not.
 
 ### Notes
 

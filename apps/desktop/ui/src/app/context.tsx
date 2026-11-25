@@ -58,6 +58,13 @@ export const keys = {
   /** The first dates a way of repeating gives. */
   scheduleDates: (pattern: string) => ["scheduleDates", pattern] as const,
   budgets: ["book", "budgets"],
+  /** Every security, with what holds it and its latest price. */
+  securities: ["book", "securities"],
+  /** Every security and currency besides the book's own, with its latest price. */
+  priceList: ["book", "priceList"],
+  /** One security's or currency's prices, in one currency or all. */
+  priceHistory: (commodity: string, currency: string) =>
+    ["book", "priceHistory", commodity, currency] as const,
   /** Every report there is, and the financial year. */
   reports: ["book", "reports"],
   /** One report, as asked for. */

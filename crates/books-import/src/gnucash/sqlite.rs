@@ -11,7 +11,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcRecurrence,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcPrice, GcRecurrence,
     GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
     calendar_date, posting_date, stored_time,
 };
@@ -62,8 +62,9 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
 
     // Commodities, by guid, because accounts and transactions refer to them that way.
     let mut commodities: HashMap<String, CommodityRef> = HashMap::new();
-    let mut statement =
-        conn.prepare("SELECT guid, namespace, mnemonic, fullname, fraction FROM commodities")?;
+    let mut statement = conn.prepare(
+        "SELECT guid, namespace, mnemonic, fullname, fraction, cusip, quote_flag FROM commodities",
+    )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let guid: String = row.get(0)?;
@@ -76,6 +77,12 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
                 reference: reference.clone(),
                 name: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
                 fraction: row.get(4)?,
+                identifier: row
+                    .get::<_, Option<String>>(5)?
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                get_quotes: row.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
             });
         }
         commodities.insert(guid, reference);
@@ -233,8 +240,11 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         .map(|name| name.map(|name| name.trim_start_matches("features/").to_owned()))
         .collect::<Result<_, _>>()?;
 
+    if tables.contains("prices") {
+        book.prices = prices(&conn, &commodities)?;
+    }
+
     let left = &mut book.left_behind;
-    left.prices = count("prices")?;
     left.lots = count("lots")?;
     for (table, kind) in BUSINESS_TABLES {
         let rows = count(table)?;
@@ -243,6 +253,42 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         }
     }
     Ok(book)
+}
+
+/// The price database. GnuCash keeps each price's moment in UTC, as it keeps a transaction's;
+/// its day is found the same way.
+fn prices(
+    conn: &Connection,
+    commodities: &HashMap<String, CommodityRef>,
+) -> Result<Vec<GcPrice>, ImportError> {
+    let mut statement = conn.prepare(
+        "SELECT guid, commodity_guid, currency_guid, date, source, value_num, value_denom
+           FROM prices ORDER BY rowid",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let commodity: Option<String> = row.get(1)?;
+        let currency: Option<String> = row.get(2)?;
+        let time = row
+            .get::<_, Option<String>>(3)?
+            .as_deref()
+            .and_then(stored_time);
+        let value = match (row.get::<_, Option<i64>>(5)?, row.get::<_, Option<i64>>(6)?) {
+            (Some(num), Some(den)) if den > 0 => Some(Rational { num, den }),
+            _ => None,
+        };
+        found.push(GcPrice {
+            guid: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+            commodity: commodity.and_then(|guid| commodities.get(&guid).cloned()),
+            currency: currency.and_then(|guid| commodities.get(&guid).cloned()),
+            date: time.map(posting_date),
+            time,
+            source: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            value,
+        });
+    }
+    Ok(found)
 }
 
 /// The template root and every account below it.

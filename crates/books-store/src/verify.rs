@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use books_domain::{Price, PriceSource};
+
 use crate::changes::{self, StoredChangeSet};
 use crate::error::StoreError;
 use crate::originals::Found;
@@ -79,6 +81,19 @@ pub enum Problem {
         table: String,
         row: String,
     },
+    /// A price is not kept in its lowest terms.
+    PriceNotReduced {
+        price: String,
+    },
+    /// A price comes from a source this version does not know.
+    PriceSourceUnknown {
+        price: String,
+        source: String,
+    },
+    /// A price is not in a currency.
+    PriceNotInCurrency {
+        price: String,
+    },
 }
 
 impl Problem {
@@ -100,6 +115,9 @@ impl Problem {
             Problem::OriginalWrongSize { .. } => "verify.original_wrong_size",
             Problem::OriginalAltered { .. } => "verify.original_altered",
             Problem::DocumentAstray { .. } => "verify.document_astray",
+            Problem::PriceNotReduced { .. } => "verify.price_not_reduced",
+            Problem::PriceSourceUnknown { .. } => "verify.price_source_unknown",
+            Problem::PriceNotInCurrency { .. } => "verify.price_not_in_currency",
         }
     }
 }
@@ -169,6 +187,18 @@ impl fmt::Display for Problem {
                 f,
                 "a row in `{table}` ({row}) keeps a document that is not in the book"
             ),
+            Problem::PriceNotReduced { price } => {
+                write!(f, "price {price} is not kept in its lowest terms")
+            }
+            Problem::PriceSourceUnknown { price, source } => {
+                write!(
+                    f,
+                    "price {price} comes from `{source}`, which is not a known source"
+                )
+            }
+            Problem::PriceNotInCurrency { price } => {
+                write!(f, "price {price} is not in a currency")
+            }
         }
     }
 }
@@ -325,6 +355,34 @@ impl Store {
                 table: row.get(0)?,
                 row: row.get(1)?,
             });
+        }
+
+        // Every price is in its lowest terms, from a known source, and in a currency.
+        let mut statement = conn.prepare(
+            "SELECT p.id, p.num, p.den, p.source, c.kind
+               FROM price p LEFT JOIN commodity c ON c.id = p.currency_id
+              ORDER BY p.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let price: String = row.get(0)?;
+            let (num, den): (i64, i64) = (row.get(1)?, row.get(2)?);
+            let source: String = row.get(3)?;
+            let kind: Option<String> = row.get(4)?;
+            if Price::new(num, den).map(|reduced| reduced.numerator()) != Ok(num) {
+                problems.push(Problem::PriceNotReduced {
+                    price: price.clone(),
+                });
+            }
+            if PriceSource::from_stored(&source).is_none() {
+                problems.push(Problem::PriceSourceUnknown {
+                    price: price.clone(),
+                    source,
+                });
+            }
+            if kind.is_some_and(|kind| kind != "currency") {
+                problems.push(Problem::PriceNotInCurrency { price });
+            }
         }
 
         self.verify_originals(false, &mut problems)?;

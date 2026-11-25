@@ -24,6 +24,9 @@ import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
 import { RulesScreen } from "../screens/inbox/RulesScreen";
 import { StatementsScreen } from "../screens/inbox/StatementsScreen";
+import { PriceHistoryScreen } from "../screens/investments/PriceHistoryScreen";
+import { PricesScreen } from "../screens/investments/PricesScreen";
+import { SecuritiesScreen } from "../screens/investments/SecuritiesScreen";
 import { OverviewScreen } from "../screens/overview/OverviewScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
@@ -147,6 +150,31 @@ const keepingDocumentsRoute = createRoute({
 });
 
 /** Every report there is. */
+/** The securities the book knows, and where each is held. */
+const investmentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/investments",
+  component: SecuritiesScreen,
+});
+
+/** Every security and currency with its latest price. */
+const pricesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/investments/prices",
+  component: PricesScreen,
+});
+
+/** One security's or currency's prices, by its id, in one currency where asked. */
+const priceHistoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/investments/prices/$commodity",
+  validateSearch: (search: Record<string, unknown>): { currency?: string } =>
+    typeof search.currency === "string" && search.currency !== ""
+      ? { currency: search.currency }
+      : {},
+  component: PriceHistoryScreen,
+});
+
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reports",
@@ -200,6 +228,9 @@ const routeTree = rootRoute.addChildren([
   rulesRoute,
   schedulesRoute,
   budgetsRoute,
+  investmentsRoute,
+  pricesRoute,
+  priceHistoryRoute,
   documentsRoute,
   allDocumentsRoute,
   keepingDocumentsRoute,

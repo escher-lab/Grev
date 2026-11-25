@@ -40,6 +40,7 @@ import { canonical, toMinor } from "../format/entry";
 import { fakeBudgets } from "./fakeBudgets";
 import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
+import { fakeInvest } from "./fakeInvest";
 import { fakeReports } from "./fakeReports";
 import { fakeSchedules } from "./fakeSchedules";
 
@@ -415,9 +416,10 @@ export const IMPORTED: ImportOutcome["report"] = {
   splits: 6,
   schedules: 0,
   budgets: 0,
+  prices: 12,
   balancesChecked: 9,
   notes: [
-    { code: "import.prices", count: 12, detail: "" },
+    { code: "import.lots", count: 3, detail: "" },
     { code: "import.imbalance", count: 1, detail: "Gift" },
   ],
 };
@@ -470,6 +472,7 @@ export function fakeEngine(
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
+  const invest = fakeInvest(USD, EUR);
   const reports = fakeReports(refOf, USD, EUR, () => ({
     waitingLines: inbox.waiting(),
     documentsToReview: documents.waiting(),
@@ -764,6 +767,7 @@ export function fakeEngine(
             schedules.dispatch(command) ??
             budgets.dispatch(command) ??
             documents.dispatch(command) ??
+            invest.dispatch(command) ??
             reports.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
@@ -838,6 +842,7 @@ export function fakeEngine(
             schedules.query(query) ??
             budgets.query(query) ??
             documents.query(query) ??
+            invest.query(query) ??
             reports.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);

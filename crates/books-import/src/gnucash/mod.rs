@@ -82,6 +82,27 @@ pub struct GcCommodity {
     /// How finely an amount of it can be divided: 100 for cents. GnuCash allows any
     /// whole number here, including ones such as 32 that are not powers of ten.
     pub fraction: Option<i64>,
+    /// Another code it is known by, such as an ISIN or a CUSIP: GnuCash's `xcode`.
+    pub identifier: String,
+    /// Whether GnuCash fetched its prices.
+    pub get_quotes: bool,
+}
+
+/// A price from GnuCash's price database: what one unit of a commodity was worth in a
+/// currency at a moment.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcPrice {
+    pub guid: String,
+    pub commodity: Option<CommodityRef>,
+    pub currency: Option<CommodityRef>,
+    /// The day it is for, where it can be read.
+    pub date: Option<Date>,
+    /// The moment GnuCash gives it, to tell which of a day's prices is the latest.
+    pub time: Option<Timestamp>,
+    /// Where GnuCash had it from: `user:price-editor`, `Finance::Quote`, `user:xfer-dialog`
+    /// and the like.
+    pub source: String,
+    pub value: Option<Rational>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -223,7 +244,6 @@ pub const NATURAL_BUDGET_SIGNS: &str = "Use natural signs in budget amounts";
 /// What the file held that this version does not bring across, counted.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LeftBehind {
-    pub prices: u64,
     pub lots: u64,
     /// Customers, vendors, invoices and the like, by GnuCash's name for each.
     pub business: BTreeMap<String, u64>,
@@ -244,6 +264,8 @@ pub struct GnuCashBook {
     pub schedules: Vec<GcSchedule>,
     pub templates: Vec<GcTemplate>,
     pub budgets: Vec<GcBudget>,
+    /// The price database: prices of securities and exchange rates.
+    pub prices: Vec<GcPrice>,
     /// The features the book says it uses, by GnuCash's name for each.
     pub features: Vec<String>,
     pub left_behind: LeftBehind,
@@ -259,6 +281,7 @@ impl GnuCashBook {
             schedules: Vec::new(),
             templates: Vec::new(),
             budgets: Vec::new(),
+            prices: Vec::new(),
             features: Vec::new(),
             left_behind: LeftBehind::default(),
         }

@@ -107,6 +107,16 @@ pub mod commands {
     /// A statement imported before documents arrived, now with its file kept; the detail is
     /// the file's name.
     pub const STATEMENT_KEEP: &str = "statement.keep";
+    /// The detail of each is the security's code.
+    pub const SECURITY_CREATE: &str = "security.create";
+    pub const SECURITY_EDIT: &str = "security.edit";
+    pub const SECURITY_DELETE: &str = "security.delete";
+    /// A price typed; the detail is the commodity's code and the date.
+    pub const PRICE_SET: &str = "price.set";
+    /// Prices deleted; the detail is the commodity's code and date for one, or how many.
+    pub const PRICE_DELETE: &str = "price.delete";
+    /// Prices brought in from a file; the detail is the file's name.
+    pub const PRICE_IMPORT: &str = "price.import";
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -146,6 +156,7 @@ impl Subject<'_> {
             "retention:",
             "original:",
             "report:",
+            "price:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -382,6 +393,12 @@ impl App {
             Command::SupersedeDocument(request) => self.supersede_document(&request)?,
             Command::SetRetention(request) => self.set_retention(&request)?,
             Command::RemoveOriginals(request) => self.remove_originals(&request)?,
+            Command::CreateSecurity(request) => self.create_security(request)?,
+            Command::EditSecurity(request) => self.edit_security(request)?,
+            Command::DeleteSecurity(request) => self.delete_security(&request)?,
+            Command::SetPrice(request) => self.set_price(&request)?,
+            Command::DeletePrices(request) => self.delete_prices(&request)?,
+            Command::ImportPrices(request) => self.import_prices(&request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -455,6 +472,14 @@ impl App {
             Query::Keeping => Answer::Keeping(self.keeping_view()?),
             Query::DocumentSpace => Answer::DocumentSpace(self.document_space_view()?),
             Query::LooseOriginals => Answer::LooseOriginals(self.loose_originals_view()?),
+            Query::Securities => Answer::Securities(self.securities_view()?),
+            Query::PriceList => Answer::PriceList(self.price_list_view()?),
+            Query::PriceHistory(request) => {
+                Answer::PriceHistory(self.price_history_view(&request)?)
+            }
+            Query::PreviewPrices(request) => {
+                Answer::PreviewPrices(Box::new(self.preview_prices(&request)?))
+            }
         })
     }
 

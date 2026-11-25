@@ -120,14 +120,14 @@ impl CsvLayout {
         self.date.is_some_and(fits) && amount && encoding
     }
 
-    fn delimiter_byte(&self) -> u8 {
+    pub(crate) fn delimiter_byte(&self) -> u8 {
         u8::try_from(self.delimiter)
             .ok()
             .filter(u8::is_ascii)
             .unwrap_or(b',')
     }
 
-    fn decode(&self, bytes: &[u8]) -> String {
+    pub(crate) fn decode(&self, bytes: &[u8]) -> String {
         let label = (!self.encoding.trim().is_empty()).then_some(self.encoding.as_str());
         text::decode(bytes, label)
     }
@@ -170,7 +170,12 @@ pub fn header(bytes: &[u8], layout: &CsvLayout) -> Option<String> {
 }
 
 /// The rows after the first `skip` lines, each with the line it starts on, counting from 1.
-fn rows(text: &str, delimiter: u8, skip: u32, limit: Option<usize>) -> Vec<(u64, Vec<String>)> {
+pub(crate) fn rows(
+    text: &str,
+    delimiter: u8,
+    skip: u32,
+    limit: Option<usize>,
+) -> Vec<(u64, Vec<String>)> {
     let mut offset = 0;
     for _ in 0..skip {
         match text[offset..].find('\n') {
@@ -221,7 +226,7 @@ fn rows(text: &str, delimiter: u8, skip: u32, limit: Option<usize>) -> Vec<(u64,
     found
 }
 
-fn blank(cells: &[String]) -> bool {
+pub(crate) fn blank(cells: &[String]) -> bool {
     cells.iter().all(|cell| cell.is_empty())
 }
 
@@ -566,7 +571,7 @@ const MARKS: &[&str] = &[
 
 /// Whether a column's name is one of these, or, for names of more than three letters,
 /// contains one.
-fn named(name: &str, names: &[&str]) -> bool {
+pub(crate) fn named(name: &str, names: &[&str]) -> bool {
     names
         .iter()
         .any(|wanted| name == *wanted || (wanted.len() > 3 && name.contains(wanted)))
@@ -604,7 +609,7 @@ impl Column {
 /// separates its columns, where its rows begin, and what each column seems to hold, from
 /// its name where it has one and its values where not. Also the date order it found, and
 /// whether the dates left a choice open.
-pub(super) fn propose(text: &str, usual: Option<DateOrder>) -> (CsvLayout, Option<DateChoice>) {
+pub(crate) fn propose(text: &str, usual: Option<DateOrder>) -> (CsvLayout, Option<DateChoice>) {
     // The separator that gives the most rows of the same width, of two columns or more.
     let mut best = (b',', 0_usize, 0_usize);
     for &delimiter in b",;\t|" {

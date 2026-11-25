@@ -33,6 +33,7 @@ use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+mod invest;
 mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
@@ -499,6 +500,79 @@ enum Commands {
         /// The file to write. Prints to the terminal if left out.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// List the book's securities, with the accounts that hold each and its latest price.
+    Securities { dir: PathBuf },
+    /// Add a security, or change one.
+    #[command(group(clap::ArgGroup::new("which").required(true).args(["add", "edit"])))]
+    Security {
+        dir: PathBuf,
+        /// Add a security with this symbol, such as NWT.
+        #[arg(long)]
+        add: Option<String>,
+        /// Change the security with this symbol, or EXCHANGE:SYMBOL.
+        #[arg(long)]
+        edit: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Where it is listed, such as NYSE.
+        #[arg(long)]
+        exchange: Option<String>,
+        /// How many decimal places a holding of it has: 0 for whole shares. A new one has 4.
+        #[arg(long)]
+        places: Option<u8>,
+        /// An ISIN, a CUSIP or another code it is known by.
+        #[arg(long)]
+        identifier: Option<String>,
+        /// Its symbol at the price service, such as NWT.US.
+        #[arg(long)]
+        quote_symbol: Option<String>,
+        /// Whether its prices are fetched once fetching is turned on: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        fetch: Option<bool>,
+    },
+    /// List each security's and currency's latest price, or every price of one.
+    Prices {
+        dir: PathBuf,
+        /// A security or currency, by symbol, EXCHANGE:SYMBOL or id, to list its prices.
+        commodity: Option<String>,
+        /// Only its prices in this currency.
+        #[arg(long, requires = "commodity")]
+        currency: Option<String>,
+        /// From this day, as YYYY-MM-DD.
+        #[arg(long, requires = "commodity")]
+        from: Option<String>,
+        /// To this day, as YYYY-MM-DD.
+        #[arg(long, requires = "commodity")]
+        to: Option<String>,
+    },
+    /// Record what a security or currency was worth on a day, as typed.
+    Price {
+        dir: PathBuf,
+        /// The security or currency, by symbol, EXCHANGE:SYMBOL or id.
+        commodity: String,
+        /// The day, as YYYY-MM-DD.
+        date: String,
+        /// What one unit was worth, such as 187.45.
+        price: String,
+        /// The currency it is in. The book's own if left out.
+        #[arg(long)]
+        currency: Option<String>,
+    },
+    /// Bring in the prices a CSV file gives.
+    ImportPrices {
+        dir: PathBuf,
+        file: PathBuf,
+        /// What every line prices, where the file does not say.
+        #[arg(long)]
+        security: Option<String>,
+        /// What every price is in, where the file does not say. The book's currency if left
+        /// out.
+        #[arg(long)]
+        currency: Option<String>,
+        /// Only show what the file would bring in.
+        #[arg(long)]
+        preview: bool,
     },
     /// Serve a book to the interface over a local port. For development and tests only.
     #[cfg(feature = "dev-server")]
@@ -1528,6 +1602,66 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 text
             });
         }
+        Commands::Securities { dir } => invest::securities(dir, json)?,
+        Commands::Security {
+            dir,
+            add,
+            edit,
+            name,
+            exchange,
+            places,
+            identifier,
+            quote_symbol,
+            fetch,
+        } => invest::security(
+            dir,
+            json,
+            &invest::SecurityArguments {
+                add: add.as_deref(),
+                edit: edit.as_deref(),
+                name: name.as_deref(),
+                exchange: exchange.as_deref(),
+                places: *places,
+                identifier: identifier.as_deref(),
+                quote_symbol: quote_symbol.as_deref(),
+                fetch: *fetch,
+            },
+        )?,
+        Commands::Prices {
+            dir,
+            commodity,
+            currency,
+            from,
+            to,
+        } => invest::prices(
+            dir,
+            json,
+            commodity.as_deref(),
+            currency.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+        )?,
+        Commands::Price {
+            dir,
+            commodity,
+            date,
+            price,
+            currency,
+        } => invest::price(dir, json, commodity, date, price, currency.as_deref())?,
+        Commands::ImportPrices {
+            dir,
+            file,
+            security,
+            currency,
+            preview,
+        } => invest::import_prices(
+            dir,
+            json,
+            file,
+            security.as_deref(),
+            currency.as_deref(),
+            *preview,
+        )?,
         Commands::Reports { dir } => {
             let app = open(dir)?;
             let view = app.reports_view()?;
@@ -2487,6 +2621,12 @@ fn describe(command: &str) -> &str {
         "document.return_many" => "Send documents back to review:",
         "document.delete" => "Delete document",
         "document.delete_many" => "Delete documents:",
+        "security.create" => "Add security",
+        "security.edit" => "Change security",
+        "security.delete" => "Delete security",
+        "price.set" => "Record the price of",
+        "price.delete" => "Delete prices:",
+        "price.import" => "Bring in prices from",
         other => other,
     }
 }
@@ -2791,6 +2931,16 @@ fn render_outcome(outcome: &Outcome) -> String {
             }
             text
         }
+        CommandResult::SecurityCreated(_) => format!("Added the security `{detail}`.\n"),
+        CommandResult::SecurityEdited(_) => format!("Changed the security `{detail}`.\n"),
+        CommandResult::SecurityDeleted(_) => format!("Deleted the security `{detail}`.\n"),
+        CommandResult::PriceSet(_) => format!("Recorded the price of `{detail}`.\n"),
+        CommandResult::PricesDeleted(counted) => {
+            format!("Deleted {} price(s).\n", counted.count)
+        }
+        CommandResult::PricesImported(counted) => {
+            format!("Brought in {} price(s) from `{detail}`.\n", counted.count)
+        }
         CommandResult::Undone(action) => {
             format!(
                 "Undone: {} `{}`.\n",
@@ -2859,6 +3009,13 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
     if report.budgets > 0 {
         let _ = writeln!(out, "{} budget(s) came across.", report.budgets);
     }
+    if report.prices > 0 {
+        let _ = writeln!(
+            out,
+            "{} prices and exchange rates came across.",
+            report.prices
+        );
+    }
     let _ = writeln!(
         out,
         "All {} accounts hold exactly the balances the file gives them.",
@@ -2895,7 +3052,9 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
 /// What each import note means, at a terminal.
 fn describe_note(code: &str) -> &str {
     match code {
-        "import.prices" => "prices, not imported yet",
+        "import.price_skipped" => {
+            "prices skipped: of a commodity in itself or in no currency, undated, or not above nought"
+        }
         "import.scheduled" => "scheduled transactions Books cannot repeat yet",
         "import.templates" => "templates that belong to no scheduled transaction",
         "import.budgets" => "budgets Books cannot plan by yet",

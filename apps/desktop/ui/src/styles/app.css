@@ -2432,3 +2432,27 @@ a.ranked-row:hover .ranked-name {
 .tax-lines-form > .btn {
   justify-self: start;
 }
+
+/* --- Investments ------------------------------------------------------------ */
+
+/* What a security is called, beside its heading, is read at the base size. */
+.investments-page .group-head .muted {
+  font-size: var(--text-base);
+}
+/* Each account that holds a security on a line of its own. */
+.security-holder {
+  display: block;
+}
+/* The columns a file of prices is read by, two to a row where there is room. */
+.import-prices-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0;
+  padding: 0;
+  border: 0;
+}
+.import-prices-columns legend {
+  font-weight: 650;
+  margin-block-end: var(--space-2);
+}

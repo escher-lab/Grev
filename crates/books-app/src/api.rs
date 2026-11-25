@@ -110,6 +110,18 @@ pub enum Command {
     /// Remove originals that no document in the book holds, for good. This cannot be undone,
     /// and Undo does not go back past it.
     RemoveOriginals(RemoveOriginals),
+    /// Add a security: a share, a fund or anything else held in units.
+    CreateSecurity(SecurityInput),
+    /// Change a security's details.
+    EditSecurity(EditSecurity),
+    /// Remove a security that no account holds and no price names.
+    DeleteSecurity(SecurityRef),
+    /// Record what a security or currency was worth on a date, as typed. A price typed for a
+    /// day that already has one typed takes its place.
+    SetPrice(SetPrice),
+    DeletePrices(PriceIds),
+    /// Bring in the prices a file gives.
+    ImportPrices(Box<PriceFileInput>),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -128,8 +140,9 @@ pub struct CreateAccount {
     #[serde(default)]
     #[ts(optional)]
     pub kind: Option<AccountKind>,
-    /// The code of the commodity the account holds, such as `EUR`. Leave out to take the
-    /// parent's commodity or, at the top level, the book's base currency.
+    /// The commodity the account holds: a currency's code such as `EUR`, or a security's
+    /// id, code or `EXCHANGE:CODE`. Leave out to take the parent's commodity or, at the top
+    /// level, the book's base currency.
     #[serde(default)]
     #[ts(optional)]
     pub commodity: Option<String>,
@@ -323,6 +336,14 @@ pub enum CommandResult {
     /// The period now set.
     RetentionSet(SetRetention),
     OriginalsRemoved(RemovedOriginals),
+    SecurityCreated(Created),
+    SecurityEdited(Created),
+    SecurityDeleted(Created),
+    /// The price as kept.
+    PriceSet(Created),
+    PricesDeleted(Counted),
+    /// How many prices the file brought in.
+    PricesImported(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -440,6 +461,14 @@ pub enum Query {
     DocumentSpace,
     /// The originals in the documents folder that no document in the book holds.
     LooseOriginals,
+    /// Every security in the book, with what holds it and its latest price.
+    Securities,
+    /// Every security and currency besides the book's own, each with its latest price.
+    PriceList,
+    /// One security's or currency's prices, newest first.
+    PriceHistory(PriceHistoryQuery),
+    /// What a file of prices holds, and what importing it would bring in.
+    PreviewPrices(Box<PriceFileInput>),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -530,6 +559,10 @@ pub enum Answer {
     Keeping(KeepingView),
     DocumentSpace(DocumentSpaceView),
     LooseOriginals(LooseOriginalsView),
+    Securities(SecuritiesView),
+    PriceList(PriceListView),
+    PriceHistory(PriceHistoryView),
+    PreviewPrices(Box<PricePreview>),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -979,6 +1012,8 @@ pub struct ImportReport {
     pub schedules: u32,
     /// Budgets brought across.
     pub budgets: u32,
+    /// Prices and exchange rates brought across from the price database.
+    pub prices: u32,
     /// How many accounts' balances were checked, once written, against the file.
     pub balances_checked: u32,
     pub notes: Vec<ImportNote>,
@@ -3412,6 +3447,324 @@ impl From<books_import::statement::Format> for StatementFormat {
             Format::Csv => StatementFormat::Csv,
             Format::Camt => StatementFormat::Camt,
             Format::Mt940 => StatementFormat::Mt940,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Securities and prices
+// ---------------------------------------------------------------------------------------
+
+/// A security as typed: its symbol, name, where it is listed and how its prices are found.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityInput {
+    /// The symbol it is known by, such as `NWT`.
+    pub code: String,
+    pub name: String,
+    /// Where it is listed, such as `NYSE`. Empty for nowhere in particular.
+    #[serde(default)]
+    pub exchange: String,
+    /// How many decimal places a holding of it has: 0 for whole shares, 3 or 4 for a fund's
+    /// units. It cannot change once anything is held in it.
+    pub places: u8,
+    /// An ISIN, a CUSIP or another code it is known by.
+    #[serde(default)]
+    pub identifier: String,
+    /// Its symbol at the price service, such as `NWT.US`. Empty to work it out.
+    #[serde(default)]
+    pub quote_symbol: String,
+    /// Whether its prices are fetched, once fetching is turned on.
+    #[serde(default)]
+    pub fetch: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditSecurity {
+    pub id: String,
+    /// Every detail as it is to be.
+    pub security: SecurityInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityRef {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPrice {
+    /// What is priced: a security or a currency, by id, by code, or as `EXCHANGE:CODE`.
+    pub commodity: String,
+    /// The currency it is priced in, by id or code. Leave out for the book's currency.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    pub date: String,
+    /// The price as canonical decimal text, such as `187.45`: what one whole unit is worth.
+    pub price: String,
+    /// When changing a price: the one it takes the place of, which goes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub replaces: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceIds {
+    pub ids: Vec<String>,
+}
+
+/// A file of prices, as the interface read it from the person's disk, and how to read it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceFileInput {
+    pub file_name: String,
+    /// The file's bytes, in base64.
+    pub content: String,
+    /// How to read it. Leave out to have a layout proposed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub layout: Option<PriceLayoutView>,
+    /// What every line prices, where the file does not say: a security or currency, by id or
+    /// code.
+    #[serde(default)]
+    #[ts(optional)]
+    pub commodity: Option<String>,
+    /// What every price is in, where the file does not say: a currency, by id or code. The
+    /// book's currency if left out.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// The order the person writes dates in, for a file that leaves it open.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usual_date_order: Option<DateOrder>,
+}
+
+/// How to read a file of prices. Columns count from 0.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceLayoutView {
+    /// A text encoding's label, such as `windows-1252`, or empty to work it out.
+    pub encoding: String,
+    /// What separates the columns: `,`, `;`, a tab or `|`.
+    pub delimiter: String,
+    /// Lines before the first row.
+    pub skip: u32,
+    /// Whether the first row names the columns.
+    pub header: bool,
+    pub date: Option<u32>,
+    pub date_order: DateOrder,
+    pub price: Option<u32>,
+    pub decimal: DecimalMark,
+    /// What each line prices, by symbol or identifier, where the file says.
+    pub symbol: Option<u32>,
+    /// What each price is in, by currency code, where the file says.
+    pub currency: Option<u32>,
+}
+
+/// What a file of prices holds, and what importing it would bring in.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PricePreview {
+    /// The layout given, or the one proposed.
+    pub layout: PriceLayoutView,
+    /// Whether the layout says where the dates and prices are. Until it does, nothing is read.
+    pub complete: bool,
+    /// False when the dates could be read day first or month first, and the order was a guess.
+    pub date_order_certain: bool,
+    /// The column names from the header row, or nothing when the file has none.
+    pub header: Vec<String>,
+    /// The first rows, as written.
+    pub rows: Vec<Vec<String>>,
+    /// How many columns the widest row has.
+    pub columns: u32,
+    /// The first of the prices it would bring in.
+    pub prices: Vec<PricePreviewLine>,
+    /// How many prices it would bring in.
+    pub count: u32,
+    /// Lines that would not come in, and why.
+    pub problems: Vec<PriceFileProblem>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PricePreviewLine {
+    /// The line of the file it is on, counting from 1.
+    pub line: u32,
+    pub date: String,
+    pub commodity: CommodityView,
+    pub currency: CommodityView,
+    pub price: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceFileProblem {
+    /// The line of the file it is on, counting from 1.
+    pub line: u32,
+    /// Why it would not come in: `prices.line_date`, `prices.line_price`,
+    /// `prices.line_commodity`, `prices.line_currency`, `prices.line_same` or
+    /// `prices.no_commodity`.
+    pub code: String,
+    /// What the line has where the trouble is.
+    pub text: String,
+}
+
+/// Where a price came from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PriceSourceView {
+    Typed,
+    File,
+    Ecb,
+    Eodhd,
+    #[serde(rename = "gnucash")]
+    GnuCash,
+}
+
+/// What one unit of a commodity was worth in a currency on a date.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceView {
+    pub id: String,
+    pub commodity: CommodityView,
+    pub currency: CommodityView,
+    pub date: String,
+    /// The price as decimal text: exact where it ends within twelve places, rounded to them
+    /// otherwise.
+    pub price: String,
+    /// Whether `price` is exact.
+    pub exact: bool,
+    pub source: PriceSourceView,
+}
+
+/// A security, with what holds it and its latest price.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityView {
+    pub commodity: CommodityView,
+    pub exchange: String,
+    pub identifier: String,
+    pub quote_symbol: String,
+    pub quote_currency: String,
+    pub fetch: bool,
+    /// The accounts that hold it.
+    pub accounts: Vec<AccountRef>,
+    pub latest: Option<PriceView>,
+    /// How many prices it has.
+    pub prices: u32,
+    /// Whether it can be deleted: no account holds it and no price names it.
+    pub deletable: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecuritiesView {
+    pub securities: Vec<SecurityView>,
+}
+
+/// Every security and currency besides the book's own, each with its latest price.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceListView {
+    pub base_currency: CommodityView,
+    /// Securities first, by code, then currencies.
+    pub entries: Vec<PriceListEntry>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceListEntry {
+    pub commodity: CommodityView,
+    pub exchange: String,
+    /// Its latest price, in the book's currency where it has one there, else in any.
+    pub latest: Option<PriceView>,
+    /// How many prices it has, in every currency.
+    pub count: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceHistoryQuery {
+    /// The security or currency, by id, by code, or as `EXCHANGE:CODE`.
+    pub commodity: String,
+    /// Only its prices in this currency, by id or code.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceHistoryView {
+    pub commodity: CommodityView,
+    pub exchange: String,
+    /// Newest first. On a day with prices from several sources, the one taken comes first.
+    pub prices: Vec<PriceView>,
+    /// The currencies it has prices in.
+    pub currencies: Vec<CommodityView>,
+}
+
+impl From<books_domain::PriceSource> for PriceSourceView {
+    fn from(source: books_domain::PriceSource) -> Self {
+        use books_domain::PriceSource as Source;
+        match source {
+            Source::Typed => PriceSourceView::Typed,
+            Source::File => PriceSourceView::File,
+            Source::Ecb => PriceSourceView::Ecb,
+            Source::Eodhd => PriceSourceView::Eodhd,
+            Source::GnuCash => PriceSourceView::GnuCash,
+        }
+    }
+}
+
+impl From<&books_import::prices::PriceLayout> for PriceLayoutView {
+    fn from(layout: &books_import::prices::PriceLayout) -> Self {
+        PriceLayoutView {
+            encoding: layout.encoding.clone(),
+            delimiter: layout.delimiter.to_string(),
+            skip: layout.skip,
+            header: layout.header,
+            date: layout.date,
+            date_order: layout.date_order.into(),
+            price: layout.price,
+            decimal: layout.decimal.into(),
+            symbol: layout.symbol,
+            currency: layout.currency,
+        }
+    }
+}
+
+impl From<&PriceLayoutView> for books_import::prices::PriceLayout {
+    fn from(view: &PriceLayoutView) -> Self {
+        books_import::prices::PriceLayout {
+            encoding: view.encoding.clone(),
+            // Anything but one character falls back to a comma.
+            delimiter: {
+                let mut chars = view.delimiter.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(only), None) => only,
+                    _ => ',',
+                }
+            },
+            skip: view.skip,
+            header: view.header,
+            date: view.date,
+            date_order: view.date_order.into(),
+            price: view.price,
+            decimal: view.decimal.into(),
+            symbol: view.symbol,
+            currency: view.currency,
         }
     }
 }

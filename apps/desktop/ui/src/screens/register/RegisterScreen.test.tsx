@@ -330,7 +330,7 @@ describe("importing from GnuCash", () => {
         "Every account’s balance was checked against the file, and all 9 match exactly.",
       ),
     ).toBeVisible();
-    expect(within(report).getByText("12 prices, not brought across yet")).toBeVisible();
+    expect(within(report).getByText("12 prices and exchange rates came across.")).toBeVisible();
 
     const [close] = within(report).getAllByRole("button", { name: "Close" });
     await user.click(close as HTMLElement);

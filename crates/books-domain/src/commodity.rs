@@ -53,10 +53,32 @@ pub struct Commodity {
     pub code: String,
     pub name: String,
     pub scale: Scale,
+    /// Where a security is listed, as GnuCash names it: `NYSE`, `LSE`, `FUND`. Empty for a
+    /// currency. A code is unique among its kind on one exchange, so two exchanges can list
+    /// the same symbol.
+    pub exchange: String,
+    /// How else it is known, and how its prices are found. Empty for a currency.
+    pub listing: Listing,
+}
+
+/// How a security is known beyond its code, and how its prices are found.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Listing {
+    /// An ISIN, a CUSIP or another identifier.
+    pub identifier: String,
+    /// Its symbol at the price service, such as `NWT.US`. Empty when it is worked out from
+    /// the code and the exchange.
+    pub quote_symbol: String,
+    /// The currency the price service quotes it in, such as `GBX` for pence, where the
+    /// service says.
+    pub quote_currency: String,
+    /// Whether its prices are fetched.
+    pub fetch: bool,
 }
 
 impl Commodity {
     pub const MAX_CODE_LENGTH: usize = 32;
+    pub const MAX_EXCHANGE_LENGTH: usize = 64;
 
     pub fn new(
         id: CommodityId,
@@ -73,7 +95,29 @@ impl Commodity {
             code,
             name: name.into(),
             scale,
+            exchange: String::new(),
+            listing: Listing::default(),
         })
+    }
+
+    /// The same commodity, listed on `exchange`.
+    pub fn listed_on(mut self, exchange: impl Into<String>) -> Result<Self, CommodityError> {
+        let exchange = exchange.into();
+        Self::validate_exchange(&exchange)?;
+        self.exchange = exchange;
+        Ok(self)
+    }
+
+    /// An exchange's name may be empty, and holds no line breaks or other control characters
+    /// and no space at either end.
+    pub fn validate_exchange(exchange: &str) -> Result<(), CommodityError> {
+        let tidy = exchange == exchange.trim() && !exchange.chars().any(char::is_control);
+        if !tidy || exchange.chars().count() > Self::MAX_EXCHANGE_LENGTH {
+            return Err(CommodityError::InvalidExchange {
+                exchange: exchange.to_owned(),
+            });
+        }
+        Ok(())
     }
 
     pub fn validate_code(code: &str) -> Result<(), CommodityError> {
@@ -345,6 +389,11 @@ pub enum CommodityError {
     InvalidCode { code: String },
     #[error("`{text}` is not a kind of commodity")]
     UnknownKind { text: String },
+    #[error(
+        "`{exchange}` is not a usable exchange: it needs at most {} characters, no line breaks and no space at either end",
+        Commodity::MAX_EXCHANGE_LENGTH
+    )]
+    InvalidExchange { exchange: String },
 }
 
 impl ErrorCode for CommodityError {
@@ -352,6 +401,7 @@ impl ErrorCode for CommodityError {
         match self {
             CommodityError::InvalidCode { .. } => "commodity.invalid_code",
             CommodityError::UnknownKind { .. } => "commodity.unknown_kind",
+            CommodityError::InvalidExchange { .. } => "commodity.invalid_exchange",
         }
     }
 }
@@ -390,6 +440,21 @@ mod tests {
             assert!(Commodity::validate_code(code).is_err(), "{code:?}");
         }
         assert!(Commodity::validate_code("BRK.B").is_ok());
+    }
+
+    #[test]
+    fn a_security_can_be_listed_on_an_exchange_with_a_tidy_name() {
+        let id = CommodityId::from_uuid(uuid::Uuid::from_u128(1));
+        let share = Commodity::new(id, CommodityKind::Security, "NWT", "Northwind", Scale::ZERO)
+            .unwrap()
+            .listed_on("NYSE")
+            .unwrap();
+        assert_eq!(share.exchange, "NYSE");
+        assert!(Commodity::validate_exchange("").is_ok());
+        assert!(Commodity::validate_exchange("Mutual funds").is_ok());
+        for bad in [" NYSE", "NYSE ", "NY\nSE", &"X".repeat(65)] {
+            assert!(Commodity::validate_exchange(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

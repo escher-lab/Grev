@@ -18,15 +18,16 @@ use books_domain::commodity::known_currency;
 use books_domain::recurrence::End;
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod,
-    Commodity, CommodityId, CommodityKind, MonthDay, Periods, ReconcileState, Recurrence, Repeat,
-    Scale, ScheduleId, ScheduleSplitId, Split, SplitId, Transaction, TransactionId, Weekend,
+    Commodity, CommodityId, CommodityKind, Date, Listing, MonthDay, Periods, Price, PriceId,
+    PriceSource, ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId, Split,
+    SplitId, Transaction, TransactionId, Weekend,
 };
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
 use crate::error::ImportError;
 use crate::gnucash::{
-    CommodityRef, Format, GcAccount, GcBudget, GcSchedule, GcTemplate, GcTemplateSplit,
+    CommodityRef, Format, GcAccount, GcBudget, GcPrice, GcSchedule, GcTemplate, GcTemplateSplit,
     GcTransaction, GnuCashBook, NATURAL_BUDGET_SIGNS, Rational, decimal_places,
 };
 
@@ -52,7 +53,20 @@ pub struct ImportPlan {
     pub schedules: Vec<PlannedSchedule>,
     /// GnuCash's budgets that Books can plan by.
     pub budgets: Vec<PlannedBudget>,
+    /// The price database: one price a day from each source for each commodity and currency.
+    pub prices: Vec<PlannedPrice>,
     pub report: ImportReport,
+}
+
+/// A price from GnuCash's price database, as one of this book's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedPrice {
+    pub id: PriceId,
+    pub commodity: CommodityId,
+    pub currency: CommodityId,
+    pub date: Date,
+    pub price: Price,
+    pub source: PriceSource,
 }
 
 /// A GnuCash budget as one of this app's budgets.
@@ -120,6 +134,7 @@ pub struct ImportReport {
     pub splits: u64,
     pub schedules: u64,
     pub budgets: u64,
+    pub prices: u64,
     pub notes: Vec<ImportNote>,
 }
 
@@ -157,6 +172,7 @@ pub fn plan(
     };
 
     planner.plan_commodities(book);
+    let prices = planner.plan_prices(book);
     let base = planner.base_currency(book)?;
     planner.plan_accounts(book, base);
     let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
@@ -177,6 +193,7 @@ pub fn plan(
         splits,
         schedules: schedules.len() as u64,
         budgets: budgets.len() as u64,
+        prices: prices.len() as u64,
         notes: planner.notes.finish(),
     };
     Ok(ImportPlan {
@@ -189,6 +206,7 @@ pub fn plan(
         expected_balances: balances,
         schedules,
         budgets,
+        prices,
         report,
     })
 }
@@ -203,6 +221,10 @@ struct CommodityDraft {
     /// The places its amounts need.
     needed: u8,
     id: CommodityId,
+    /// Another code it is known by, such as an ISIN.
+    identifier: String,
+    /// Whether GnuCash fetched its prices.
+    fetch: bool,
 }
 
 impl CommodityDraft {
@@ -245,6 +267,10 @@ impl Planner<'_> {
             let draft = &mut self.commodities[index];
             if !commodity.name.trim().is_empty() {
                 draft.name = commodity.name.trim().to_owned();
+            }
+            if draft.kind != CommodityKind::Currency {
+                draft.identifier = tidy_text(&commodity.identifier, 64);
+                draft.fetch = commodity.get_quotes;
             }
             if let Some(places) = commodity
                 .fraction
@@ -332,6 +358,8 @@ impl Planner<'_> {
             fraction_places: known.map(|known| known.places),
             needed: 0,
             id: CommodityId::from_uuid(self.ids.fresh()),
+            identifier: String::new(),
+            fetch: false,
         };
         self.commodities.push(draft);
         let index = self.commodities.len() - 1;
@@ -385,23 +413,29 @@ impl Planner<'_> {
 
     /// The finished commodities, with codes that are unique and usable.
     fn finish_commodities(&mut self) -> Result<Vec<Commodity>, ImportError> {
-        let mut taken: HashSet<(CommodityKind, String)> = HashSet::new();
+        // A code is unique among its kind on one exchange. A currency is listed on none.
+        let mut taken: HashSet<(CommodityKind, String, String)> = HashSet::new();
         let mut finished = Vec::with_capacity(self.commodities.len());
         for draft in &self.commodities {
+            let exchange = if draft.kind == CommodityKind::Currency {
+                String::new()
+            } else {
+                tidy_text(&draft.reference.space, Commodity::MAX_EXCHANGE_LENGTH)
+            };
             let mut code = tidy_code(&draft.reference.code);
             if code != draft.reference.code {
                 self.notes
                     .add("import.commodity_renamed", &draft.reference.code);
             }
-            if !taken.insert((draft.kind, code.clone())) {
+            if !taken.insert((draft.kind, exchange.clone(), code.clone())) {
                 let mut candidate = tidy_code(&format!("{code}.{}", draft.reference.space));
                 let mut counter = 2;
-                while taken.contains(&(draft.kind, candidate.clone())) {
+                while taken.contains(&(draft.kind, exchange.clone(), candidate.clone())) {
                     candidate = tidy_code(&format!("{code}.{counter}"));
                     counter += 1;
                 }
                 self.notes.add("import.commodity_renamed", &candidate);
-                taken.insert((draft.kind, candidate.clone()));
+                taken.insert((draft.kind, exchange.clone(), candidate.clone()));
                 code = candidate;
             }
             let places = draft.places();
@@ -416,11 +450,83 @@ impl Planner<'_> {
             }
             let scale =
                 Scale::new(places).map_err(|error| ImportError::damaged(error.to_string()))?;
-            let commodity = Commodity::new(draft.id, draft.kind, code, draft.name.clone(), scale)
-                .map_err(|error| ImportError::damaged(error.to_string()))?;
+            let mut commodity =
+                Commodity::new(draft.id, draft.kind, code, draft.name.clone(), scale)
+                    .and_then(|commodity| commodity.listed_on(exchange))
+                    .map_err(|error| ImportError::damaged(error.to_string()))?;
+            commodity.listing = Listing {
+                identifier: draft.identifier.clone(),
+                fetch: draft.fetch,
+                ..Listing::default()
+            };
             finished.push(commodity);
         }
         Ok(finished)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Prices
+    // -----------------------------------------------------------------------------------
+
+    /// The price database, one price a day from each source for each commodity and currency:
+    /// where GnuCash kept several, the one it gives the latest moment. What a person typed
+    /// in GnuCash's price editor stays typed; everything else GnuCash had, fetched or taken
+    /// from a transaction, is kept as GnuCash's.
+    fn plan_prices(&mut self, book: &GnuCashBook) -> Vec<PlannedPrice> {
+        type Key = (usize, usize, Date, PriceSource);
+        let mut kept: HashMap<Key, (Option<Timestamp>, usize)> = HashMap::new();
+        let mut planned: Vec<PlannedPrice> = Vec::new();
+        for gc in &book.prices {
+            let Some((commodity, currency, date, price)) = self.price_parts(gc) else {
+                let label = gc
+                    .commodity
+                    .as_ref()
+                    .map_or("?", |found| found.code.as_str());
+                self.notes.add("import.price_skipped", label);
+                continue;
+            };
+            let source = match gc.source.as_str() {
+                "user:price-editor" | "user:price" => PriceSource::Typed,
+                _ => PriceSource::GnuCash,
+            };
+            let key = (commodity, currency, date, source);
+            match kept.get(&key) {
+                // An earlier moment of the same day gives way to a later one; for the same
+                // moment, the one written later wins.
+                Some((time, _)) if gc.time < *time => {}
+                Some((_, at)) => {
+                    let at = *at;
+                    planned[at].price = price;
+                    kept.insert(key, (gc.time, at));
+                }
+                None => {
+                    planned.push(PlannedPrice {
+                        id: PriceId::from_uuid(self.ids.for_guid(&gc.guid)),
+                        commodity: self.commodities[commodity].id,
+                        currency: self.commodities[currency].id,
+                        date,
+                        price,
+                        source,
+                    });
+                    kept.insert(key, (gc.time, planned.len() - 1));
+                }
+            }
+        }
+        planned
+    }
+
+    /// What a GnuCash price is of and in, its day and its figure, or `None` if it cannot be
+    /// one of this book's: a price of a commodity in itself or in something not a currency,
+    /// with no day that can be read, or not above nought.
+    fn price_parts(&mut self, gc: &GcPrice) -> Option<(usize, usize, Date, Price)> {
+        let (commodity, currency) = (gc.commodity.as_ref()?, gc.currency.as_ref()?);
+        if commodity.is_template() || !currency.is_currency() {
+            return None;
+        }
+        let (commodity, currency) = (self.commodity(commodity), self.commodity(currency));
+        let value = gc.value?;
+        let price = Price::new(value.num, value.den).ok()?;
+        (commodity != currency).then_some((commodity, currency, gc.date?, price))
     }
 
     // -----------------------------------------------------------------------------------
@@ -1135,7 +1241,6 @@ impl Planner<'_> {
 
     fn note_left_behind(&mut self, book: &GnuCashBook) {
         let left = &book.left_behind;
-        self.notes.count("import.prices", left.prices);
         self.notes.count("import.lots", left.lots);
         let business: u64 = left.business.values().sum();
         if business > 0 {
@@ -1185,6 +1290,17 @@ fn template_amount(split: &GcTemplateSplit) -> Result<Rational, &'static str> {
     let debit = side(&split.debit_formula, split.debit)?;
     let credit = side(&split.credit_formula, split.credit)?;
     debit.minus(credit).ok_or("an amount is too large")
+}
+
+/// Text with no line breaks or other control characters, no space at either end, and at most
+/// `limit` characters.
+fn tidy_text(text: &str, limit: usize) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(limit)
+        .collect();
+    kept.trim().to_owned()
 }
 
 /// A commodity code this book accepts: no spaces, at most 32 characters.

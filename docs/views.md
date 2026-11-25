@@ -1,7 +1,7 @@
 # Reading a book from other programs
 
 A book is a folder, and its ledger is the SQLite database `book.db` inside it. Any program
-that reads SQLite can read the book through the four views described here: a spreadsheet's
+that reads SQLite can read the book through the five views described here: a spreadsheet's
 data import, a notebook, a query tool, a script. The views hold nothing of their own: each is
 worked out from the book's tables whenever it is read, so it is always up to date.
 
@@ -15,7 +15,8 @@ URI names, or copy the file first. Books records every change it makes, and a wr
 another program would bypass that record: Books refuses writes it did not make itself, and
 `books verify` would report the damage.
 
-Edition 1, with schema version 12.
+Edition 2, with schema version 13. Edition 1, with schema version 12, had the first four views;
+this one adds `report_prices`.
 
 ## Conventions
 
@@ -124,6 +125,27 @@ A month whose splits in an account come to nought, or that has none, is left out
 | `amount`         | integer | `quantity`, read as the account reads.                                                            |
 | `decimal_amount` | real    | `amount` as a decimal number.                                                                     |
 
+## `report_prices`
+
+Every price and exchange rate the book holds: what one whole unit of a security or currency was
+worth in a currency on a day, and where the figure came from. A commodity has at most one price a
+day from each source.
+
+| Column           | Type    | What it holds                                                                                                                |
+| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | text    | The price's id.                                                                                                              |
+| `date`           | text    | The day it is for, `YYYY-MM-DD`.                                                                                             |
+| `commodity_id`   | text    | The id of what is priced: a security, or a currency for an exchange rate.                                                    |
+| `commodity`      | text    | Its code, such as `NWT` or `EUR`.                                                                                            |
+| `commodity_kind` | text    | `security`, `currency` or `other`.                                                                                           |
+| `exchange`       | text    | Where a security is listed, such as `NYSE`; empty for a currency.                                                            |
+| `currency_id`    | text    | The id of the currency it is priced in.                                                                                      |
+| `currency`       | text    | That currency's code.                                                                                                        |
+| `numerator`      | integer | The price is `numerator` over `denominator`, exactly, in whole units: 187.45 dollars a share is `3749` over `20`.            |
+| `denominator`    | integer | Always above nought.                                                                                                         |
+| `price`          | real    | The same as a decimal number, such as `187.45`, for a spreadsheet.                                                           |
+| `source`         | text    | Where it came from: `typed`, `file`, `ecb` (the European Central Bank), `eodhd`, or `gnucash` (brought across from GnuCash). |
+
 ## Examples
 
 Spending by top-level category in 2025, largest first:
@@ -145,6 +167,17 @@ SELECT account, SUM(amount) / 100.0 AS balance
  WHERE month <= '2025-12' AND places = 2
  GROUP BY account_id
  ORDER BY account;
+```
+
+The latest price of each security in dollars, with the day it is for:
+
+```sql
+SELECT commodity, exchange, date, price
+  FROM report_prices p
+ WHERE currency = 'USD' AND commodity_kind = 'security'
+   AND date = (SELECT MAX(date) FROM report_prices q
+                WHERE q.commodity_id = p.commodity_id AND q.currency_id = p.currency_id)
+ ORDER BY commodity;
 ```
 
 Where money in the checking account came from and went to, in 2025:

@@ -23,6 +23,7 @@ mod filter;
 mod history;
 mod import;
 mod inbox;
+mod invest;
 mod keeping;
 mod learn;
 mod overview;
