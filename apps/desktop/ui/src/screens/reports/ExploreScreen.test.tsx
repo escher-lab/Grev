@@ -75,6 +75,7 @@ describe("the Explorer", () => {
       measure: "transactions",
       accounts: ["Expenses"],
       filter: "",
+      own: false,
       today: "2026-11-21",
     });
     expect(asked.totals).toEqual(["2"]);

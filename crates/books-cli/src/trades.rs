@@ -6,8 +6,8 @@ use std::path::Path;
 use books_app::api::{
     AccountInvestingInput, AccountRole, AccountTax, Command, CommodityKind, CostBasis,
     HoldingsView, InvestmentSettingsInput, InvestmentSettingsView, LotChoiceInput, LotProblemView,
-    LotsQuery, LotsView, RegisterView, TaxRules, TradeInput, TradeKind, TradePreviewQuery,
-    TradePreviewView,
+    LotsQuery, LotsView, MarkKind, MarkTrade, RegisterView, TaxRules, Term, TradeInput, TradeKind,
+    TradePreviewQuery, TradePreviewView,
 };
 
 use crate::invest::{describe_method, describe_tax_rules};
@@ -28,6 +28,8 @@ pub(crate) struct TradeArguments<'a> {
     pub withheld_account: Option<&'a str>,
     pub to_account: Option<&'a str>,
     pub acquired: Option<&'a str>,
+    pub ratio: Option<&'a str>,
+    pub cost_share: Option<&'a str>,
     pub lots: &'a [String],
     pub description: Option<&'a str>,
     pub memo: Option<&'a str>,
@@ -50,6 +52,7 @@ pub(crate) fn trade(dir: &Path, json: bool, given: &TradeArguments<'_>) -> Resul
         })
         .collect::<Result<Vec<_>, Failure>>()?;
     let owned = |text: Option<&str>| text.map(str::to_owned);
+    let (ratio_new, ratio_old) = split_ratio(given.ratio)?;
     let input = TradeInput {
         kind: given.kind,
         date: given.date.map_or_else(
@@ -67,6 +70,9 @@ pub(crate) fn trade(dir: &Path, json: bool, given: &TradeArguments<'_>) -> Resul
         withheld_account: owned(given.withheld_account),
         to_account: owned(given.to_account),
         acquired: owned(given.acquired),
+        ratio_new,
+        ratio_old,
+        cost_share: owned(given.cost_share),
         lots,
         description: owned(given.description),
         memo: owned(given.memo),
@@ -86,6 +92,40 @@ pub(crate) fn trade(dir: &Path, json: bool, given: &TradeArguments<'_>) -> Resul
         text
     });
     Ok(())
+}
+
+pub(crate) fn mark(
+    dir: &Path,
+    json: bool,
+    transaction: &str,
+    kind: MarkKind,
+    ratio: Option<&str>,
+    cost_share: Option<&str>,
+) -> Result<(), Failure> {
+    let mut app = open(dir)?;
+    let (ratio_new, ratio_old) = split_ratio(ratio)?;
+    let outcome = app.dispatch(Command::MarkTrade(MarkTrade {
+        id: transaction.to_owned(),
+        kind,
+        ratio_new,
+        ratio_old,
+        cost_share: cost_share.map(str::to_owned),
+    }))?;
+    print(json, &outcome, || render_outcome(&outcome));
+    Ok(())
+}
+
+/// A ratio given as NEW:OLD, in its two parts.
+fn split_ratio(text: Option<&str>) -> Result<(Option<String>, Option<String>), Failure> {
+    match text {
+        None => Ok((None, None)),
+        Some(text) => {
+            let (new, old) = text
+                .split_once(':')
+                .ok_or_else(|| Failure::usage("give a ratio as NEW:OLD, such as 2:1"))?;
+            Ok((Some(new.trim().to_owned()), Some(old.trim().to_owned())))
+        }
+    }
 }
 
 pub(crate) fn lots(dir: &Path, json: bool, account: Option<&str>) -> Result<(), Failure> {
@@ -294,6 +334,20 @@ fn render_sale(preview: &TradePreviewView) -> String {
         }
         out.push('\n');
     }
+    let into = preview
+        .into
+        .as_ref()
+        .map_or("", |security| security.code.as_str());
+    for lot in &preview.carried {
+        let _ = writeln!(
+            out,
+            "  {} {into} shares into lot {}, bought {}, cost {}",
+            lot.shares,
+            lot.lot.as_deref().unwrap_or(""),
+            lot.acquired.as_deref().unwrap_or(""),
+            lot.cost
+        );
+    }
     if let Some(proceeds) = &preview.proceeds {
         let _ = write!(out, "Proceeds {proceeds} {}", preview.currency.code);
         if let (Some(cost), Some(gain)) = (&preview.cost, &preview.gain) {
@@ -311,6 +365,7 @@ fn describe_warning(code: &str) -> &str {
         "trade.lots_too_many" => "the lots chosen come to more shares than are being sold",
         "trade.currencies" => "the shares cost another currency, so the gain needs a rate",
         "trade.later_short" => "a later sale would then give up more shares than are held",
+        "trade.wash_sale" => "a loss and a purchase within 30 days of it may make a wash sale",
         other => other,
     }
 }
@@ -342,7 +397,10 @@ fn render_lots(view: &LotsView) -> String {
     }
     let mut out = String::new();
     let mut account = "";
-    for lot in &view.lots {
+    // Each account's lots together, in the order they came into it.
+    let mut ordered: Vec<_> = view.lots.iter().collect();
+    ordered.sort_by(|a, b| a.account.path.cmp(&b.account.path));
+    for lot in ordered {
         if lot.account.path != account {
             account = &lot.account.path;
             let _ = writeln!(out, "{account} ({})", lot.security.code);
@@ -364,12 +422,17 @@ fn render_lots(view: &LotsView) -> String {
                 (Some(lot), Some(acquired)) => format!("lot {lot} bought {acquired}"),
                 _ => "no lot".to_owned(),
             };
+            // A split's cash in lieu, or a merger's cash, sells a part of a lot and no shares.
+            let what = if sale.shares.trim_start_matches(['-', '0', '.']).is_empty() {
+                format!("cash for part of {from}")
+            } else {
+                format!("{} shares from {from}", sale.shares)
+            };
             let _ = write!(
                 out,
-                "  {}  {}  {} shares from {from}: brought {} {}, cost {} {}",
+                "  {}  {}  {what}: brought {} {}, cost {} {}",
                 sale.date,
                 sale.account.path,
-                sale.shares,
                 sale.proceeds,
                 sale.currency.code,
                 sale.cost,
@@ -378,7 +441,19 @@ fn render_lots(view: &LotsView) -> String {
             if let Some(gain) = &sale.gain {
                 let _ = write!(out, ", gain {gain}");
             }
+            match sale.term {
+                Some(Term::Short) => out.push_str(", short term"),
+                Some(Term::Long) => out.push_str(", long term"),
+                None => {}
+            }
             out.push('\n');
+            if let Some(wash) = &sale.wash {
+                let _ = writeln!(
+                    out,
+                    "    Possibly a wash sale: {} of the shares bought again within 30 days; {} of the loss may not be allowed. Nothing is adjusted.",
+                    wash.replaced, wash.disallowed
+                );
+            }
         }
     }
     if !view.problems.is_empty() {
@@ -549,5 +624,8 @@ fn trade_word(kind: TradeKind) -> &'static str {
         TradeKind::ReturnOfCapital => "Capital back",
         TradeKind::Opening => "Opening",
         TradeKind::Move => "Move",
+        TradeKind::Split => "Split",
+        TradeKind::Merger => "Merger",
+        TradeKind::SpinOff => "Spin-off",
     }
 }

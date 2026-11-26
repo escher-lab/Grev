@@ -174,6 +174,7 @@ fn rows_sum(app: &App, view: &ReportView, row: &ReportRow, column: usize) -> i12
             limit: 1_000,
             subaccounts: drill.subaccounts,
             with: drill.with.clone(),
+            ..Default::default()
         })
         .unwrap();
     page.rows.iter().map(|row| minor(&row.amount)).sum()

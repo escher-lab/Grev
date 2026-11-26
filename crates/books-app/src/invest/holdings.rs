@@ -1,9 +1,9 @@
 //! What each account holds, its lots and sales, and how the book works out cost.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use books_domain::{AccountId, AccountKind, Amount, CommodityId, CommodityKind, Rounding};
-use books_invest::{Lots, Method};
+use books_domain::{AccountId, AccountKind, Amount, CommodityId, CommodityKind, Rounding, SplitId};
+use books_invest::{Lot, Lots, Method, term, wash_sales};
 use books_store::{AccountInvesting, BookInvesting, PriceRow};
 
 use crate::accounts::AccountIndex;
@@ -11,6 +11,7 @@ use crate::api::{
     AccountInvestingInput, AccountInvestingView, AccountRole, AccountTax, CommandResult,
     CommodityView, CostBasis, HoldingView, HoldingsView, InvestmentSettingsInput,
     InvestmentSettingsView, LotView, LotsQuery, LotsView, ProblemView, SaleView, TaxRules,
+    WashReplacementView, WashView,
 };
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
@@ -221,13 +222,49 @@ impl App {
                 closed: lot.closed.map(|date| date.to_string()),
             });
         }
+        // Under the United States' rules, each sale's term, and the losses a purchase within
+        // thirty days may make wash sales.
+        let us = self.store.read().book_investing()?.tax_rules == "us";
+        let washes = if us { wash_sales(lots) } else { Vec::new() };
+        let washed: HashMap<usize, &books_invest::WashSale> =
+            washes.iter().map(|wash| (wash.disposal, wash)).collect();
+        let bought: HashMap<(AccountId, SplitId), &Lot> = lots
+            .lots
+            .iter()
+            .filter(|lot| lot.opened_on == lot.acquired)
+            .map(|lot| ((lot.account, lot.id), lot))
+            .collect();
         let mut sales = Vec::new();
-        for disposal in lots
+        for (at, disposal) in lots
             .disposals
             .iter()
-            .filter(|disposal| wanted(disposal.account))
+            .enumerate()
+            .filter(|(_, disposal)| wanted(disposal.account))
         {
             let security = index.commodity(disposal.commodity)?;
+            let shares = |quantity: i64| Amount::from_minor(quantity).to_decimal(security.scale);
+            let wash = match washed.get(&at) {
+                Some(wash) => {
+                    let mut replacements = Vec::with_capacity(wash.replacements.len());
+                    for (account, lot, taken) in &wash.replacements {
+                        replacements.push(WashReplacementView {
+                            account: index.account_ref(*account)?,
+                            lot: lot.to_string(),
+                            acquired: bought
+                                .get(&(*account, *lot))
+                                .map(|found| found.acquired.to_string())
+                                .unwrap_or_default(),
+                            shares: shares(*taken),
+                        });
+                    }
+                    Some(WashView {
+                        replaced: shares(wash.replaced),
+                        disallowed: money(wash.disallowed, disposal.currency)?,
+                        replacements,
+                    })
+                }
+                None => None,
+            };
             sales.push(SaleView {
                 transaction: disposal.sale.to_string(),
                 date: disposal.date.to_string(),
@@ -244,6 +281,11 @@ impl App {
                     .gain()
                     .map(|gain| money(gain, disposal.currency))
                     .transpose()?,
+                term: disposal
+                    .acquired
+                    .filter(|_| us)
+                    .map(|acquired| term(acquired, disposal.date).into()),
+                wash,
             });
         }
         let problems: Vec<_> = problem_views(&lots.problems, &index, shares_text(&index))
@@ -271,8 +313,13 @@ impl App {
         let mut accounts = Vec::new();
         for (row, _) in index.in_order() {
             let account = row.account.id;
-            let holds_security =
-                index.commodity(row.account.commodity)?.kind != CommodityKind::Currency;
+            // A trading account, in equity, holds a security only to balance a trade.
+            let holds_security = index.commodity(row.account.commodity)?.kind
+                != CommodityKind::Currency
+                && matches!(
+                    row.account.kind,
+                    AccountKind::Asset | AccountKind::Liability
+                );
             let setting = settings.get(&account);
             if !holds_security && setting.is_none() {
                 continue;

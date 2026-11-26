@@ -249,3 +249,28 @@ export function today(): string {
   const now = new Date();
   return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
+
+/**
+ * What a report converted, as its note words it: the currencies by code, the securities by how
+ * many. `kind` says which there were.
+ */
+export function convertedOf(
+  converted: readonly { code: string; kind: string }[],
+  locale: string,
+): { kind: "both" | "currencies" | "securities"; codes: string; count: number } {
+  const currencies = converted.filter((commodity) => commodity.kind === "currency");
+  const count = converted.length - currencies.length;
+  return {
+    kind: currencies.length === 0 ? "securities" : count === 0 ? "currencies" : "both",
+    codes: listOf(
+      currencies.map((commodity) => commodity.code),
+      locale,
+    ),
+    count,
+  };
+}
+
+/** Things in a list, as a sentence joins them: "EUR", "EUR and GBP", "EUR, GBP and NWT". */
+export function listOf(items: readonly string[], locale: string): string {
+  return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items);
+}

@@ -513,6 +513,7 @@ fn rows(
                 limit: 1_000,
                 subaccounts,
                 with: with.to_vec(),
+                ..Default::default()
             })
             .unwrap();
         let own = page.account.path.clone();
@@ -726,6 +727,7 @@ fn raw_rows(app: &App, account: &str, subaccounts: bool, with: &[String], filter
                 limit: 1_000,
                 subaccounts,
                 with: with.to_vec(),
+                ..Default::default()
             })
             .unwrap();
         for row in &page.rows {

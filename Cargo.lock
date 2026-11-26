@@ -602,6 +602,7 @@ name = "books-invest"
 version = "0.0.0"
 dependencies = [
  "books-domain",
+ "jiff 1.0.0",
  "proptest",
  "uuid",
 ]

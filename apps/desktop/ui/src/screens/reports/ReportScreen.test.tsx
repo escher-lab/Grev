@@ -77,12 +77,10 @@ describe("reports", () => {
     // The account in euros is shown in euros, and its group says it is not added in.
     expect(within(await rowOf("Euro account")).getByText("100.00")).toBeVisible();
     expect(screen.getByRole("button", { name: "Fold Assets" }).closest("tr")).toHaveTextContent(
-      "1 below in another currency, not added in",
+      "1 below left out",
     );
     expect(
-      screen.getByText(
-        "1 account in EUR is shown in EUR and not added into the totals, until prices come to Books.",
-      ),
+      screen.getByText("1 account in EUR is shown in EUR and not added into the totals."),
     ).toBeVisible();
     // The check is an icon and a word, not a colour.
     expect(
@@ -247,17 +245,42 @@ describe("reports", () => {
     ]);
     expect(byAccount("Assets")).toMatchObject({
       style: "group",
-      cells: [{ text: "Assets (1 below in another currency, not added in)" }, {}],
+      cells: [{ text: "Assets (1 below left out)" }, {}],
     });
     expect(report?.rows.at(-1)).toMatchObject({
       style: "check",
       cells: [{ text: "Assets less liabilities and equity" }, { text: "Balances" }],
     });
     expect(report?.notes).toEqual([
-      "1 account in EUR is shown in EUR and not added into the totals, until prices come to Books.",
+      "1 account in EUR is shown in EUR and not added into the totals.",
     ]);
     expect(report?.footer).toMatch(
       /^Made by Books on \d\d\/\d\d\/\d{4} · Page \{page\} of \{pages\}$/,
     );
+  });
+});
+
+describe("a report in one currency", () => {
+  it("converts accounts in other currencies when a currency is chosen, and says so", async () => {
+    const { user } = await openReport("Balance sheet");
+
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Currency" }), "EUR");
+    await waitFor(() => expect(window.location.hash).toContain("currency=EUR"));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Currency" }), "USD");
+    await waitFor(() => expect(window.location.hash).toContain("currency=USD"));
+
+    // The euro account is in dollars now, counted in the totals, and the gain has a line.
+    expect(within(await rowOf("Euro account")).getByText("108.00")).toBeVisible();
+    expect(await rowOf("Gains on other currencies")).toHaveTextContent("108.00");
+    expect(screen.getByText(/^Accounts in EUR are converted into USD/)).toBeVisible();
+    expect(screen.queryByText(/not added into the totals/)).toBeNull();
+
+    // Its figure opens its rows in dollars too, with its balance at the day's rate.
+    await user.click(await figure("108.00", "Assets:Euro account", "11/21/2026"));
+    expect(await screen.findByRole("heading", { name: "Euro account", level: 1 })).toBeVisible();
+    expect(window.location.hash).toContain("in=USD");
+    expect(await screen.findByRole("columnheader", { name: "In USD" })).toBeVisible();
+    expect(screen.getByText("Balance in USD")).toBeVisible();
+    expect(screen.getByText("At the prices and rates on 11/21/2026")).toBeVisible();
   });
 });

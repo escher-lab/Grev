@@ -34,6 +34,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
 mod invest;
+mod investments;
 mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
@@ -407,6 +408,10 @@ enum Commands {
         /// it once for each line.
         #[arg(long)]
         line: Vec<String>,
+        /// The currency the figures are in, by code: accounts in others are converted into
+        /// it. The book's if left out.
+        #[arg(long)]
+        currency: Option<String>,
         /// Count from this day, as YYYY-MM-DD, instead of today.
         #[arg(long)]
         today: Option<String>,
@@ -478,9 +483,14 @@ enum Commands {
         /// Only what the register's filter keeps, such as "amount>50".
         #[arg(long, default_value = "")]
         filter: String,
-        /// The currency the figures are in, by code. The book's if left out.
+        /// The currency the figures are in, by code. The book's if left out. Entries in others
+        /// are converted into it on their own dates.
         #[arg(long)]
         currency: Option<String>,
+        /// Keep each entry in its own currency: count only those in the currency, and leave
+        /// out the rest.
+        #[arg(long)]
+        own: bool,
         /// Count from this day, as YYYY-MM-DD, instead of today.
         #[arg(long)]
         today: Option<String>,
@@ -511,8 +521,8 @@ enum Commands {
     },
     /// List the book's securities, with the accounts that hold each and its latest price.
     Securities { dir: PathBuf },
-    /// Add a security, or change one.
-    #[command(group(clap::ArgGroup::new("which").required(true).args(["add", "edit"])))]
+    /// Add a security, change one, or show one's page.
+    #[command(group(clap::ArgGroup::new("which").required(true).args(["add", "edit", "show"])))]
     Security {
         dir: PathBuf,
         /// Add a security with this symbol, such as NWT.
@@ -538,6 +548,13 @@ enum Commands {
         /// Whether its prices are fetched once fetching is turned on: yes or no.
         #[arg(long, value_parser = invest::yes)]
         fetch: Option<bool>,
+        /// Show the page of the security with this symbol, or EXCHANGE:SYMBOL: what is held of
+        /// it, its returns, lots and trades.
+        #[arg(long)]
+        show: Option<String>,
+        /// With --show, the day, as YYYY-MM-DD. Defaults to today.
+        #[arg(long, requires = "show")]
+        as_of: Option<String>,
     },
     /// List each security's and currency's latest price, or every price of one.
     Prices {
@@ -582,7 +599,8 @@ enum Commands {
         #[arg(long)]
         preview: bool,
     },
-    /// Enter a trade: buy, sell, dividend, reinvest, return-of-capital, opening or move.
+    /// Enter a trade: buy, sell, dividend, reinvest, return-of-capital, opening, move, split,
+    /// merger or spin-off.
     Trade {
         dir: PathBuf,
         #[arg(value_enum)]
@@ -593,14 +611,16 @@ enum Commands {
         /// The day, as YYYY-MM-DD. Defaults to today.
         #[arg(long)]
         date: Option<String>,
-        /// How many shares.
+        /// How many shares; for a merger or spin-off, how many new shares came.
         #[arg(long)]
         shares: Option<String>,
-        /// The price of one share. Give this or --total.
+        /// The price of one share. Give this or --total. For a merger that pays cash too, the
+        /// price of one new share, which sets the part of the cost the cash takes.
         #[arg(long)]
         price: Option<String>,
         /// The money before fees: what shares cost or brought, a dividend before tax, the
-        /// capital returned, or what a position held from before the book began cost.
+        /// capital returned, what a position held from before the book began cost, the cash a
+        /// merger paid, or the cash paid for a split's fraction of a share.
         #[arg(long)]
         total: Option<String>,
         /// Fees and commission: added to a purchase's cost, taken from a sale's proceeds.
@@ -619,12 +639,18 @@ enum Commands {
         /// For a dividend: the account the tax withheld goes to.
         #[arg(long)]
         withheld_account: Option<String>,
-        /// For a move: the account the shares go to.
+        /// For a move, a merger or a spin-off: the account the shares go to.
         #[arg(long = "to")]
         to_account: Option<String>,
         /// For an opening position: when the shares were bought, as YYYY-MM-DD.
         #[arg(long)]
         acquired: Option<String>,
+        /// For a split: new shares for old, such as 2:1, or 1:5 for a reverse split.
+        #[arg(long, value_name = "NEW:OLD")]
+        ratio: Option<String>,
+        /// For a spin-off: the percentage of the shares' cost that passes to the new shares.
+        #[arg(long)]
+        cost_share: Option<String>,
         /// For a sale from an account that chooses its lots: a lot, by the id `books lots`
         /// shows, and how many of its shares. Give it once for each lot.
         #[arg(long = "lot", value_name = "LOT=SHARES")]
@@ -638,6 +664,22 @@ enum Commands {
         #[arg(long)]
         preview: bool,
     },
+    /// Say what a transaction typed or brought in is: split, merger, spin-off, move or none.
+    Mark {
+        dir: PathBuf,
+        /// The transaction's id.
+        transaction: String,
+        #[arg(value_enum)]
+        kind: MarkArgument,
+        /// For a split: new shares for old, such as 2:1. Left out, the shares before and after
+        /// give it.
+        #[arg(long, value_name = "NEW:OLD")]
+        ratio: Option<String>,
+        /// For a spin-off: the percentage of the cost that passes. Left out, the value that
+        /// left the old shares' account is what passes.
+        #[arg(long)]
+        cost_share: Option<String>,
+    },
     /// List the lots each account holding a security has, and what each sale took.
     Lots {
         dir: PathBuf,
@@ -647,6 +689,31 @@ enum Commands {
     },
     /// List what each account holding a security holds, with its cost and value.
     Holdings { dir: PathBuf },
+    /// Show the Investments screen: every holding with its price, value, cost and gain, this
+    /// financial year's gains, income and returns, and what needs looking at.
+    Investments {
+        dir: PathBuf,
+        /// The day, as YYYY-MM-DD. Defaults to today.
+        #[arg(long)]
+        as_of: Option<String>,
+        /// List holdings sold in full too.
+        #[arg(long)]
+        sold: bool,
+    },
+    /// Show the returns, time-weighted and money-weighted, over this year, one, three, five
+    /// and ten years, and since the first purchase: of every holding, or of one.
+    Performance {
+        dir: PathBuf,
+        /// One account holding a security, by path.
+        #[arg(long, conflicts_with = "security")]
+        account: Option<String>,
+        /// One security, in every account that holds it.
+        #[arg(long)]
+        security: Option<String>,
+        /// The day, as YYYY-MM-DD. Defaults to today.
+        #[arg(long)]
+        as_of: Option<String>,
+    },
     /// Show or change how cost is worked out, the tax rules, and what accounts are for.
     Investing {
         dir: PathBuf,
@@ -693,6 +760,32 @@ enum TradeKindArgument {
     ReturnOfCapital,
     Opening,
     Move,
+    Split,
+    Merger,
+    SpinOff,
+}
+
+/// What `books mark` says a transaction is.
+#[derive(Clone, Copy, ValueEnum)]
+enum MarkArgument {
+    Split,
+    Merger,
+    SpinOff,
+    Move,
+    None,
+}
+
+impl From<MarkArgument> for books_app::api::MarkKind {
+    fn from(kind: MarkArgument) -> Self {
+        use books_app::api::MarkKind;
+        match kind {
+            MarkArgument::Split => MarkKind::Split,
+            MarkArgument::Merger => MarkKind::Merger,
+            MarkArgument::SpinOff => MarkKind::SpinOff,
+            MarkArgument::Move => MarkKind::Move,
+            MarkArgument::None => MarkKind::None,
+        }
+    }
 }
 
 impl From<TradeKindArgument> for books_app::api::TradeKind {
@@ -706,6 +799,9 @@ impl From<TradeKindArgument> for books_app::api::TradeKind {
             TradeKindArgument::ReturnOfCapital => TradeKind::ReturnOfCapital,
             TradeKindArgument::Opening => TradeKind::Opening,
             TradeKindArgument::Move => TradeKind::Move,
+            TradeKindArgument::Split => TradeKind::Split,
+            TradeKindArgument::Merger => TradeKind::Merger,
+            TradeKindArgument::SpinOff => TradeKind::SpinOff,
         }
     }
 }
@@ -1607,6 +1703,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             purchases,
             tax,
             line,
+            currency,
             today,
             time,
             format,
@@ -1656,6 +1753,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             };
             let query = if let Some(mut query) = saved_query {
                 query.today = today.clone();
+                if currency.is_some() {
+                    query.currency = currency.clone();
+                }
                 query
             } else {
                 ReportQuery {
@@ -1683,6 +1783,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     purchases: purchases.clone(),
                     tax: tax.clone(),
                     lines,
+                    currency: currency.clone(),
                     today: today.clone(),
                 }
             };
@@ -1731,6 +1832,12 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Securities { dir } => invest::securities(dir, json)?,
         Commands::Security {
             dir,
+            show: Some(security),
+            as_of,
+            ..
+        } => investments::security_page(dir, json, security, as_of.as_deref())?,
+        Commands::Security {
+            dir,
             add,
             edit,
             name,
@@ -1739,6 +1846,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             identifier,
             quote_symbol,
             fetch,
+            ..
         } => invest::security(
             dir,
             json,
@@ -1803,6 +1911,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             withheld_account,
             to_account,
             acquired,
+            ratio,
+            cost_share,
             lots,
             description,
             memo,
@@ -1824,14 +1934,45 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 withheld_account: withheld_account.as_deref(),
                 to_account: to_account.as_deref(),
                 acquired: acquired.as_deref(),
+                ratio: ratio.as_deref(),
+                cost_share: cost_share.as_deref(),
                 lots,
                 description: description.as_deref(),
                 memo: memo.as_deref(),
                 preview: *preview,
             },
         )?,
+        Commands::Mark {
+            dir,
+            transaction,
+            kind,
+            ratio,
+            cost_share,
+        } => trades::mark(
+            dir,
+            json,
+            transaction,
+            (*kind).into(),
+            ratio.as_deref(),
+            cost_share.as_deref(),
+        )?,
         Commands::Lots { dir, account } => trades::lots(dir, json, account.as_deref())?,
         Commands::Holdings { dir } => trades::holdings(dir, json)?,
+        Commands::Investments { dir, as_of, sold } => {
+            investments::investments(dir, json, as_of.as_deref(), *sold)?;
+        }
+        Commands::Performance {
+            dir,
+            account,
+            security,
+            as_of,
+        } => investments::performance(
+            dir,
+            json,
+            account.as_deref(),
+            security.as_deref(),
+            as_of.as_deref(),
+        )?,
         Commands::Investing {
             dir,
             account,
@@ -1962,6 +2103,7 @@ Worked out in {:.1} ms.",
             to,
             filter,
             currency,
+            own,
             today,
             time,
             format,
@@ -1979,6 +2121,7 @@ Worked out in {:.1} ms.",
                 to: to.as_deref().map(|text| whole_day(text, true)),
                 filter: filter.clone(),
                 currency: currency.clone(),
+                own: *own,
                 today: today.clone(),
             };
             return explore(&mut app, &query, json, *time, *format, out, *paper);
@@ -2817,6 +2960,7 @@ fn describe(command: &str) -> &str {
         "price.import" => "Bring in prices from",
         "trade.enter" => "Enter trade",
         "trade.edit" => "Change trade",
+        "trade.mark" => "Mark the kind of trade of",
         "investments.settings" => "Work out cost by",
         "investments.account" => "Change how cost is worked out in",
         other => other,
@@ -3135,6 +3279,7 @@ fn render_outcome(outcome: &Outcome) -> String {
         }
         CommandResult::TradeEntered(_) => format!("Entered `{detail}`.\n"),
         CommandResult::TradeEdited(_) => format!("Changed `{detail}`.\n"),
+        CommandResult::TradeMarked(_) => format!("Marked `{detail}`.\n"),
         CommandResult::InvestmentSettingsSet(settings) => match &outcome.change_set {
             Some(_) => format!(
                 "Cost is now worked out {}; tax rules: {}.\n",
@@ -3222,6 +3367,13 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
             report.prices
         );
     }
+    if report.lots > 0 {
+        let _ = writeln!(
+            out,
+            "{} lots came across: each sale takes the shares it took in GnuCash.",
+            report.lots
+        );
+    }
     let _ = writeln!(
         out,
         "All {} accounts hold exactly the balances the file gives them.",
@@ -3269,7 +3421,13 @@ fn describe_note(code: &str) -> &str {
         "import.budget_signs" => {
             "budgets saved before GnuCash 3.8, their income and debts read as positive figures"
         }
-        "import.lots" => "lots, not imported yet; gains will be worked out from trades",
+        "import.lot_titles" => "lot titles and notes, not brought across",
+        "import.gains_joined" => {
+            "gains GnuCash posted on their own, kept and joined to their sales; Books works out each sale's gain from its lots"
+        }
+        "import.gains_differ" => {
+            "sales whose gain GnuCash posted differs from the gain their lots give"
+        }
         "import.business" => "business records, not imported yet",
         "import.other" => "other records, not imported",
         "import.voided" => "voided transactions, kept with zero amounts as GnuCash keeps them",

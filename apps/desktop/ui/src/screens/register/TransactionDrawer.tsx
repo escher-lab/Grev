@@ -14,6 +14,7 @@ import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
 import { StateMark } from "./Editor";
+import { canMark, TradeMark } from "./TradeMark";
 import { TransactionDocuments } from "./TransactionDocuments";
 
 export function TransactionDrawer(props: { id: string | null; onClose: () => void }) {
@@ -91,6 +92,9 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
           </div>
         )}
         {transaction.data && <Details view={transaction.data} />}
+        {transaction.data && canMark(transaction.data) && (
+          <TradeMark key={transaction.data.id} view={transaction.data} />
+        )}
         {transaction.data && <TransactionDocuments view={transaction.data} />}
 
         <section className="history-section" aria-labelledby={`${id}-history`}>

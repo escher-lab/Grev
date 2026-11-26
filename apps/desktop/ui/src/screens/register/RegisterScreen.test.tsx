@@ -331,6 +331,16 @@ describe("importing from GnuCash", () => {
       ),
     ).toBeVisible();
     expect(within(report).getByText("12 prices and exchange rates came across.")).toBeVisible();
+    expect(
+      within(report).getByText(
+        "3 lots came across: each sale takes the shares it took in GnuCash.",
+      ),
+    ).toBeVisible();
+    expect(
+      within(report).getByText(
+        "2 gains GnuCash posted on their own, kept and joined to their sales; Books works out each sale’s gain from its lots",
+      ),
+    ).toBeVisible();
 
     const [close] = within(report).getAllByRole("button", { name: "Close" });
     await user.click(close as HTMLElement);

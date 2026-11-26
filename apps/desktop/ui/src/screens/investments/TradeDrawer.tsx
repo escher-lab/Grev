@@ -30,6 +30,9 @@ const KINDS: TradeKind[] = [
   "return_of_capital",
   "opening",
   "move",
+  "split",
+  "merger",
+  "spin_off",
 ];
 
 /** The most decimal places a typed price keeps. */
@@ -52,6 +55,11 @@ interface Fields {
   withheld: string;
   withheldAccount: string;
   toAccount: string;
+  /** For a split: new shares for old, as whole numbers. */
+  ratioNew: string;
+  ratioOld: string;
+  /** For a spin-off: the percentage of the cost that passes to the new shares. */
+  costShare: string;
   description: string;
   memo: string;
   /** Shares to take from each lot, by the lot's id. */
@@ -169,21 +177,29 @@ function TradeForm(props: {
   const t = useT();
   const locale = readerLocale();
   const formId = useId();
-  const account = props.target.account;
+  // A trade is changed in the account it was entered in, wherever its row was opened: a
+  // merger's or a move's opens from the account its shares went to as well.
+  const entered = props.initial?.account;
+  const account =
+    props.accounts.find((candidate) => candidate.id === entered) ?? props.target.account;
   const security = account.commodity;
   const choices = useMemo(() => accountChoices(props.accounts, account), [props.accounts, account]);
   const [fields, setFields] = useState<Fields>(() =>
-    startingFields(props.initial, choices, t, security),
+    startingFields(props.initial, choices, props.accounts, t, security),
   );
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const change = (patch: Partial<Fields>) => setFields((current) => ({ ...current, ...patch }));
   const cash = props.accounts.find((candidate) => candidate.id === fields.cash);
   const money = moneyOf(fields, props.accounts) ?? cash?.commodity ?? null;
+  // A merger or spin-off brings shares of another security, counted in its own places.
+  const into = props.accounts.find((candidate) => candidate.id === fields.toAccount)?.commodity;
+  const received = receivesOther(fields.kind) ? (into ?? null) : null;
 
   // The figures as the engine wants them, or what could not be read.
-  const read = readFields(fields, security, money, locale);
-  const input = read.unreadable.length === 0 ? inputOf(fields, read, account, t, security) : null;
+  const read = readFields(fields, received ?? security, money, locale);
+  const input =
+    read.unreadable.length === 0 ? inputOf(fields, read, account, t, security, received) : null;
   const asked = useDebounced(input === null ? "" : JSON.stringify(input), 300);
   const preview = useQuery({
     queryKey: keys.tradePreview(asked),
@@ -229,7 +245,12 @@ function TradeForm(props: {
   }
 
   const kind = fields.kind;
-  const takesShares = kind !== "dividend" && kind !== "return_of_capital";
+  const takesShares =
+    kind === "buy" ||
+    kind === "sell" ||
+    kind === "reinvest" ||
+    kind === "opening" ||
+    kind === "move";
   const priced = kind === "buy" || kind === "sell" || kind === "reinvest" || kind === "opening";
   const ids = {
     kind: useId(),
@@ -244,12 +265,16 @@ function TradeForm(props: {
     withheld: useId(),
     withheldAccount: useId(),
     toAccount: useId(),
+    ratioNew: useId(),
+    ratioOld: useId(),
+    ratioHint: useId(),
+    costShare: useId(),
     description: useId(),
     memo: useId(),
   };
   const unreadable = (name: keyof Fields) => read.unreadable.includes(name);
   const figure = (
-    name: "shares" | "price" | "total" | "fees" | "withheld",
+    name: "shares" | "price" | "total" | "fees" | "withheld" | "costShare",
     label: string,
     hint?: string,
   ) => (
@@ -301,7 +326,22 @@ function TradeForm(props: {
       </select>
     </div>
   );
-  const made = madeDescription(t, fields.kind, read.shares, security, locale);
+  const made = madeDescription(t, describing(fields, read.shares, into), security, locale);
+  // Whole numbers of shares, new for old: typed as they are, and read by the engine.
+  const ratioField = (name: "ratioNew" | "ratioOld", label: string) => (
+    <div className="field">
+      <label htmlFor={ids[name]}>{label}</label>
+      <input
+        id={ids[name]}
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        aria-describedby={ids.ratioHint}
+        value={fields[name]}
+        onChange={(event) => change({ [name]: event.target.value })}
+      />
+    </div>
+  );
 
   return (
     <>
@@ -402,6 +442,40 @@ function TradeForm(props: {
           </>
         )}
         {kind === "move" && accountField("toAccount", t("trade.toAccount"), choices.sameSecurity)}
+
+        {kind === "split" && (
+          <>
+            <div className="trade-row">
+              {ratioField("ratioNew", t("trade.ratioNew"))}
+              {ratioField("ratioOld", t("trade.ratioOld"))}
+            </div>
+            <p id={ids.ratioHint} className="field-hint">
+              {t("trade.ratio.hint")}
+            </p>
+            <div className="trade-row">
+              {figure("total", t("trade.cashInLieu"), t("trade.cashInLieu.hint"))}
+              {accountField("cash", t("trade.cash.lieu"), choices.money)}
+            </div>
+          </>
+        )}
+
+        {receivesOther(kind) && (
+          <>
+            {accountField("toAccount", t("trade.toAccount.new"), choices.otherSecurity)}
+            {figure("shares", t("trade.received"))}
+          </>
+        )}
+        {kind === "merger" && (
+          <>
+            {figure("price", t("trade.merger.price"), t("trade.merger.price.hint"))}
+            <div className="trade-row">
+              {figure("total", t("trade.merger.cash"), t("trade.merger.cash.hint"))}
+              {accountField("cash", t("trade.cash.lieu"), choices.money)}
+            </div>
+          </>
+        )}
+        {kind === "spin_off" &&
+          figure("costShare", t("trade.costShare"), t("trade.costShare.hint"))}
 
         {(kind === "sell" || kind === "move") && shown?.method === "chosen" && (
           <LotChooser
@@ -539,7 +613,12 @@ function TradePreview(props: {
           {(props.kind === "sell" || props.kind === "move") &&
             t("trade.preview.method", { method: preview.method })}
         </p>
-        {preview.parts.length > 0 && <Parts t={t} locale={locale} preview={preview} />}
+        {preview.parts.length > 0 && (
+          <Parts t={t} locale={locale} preview={preview} kind={props.kind} />
+        )}
+        {preview.carried.length > 0 && preview.into && (
+          <Carried t={t} locale={locale} preview={preview} into={preview.into} />
+        )}
         {preview.warnings.map((warning) => (
           <div key={warning} className="banner banner-warning" role="status">
             <Icon name="warning" />
@@ -557,22 +636,35 @@ function TradePreview(props: {
   );
 }
 
-/** The lots a sale or a move takes shares from. */
-function Parts(props: { t: Translate; locale: string; preview: TradePreviewView }) {
+/**
+ * The lots a sale takes shares from, with what they cost and brought. A split's cash in lieu
+ * sells a fraction of a share, and a merger's cash a part of each lot's cost, and no shares.
+ */
+function Parts(props: {
+  t: Translate;
+  locale: string;
+  preview: TradePreviewView;
+  kind: TradeKind;
+}) {
   const { t, preview, locale } = props;
   const currency = preview.currency;
   const sale = preview.proceeds !== null;
+  const forCash = props.kind === "split" || props.kind === "merger";
+  const counted = props.kind !== "merger";
+  const termed = preview.parts.some((part) => part.term !== null);
   return (
     <>
-      <h4>{t("trade.parts.title")}</h4>
+      <h4>{t(forCash ? "trade.parts.title.cash" : "trade.parts.title")}</h4>
       <table className="table trade-parts">
         <caption className="sr-only">{t("trade.parts.caption")}</caption>
         <thead>
           <tr>
             <th scope="col">{t("trade.parts.acquired")}</th>
-            <th scope="col" className="num">
-              {t("trade.parts.shares")}
-            </th>
+            {counted && (
+              <th scope="col" className="num">
+                {t("trade.parts.shares")}
+              </th>
+            )}
             <th scope="col" className="num">
               {t("trade.parts.cost")}
             </th>
@@ -586,6 +678,7 @@ function Parts(props: { t: Translate; locale: string; preview: TradePreviewView 
                 </th>
               </>
             )}
+            {termed && <th scope="col">{t("trade.parts.term")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -593,9 +686,15 @@ function Parts(props: { t: Translate; locale: string; preview: TradePreviewView 
             // biome-ignore lint/suspicious/noArrayIndexKey: a lot may be taken from in parts.
             <tr key={at}>
               <td>{part.acquired ? formatDate(part.acquired, locale) : t("trade.parts.noLot")}</td>
-              <td className="num">
-                <Figure amount={part.shares} commodity={preview.security} />
-              </td>
+              {counted && (
+                <td className="num">
+                  {forCash && isZero(part.shares) ? (
+                    t("trade.parts.fraction")
+                  ) : (
+                    <Figure amount={part.shares} commodity={preview.security} />
+                  )}
+                </td>
+              )}
               <td className="num">
                 <Figure amount={part.cost} commodity={currency} />
               </td>
@@ -611,11 +710,12 @@ function Parts(props: { t: Translate; locale: string; preview: TradePreviewView 
                   </td>
                 </>
               )}
+              {termed && <td>{part.term ? t(`trade.term.${part.term}`) : ""}</td>}
             </tr>
           ))}
           {sale && (
             <tr className="total">
-              <th scope="row" colSpan={2} className="row-name">
+              <th scope="row" colSpan={counted ? 2 : 1} className="row-name">
                 {t("trade.parts.total")}
               </th>
               <td className="num">
@@ -629,12 +729,66 @@ function Parts(props: { t: Translate; locale: string; preview: TradePreviewView 
               <td className="num">
                 {preview.gain !== null && <Figure amount={preview.gain} commodity={currency} />}
               </td>
+              {termed && <td />}
             </tr>
           )}
         </tbody>
       </table>
     </>
   );
+}
+
+/** The lots a move, merger or spin-off brings into the other account, dates and cost kept. */
+function Carried(props: {
+  t: Translate;
+  locale: string;
+  preview: TradePreviewView;
+  into: CommodityView;
+}) {
+  const { t, preview, locale, into } = props;
+  return (
+    <>
+      <h4>{t("trade.carried.title")}</h4>
+      <table className="table trade-parts">
+        <caption className="sr-only">{t("trade.carried.caption")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("trade.carried.acquired")}</th>
+            <th scope="col" className="num">
+              {t("trade.carried.shares", { code: into.code })}
+            </th>
+            <th scope="col" className="num">
+              {t("trade.carried.cost")}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {preview.carried.map((lot, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lots have no id until saved.
+            <tr key={at}>
+              <td>{lot.acquired ? formatDate(lot.acquired, locale) : ""}</td>
+              <td className="num">
+                <Figure amount={lot.shares} commodity={into} />
+              </td>
+              <td className="num">
+                <Figure amount={lot.cost} commodity={preview.currency} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+/** Whether decimal text is nought, as 0.0000 is. */
+function isZero(text: string): boolean {
+  return /^-?0*\.?0*$/.test(text);
+}
+
+/** Whether a kind brings shares of another security into another account. */
+function receivesOther(kind: TradeKind): boolean {
+  return kind === "merger" || kind === "spin_off";
 }
 
 /** For an account that chooses its lots: each lot held, and how many shares to take. */
@@ -727,6 +881,8 @@ interface Choices {
   equity: AccountView[];
   /** Other accounts holding the same security: where shares can move to. */
   sameSecurity: AccountView[];
+  /** Accounts holding another security: where a merger's or spin-off's new shares go. */
+  otherSecurity: AccountView[];
   /** The money account beside the security's, where there is one. */
   nearby: string;
 }
@@ -759,6 +915,12 @@ function accountChoices(accounts: readonly AccountView[], account: AccountView):
     sameSecurity: postable.filter(
       (candidate) => candidate.commodity.id === account.commodity.id && candidate.id !== account.id,
     ),
+    otherSecurity: postable.filter(
+      (candidate) =>
+        !holdsMoney(candidate) &&
+        candidate.commodity.id !== account.commodity.id &&
+        (candidate.kind === "asset" || candidate.kind === "liability"),
+    ),
     nearby,
   };
 }
@@ -771,6 +933,7 @@ function likely(options: readonly AccountView[], words: RegExp): string {
 function startingFields(
   initial: TradeInput | null,
   choices: Choices,
+  accounts: readonly AccountView[],
   t: Translate,
   security: CommodityView,
 ): Fields {
@@ -791,6 +954,9 @@ function startingFields(
     withheld: "",
     withheldAccount: likely(choices.expense, /tax/i),
     toAccount: choices.sameSecurity[0]?.id ?? "",
+    ratioNew: "",
+    ratioOld: "",
+    costShare: "",
     description: "",
     memo: "",
     lots: {},
@@ -812,16 +978,29 @@ function startingFields(
     withheld: plain(initial.withheld),
     withheldAccount: initial.withheldAccount ?? fresh.withheldAccount,
     toAccount: initial.toAccount ?? fresh.toAccount,
+    ratioNew: initial.ratioNew ?? "",
+    ratioOld: initial.ratioOld ?? "",
+    costShare: plain(initial.costShare),
     memo: initial.memo ?? "",
     lots: Object.fromEntries(initial.lots.map((choice) => [choice.lot, plain(choice.shares)])),
   };
   // A description made for the trade is made again as its figures change; one typed stays.
-  const made = madeDescription(t, initial.kind, initial.shares ?? null, security, locale);
+  const into = accounts.find((candidate) => candidate.id === fields.toAccount)?.commodity;
+  const made = madeDescription(
+    t,
+    describing(fields, initial.shares ?? null, into),
+    security,
+    locale,
+  );
   fields.description = initial.description === made ? "" : (initial.description ?? "");
   return fields;
 }
 
-/** A change of kind keeps what still applies; an opening position is set against equity. */
+/**
+ * A change of kind keeps what still applies. An opening position is set against equity; a
+ * move's shares go to an account holding the same security, a merger's or spin-off's to one
+ * holding another.
+ */
 function withKind(fields: Fields, kind: TradeKind, choices: Choices): Partial<Fields> {
   const cash =
     kind === "opening"
@@ -829,7 +1008,13 @@ function withKind(fields: Fields, kind: TradeKind, choices: Choices): Partial<Fi
       : fields.kind === "opening"
         ? choices.nearby
         : fields.cash;
-  return { kind, cash, lots: {} };
+  const options = kind === "move" ? choices.sameSecurity : choices.otherSecurity;
+  const toAccount = options.some((option) => option.id === fields.toAccount)
+    ? fields.toAccount
+    : (options[0]?.id ?? "");
+  // Shares of one security are not shares of another.
+  const shares = receivesOther(kind) === receivesOther(fields.kind) ? fields.shares : "";
+  return { kind, cash, toAccount, shares, lots: {} };
 }
 
 /** The currency of the trade's money: that of the account it comes from or goes to. */
@@ -844,12 +1029,16 @@ interface Read {
   total: string | null;
   fees: string | null;
   withheld: string | null;
+  costShare: string | null;
   lots: { lot: string; shares: string }[];
   /** The fields whose figures could not be read. */
   unreadable: (keyof Fields)[];
 }
 
-/** The typed figures in the engine's canonical form. Empty fields are left out. */
+/**
+ * The typed figures in the engine's canonical form. Empty fields are left out. Shares are
+ * counted in the places of the security they are of: for a merger or spin-off, the new one.
+ */
 function readFields(
   fields: Fields,
   security: CommodityView,
@@ -876,7 +1065,9 @@ function readFields(
     }
   }
   const price = one("price", fields.price, PRICE_PLACES);
+  const costShare = one("costShare", fields.costShare, PRICE_PLACES);
   return {
+    costShare: costShare === null ? null : withoutTrailingZeros(costShare),
     shares: one("shares", fields.shares, security.scale),
     // A price keeps the places it was given with, not the twelve it may have.
     price: price === null ? null : withoutTrailingZeros(price),
@@ -895,6 +1086,7 @@ function inputOf(
   account: AccountView,
   t: Translate,
   security: CommodityView,
+  received: CommodityView | null,
 ): TradeInput {
   const kind = fields.kind;
   const locale = readerLocale();
@@ -904,14 +1096,15 @@ function inputOf(
     account: account.id,
     lots: [],
     description:
-      fields.description.trim() || madeDescription(t, kind, read.shares, security, locale),
+      fields.description.trim() ||
+      madeDescription(t, describing(fields, read.shares, received ?? undefined), security, locale),
   };
   const set = <Key extends keyof TradeInput>(key: Key, value: TradeInput[Key] | null | "") => {
     if (value !== null && value !== "" && value !== undefined) {
       input[key] = value;
     }
   };
-  if (kind !== "dividend" && kind !== "return_of_capital") {
+  if (kind !== "dividend" && kind !== "return_of_capital" && kind !== "split") {
     set("shares", read.shares);
   }
   if (kind === "buy" || kind === "sell" || kind === "reinvest" || kind === "opening") {
@@ -921,13 +1114,19 @@ function inputOf(
     } else {
       set("price", read.price);
     }
-  } else {
+  } else if (kind === "merger") {
+    // The new shares' price sets the part of the cost any cash takes.
+    set("price", read.price);
+    set("total", read.total);
+  } else if (kind !== "move" && kind !== "spin_off") {
     set("total", read.total);
   }
   if (kind === "buy" || kind === "sell") {
     set("fees", read.fees);
   }
-  if (kind !== "move" && kind !== "reinvest") {
+  // A split or merger pays money only where it pays cash.
+  const paying = kind === "split" || kind === "merger" ? read.total !== null : true;
+  if (kind !== "move" && kind !== "reinvest" && kind !== "spin_off" && paying) {
     set("cash", fields.cash);
   }
   if (kind === "dividend" || kind === "reinvest") {
@@ -937,8 +1136,15 @@ function inputOf(
       set("withheldAccount", fields.withheldAccount);
     }
   }
-  if (kind === "move") {
+  if (kind === "move" || receivesOther(kind)) {
     set("toAccount", fields.toAccount);
+  }
+  if (kind === "split") {
+    set("ratioNew", fields.ratioNew.trim());
+    set("ratioOld", fields.ratioOld.trim());
+  }
+  if (kind === "spin_off") {
+    set("costShare", read.costShare);
   }
   if (kind === "opening") {
     set("acquired", fields.acquired);
@@ -955,16 +1161,46 @@ function withoutTrailingZeros(text: string): string {
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
 }
 
+/** What a made description says: the kind, the shares, a split's ratio, the new security. */
+interface Describing {
+  kind: TradeKind;
+  shares: string | null;
+  ratioNew: string;
+  ratioOld: string;
+  /** The code of the security a merger or spin-off brings. */
+  into: string;
+}
+
+function describing(
+  fields: Fields,
+  shares: string | null,
+  into: CommodityView | undefined,
+): Describing {
+  return {
+    kind: fields.kind,
+    shares,
+    ratioNew: fields.ratioNew.trim(),
+    ratioOld: fields.ratioOld.trim(),
+    into: into?.code ?? "",
+  };
+}
+
 /** The description a trade gets when none is typed. */
 function madeDescription(
   t: Translate,
-  kind: TradeKind,
-  shares: string | null,
+  made: Describing,
   security: CommodityView,
   locale: string,
 ): string {
-  const count = shares === null ? "" : trimmed(formatDecimal(shares, locale).magnitude, locale);
-  return t(`trade.made.${kind}` as MessageId, { shares: count, code: security.code });
+  const count =
+    made.shares === null ? "" : trimmed(formatDecimal(made.shares, locale).magnitude, locale);
+  return t(`trade.made.${made.kind}` as MessageId, {
+    shares: count,
+    code: security.code,
+    new: made.ratioNew,
+    old: made.ratioOld,
+    into: made.into,
+  });
 }
 
 /** A number of shares as a person reads it: 10, not 10.0000; below nought in brackets. */

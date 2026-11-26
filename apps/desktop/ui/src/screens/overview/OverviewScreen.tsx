@@ -90,6 +90,14 @@ function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
           commodity={view.currency}
           note={t("overview.tile.lastMonth", { amount: money(view.lastMonth.spending).text })}
         />
+        {view.investments && (
+          <Tile
+            label={t("overview.tile.investments")}
+            amount={view.investments.value}
+            commodity={view.currency}
+            note={investmentWords(t, view, locale)}
+          />
+        )}
         {view.budget && (
           <Tile
             label={t("overview.tile.left")}
@@ -121,7 +129,16 @@ function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
           {view.leftOut.map((leftOut) => (
             <li key={leftOut.commodity.code}>
               <Icon name="warning" size={18} />
-              {t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code })}
+              {leftOut.on === null
+                ? t("report.note.leftOut", {
+                    count: leftOut.accounts,
+                    code: leftOut.commodity.code,
+                  })
+                : t("report.note.noRate", {
+                    count: leftOut.accounts,
+                    code: leftOut.commodity.code,
+                    date: formatDate(leftOut.on, readerLocale()),
+                  })}
             </li>
           ))}
         </ul>
@@ -142,6 +159,23 @@ function changeWords(t: Translate, view: OverviewView, locale: string): string {
   const change = now > before ? now - before : before - now;
   const amount = formatAmount(canonical(change, scale), view.currency, { locale }).text;
   return t(now > before ? "overview.tile.netWorth.up" : "overview.tile.netWorth.down", {
+    amount,
+    date,
+  });
+}
+
+/** How the holdings' value has moved since the financial year began. */
+function investmentWords(t: Translate, view: OverviewView, locale: string): string {
+  const scale = view.currency.scale;
+  const now = toMinor(view.investments?.value ?? "0", scale) ?? 0n;
+  const before = toMinor(view.investments?.valueBefore ?? "0", scale) ?? 0n;
+  const date = formatDate(view.yearBegan, locale);
+  if (now === before) {
+    return t("holdings.tile.value.same", { date });
+  }
+  const change = now > before ? now - before : before - now;
+  const amount = formatAmount(canonical(change, scale), view.currency, { locale }).text;
+  return t(now > before ? "holdings.tile.value.up" : "holdings.tile.value.down", {
     amount,
     date,
   });
@@ -176,6 +210,16 @@ function Attention(props: { t: Translate; view: OverviewView }) {
         <Icon name="repeat" />
         <Link to="/schedules">
           {t("overview.attention.schedules", { count: attention.dueSchedules })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.investments > 0) {
+    items.push(
+      <li key="investments">
+        <Icon name="chart" />
+        <Link to="/investments">
+          {t("overview.attention.investments", { count: attention.investments })}
         </Link>
       </li>,
     );

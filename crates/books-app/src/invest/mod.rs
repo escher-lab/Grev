@@ -10,12 +10,15 @@
 //! whenever they are wanted, and kept until the book changes.
 
 mod holdings;
+mod investments;
 pub(crate) mod lots;
+mod performance;
 mod prices;
 mod securities;
 mod trades;
 
 pub(crate) use lots::LotsCache;
+pub(crate) use trades::is_marked;
 
 use std::collections::HashMap;
 

@@ -9,21 +9,28 @@
 //! A register can also show an account with every account below it, as a report's figure
 //! for a parent account is made of theirs. Each row is then the one that sub-account's own
 //! register shows, and the running balance runs over all of them.
+//!
+//! Asked for another currency, as a report's figure in it opens its rows, each row is also
+//! converted into it on its own date, exactly as the report converts it, and the register says
+//! what the rows it keeps add up to, and the account's balance at the rate on the report's date.
 
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, AmountError, CommodityId, CommodityKind, Date, ReconcileState, Scale,
-    TransactionId,
+    AccountId, Amount, AmountError, Commodity, CommodityId, CommodityKind, Date, ReconcileState,
+    Scale, TransactionId,
 };
 use books_store::{AccountRow, Queries, RegisterEntry, StoredTransaction};
 
 use crate::accounts::AccountIndex;
+use crate::actions::parse_date;
 use crate::api::{
-    CommodityView, OtherAccount, OtherSide, RegisterQuery, RegisterRow, RegisterView, SplitCount,
-    SplitView, SuggestQuery, SuggestionsView, TransactionView,
+    CommodityView, OtherAccount, OtherSide, RegisterConverted, RegisterQuery, RegisterRow,
+    RegisterView, ScheduleDay, SplitCount, SplitView, SuggestQuery, SuggestionsView,
+    TransactionView,
 };
 use crate::app::App;
+use crate::convert::{Rates, currency_asked};
 use crate::error::AppError;
 use crate::filter::{Candidate, Filter, Language};
 
@@ -55,6 +62,17 @@ pub(crate) struct RegisterCache {
     reconciled: i128,
     /// The last filter applied, kept until the filter or the entries change.
     filtered: Option<Filtered>,
+    /// Every row in another currency, the last asked for, kept until the entries change.
+    converted: Option<ConvertedRows>,
+}
+
+/// A register's rows converted into another currency.
+struct ConvertedRows {
+    into: CommodityId,
+    rates: std::sync::Arc<Rates>,
+    /// Each entry's amount converted on its own date, in step with the entries; `None` where
+    /// there was no rate.
+    amounts: Vec<Option<i64>>,
 }
 
 /// What a register's filter kept.
@@ -251,9 +269,39 @@ impl RegisterCache {
             cleared: 0,
             reconciled: 0,
             filtered: None,
+            converted: None,
         };
         cache.total();
         Ok(cache)
+    }
+
+    /// Each entry converted into `rates.into` on its own date, as a report converts it: the
+    /// entry's transaction as a whole, and the entry's account's part of it.
+    fn convert(&self, index: &AccountIndex, rates: &Rates) -> Vec<Option<i64>> {
+        let into = rates.into.id;
+        let mut splits: Vec<(AccountId, i64, i64)> = Vec::new();
+        self.entries
+            .iter()
+            .map(|entry| {
+                let stored = &entry.stored;
+                if index.holds(entry.account, into) {
+                    return Some(stored.quantity.minor());
+                }
+                splits.clear();
+                splits.push((entry.account, stored.quantity.minor(), stored.value.minor()));
+                splits.extend(
+                    stored
+                        .others
+                        .iter()
+                        .map(|other| (other.account, other.quantity.minor(), other.value.minor())),
+                );
+                rates
+                    .parts(index, stored.currency, stored.post_date, &splits)?
+                    .into_iter()
+                    .find(|(account, _)| *account == entry.account)
+                    .map(|(_, part)| part)
+            })
+            .collect()
     }
 
     /// Works out the running balance after every entry, and the totals, in order.
@@ -331,6 +379,7 @@ impl RegisterCache {
         self.entries = merged;
         self.as_of = as_of;
         self.filtered = None;
+        self.converted = None;
         self.total();
         Ok(true)
     }
@@ -415,6 +464,33 @@ impl App {
         };
         cache.apply_filter(query.filter.trim(), &with, commodity.scale);
 
+        // Another currency, where one is asked for and something shown is in another.
+        let into: Option<Commodity> = match query.currency.as_deref().map(str::trim) {
+            Some(code) if !code.is_empty() => {
+                let into = currency_asked(&index, book.base_currency, Some(code))?;
+                cache
+                    .members
+                    .iter()
+                    .any(|member| !index.holds(*member, into.id))
+                    .then_some(into)
+            }
+            _ => None,
+        };
+        if let Some(into) = &into
+            && cache
+                .converted
+                .as_ref()
+                .is_none_or(|converted| converted.into != into.id)
+        {
+            let rates = self.rates(&index, into)?;
+            let amounts = cache.convert(&index, &rates);
+            cache.converted = Some(ConvertedRows {
+                into: into.id,
+                rates,
+                amounts,
+            });
+        }
+
         let (matches, ignored) = match &cache.filtered {
             Some(filtered) => (Some(&filtered.keep), filtered.ignored.clone()),
             None => (None, Vec::new()),
@@ -441,7 +517,12 @@ impl App {
             let traded = if holds.kind == CommodityKind::Currency {
                 None
             } else {
-                Some(self.traded(stored, holds, index.commodity(stored.currency)?)?)
+                Some(self.traded(
+                    stored,
+                    entry.account,
+                    holds,
+                    index.commodity(stored.currency)?,
+                )?)
             };
             rows.push(RegisterRow {
                 transaction_id: stored.transaction.to_string(),
@@ -466,9 +547,27 @@ impl App {
                 value: traded.as_ref().map(|traded| traded.value.clone()),
                 value_currency: traded.as_ref().map(|traded| traded.currency.clone()),
                 price: traded.as_ref().and_then(|traded| traded.price.clone()),
+                marked: traded.as_ref().is_some_and(|traded| traded.marked),
                 trade: traded.and_then(|traded| traded.kind),
+                converted: match (&into, &cache.converted) {
+                    (Some(into), Some(converted)) => converted.amounts[entry_index]
+                        .map(|part| Amount::from_minor(part).to_decimal(into.scale)),
+                    _ => None,
+                },
             });
         }
+        let converted = match (&into, &cache.converted) {
+            (Some(into), Some(converted)) => Some(self.register_converted(
+                cache,
+                converted,
+                into,
+                matches,
+                &index,
+                query.on.as_deref(),
+                sign,
+            )?),
+            _ => None,
+        };
 
         let account = index
             .view(index.commodity(book.base_currency)?)?
@@ -496,6 +595,93 @@ impl App {
                 .iter()
                 .map(|id| index.account_ref(*id))
                 .collect::<Result<_, _>>()?,
+            converted,
+        })
+    }
+
+    /// What a register's rows come to in another currency: those the filter keeps, each on its
+    /// own date, and the account's balance at the end of `on`, at the price and rate that day.
+    #[allow(clippy::too_many_arguments)]
+    fn register_converted(
+        &self,
+        cache: &RegisterCache,
+        converted: &ConvertedRows,
+        into: &Commodity,
+        matches: Option<&Vec<u32>>,
+        index: &AccountIndex,
+        on: Option<&str>,
+        sign: i128,
+    ) -> Result<RegisterConverted, AppError> {
+        let on = match on.map(str::trim) {
+            Some(text) if !text.is_empty() => parse_date(text)?,
+            _ => self.today(&ScheduleDay { today: None })?,
+        };
+        let text = |raw: i128| -> Result<String, AppError> {
+            Ok(amount(raw * sign)?.to_decimal(into.scale))
+        };
+        let mut missing: Option<Date> = None;
+        let mut note = |date: Date| missing = Some(missing.map_or(date, |kept| kept.min(date)));
+
+        // The rows kept, each as converted.
+        let kept: Box<dyn Iterator<Item = usize>> = match matches {
+            Some(keep) => Box::new(keep.iter().map(|position| *position as usize)),
+            None => Box::new(0..cache.entries.len()),
+        };
+        let mut sum: Option<i128> = Some(0);
+        for at in kept {
+            match converted.amounts[at] {
+                Some(part) => {
+                    sum = sum.map(|sum| sum + i128::from(part));
+                }
+                None => {
+                    sum = None;
+                    note(cache.entries[at].stored.post_date);
+                }
+            }
+        }
+
+        // The balance on the day: each account's own, at the price and rate that day.
+        let mut held: HashMap<AccountId, i128> = HashMap::new();
+        for entry in &cache.entries {
+            if entry.stored.post_date > on {
+                break;
+            }
+            *held.entry(entry.account).or_default() += i128::from(entry.stored.quantity.minor());
+        }
+        let read = self.store.read();
+        let mut balance: Option<i128> = Some(0);
+        for (account, quantity) in held {
+            if quantity == 0 {
+                continue;
+            }
+            let holds = index.commodity_of(account)?;
+            let Ok(quantity) = i64::try_from(quantity) else {
+                return Err(AmountError::Overflow.into());
+            };
+            let value = if holds.id == into.id {
+                Some(quantity)
+            } else if holds.kind == CommodityKind::Currency {
+                converted.rates.convert(quantity, holds.id, on)
+            } else {
+                converted
+                    .rates
+                    .value_of_security(&read, holds, quantity, on)?
+                    .map(|valued| valued.value)
+            };
+            match value {
+                Some(value) => balance = balance.map(|balance| balance + i128::from(value)),
+                None => {
+                    balance = None;
+                    note(on);
+                }
+            }
+        }
+        Ok(RegisterConverted {
+            currency: CommodityView::from(into),
+            sum: sum.map(text).transpose()?,
+            balance: balance.map(text).transpose()?,
+            on: on.to_string(),
+            missing: missing.map(|date| date.to_string()),
         })
     }
 
@@ -564,7 +750,13 @@ pub(crate) fn view_of(
             state: split.reconcile.into(),
         });
     }
+    let mark = read.trade(transaction.id)?;
+    let trade = mark
+        .as_ref()
+        .and_then(|mark| crate::api::TradeKind::from_code(&mark.kind));
     Ok(TransactionView {
+        trade,
+        marked: mark.as_ref().is_some_and(crate::invest::is_marked),
         id: transaction.id.to_string(),
         date: transaction.post_date.to_string(),
         number: transaction.number.clone(),

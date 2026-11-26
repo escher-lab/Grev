@@ -15,6 +15,7 @@ mod app;
 mod bindings;
 mod budgets;
 mod chart;
+mod convert;
 mod document_proposals;
 mod documents;
 mod environment;

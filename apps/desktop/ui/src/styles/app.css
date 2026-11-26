@@ -2455,6 +2455,122 @@ a.ranked-row:hover .ranked-name {
 .security-holder {
   display: block;
 }
+/* The day and the choice of holdings sold, on one strip. */
+.holdings-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+}
+.holdings-sold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--target-min);
+}
+.holdings-sold input {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+/* Each account the holdings are under heads its rows, as a statement's sections do. */
+.holdings-table .holdings-section th {
+  position: static;
+  padding-block: var(--space-5) var(--space-2);
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+.holdings-table .holding-name {
+  position: static;
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-normal);
+  white-space: normal;
+}
+/* A row lights up whole under the pointer, its name too. */
+.holdings-table tr:hover .holding-name {
+  background: var(--raised);
+}
+/* Totals are bold over a thin ink line; the whole's sits a little apart. */
+.holdings-table .holdings-sum {
+  font-weight: var(--weight-strong);
+  border-top: var(--border-width) solid var(--ink);
+}
+.holdings-table .holdings-grand {
+  padding-block-start: var(--space-4);
+}
+/* A price's day under it, and what is wrong with it beside. */
+.holdings-price-line {
+  display: block;
+}
+.holdings-price .status {
+  justify-content: flex-end;
+}
+/* What needs attention stands a little apart from the table and its notes above it. */
+.holdings-attention {
+  margin-block-start: var(--space-6);
+}
+/* A security's page: the way back, the chart's range above it, and its sections. */
+.security-back {
+  margin: 0 0 var(--space-3);
+}
+.security-back a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--target-min);
+}
+.security-chart {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-end: var(--space-6);
+}
+.security-range {
+  justify-self: start;
+}
+.security-section {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-end: var(--space-6);
+}
+.security-section h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+.security-section p {
+  margin: 0;
+}
+.returns-per-year {
+  display: block;
+}
+/* Each period names its row in the row's own type: only the table's head is ruled. */
+.returns-table .returns-period {
+  position: static;
+  border-top: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-normal);
+}
+.security-wash {
+  display: flex;
+  justify-content: flex-end;
+}
+.security-accounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.security-accounts li {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--target-min);
+}
 /* The columns a file of prices is read by, two to a row where there is room. */
 .import-prices-columns {
   display: grid;
@@ -2510,6 +2626,27 @@ a.ranked-row:hover .ranked-name {
 .trade-lots {
   display: grid;
   gap: var(--space-2);
+}
+/* A table's headings stick to the very top of a drawer's scrolling body, over its padding,
+ * so no row shows above them as the body scrolls. */
+.drawer > .body .table th {
+  top: calc(-1 * var(--space-5));
+}
+/* What a transaction typed or brought in was, set apart by a hairline in the drawer. */
+.trade-mark {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border);
+}
+.trade-mark h3,
+.trade-mark p {
+  margin: 0;
+}
+.trade-mark-form {
+  display: grid;
+  gap: var(--space-3);
+  max-inline-size: 36rem;
 }
 /* The shares to take from a lot: room for a figure in the thousands with its places. */
 .trade-take {

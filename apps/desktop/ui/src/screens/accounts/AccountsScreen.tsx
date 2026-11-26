@@ -57,6 +57,8 @@ export function AccountsScreen() {
 
   const view = accounts.data;
   const base = view.baseCurrency;
+  // Accounts in other commodities show what they are worth in the book's currency too.
+  const converting = view.accounts.some((account) => account.worth !== null);
   const counts = countByKind(view.accounts);
   const countOfAll = ACCOUNT_KINDS.reduce((sum, kind) => sum + counts[kind], 0);
   const rows = visibleAccounts(view.accounts, { kind: search.kind, query: search.q, collapsed });
@@ -194,6 +196,11 @@ export function AccountsScreen() {
                   <th scope="col" className="num">
                     {t("accounts.column.balance")}
                   </th>
+                  {converting && (
+                    <th scope="col" className="num">
+                      {t("accounts.column.worth", { code: base.code })}
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -202,6 +209,7 @@ export function AccountsScreen() {
                     key={account.id}
                     account={account}
                     base={base}
+                    converting={converting}
                     folded={collapsed.has(account.id)}
                     // While searching, every match is shown, so there is nothing to fold.
                     canFold={!searching}
@@ -260,6 +268,8 @@ function KindChoice(props: {
 function AccountRow(props: {
   account: AccountView;
   base: CommodityView;
+  /** Whether a column shows what accounts in other commodities are worth in the book's. */
+  converting: boolean;
   folded: boolean;
   canFold: boolean;
   onToggle: () => void;
@@ -308,6 +318,11 @@ function AccountRow(props: {
           <Figure amount={amount} commodity={account.commodity} showCode={foreign} />
         )}
       </td>
+      {props.converting && (
+        <td className="num">
+          {account.worth !== null && <Figure amount={account.worth} commodity={base} />}
+        </td>
+      )}
     </tr>
   );
 }

@@ -32,6 +32,12 @@ pub struct LatestPrice {
     pub count: u64,
 }
 
+/// A commodity's prices in one currency, one a day, oldest first.
+pub type PriceSeries = Vec<(Date, Price)>;
+
+/// Prices by what is priced and what it is priced in, each pair's oldest first.
+pub type PricePairs = Vec<((CommodityId, CommodityId), PriceSeries)>;
+
 const PRICE_COLUMNS: &str = "id, commodity_id, currency_id, date, num, den, source";
 
 /// SQL that ranks a price's source, the strongest first, as [`PriceSource::rank`] does.
@@ -180,6 +186,108 @@ impl Queries<'_> {
             found.push(read_price(row)?);
         }
         Ok(found)
+    }
+
+    /// The prices of some commodities in one currency, a day at a time: from `from` on, where
+    /// it is given, up to `to`, each commodity's oldest first, one a day, the strongest
+    /// source's. Only what working out values needs is read.
+    pub fn price_series(
+        &self,
+        commodities: &[CommodityId],
+        currency: CommodityId,
+        from: Option<Date>,
+        to: Date,
+    ) -> Result<Vec<(CommodityId, PriceSeries)>, StoreError> {
+        if commodities.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT commodity_id, date, num, den FROM price
+              WHERE commodity_id IN (SELECT value FROM json_each(?1))
+                AND currency_id = ?2
+                AND (?3 IS NULL OR date >= ?3)
+                AND date <= ?4
+              ORDER BY commodity_id, date, {SOURCE_RANK}"
+        );
+        let ids: Vec<String> = commodities.iter().map(|id| format!("\"{id}\"")).collect();
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query(params![
+            format!("[{}]", ids.join(",")),
+            currency.to_string(),
+            from.map(|date| date.to_string()),
+            to.to_string(),
+        ])?;
+        let mut series: Vec<(CommodityId, PriceSeries)> = Vec::new();
+        let (mut last_commodity, mut last_date) = (String::new(), String::new());
+        while let Some(row) = rows.next()? {
+            let commodity: String = row.get(0)?;
+            let date: String = row.get(1)?;
+            // The first of a day is the strongest source's.
+            if commodity == last_commodity && date == last_date {
+                continue;
+            }
+            if commodity != last_commodity {
+                series.push((parse(&commodity, "commodity id")?, Vec::new()));
+                last_commodity.clone_from(&commodity);
+            }
+            let price = Price::new(row.get(2)?, row.get(3)?).map_err(StoreError::corrupt)?;
+            if let Some((_, points)) = series.last_mut() {
+                points.push((parse(&date, "price date")?, price));
+            }
+            last_date = date;
+        }
+        Ok(series)
+    }
+
+    /// Every price among `commodities`, each priced in another of them, up to `to`: for each pair
+    /// its prices oldest first, one a day, the strongest source's. The rates between a book's
+    /// currencies, read at once for converting a report.
+    pub fn prices_among(
+        &self,
+        commodities: &[CommodityId],
+        to: Date,
+    ) -> Result<PricePairs, StoreError> {
+        if commodities.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT commodity_id, currency_id, date, num, den FROM price
+              WHERE commodity_id IN (SELECT value FROM json_each(?1))
+                AND currency_id IN (SELECT value FROM json_each(?1))
+                AND date <= ?2
+              ORDER BY commodity_id, currency_id, date, {SOURCE_RANK}"
+        );
+        let ids: Vec<String> = commodities.iter().map(|id| format!("\"{id}\"")).collect();
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query(params![format!("[{}]", ids.join(",")), to.to_string()])?;
+        let mut series: PricePairs = Vec::new();
+        let (mut last_pair, mut last_date) = ((String::new(), String::new()), String::new());
+        while let Some(row) = rows.next()? {
+            let commodity: String = row.get(0)?;
+            let currency: String = row.get(1)?;
+            let date: String = row.get(2)?;
+            let same_pair = last_pair.0 == commodity && last_pair.1 == currency;
+            // The first of a day is the strongest source's.
+            if same_pair && date == last_date {
+                continue;
+            }
+            if !same_pair {
+                series.push((
+                    (
+                        parse(&commodity, "commodity id")?,
+                        parse(&currency, "commodity id")?,
+                    ),
+                    Vec::new(),
+                ));
+                last_pair = (commodity, currency);
+            }
+            let price = Price::new(row.get(3)?, row.get(4)?).map_err(StoreError::corrupt)?;
+            if let Some((_, points)) = series.last_mut() {
+                points.push((parse(&date, "price date")?, price));
+            }
+            last_date = date;
+        }
+        Ok(series)
     }
 
     /// The price of a commodity in a currency on a date: the latest on or before it, from the

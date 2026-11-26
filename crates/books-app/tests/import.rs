@@ -322,3 +322,145 @@ fn a_gnucash_book_s_budgets_come_across_and_set_against_its_transactions() {
     let verified = app.verify_view().unwrap();
     assert!(verified.healthy, "{:?}", verified.problems);
 }
+
+/// A sale as the test reads it: account, lot, shares, proceeds, cost and gain.
+type SaleLine<'a> = (
+    &'a str,
+    Option<&'a str>,
+    &'a str,
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+);
+
+#[test]
+fn a_gnucash_book_s_lots_and_gains_come_across_and_its_posted_gains_are_checked() {
+    use books_app::api::{AccountRole, CostBasis, LotsQuery};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/investments.gnucash");
+    let (app, report) = App::import_gnucash_with(
+        &dir.path().join("investing"),
+        &file,
+        identity(),
+        Box::<TestEnvironment>::default(),
+    )
+    .unwrap();
+    assert_eq!(report.lots, 4);
+    let note = |code: &str| {
+        report
+            .notes
+            .iter()
+            .find(|note| note.code == code)
+            .unwrap_or_else(|| panic!("no note {code}"))
+    };
+    assert_eq!(note("import.gains_joined").count, 2);
+    assert_eq!(note("import.lot_titles").count, 2);
+    // The second piece's gain was posted ten short of what its lot gives; the fund's gain,
+    // posted inside its sale, agrees.
+    let differ = note("import.gains_differ");
+    assert_eq!(differ.count, 1);
+    assert_eq!(
+        differ.detail,
+        "Sold PBMN on 2025-08-01: posted 640.00, worked out 650.00"
+    );
+    let codes: Vec<&str> = report.notes.iter().map(|note| note.code.as_str()).collect();
+    let mut sorted = codes.clone();
+    sorted.sort_unstable();
+    assert_eq!(codes, sorted, "notes come in order of their codes");
+
+    // Each sale takes the lots GnuCash's lots gave it.
+    let lots = app.lots_view(&LotsQuery { account: None }).unwrap();
+    let sales: Vec<SaleLine<'_>> = lots
+        .sales
+        .iter()
+        .map(|sale| {
+            (
+                sale.account.path.as_str(),
+                sale.lot.as_deref(),
+                sale.shares.as_str(),
+                sale.proceeds.as_str(),
+                sale.cost.as_str(),
+                sale.gain.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sales,
+        [
+            (
+                "Assets:PBMN",
+                Some("f5000000-0000-0000-0000-000000000201"),
+                "10.0000",
+                "1500.00",
+                "1000.00",
+                Some("500.00")
+            ),
+            (
+                "Assets:PBMN",
+                Some("f5000000-0000-0000-0000-000000000301"),
+                "5.0000",
+                "750.00",
+                "600.00",
+                Some("150.00")
+            ),
+            (
+                "Assets:QBIX",
+                Some("f5000000-0000-0000-0000-000000000801"),
+                "5.000",
+                "200.00",
+                "150.00",
+                Some("50.00")
+            ),
+        ]
+    );
+
+    // What is held after the two-for-one split and the purchase made with trading accounts,
+    // which hold the share only to balance it and are no holding.
+    let holdings = app.holdings_view().unwrap();
+    let held: Vec<(&str, &str, Option<&str>, CostBasis)> = holdings
+        .holdings
+        .iter()
+        .map(|holding| {
+            (
+                holding.account.path.as_str(),
+                holding.shares.as_str(),
+                holding.cost.as_deref(),
+                holding.method,
+            )
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            ("Assets:PBMN", "12.0000", Some("920.00"), CostBasis::Chosen),
+            ("Assets:QBIX", "5.000", Some("100.00"), CostBasis::Chosen),
+        ]
+    );
+
+    let settings = app.investment_settings_view().unwrap();
+    let accounts: Vec<(&str, Option<CostBasis>, AccountRole)> = settings
+        .accounts
+        .iter()
+        .map(|account| {
+            (
+                account.account.path.as_str(),
+                account.cost_basis,
+                account.role,
+            )
+        })
+        .collect();
+    assert_eq!(
+        accounts,
+        [
+            ("Assets:PBMN", Some(CostBasis::Chosen), AccountRole::None),
+            ("Assets:QBIX", Some(CostBasis::Chosen), AccountRole::None),
+            ("Income:Capital Gains", None, AccountRole::Gains),
+            ("Orphaned Gains-USD", None, AccountRole::Gains),
+        ]
+    );
+
+    let verified = app.verify_view().unwrap();
+    assert!(verified.healthy, "{:?}", verified.problems);
+}

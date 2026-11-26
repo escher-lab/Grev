@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use books_domain::{AccountId, Date, ReconcileState, SavedReportId, TransactionId};
+use books_domain::{AccountId, CommodityId, Date, ReconcileState, SavedReportId, TransactionId};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::StoreError;
@@ -37,6 +37,8 @@ pub struct Total {
 pub struct LedgerTransaction {
     pub id: TransactionId,
     pub post_date: Date,
+    /// The currency its splits' values are counted in.
+    pub currency: CommodityId,
     pub number: Option<String>,
     pub description: String,
     pub notes: String,
@@ -124,11 +126,7 @@ impl Queries<'_> {
         from: Date,
         to: Date,
     ) -> Result<HashMap<AccountId, i64>, StoreError> {
-        let through =
-            serde_json::to_string(&through.iter().map(ToString::to_string).collect::<Vec<_>>())
-                .map_err(|error| StoreError::Corrupt {
-                    what: format!("accounts could not be listed: {error}"),
-                })?;
+        let through = json_ids(through)?;
         let mut statement = self.conn.prepare_cached(
             "SELECT s.account_id, SUM(s.quantity)
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
@@ -197,12 +195,13 @@ impl Queries<'_> {
         let from = from.map_or_else(|| "0000-01-01".to_owned(), |from| from.to_string());
         let mut statement = self.conn.prepare_cached(if words {
             "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
-                    t.number, t.description, t.notes, s.memo
+                    t.currency_id, t.number, t.description, t.notes, s.memo
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
               WHERE t.post_date BETWEEN ?1 AND ?2
               ORDER BY t.post_date, t.entered_at, t.id"
         } else {
-            "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile
+            "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
+                    t.currency_id
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
               WHERE t.post_date BETWEEN ?1 AND ?2
               ORDER BY t.post_date, t.entered_at, t.id"
@@ -210,71 +209,130 @@ impl Queries<'_> {
         // Walking the transactions by date keeps each one's splits together, in the register's
         // order of transactions, and the splits' own index gives them in their order, so
         // SQLite is not asked to sort them again.
-        let mut rows = statement.query([from, to.to_string()])?;
-        // Account ids are read as text on every row; each is parsed once.
-        let mut accounts: HashMap<String, AccountId> = HashMap::new();
-        let mut last_id = String::new();
-        // Many transactions share a day: each day's date is read once.
-        let mut last_date: Option<(String, Date)> = None;
-        let mut found: Vec<LedgerTransaction> = Vec::new();
-        while let Some(row) = rows.next()? {
-            let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
-            if found.is_empty() || id != last_id {
-                last_id.clear();
-                last_id.push_str(id);
-                let date_text = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-                let post_date = match &last_date {
-                    Some((text, date)) if text == date_text => *date,
-                    _ => {
-                        let date: Date = parse(date_text, "posting date")?;
-                        last_date = Some((date_text.to_owned(), date));
-                        date
-                    }
-                };
-                let text = |at: usize| -> Result<String, StoreError> {
-                    Ok(if words { row.get(at)? } else { String::new() })
-                };
-                found.push(LedgerTransaction {
-                    id: parse(&last_id, "transaction id")?,
-                    post_date,
-                    number: if words { row.get(7)? } else { None },
-                    description: text(8)?,
-                    notes: text(9)?,
-                    closing: row.get::<_, i64>(2)? == 1,
-                    documents: if documents.is_empty() {
-                        0
-                    } else {
-                        documents.get(&last_id).copied().unwrap_or_default()
-                    },
-                    splits: Vec::new(),
-                });
-            }
-            let account_text = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
-            let account = match accounts.get(account_text) {
-                Some(account) => *account,
+        let rows = statement.query([from, to.to_string()])?;
+        read_ledger(rows, words, &documents)
+    }
+
+    /// Every transaction dated up to `to`, and from `from` if given, that touches any of
+    /// `accounts`, with all its splits, in the order registers list them. Their words are left
+    /// empty. For working out what accounts in another commodity come to in a report's currency,
+    /// each transaction as a whole.
+    pub fn ledger_touching(
+        &self,
+        accounts: &[AccountId],
+        from: Option<Date>,
+        to: Date,
+    ) -> Result<Vec<LedgerTransaction>, StoreError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = json_ids(accounts)?;
+        let from = from.map_or_else(|| "0000-01-01".to_owned(), |from| from.to_string());
+        let mut statement = self.conn.prepare_cached(
+            "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
+                    t.currency_id
+               FROM txn t CROSS JOIN split s ON s.txn_id = t.id
+              WHERE t.id IN (SELECT a.txn_id FROM split a
+                              WHERE a.account_id IN (SELECT value FROM json_each(?3)))
+                AND t.post_date BETWEEN ?1 AND ?2
+              ORDER BY t.post_date, t.entered_at, t.id, s.position",
+        )?;
+        let rows = statement.query([from, to.to_string(), ids])?;
+        read_ledger(rows, false, &HashMap::new())
+    }
+}
+
+/// Accounts as the JSON list `json_each` reads.
+fn json_ids(accounts: &[AccountId]) -> Result<String, StoreError> {
+    serde_json::to_string(&accounts.iter().map(ToString::to_string).collect::<Vec<_>>()).map_err(
+        |error| StoreError::Corrupt {
+            what: format!("accounts could not be listed: {error}"),
+        },
+    )
+}
+
+/// Transactions from rows of a transaction's id, date, closing mark, then a split's account,
+/// quantity, value and state, then the transaction's currency and, with `words`, its number,
+/// description and notes and the split's memo. Each transaction's rows come together.
+fn read_ledger(
+    mut rows: rusqlite::Rows<'_>,
+    words: bool,
+    documents: &HashMap<String, u32>,
+) -> Result<Vec<LedgerTransaction>, StoreError> {
+    // Account ids are read as text on every row; each is parsed once.
+    let mut accounts: HashMap<String, AccountId> = HashMap::new();
+    let mut currencies: HashMap<String, CommodityId> = HashMap::new();
+    let mut last_id = String::new();
+    // Many transactions share a day: each day's date is read once.
+    let mut last_date: Option<(String, Date)> = None;
+    let mut found: Vec<LedgerTransaction> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        if found.is_empty() || id != last_id {
+            last_id.clear();
+            last_id.push_str(id);
+            let date_text = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let post_date = match &last_date {
+                Some((text, date)) if text == date_text => *date,
+                _ => {
+                    let date: Date = parse(date_text, "posting date")?;
+                    last_date = Some((date_text.to_owned(), date));
+                    date
+                }
+            };
+            let currency_text = row.get_ref(7)?.as_str().map_err(rusqlite::Error::from)?;
+            let currency = match currencies.get(currency_text) {
+                Some(currency) => *currency,
                 None => {
-                    let parsed: AccountId = parse(account_text, "account id")?;
-                    accounts.insert(account_text.to_owned(), parsed);
+                    let parsed: CommodityId = parse(currency_text, "commodity id")?;
+                    currencies.insert(currency_text.to_owned(), parsed);
                     parsed
                 }
             };
-            let reconcile = row.get_ref(6)?.as_str().map_err(rusqlite::Error::from)?;
-            let memo = if words { row.get(10)? } else { String::new() };
-            let reconcile = read_state(reconcile)?;
-            found
-                .last_mut()
-                .expect("a transaction was just pushed")
-                .splits
-                .push(LedgerSplit {
-                    account,
-                    quantity: row.get(4)?,
-                    value: row.get(5)?,
-                    memo,
-                    reconcile,
-                });
+            let text = |at: usize| -> Result<String, StoreError> {
+                Ok(if words { row.get(at)? } else { String::new() })
+            };
+            found.push(LedgerTransaction {
+                id: parse(&last_id, "transaction id")?,
+                post_date,
+                currency,
+                number: if words { row.get(8)? } else { None },
+                description: text(9)?,
+                notes: text(10)?,
+                closing: row.get::<_, i64>(2)? == 1,
+                documents: if documents.is_empty() {
+                    0
+                } else {
+                    documents.get(&last_id).copied().unwrap_or_default()
+                },
+                splits: Vec::new(),
+            });
         }
-        Ok(found)
+        let account_text = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+        let account = match accounts.get(account_text) {
+            Some(account) => *account,
+            None => {
+                let parsed: AccountId = parse(account_text, "account id")?;
+                accounts.insert(account_text.to_owned(), parsed);
+                parsed
+            }
+        };
+        let reconcile = row.get_ref(6)?.as_str().map_err(rusqlite::Error::from)?;
+        let memo = if words { row.get(11)? } else { String::new() };
+        let reconcile = read_state(reconcile)?;
+        found
+            .last_mut()
+            .expect("a transaction was just pushed")
+            .splits
+            .push(LedgerSplit {
+                account,
+                quantity: row.get(4)?,
+                value: row.get(5)?,
+                memo,
+                reconcile,
+            });
     }
+    Ok(found)
 }
 
 // ---------------------------------------------------------------------------------------

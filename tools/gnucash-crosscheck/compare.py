@@ -4,7 +4,13 @@ Usage: compare.py <books.exe> <samples folder> <work folder> <oracle.py>
 
 The samples folder holds GnuCash books to import: for instance the test files and
 examples in GnuCash's own source. Those are licensed under the GPL, so they are never
-copied into this repository; fetch them where you run this.
+copied into this repository; fetch them where you run this. Books' own made-up fixtures,
+such as crates/books-import/tests/fixtures/investments.gnucash, can go in beside them.
+
+Beyond balances, it compares the prices and lots brought across with the counts the
+reading expects, and each account's realized gains, as Books works them out from the lots,
+with the gains GnuCash posted. A difference the import itself reported, as
+`import.gains_differ`, is shown as reported rather than counted as a fault.
 """
 
 import json
@@ -30,7 +36,16 @@ def main(books, samples, work, oracle):
     os.makedirs(work, exist_ok=True)
     env_dir = os.path.join(work, "settings")
     os.environ["BOOKS_CONFIG_DIR"] = env_dir
-    totals = {"books": 0, "accounts": 0, "matched": 0, "mismatched": 0, "transactions": 0}
+    totals = {
+        "books": 0,
+        "accounts": 0,
+        "matched": 0,
+        "mismatched": 0,
+        "transactions": 0,
+        "gains": 0,
+        "gains_matched": 0,
+        "gains_reported": 0,
+    }
     for name in sorted(os.listdir(samples)):
         path = os.path.join(samples, name)
         expected = json.loads(run([sys.executable, "-I", oracle, path]).stdout)
@@ -69,6 +84,39 @@ def main(books, samples, work, oracle):
             if raw != Fraction(amount):
                 problems.append(f"Imbalance-{code}: ours {raw}, GnuCash {Fraction(amount)}")
 
+        for what in ("prices", "lots"):
+            if report.get(what, 0) != expected.get(what, 0):
+                problems.append(
+                    f"{expected.get(what, 0)} {what} expected, {report.get(what, 0)} brought across"
+                )
+
+        # Realized gains: Books' worked out from the lots, against GnuCash's posted.
+        reported = any(note["code"] == "import.gains_differ" for note in report["notes"])
+        gains_line = ""
+        if expected.get("gains"):
+            sales = json.loads(run([books, "--json", "lots", target]).stdout)["sales"]
+            worked = {}
+            for sale in sales:
+                if sale.get("gain") is not None:
+                    key = sale["account"]["id"]
+                    worked[key] = worked.get(key, Fraction(0)) + Fraction(sale["gain"])
+            agree = 0
+            for guid, posted in expected["gains"].items():
+                ours = worked.get(hyphenated(guid), Fraction(0))
+                totals["gains"] += 1
+                if ours == Fraction(posted):
+                    agree += 1
+                    totals["gains_matched"] += 1
+                    continue
+                path = by_id.get(hyphenated(guid), {}).get("path", guid)
+                line = f"gains in {path}: worked out {ours}, GnuCash posted {Fraction(posted)}"
+                if reported:
+                    totals["gains_reported"] += 1
+                    print(f"    {line} (the import reported it)")
+                else:
+                    problems.append(line)
+            gains_line = f", gains agree in {agree}/{len(expected['gains'])}"
+
         set_aside = len(expected["set_aside"])
         accounted = report["transactions"] + set_aside
         if accounted != expected["transactions"]:
@@ -86,7 +134,8 @@ def main(books, samples, work, oracle):
         notes = ", ".join(f"{n['code'].split('.')[1]} {n['count']}" for n in report["notes"])
         print(
             f"{short:42} {status:7} {matched:4}/{len(expected['balances']):<4} accounts, "
-            f"{report['transactions']:5} transactions, {set_aside} set aside"
+            f"{report['transactions']:5} transactions, {set_aside} set aside, "
+            f"{report.get('prices', 0)} prices, {report.get('lots', 0)} lots{gains_line}"
             + (f"  [{notes}]" if notes else "")
         )
         for problem in problems[:5]:
@@ -96,6 +145,11 @@ def main(books, samples, work, oracle):
         f"{totals['matched']} of {totals['accounts']} account balances identical, "
         f"{totals['mismatched']} differences"
     )
+    if totals["gains"]:
+        print(
+            f"Realized gains: {totals['gains_matched']} of {totals['gains']} accounts agree with "
+            f"GnuCash's posted gains; {totals['gains_reported']} differ as the import reported"
+        )
 
 
 if __name__ == "__main__":

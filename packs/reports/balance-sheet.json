@@ -9,7 +9,12 @@
       "id": "equity",
       "accounts": { "kinds": ["equity"] },
       "sign": "credit",
-      "lines": [{ "id": "earnings", "figure": "earnings" }]
+      "lines": [
+        { "id": "earnings", "figure": "earnings" },
+        { "id": "investment-gains", "figure": "investment-gains" },
+        { "id": "unrealized-investments", "figure": "unrealized-investments" },
+        { "id": "currency-gains", "figure": "currency-gains" }
+      ]
     }
   ],
   "totals": [

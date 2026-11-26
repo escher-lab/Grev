@@ -24,9 +24,11 @@ import { readInboxSearch } from "../screens/inbox/data";
 import { InboxScreen } from "../screens/inbox/InboxScreen";
 import { RulesScreen } from "../screens/inbox/RulesScreen";
 import { StatementsScreen } from "../screens/inbox/StatementsScreen";
+import { HoldingsScreen, readHoldingsSearch } from "../screens/investments/HoldingsScreen";
 import { PriceHistoryScreen } from "../screens/investments/PriceHistoryScreen";
 import { PricesScreen } from "../screens/investments/PricesScreen";
 import { SecuritiesScreen } from "../screens/investments/SecuritiesScreen";
+import { SecurityScreen } from "../screens/investments/SecurityScreen";
 import { OverviewScreen } from "../screens/overview/OverviewScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
@@ -149,12 +151,26 @@ const keepingDocumentsRoute = createRoute({
   component: KeepingDocuments,
 });
 
-/** Every report there is. */
-/** The securities the book knows, and where each is held. */
+/** Every holding on a day, what it cost and is worth, and what the year made. */
 const investmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/investments",
+  validateSearch: readHoldingsSearch,
+  component: HoldingsScreen,
+});
+
+/** The securities the book knows, and where each is held. */
+const securitiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/investments/securities",
   component: SecuritiesScreen,
+});
+
+/** One security's page, by its id. */
+const securityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/investments/security/$security",
+  component: SecurityScreen,
 });
 
 /** Every security and currency with its latest price. */
@@ -229,6 +245,8 @@ const routeTree = rootRoute.addChildren([
   schedulesRoute,
   budgetsRoute,
   investmentsRoute,
+  securitiesRoute,
+  securityRoute,
   pricesRoute,
   priceHistoryRoute,
   documentsRoute,

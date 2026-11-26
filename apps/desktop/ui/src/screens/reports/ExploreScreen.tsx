@@ -29,7 +29,7 @@ import type {
   ExploreView,
 } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
-import { canonical, today, toMinor } from "../../format/entry";
+import { canonical, convertedOf, formatDate, today, toMinor } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
 import type { RegisterSearch } from "../register/data";
 import { useDebounced } from "../register/data";
@@ -435,12 +435,27 @@ function Controls(props: {
           <span className="label">{t("explore.currency")}</span>
           <select
             id={ids.currency}
-            value={view.currency.code}
-            onChange={(event) => props.onChange({ currency: event.target.value })}
+            value={view.own ? `own:${view.currency.code}` : view.currency.code}
+            onChange={(event) => {
+              const value = event.target.value;
+              const own = value.startsWith("own:");
+              props.onChange({
+                currency: own ? value.slice(4) : value,
+                own: own ? 1 : undefined,
+              });
+            }}
           >
+            {/* Every entry converted into a currency, or only those in one, as they are. */}
+            {view.currencies
+              .filter((currency) => currency.kind === "currency")
+              .map((currency) => (
+                <option key={currency.id} value={currency.code}>
+                  {t("explore.currency.in", { code: currency.code })}
+                </option>
+              ))}
             {view.currencies.map((currency) => (
-              <option key={currency.id} value={currency.code}>
-                {currency.code}
+              <option key={`own-${currency.id}`} value={`own:${currency.code}`}>
+                {t("explore.currency.own", { code: currency.code })}
               </option>
             ))}
           </select>
@@ -861,15 +876,32 @@ function ExploreChart(props: { t: Translate; view: ExploreView; locale: string }
 function Notes(props: { t: Translate; view: ExploreView }) {
   const { t, view } = props;
   const notes: ReactNode[] = [];
+  if (view.notes.converted.length > 0) {
+    notes.push(
+      <li key="converted">
+        <Icon name="question" size={18} />
+        {t("explore.note.converted", {
+          ...convertedOf(view.notes.converted, readerLocale()),
+          currency: view.currency.code,
+        })}
+      </li>,
+    );
+  }
   for (const leftOut of view.notes.leftOut) {
     notes.push(
       <li key={`left-${leftOut.commodity.code}`}>
         <Icon name="warning" size={18} />
-        {t("explore.note.leftOut", {
-          count: leftOut.entries,
-          code: leftOut.commodity.code,
-          currency: view.currency.code,
-        })}
+        {leftOut.on === null
+          ? t("explore.note.leftOut", {
+              count: leftOut.entries,
+              code: leftOut.commodity.code,
+              currency: view.currency.code,
+            })
+          : t("explore.note.noRate", {
+              count: leftOut.entries,
+              code: leftOut.commodity.code,
+              date: formatDate(leftOut.on, readerLocale()),
+            })}
       </li>,
     );
   }

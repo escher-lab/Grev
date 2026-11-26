@@ -60,7 +60,9 @@ describe("an open book", () => {
     // Dollars and euros cannot be added, so the group above them shows no total.
     expect(within(rowFor("Assets")).getByText("Mixed currencies")).toBeVisible();
     expect(
-      screen.getByText("1 account in another currency is not included in these figures yet."),
+      screen.getByText(
+        "1 account is left out of these figures, with no price or rate to convert by.",
+      ),
     ).toBeVisible();
   });
 

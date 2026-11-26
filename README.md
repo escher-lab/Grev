@@ -21,7 +21,14 @@ are summed from accounts you choose, any report can be saved by name, and any of
 register, saves as a PDF, an Excel workbook or a CSV file. Other programs can read the ledger
 through documented views. Investments are under way: securities are records of their own, a
 history of prices and exchange rates is kept, typed, read from a file or brought from GnuCash,
-and trades are entered through a guide, with lots and gains worked out from them.
+and trades are entered through a guide, splits, mergers and spin-offs among them, with lots and
+gains worked out from them under the United States' rules where asked. A GnuCash book's lots
+and the gains it posted come across, and each posted gain is checked against the lots. The
+Investments screen shows every holding with what it cost and is worth, the year's gains,
+income and returns, time-weighted and money-weighted, and what needs attention; each security
+has a page of its own with its price over time, its lots, its sales and its trades. Every
+statement, the Overview, the Explorer and the Accounts screen now count accounts in other
+currencies and holdings of securities in one currency, with lines for the gains that leaves.
 
 ## How it is built
 
@@ -267,7 +274,8 @@ Every mark opens what lies behind it: a month its income statement, a day its ba
 a category its register. The charts are read with the keyboard as well as the pointer: Tab
 reaches a chart, the arrow keys move between its marks, and each says its figures in words.
 Each chart's figures can be shown as a table instead. Figures come from the statements' own
-figures, so they agree with them, and an account in another currency is left out and said to
+figures, so they agree with them: accounts in other currencies, and investments, count in the
+book's currency as the statements convert them, and one with no rate is left out and said to
 be.
 
 ## Reports
@@ -291,9 +299,35 @@ Every figure opens the transactions behind it, and they add up to it exactly. A 
 figure opens its account with every account below it, each row as that account's own
 register shows it. The financial year starts on 1 January unless it is set to start on
 another day, and the dates by name follow it. Closing entries brought from GnuCash are left
-out of income, spending and cash flow, as GnuCash's reports leave them out. An account in
-another currency shows its own figures and is not added into totals until prices come to
-Books; a statement says when it has left one out.
+out of income, spending and cash flow, as GnuCash's reports leave them out. Accounts in other
+currencies and investments count in the statement's currency, as the next section says.
+
+### Totals in one currency
+
+A statement is in the book's currency unless another is chosen. An account in another
+currency, or one holding a security, is converted into it. What an account holds or owes is
+converted at the price and rate on the statement's date, the latest on or before it; equity,
+income and spending as they moved, each transaction on its own date. A transaction converts as
+a whole. A part kept in the statement's currency is its own amount, and a transaction in that
+currency already says what each part was worth; otherwise each part is converted at the rate
+the transaction itself gives, from its parts in the statement's currency, or else at the price
+list's rate on its date. Each part is rounded half away from nought, and the largest takes
+whatever keeps the transaction balanced, so a figure still opens rows that add up to it: the
+register shows each row in the statement's currency too, and, for a balance, the account's
+balance at the rate on that date. Rates come from the price list: given directly, the other way
+round, or through a third currency, as two rates against the euro give the rate between the
+dollar and the pound.
+
+Converting balances on one date and what moved on others leaves a gap. A balance sheet and a
+trial balance show it as lines of their own: the gains on investments sold, worked out from the
+lots where no account was posted with them; the unrealized gains on investments, beyond what
+they cost; and the gains on other currencies, whether the money is kept or spent. An income
+statement adds the gains on investments sold over its dates, and a cash flow that counts cash
+in other currencies shows the effect of exchange rates on it, so its check still agrees. An
+account with no rate or price on or before a date it needs is shown in its own currency and
+left out of the totals, and the statement says so, with the date. A budget keeps each account
+in its own currency. The Overview, the Explorer, the Accounts screen and the Investments screen
+convert in the same way, the Accounts screen at today's prices and rates.
 
 ### The Explorer
 
@@ -311,8 +345,10 @@ grouping is one a register can be opened at, by an account with or without the a
 it, the filter's terms, and the other account a transaction must touch. Two terms joined the
 filter for it, and work in every register: `description:"Corner shop"` keeps transactions
 described just so, case aside, and `split:yes` keeps those split among several other
-accounts, `split:no` those with one. Entries in another currency are counted and left out, and
-the Explorer says so; closing entries are left out unless the filter asks for them. Past 200
+accounts, `split:no` those with one. Entries in another currency are converted into the
+figures' currency on their own dates, or, where asked, each stays in its own and only those in
+the currency chosen count, and the Explorer says which; closing entries are left out unless the
+filter asks for them. Past 200
 rows, the smallest are put together as one; a chart shows ranked bars, or up to eight lines
 over the months, quarters or years.
 
@@ -405,8 +441,8 @@ its prices.
 
 A trade is entered in a drawer opened from the register of the account that holds the
 security: a purchase, a sale, a dividend paid in money or reinvested, capital returned, a
-position held from before the book began (with the day its shares were bought), or shares
-moved to another account. Each becomes one ordinary transaction that balances, marked with
+position held from before the book began (with the day its shares were bought), shares moved
+to another account, a split or reverse split, a merger, or a spin-off. Each becomes one ordinary transaction that balances, marked with
 what it was, and the drawer shows that transaction as the figures are typed, before anything
 is saved: for a sale, which lots it takes, what they cost, what they bring and the gain. Fees
 add to what shares cost and come off what a sale brings. Tax withheld from a dividend goes to an
@@ -426,12 +462,88 @@ shares than the account holds on its date is refused, and one dated before a lat
 when it would leave that sale short. `books verify` checks that every account's lots add up to
 the shares it holds.
 
+A split is entered by its ratio, new shares for old: 2 for 1, or 1 for 5 in a reverse split.
+Each lot's shares are scaled, rounding down, and the newest takes what is left; its cost and
+date stay. Cash paid for what falls short of a whole share is a small sale of that fraction,
+its cost the fraction's part of the whole. A merger gives up every share for new shares of
+another security, held in another account, and perhaps cash besides: each lot carries over
+with its date, and the cash is a sale of a part of each lot's cost, in proportion to the cash
+and the new shares' value together. A spin-off passes the percentage of the cost the company
+gives to new shares of another security, each new lot keeping the date of the lot it came
+from. The drawer shows the lots each carries over, in the new security's own decimal places.
+
+A split, merger, spin-off or move typed in a register, or brought from GnuCash, reads as a sale
+and a purchase until it is marked: "What it was", in the transaction's details, says which,
+with the ratio or the part of the cost where it should not be worked out from the splits.
+Marking changes no split, only how the lots follow them, and a transaction that does not have
+the shape of what it is marked as is refused, with what it lacks. A trade entered as one keeps
+its kind, and changes through its own drawer.
+
 The register of an account holding a security shows each trade's kind in words, the shares,
 the price, the value in the trade's currency and the shares held after it, below the shares
-held, what they cost, what they are worth at the latest price and the gain not yet taken. The
-investment settings set how the book and each account work out cost, the tax rules (the United
-States': short and long term arrive in the next stage), which accounts are taxed later or never,
-and which income accounts receive gains.
+held, what they cost, what they are worth at the latest price and the gain not yet taken. A
+split, spin-off, dividend or return of capital shows no price, and a merger shows the new
+shares' price in their own account. The investment settings set how the book and each account
+work out cost, the tax rules, which accounts are taxed later or never, and which income
+accounts receive gains.
+
+Under the United States' rules, shares held for more than a year are long term and the rest
+short term, counting from the day after they were bought. A holding period carries over
+through splits, moves, mergers and spin-offs; reinvested dividends start their own. A sale at
+a loss with shares of the same security bought within thirty days either side, in any
+account, an IRA's included, is listed as a possible wash sale with the part of the loss that
+may not be allowed. It is not adjusted, and wherever it appears Books says so.
+
+### Lots and gains from GnuCash
+
+GnuCash keeps lots as groups of an account's splits, and posts each gain as a transaction of
+its own: a split of no shares carrying the gain in the security's account, against an income
+account, linked to the sale. A book brought across keeps both. Each GnuCash lot becomes the
+lots its sales chose, the oldest purchase in it first, so the gains Books works out follow
+the lots GnuCash used; accounts with lots choose theirs. Each gain posted on its own is marked
+and joined to its sale, and the income accounts gains were posted to, an Orphaned Gains
+account included, are marked as receiving them, so nothing is counted twice. Lot titles and
+notes are counted, not kept. Every gain GnuCash posted is checked against the one the lots
+give, and the import lists the sales where they differ, as when a lot was changed after its
+gain was posted. GnuCash's trading accounts come across as equity and hold no lots.
+
+### The Investments screen
+
+The Investments screen opens on the holdings on a day, today unless another is chosen. Its
+tiles give what the holdings are worth and how that has moved since the financial year began,
+what they cost, the gain not yet taken, the gains taken this year, the dividends and other
+income they paid this year, reinvested or not, and this year's return, time-weighted and the
+person's own. Below them, each holding sits under the account it is in, such as a brokerage:
+the security, the shares, the latest price on or before the day with its date, the value, the
+cost, the gain and its percentage, and its part of the whole, with each group's total and the
+whole's bold over a thin ink line. A price that is missing, or more than five working days old,
+says so with an icon and a word. Holdings sold in full show only when asked. A holding priced in
+another currency counts in the book's: its value at the rate on the day, its cost at the rate on
+the day each lot came into its account, with its price shown in its own currency. One with no
+rate is shown in its own currency and left out of the totals, and said to be.
+
+What needs attention is listed under the table, each a link to where it can be dealt with:
+prices missing or old, an account that gave up more shares than it held, sales this year that
+may be wash sales, and gains GnuCash posted that differ from what the lots give. The Overview
+gains a tile for what the holdings are worth, and says when something on the Investments screen
+needs attention.
+
+A security's page gives what every account holds of it, what that cost and is worth, the
+gains taken and the income it paid; its returns over this year, one, three, five and ten years,
+and since the first purchase; its price over a year, five years or all, as a chart with the same
+figures as a table; each lot held with its cost a share, value, gain and term; each part of each
+sale, with a possible wash sale marked; and its newest trades and income.
+
+Returns are worked out two ways. The time-weighted return is what the investment itself did: the
+time is cut wherever money came in or went out, and the growth of each piece is linked. The
+money-weighted return is the person's own: the one rate at which the money put in, grown to the
+end, less what was taken out, comes to the value at the end. A period longer than a year also
+gives the rate per year. Money crosses into the holdings from accounts that hold money, and from
+equity; a dividend paid out leaves them, one reinvested does not, and fees and tax withheld are
+part of the return. Shares that arrive in kind, by a move, a merger or a spin-off, count at
+their worth that day, so a merger's premium is the old company's return, not the new one's.
+Every figure is worked out with whole numbers to eighteen places, never floating point, so every
+computer gives the same answer.
 
 ## Speed, measured
 
@@ -584,30 +696,59 @@ larger: the optimized command line is 63 MB, against 20 MB without it.
 
 ### Investments
 
-On a made-up book of 98,592 transactions over ten years, with 60 securities held in 63
-accounts, 13,948 trades, 2,038 lots chosen for sales and 161,800 prices (`books sample
---spread --years 10 --transactions 85000 --investments --securities 60`), the optimized build,
-each a whole round trip over the development server with `tools/perf/measure-investments.mjs`:
+On a made-up book of 98,606 transactions over ten years, with 61 securities held in 62
+accounts, 13,962 trades (two splits, a merger and a spin-off among them), 2,051 lots chosen for
+sales and 162,323 prices (`books sample --spread --years 10 --transactions 85000 --investments
+--securities 60`), the optimized build, each a whole round trip over the development server
+with `tools/perf/measure-investments.mjs`:
 
-| What                                                | Measured                 |
-| --------------------------------------------------- | ------------------------ |
-| Every holding, its lots worked out after a change   | 84 to 100 ms             |
-| Every holding again, until the book changes         | 1 ms                     |
-| A trade's preview, a purchase or a sale             | 4 to 5 ms                |
-| Saving a trade, once its preview is shown           | 7 to 13 ms               |
-| A security's register, a page of 200 rows           | 2 to 4 ms                |
-| One account's lots and sales                        | 3 to 5 ms                |
-| Every lot and sale in the book                      | 130 to 145 ms            |
-| The securities, and every price list's latest       | 11 to 13 ms, 10 to 11 ms |
-| One security's prices over ten years                | 10 to 22 ms              |
-| Upgrading the 100,000-transaction book to schema 14 | 0.2 s, once              |
+| What                                                 | Measured                 |
+| ---------------------------------------------------- | ------------------------ |
+| Every holding, its lots worked out from the book     | 138 ms, once             |
+| Every holding after a trade, or after another change | 4 to 27 ms               |
+| Every holding again, until the book changes          | 1 ms                     |
+| The Investments screen after a trade                 | 58 to 81 ms              |
+| The Investments screen after another change          | 62 ms                    |
+| The Investments screen again, until the book changes | under 1 ms               |
+| A security's page                                    | 28 to 39 ms              |
+| One security's returns over every period             | 8 to 9 ms                |
+| Every holding's returns over every period            | 206 to 254 ms            |
+| A trade's preview, a purchase or a sale              | 4 to 6 ms                |
+| A split's or a merger's preview                      | 4 to 6 ms                |
+| Saving a trade, once its preview is shown            | 6 to 14 ms               |
+| A security's register, a page of 200 rows            | 2 to 4 ms                |
+| One account's lots and sales                         | 5 to 8 ms                |
+| Every lot and sale in the book                       | 132 to 167 ms            |
+| The securities, and every price list's latest        | 11 to 31 ms, 10 to 13 ms |
+| One security's prices over ten years                 | 10 to 22 ms              |
+| Upgrading the 100,000-transaction book to schema 14  | 0.2 s, once              |
 
-A trade's preview and its saving read only that security's own history. The first answer
-after the book has sat unread for hours waits on the disk: the holdings' first took 16.8 s,
-once, on a book just made and left for two hours, and 0.17 s when the computer had read it
-lately. Such a book takes 366 MB on disk. Each price takes about 310 bytes, and about 0.7 KB
-with its share of the change history: the 161,800 prices about 115 MB of it. The upgrade was
-timed on a copy of the 100,000-transaction book above, from milestone 4's schema.
+In one currency, with every holding and the euro accounts converted into dollars, each first
+after a change that touches no account, then again (`tools/perf/measure-converted.mjs`):
+
+| What                                               | Measured                |
+| -------------------------------------------------- | ----------------------- |
+| A balance sheet, or a trial balance                | 10 to 15 ms             |
+| An income statement over a year, and over ten      | 3 to 4 ms, 17 to 20 ms  |
+| A cash flow over a year                            | 17 to 19 ms             |
+| The Overview, every figure converted               | 72 to 76 ms, then 25 ms |
+| The Accounts screen                                | 2 ms                    |
+| An exploration over a year, month by month         | 16 to 19 ms             |
+| A euro account's register with each row in dollars | 1 to 2 ms               |
+
+The rates are read once and kept until a price, an account or a commodity changes. The
+household book's reports above, whose euro account has no rate and is left out, take as long as
+they did before.
+
+A trade's preview and its saving read only that security's own history. The lots are worked
+out from the whole book once; after a change, only the transactions it touched are read again,
+and they are worked out afresh from those, unless an account, a security or how the book works
+out cost changed. The first answer after the book has sat unread for hours waits on the disk:
+the holdings' first took 16.8 s, once, on a book just made and left for two hours, and 0.17 s
+when the computer had read it lately. Such a book takes 367 MB on disk. Each price takes about
+310 bytes, and about 0.7 KB with its share of the change history: the 162,323 prices about
+115 MB of it. The upgrade was timed on a copy of the 100,000-transaction book above, from
+milestone 4's schema.
 
 ## Working on it
 
@@ -649,8 +790,8 @@ cargo run -p books-cli -- sample-statement ./big-book ./statement.ofx --lines 10
 
 `import` makes a new book from a GnuCash file and only reads the file. Every account's
 balance is checked against the file once written; anything adjusted or not brought across
-(lots and business records, for now, and any schedules and budgets Books cannot yet repeat or
-plan by) is listed. Prices come across with the securities' exchanges and codes: what was typed
+(business records, for now, and any schedules and budgets Books cannot yet repeat or plan by)
+is listed, and so is any gain GnuCash posted that differs from the one its lots give. Prices come across with the securities' exchanges and codes: what was typed
 in GnuCash's price editor as typed, everything else as GnuCash's. `sample-statement` writes a made-up statement for a
 sample book: some lines the book already has, some from shops it knows, some it has never
 seen.
@@ -689,6 +830,7 @@ Reports from a terminal:
 
 ```
 cargo run -p books-cli -- report ./my-book balance-sheet --on 2025-12-31
+cargo run -p books-cli -- report ./my-book balance-sheet --currency EUR
 cargo run -p books-cli -- report ./my-book income-statement --period last-year --by quarter --compare year --depth 2
 cargo run -p books-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
 cargo run -p books-cli -- year-start ./my-book 04-06
@@ -697,6 +839,7 @@ cargo run -p books-cli -- report ./my-book balance-sheet --format pdf --out bala
 cargo run -p books-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
 cargo run -p books-cli -- explore ./my-book --account Expenses --rows account:2 --columns month --from 2025-01 --to 2025-12
 cargo run -p books-cli -- explore ./my-book --account Checking --rows other --measure money-out --period last-year
+cargo run -p books-cli -- explore ./my-book --rows account --currency EUR --own
 cargo run -p books-cli -- reports ./my-book
 cargo run -p books-cli -- report ./my-book --saved "Spending by month"
 cargo run -p books-cli -- reconciliation ./my-book --account Checking --on 2025-08-31
@@ -705,9 +848,11 @@ cargo run -p books-cli -- report ./my-book tax-lines --period last-year --line "
 ```
 
 `--format` writes the statement to `--out` as a PDF, a workbook or a CSV file, in the command
-line's own words in English, with days as YYYY-MM-DD. `explore` takes `--rows` once or twice,
+line's own words in English, with days as YYYY-MM-DD. `--currency` shows a statement in another
+of the book's currencies. `explore` takes `--rows` once or twice,
 `--columns`, `--measure` (total, money-in, money-out, transactions or average), `--account`
-once for each account explored, and the same dates, filter and `--format` as `report`;
+once for each account explored, `--currency`, `--own` to keep each entry in its own currency,
+and the same dates, filter and `--format` as `report`;
 `--from` and `--to` also take a month or a year. `reconciliation` takes `--on` a statement's
 date, and `--format` too. `sales-tax` takes `--sales`, `--purchases` and `--tax` once for each
 account, and finds them when left out; `tax-lines` takes `--line "Name=Account,Account"` once
@@ -724,7 +869,13 @@ spending already in it, some from shops it has paid before, some from places it 
 seen, each with a file of what it says and the transaction it is for.
 
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
-independent reading of the same GnuCash files.
+independent reading of the same GnuCash files, and the prices and lots brought across with
+the counts that reading expects, and each account's realized gains, as Books works them out
+from the lots, with the gains GnuCash posted. On GnuCash's own example and test books, with
+this repository's made-up `investments.gnucash` beside them: 22 books, 865 transactions,
+every one of 497 balances identical, every count of prices and lots as expected, and realized
+gains agreeing in every account but the one where the made-up book posts a gain ten dollars
+short on purpose, which the import reports.
 
 `THIRD-PARTY-NOTICES.md` gives the licences of what Books ships that others made: PDFium and
 everything built into it, PaddleOCR's models and the typeface, in full, and the crates and
@@ -762,7 +913,16 @@ cargo run -p books-cli -- trade ./my-book dividend --account Brokerage:NWT --tot
 cargo run -p books-cli -- trade ./my-book reinvest --account Brokerage:NWT --shares 0.065 --price 192 --income Dividends
 cargo run -p books-cli -- trade ./my-book opening --account Brokerage:NWT --shares 100 --total 5000 --cash "Opening balances" --acquired 2015-06-03
 cargo run -p books-cli -- trade ./my-book move --account Brokerage:NWT --shares 5 --to "Other broker:NWT"
+cargo run -p books-cli -- trade ./my-book split --account Brokerage:NWT --ratio 2:1
+cargo run -p books-cli -- trade ./my-book split --account Brokerage:NWT --ratio 1:5 --total 21 --cash Brokerage:Cash
+cargo run -p books-cli -- trade ./my-book merger --account Brokerage:NWT --to Brokerage:WGT --shares 30 --price 95 --total 300 --cash Brokerage:Cash
+cargo run -p books-cli -- trade ./my-book spin-off --account Brokerage:NWT --to Brokerage:WGT --shares 6 --cost-share 12.5
+cargo run -p books-cli -- mark ./my-book TRANSACTION-ID merger
 cargo run -p books-cli -- holdings ./my-book
+cargo run -p books-cli -- investments ./my-book --as-of 2026-06-30 --sold
+cargo run -p books-cli -- security ./my-book --show NWT
+cargo run -p books-cli -- performance ./my-book
+cargo run -p books-cli -- performance ./my-book --security NWT
 cargo run -p books-cli -- lots ./my-book --account Brokerage:NWT
 cargo run -p books-cli -- investing ./my-book --cost-basis fifo --tax-rules us
 cargo run -p books-cli -- investing ./my-book --account Brokerage:NWT --cost-basis chosen
@@ -771,11 +931,19 @@ cargo run -p books-cli -- sample ./invest-book --spread --years 3 --investments 
 
 `trade` takes the kind first, then what that kind needs; `--preview` shows the transaction it
 would make, and for a sale the lots it takes and the gain, without saving it. `--lot` chooses
-a lot by the id `lots` shows, for an account that chooses its lots. `investing` with nothing
-to change shows how cost is worked out; `--account` changes one account, and `--cost-basis
+a lot by the id `lots` shows, for an account that chooses its lots. A split's `--total` is the
+cash paid for a fraction of a share; a merger's is the cash paid besides the new shares, and
+then `--price` is one new share's. `investments` shows the Investments screen, and `security --show` a security's page;
+`performance` gives the returns over every period, of every holding, of one `--account`, or of
+one `--security` in every account that holds it. `mark` says what a transaction typed or brought
+in was:
+`split`, `merger`, `spin-off`, `move`, or `none` to read it by its shape again. `investing` with
+nothing to change shows how cost is worked out; `--account` changes one account, and `--cost-basis
 book` gives it back to the book's way. `sample --investments` adds a brokerage, a second broker,
 an IRA holding two funds at their average cost, and a share listed in euros, with a price for
-every working day.
+every working day; with six securities or more, the brokerage's first company splits two for
+one and spins off another, and its second splits one for five, with cash for the fractions,
+and later merges into the first.
 
 ### Notes
 

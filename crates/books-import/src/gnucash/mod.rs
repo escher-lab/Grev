@@ -150,6 +150,21 @@ pub struct GcSplit {
     pub value: Option<Rational>,
     /// In the account's commodity.
     pub quantity: Option<Rational>,
+    /// The lot it belongs to, by the lot's guid.
+    pub lot: Option<String>,
+    /// For a split of no shares that posts a sale's gain: the sale's split, by its guid.
+    /// GnuCash keeps it in the slot `gains-source`.
+    pub gains_source: Option<String>,
+}
+
+/// A lot: some of one account's splits, grouped so that its sales take from its purchases.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcLot {
+    pub guid: String,
+    /// The account it belongs to, by its guid.
+    pub account: String,
+    /// Whether it has a title or notes, which are not brought across.
+    pub titled: bool,
 }
 
 /// A scheduled transaction: when it repeats, how far it has got, and the template account
@@ -244,7 +259,6 @@ pub const NATURAL_BUDGET_SIGNS: &str = "Use natural signs in budget amounts";
 /// What the file held that this version does not bring across, counted.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LeftBehind {
-    pub lots: u64,
     /// Customers, vendors, invoices and the like, by GnuCash's name for each.
     pub business: BTreeMap<String, u64>,
     /// Anything else, by element or table name.
@@ -266,6 +280,8 @@ pub struct GnuCashBook {
     pub budgets: Vec<GcBudget>,
     /// The price database: prices of securities and exchange rates.
     pub prices: Vec<GcPrice>,
+    /// The lots of every account.
+    pub lots: Vec<GcLot>,
     /// The features the book says it uses, by GnuCash's name for each.
     pub features: Vec<String>,
     pub left_behind: LeftBehind,
@@ -282,6 +298,7 @@ impl GnuCashBook {
             templates: Vec::new(),
             budgets: Vec::new(),
             prices: Vec::new(),
+            lots: Vec::new(),
             features: Vec::new(),
             left_behind: LeftBehind::default(),
         }

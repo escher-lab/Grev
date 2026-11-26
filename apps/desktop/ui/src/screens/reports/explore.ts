@@ -70,6 +70,8 @@ export interface ExploreSearch {
   q?: string;
   /** The currency the figures are in, by code. */
   currency?: string;
+  /** Each entry in its own currency: only those in `currency` counted, the rest left out. */
+  own?: 1;
   /** The figures as a chart, rather than the table. */
   view?: "chart";
   /** The saved report shown, by id. */
@@ -101,6 +103,7 @@ export function readExploreSearch(search: Record<string, unknown>): ExploreSearc
     ...(isDate(search.to) ? { to: search.to } : {}),
     ...(q ? { q } : {}),
     ...(currency ? { currency } : {}),
+    ...(search.own === 1 || search.own === "1" || search.own === true ? { own: 1 as const } : {}),
     ...(search.view === "chart" ? { view: "chart" as const } : {}),
     ...(saved ? { saved } : {}),
   };
@@ -138,6 +141,7 @@ export function exploreQueryOf(
     ...(search.to ? { to: search.to } : {}),
     filter: search.q?.trim() ?? "",
     ...(search.currency ? { currency: search.currency } : {}),
+    own: search.own === 1,
     today: day,
   };
 }
@@ -154,6 +158,7 @@ export function exploreSearchOf(query: ExploreQuery): ExploreSearch {
     ...(query.to ? { to: query.to } : {}),
     ...(query.filter ? { q: query.filter } : {}),
     ...(query.currency ? { currency: query.currency } : {}),
+    ...(query.own ? { own: 1 as const } : {}),
   };
 }
 
@@ -237,6 +242,8 @@ export function figureTarget(
       ...(register.subaccounts ? { sub: 1 as const } : {}),
       ...(withAccounts.length > 0 ? { with: withAccounts.join(",") } : {}),
       report: "explore",
+      // Entries converted are shown converted too.
+      ...(!view.own && view.notes.converted.length > 0 ? { in: view.currency.code } : {}),
     },
   };
 }

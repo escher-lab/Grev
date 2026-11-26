@@ -12,6 +12,7 @@ async function openInvestments(fake = fakeEngine()) {
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: "Investments" }));
   expect(await screen.findByRole("heading", { name: "Investments", level: 1 })).toBeVisible();
+  await user.click(await screen.findByRole("link", { name: "Securities" }));
   return { ...fake, user };
 }
 

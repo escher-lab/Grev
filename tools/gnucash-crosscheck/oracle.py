@@ -10,6 +10,11 @@ corrections GnuCash itself makes on load:
 It prints JSON: balances by account guid, imbalance totals by currency, and the
 transactions it found that the importer is expected to set aside (an account missing from
 the file, or an amount no number of decimal places can write exactly).
+
+For investments it also counts the prices the importer should keep (one a day from each
+kind of source for each commodity and currency, above nought and in a currency), the lots
+that hold a split, and the gains GnuCash posted: the value of each split that names, in its
+`gains-source` slot, the sale it is the gain of, added up by account.
 """
 
 import gzip
@@ -50,6 +55,47 @@ def fraction(value):
     return Fraction(int(num), int(den))
 
 
+# What kind of source each price came from, as the importer keeps them apart: fetched by
+# Finance::Quote, typed in the price editor, or else recorded by GnuCash from a transaction.
+SOURCE_KIND = {
+    "Finance::Quote": "fetched",
+    "user:price-editor": "typed",
+    "user:price": "typed",
+}
+
+
+def slot(element, prefix, key):
+    """The text of a slot, by its key, among an element's slots; empty if it has none."""
+    slots = element.find(q(prefix, "slots"))
+    for entry in (slots if slots is not None else []):
+        if text(entry, "slot", "key").strip() == key:
+            value = entry.find(q("slot", "value"))
+            return (value.text or "").strip() if value is not None else ""
+    return ""
+
+
+def kept_prices(container):
+    """How many prices the importer should keep: one a day from each kind of source."""
+    pricedb = container.find(q("gnc", "pricedb"))
+    kept = set()
+    for price in (pricedb.findall("price") if pricedb is not None else []):
+        subject = commodity(price, "price", "commodity")
+        currency = commodity(price, "price", "currency")
+        time = price.find(q("price", "time"))
+        date = text(time, "ts", "date").strip()[:10] if time is not None else ""
+        try:
+            value = fraction(text(price, "price", "value"))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if not date or subject is None or currency is None or subject == currency:
+            continue
+        if currency[0] != "CURRENCY" or value <= 0:
+            continue
+        source = SOURCE_KIND.get(text(price, "price", "source").strip(), "gnucash")
+        kept.add((subject, currency, date, source))
+    return len(kept)
+
+
 def terminating(value):
     den = value.denominator
     for prime in (2, 5):
@@ -79,21 +125,36 @@ def main(path):
             "commodity": commodity(account, "act", "commodity"),
         }
 
+    lots = set()
+    for account in container.findall(q("gnc", "account")):
+        found = account.find(q("act", "lots"))
+        for lot in (found if found is not None else []):
+            lots.add(text(lot, "lot", "id").strip())
+
     balances = {guid: Fraction(0) for guid, info in accounts.items() if info["type"] != "ROOT"}
     imbalance = {}
     set_aside = []
     count = 0
+    lots_used = set()
+    gains = {}
     for transaction in container.findall(q("gnc", "transaction")):
         count += 1
         description = text(transaction, "trn", "description")
         currency = commodity(transaction, "trn", "currency")
         splits = []
         problem = None
+        in_lots = []
+        posted = []
         splits_element = transaction.find(q("trn", "splits"))
         for split in (splits_element if splits_element is not None else []):
             account = text(split, "split", "account").strip()
             value = fraction(text(split, "split", "value"))
             quantity = fraction(text(split, "split", "quantity"))
+            lot = text(split, "split", "lot").strip()
+            if lot:
+                in_lots.append(lot)
+            if slot(split, "split", "gains-source"):
+                posted.append((account, value))
             if account not in balances:
                 problem = "unknown account"
             elif not terminating(value) or not terminating(quantity):
@@ -109,6 +170,9 @@ def main(path):
             continue
         for account, value, quantity in splits:
             balances[account] += quantity
+        lots_used.update(lot for lot in in_lots if lot in lots)
+        for account, value in posted:
+            gains[account] = gains.get(account, Fraction(0)) + value
         total = sum(value for _, value, _ in splits)
         if total != 0:
             code = currency[1]
@@ -120,6 +184,9 @@ def main(path):
         "balances": {guid: f"{value.numerator}/{value.denominator}" for guid, value in balances.items()},
         "imbalance": {code: f"{value.numerator}/{value.denominator}" for code, value in imbalance.items()},
         "set_aside": set_aside,
+        "prices": kept_prices(container),
+        "lots": len(lots_used),
+        "gains": {guid: f"{value.numerator}/{value.denominator}" for guid, value in gains.items()},
     }))
 
 

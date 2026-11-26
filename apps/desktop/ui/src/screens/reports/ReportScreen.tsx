@@ -20,7 +20,7 @@ import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import type { CommodityView, DatePreset, ReportRow, ReportView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
-import { formatDate, parseDate, today } from "../../format/entry";
+import { convertedOf, formatDate, parseDate, today } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
 import { useDebounced } from "../register/data";
 import { CashDrawer } from "./CashDrawer";
@@ -271,6 +271,7 @@ function Controls(props: {
     depth: useId(),
     compare: useId(),
     budget: useId(),
+    currency: useId(),
     filter: useId(),
   };
   const balance = view.measure === "balance";
@@ -448,6 +449,22 @@ function Controls(props: {
             {[1, 2, 3].map((depth) => (
               <option key={depth} value={depth}>
                 {t("report.depth.some", { count: depth })}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {view.layout !== "budget" && view.currencies.length > 1 && (
+        <label className="report-control" htmlFor={ids.currency}>
+          <span className="label">{t("report.currency")}</span>
+          <select
+            id={ids.currency}
+            value={view.currency.code}
+            onChange={(event) => props.onChange({ currency: event.target.value })}
+          >
+            {view.currencies.map((currency) => (
+              <option key={currency.id} value={currency.code}>
+                {currency.code}
               </option>
             ))}
           </select>
@@ -758,7 +775,10 @@ function ReportTable(props: { t: Translate; locale: string; view: ReportView }) 
                 </tr>
               );
             }
-            const commodity: CommodityView = row.account?.commodity ?? view.currency;
+            // An account converted into the report's currency shows it; one left out for want
+            // of a rate shows its own.
+            const commodity: CommodityView =
+              row.account && !row.converted ? row.account.commodity : view.currency;
             const isFolded = row.account !== null && folded.has(row.account.id);
             return (
               <tr
@@ -803,9 +823,11 @@ function ReportTable(props: { t: Translate; locale: string; view: ReportView }) 
                     row.depth > 0 && <span className="report-fold-space" aria-hidden="true" />
                   )}
                   <span>{name}</span>
-                  {row.account && row.account.commodity.id !== view.currency.id && (
-                    <span className="muted"> · {row.account.commodity.code}</span>
-                  )}
+                  {row.account &&
+                    row.account.commodity.id !== view.currency.id &&
+                    name !== row.account.commodity.code && (
+                      <span className="muted"> · {row.account.commodity.code}</span>
+                    )}
                   {row.leftOut > 0 && (
                     <span className="report-left-out">
                       <Icon name="warning" size={16} />
@@ -903,6 +925,13 @@ function FigureLink(props: {
       </Link>
     );
   }
+  if (target.kind === "investments") {
+    return (
+      <Link {...common} to="/investments" search={target.search}>
+        {props.children}
+      </Link>
+    );
+  }
   return (
     <Link {...common} to="/budgets" search={target.search}>
       {props.children}
@@ -982,11 +1011,28 @@ function Notes(props: {
       </li>,
     );
   }
+  if (view.notes.converted.length > 0) {
+    notes.push(
+      <li key="converted">
+        <Icon name="question" size={18} />
+        {t(view.measure === "balance" ? "report.note.converted.balance" : "report.note.converted", {
+          ...convertedOf(view.notes.converted, readerLocale()),
+          currency: view.currency.code,
+        })}
+      </li>,
+    );
+  }
   for (const leftOut of view.notes.leftOut) {
     notes.push(
       <li key={`left-${leftOut.commodity.code}`}>
         <Icon name="warning" size={18} />
-        {t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code })}
+        {leftOut.on === null
+          ? t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code })
+          : t("report.note.noRate", {
+              count: leftOut.accounts,
+              code: leftOut.commodity.code,
+              date: formatDate(leftOut.on, readerLocale()),
+            })}
       </li>,
     );
   }

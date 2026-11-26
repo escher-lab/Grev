@@ -10,8 +10,8 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, AmountError, Commodity, Date, DateRange, Preset, ReconcileState, Scale,
-    Step, YearStart, period,
+    AccountId, Amount, AmountError, Commodity, CommodityKind, Date, DateRange, Preset,
+    ReconcileState, Scale, Step, YearStart, period,
 };
 use jiff::ToSpan;
 
@@ -427,6 +427,14 @@ impl App {
                 })?,
             _ => base.clone(),
         };
+        // Into a currency, every entry is converted; a security's shares are only ever counted
+        // as they are.
+        let own = query.own || currency.kind != CommodityKind::Currency;
+        let rates = if own {
+            None
+        } else {
+            Some(self.rates(&index, &currency)?)
+        };
 
         // Closing entries are left out, as from an income statement, unless the filter asks
         // about them.
@@ -457,8 +465,10 @@ impl App {
         let mut descriptions: HashMap<String, String> = HashMap::new();
         let mut periods: HashMap<(Step, Date), Date> = HashMap::new();
         let mut items: Vec<Item> = Vec::new();
-        let mut left_out: Vec<(Commodity, u32)> = Vec::new();
+        let mut left_out: Vec<(Commodity, u32, Option<Date>)> = Vec::new();
+        let mut converted: Vec<Commodity> = Vec::new();
         let mut closing_left_out = 0_u32;
+        let mut splits: Vec<(AccountId, i64, i64)> = Vec::new();
 
         for (place, transaction) in ledger.iter().enumerate() {
             let touches = || {
@@ -477,20 +487,60 @@ impl App {
                 continue;
             }
             let kept = screen.kept(transaction)?;
+            // The transaction converted, the first time an entry needs it.
+            let mut parts: Option<Option<HashMap<AccountId, i128>>> = None;
             for part in kept {
                 if !explored.scope.contains_key(&part.account) {
                     continue;
                 }
                 let commodity = index.commodity_of(part.account)?;
+                let mut amount = part.amount;
                 if commodity.id != currency.id {
-                    match left_out
-                        .iter_mut()
-                        .find(|(known, _)| known.id == commodity.id)
-                    {
-                        Some((_, count)) => *count += 1,
-                        None => left_out.push((commodity.clone(), 1)),
+                    let found = rates.as_ref().and_then(|rates| {
+                        parts
+                            .get_or_insert_with(|| {
+                                splits.clear();
+                                splits.extend(
+                                    transaction
+                                        .splits
+                                        .iter()
+                                        .map(|split| (split.account, split.quantity, split.value)),
+                                );
+                                rates.by_account(
+                                    &index,
+                                    transaction.currency,
+                                    transaction.post_date,
+                                    &splits,
+                                )
+                            })
+                            .as_ref()
+                            .map(|parts| parts.get(&part.account).copied().unwrap_or(0))
+                    });
+                    match found {
+                        Some(found) => {
+                            amount = found;
+                            if !converted.iter().any(|known| known.id == commodity.id) {
+                                converted.push(commodity.clone());
+                            }
+                        }
+                        None => {
+                            // Each in its own, or no rate on its date.
+                            let date = rates.is_some().then_some(transaction.post_date);
+                            match left_out
+                                .iter_mut()
+                                .find(|(known, _, _)| known.id == commodity.id)
+                            {
+                                Some((_, count, first)) => {
+                                    *count += 1;
+                                    if let Some(date) = date {
+                                        *first = Some(first.map_or(date, |kept| kept.min(date)));
+                                    }
+                                }
+                                None => left_out.push((commodity.clone(), 1, date)),
+                            }
+                            continue;
+                        }
                     }
-                    continue;
                 }
                 let mut group_of = |dimension: Dimension| -> Group {
                     match dimension {
@@ -555,7 +605,7 @@ impl App {
                     line,
                     column,
                     transaction: place as u32,
-                    quantity: i64::try_from(part.amount).map_err(|_| AmountError::Overflow)?,
+                    quantity: i64::try_from(amount).map_err(|_| AmountError::Overflow)?,
                     sign: if sign < 0 { -1 } else { 1 },
                 });
             }
@@ -699,6 +749,7 @@ impl App {
             measure,
             accounts,
             currency: CommodityView::from(&currency),
+            own,
             currencies: held.iter().map(CommodityView::from).collect(),
             filter: filter_text.to_owned(),
             terms,
@@ -722,11 +773,13 @@ impl App {
                 entries: u32::try_from(items.len()).unwrap_or(u32::MAX),
                 left_out: left_out
                     .into_iter()
-                    .map(|(commodity, entries)| EntriesLeftOut {
+                    .map(|(commodity, entries, on)| EntriesLeftOut {
                         commodity: CommodityView::from(&commodity),
                         entries,
+                        on: on.map(|date| date.to_string()),
                     })
                     .collect(),
+                converted: converted.iter().map(CommodityView::from).collect(),
                 closing_left_out,
                 ignored,
                 rows_together: lines_together,

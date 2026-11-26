@@ -25,6 +25,13 @@ export function InvestmentsHead(props: { actions?: ReactNode }) {
           activeOptions={{ exact: true, includeSearch: false }}
           aria-current={path === "/investments" ? "page" : undefined}
         >
+          {t("investments.tab.holdings")}
+        </Link>
+        <Link
+          to="/investments/securities"
+          activeOptions={{ includeSearch: false }}
+          aria-current={path === "/investments/securities" ? "page" : undefined}
+        >
           {t("investments.tab.securities")}
         </Link>
         <Link

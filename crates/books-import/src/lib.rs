@@ -24,5 +24,6 @@ pub mod statement;
 pub use error::ImportError;
 pub use plan::{
     ImportNote, ImportPlan, ImportReport, PlannedBudget, PlannedBudgetAmount, PlannedBudgetLine,
-    PlannedPrice, PlannedSchedule, PlannedScheduleSplit, plan,
+    PlannedInvesting, PlannedLotChoice, PlannedMark, PlannedPrice, PlannedSchedule,
+    PlannedScheduleSplit, plan,
 };

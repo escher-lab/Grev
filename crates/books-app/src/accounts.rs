@@ -30,7 +30,45 @@ impl AccountIndex {
             .into_iter()
             .map(|commodity| (commodity.id, commodity))
             .collect();
+        Self::of(rows, commodities)
+    }
 
+    /// Accounts at the top of a chart, each with its name and what it holds: for tests that need
+    /// no book.
+    #[cfg(test)]
+    pub(crate) fn for_tests(accounts: &[(&str, Commodity)]) -> Self {
+        use books_domain::{Account, AccountKind};
+        let rows = accounts
+            .iter()
+            .enumerate()
+            .map(|(position, (name, commodity))| AccountRow {
+                account: Account {
+                    id: AccountId::from_uuid(uuid::Uuid::from_u128(1_000 + position as u128)),
+                    parent: None,
+                    name: (*name).to_owned(),
+                    code: None,
+                    kind: AccountKind::Asset,
+                    commodity: commodity.id,
+                    placeholder: false,
+                    hidden: false,
+                    description: String::new(),
+                    notes: String::new(),
+                },
+                position: position as i64,
+                balance: Amount::ZERO,
+            })
+            .collect();
+        let commodities = accounts
+            .iter()
+            .map(|(_, commodity)| (commodity.id, commodity.clone()))
+            .collect();
+        Self::of(rows, commodities).expect("a chart with no loops")
+    }
+
+    fn of(
+        rows: Vec<AccountRow>,
+        commodities: HashMap<CommodityId, Commodity>,
+    ) -> Result<Self, AppError> {
         let by_id: HashMap<AccountId, usize> = rows
             .iter()
             .enumerate()
@@ -91,6 +129,17 @@ impl AccountIndex {
 
     pub(crate) fn get(&self, id: AccountId) -> Option<&AccountRow> {
         self.by_id.get(&id).map(|index| &self.rows[*index])
+    }
+
+    /// Every commodity the book keeps.
+    pub(crate) fn commodities(&self) -> impl Iterator<Item = &Commodity> {
+        self.commodities.values()
+    }
+
+    /// Whether an account holds `commodity`.
+    pub(crate) fn holds(&self, id: AccountId, commodity: CommodityId) -> bool {
+        self.get(id)
+            .is_some_and(|row| row.account.commodity == commodity)
     }
 
     /// The currencies the book keeps: `first`, then the rest by code.
@@ -307,6 +356,7 @@ impl AccountIndex {
                 has_children: !self.children_of(Some(account.id)).is_empty(),
                 balance: shown(i128::from(row.balance.minor()))?,
                 total: subtotals[*index].map(shown).transpose()?,
+                worth: None,
             });
         }
 

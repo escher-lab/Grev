@@ -2,12 +2,13 @@
 //!
 //! The accounts a section takes are listed in the chart's order, parents before children,
 //! each with its own figures and those of the accounts below it added in. Figures are added
-//! only where the accounts hold the same commodity: an account in another one is left out
-//! of the figures above it, and counted, so the page can say so.
+//! only where they are in the same commodity: the report's currency, for an account kept in it
+//! or converted into it, or else the account's own. An account whose figures are in another is
+//! left out of the figures above it, and counted, so the page can say so.
 
 use std::collections::{HashMap, HashSet};
 
-use books_domain::AccountId;
+use books_domain::{AccountId, CommodityId};
 
 use crate::accounts::AccountIndex;
 
@@ -19,22 +20,25 @@ pub(crate) struct TreeRow {
     pub(crate) has_children: bool,
     /// Its own figures, one for each column, as the ledger keeps them.
     pub(crate) own: Vec<i128>,
-    /// Its own figures with those of the accounts below it that hold its commodity.
+    /// Its own figures with those of the accounts below it whose figures are in the same
+    /// commodity.
     pub(crate) totals: Vec<i128>,
-    /// How many accounts below it have something but hold another commodity, and so are left
-    /// out of `totals`.
+    /// How many accounts below it have something in another commodity, and so are left out of
+    /// `totals`.
     pub(crate) left_out: u32,
     /// Whether it, or any account below it, has anything in any column.
     pub(crate) anything: bool,
 }
 
 /// `members` laid out as a tree, in the chart's order. `own` gives each account's figures;
-/// one missing has nothing in any column.
+/// one missing has nothing in any column. `unit` gives the commodity each account's figures
+/// are in.
 pub(crate) fn tree(
     index: &AccountIndex,
     members: &HashSet<AccountId>,
     own: &HashMap<AccountId, Vec<i128>>,
     columns: usize,
+    unit: impl Fn(AccountId) -> Option<CommodityId>,
 ) -> Vec<TreeRow> {
     let nearest = |id: AccountId| -> Option<AccountId> {
         let mut parent = index.get(id)?.account.parent;
@@ -77,7 +81,6 @@ pub(crate) fn tree(
     // How many accounts in each one's subtree have something. Walking the order backwards
     // reaches every child before its parent.
     let mut with_something: Vec<u32> = rows.iter().map(|row| u32::from(row.anything)).collect();
-    let commodity = |id: AccountId| index.get(id).map(|row| row.account.commodity);
     for at in (0..rows.len()).rev() {
         let id = rows[at].account;
         let Some(parent) = nearest(id) else {
@@ -93,7 +96,7 @@ pub(crate) fn tree(
         };
         parent_row.has_children = true;
         parent_row.anything |= child.anything;
-        if commodity(id) == commodity(parent) {
+        if unit(id) == unit(parent) {
             for (sum, part) in parent_row.totals.iter_mut().zip(&child.totals) {
                 *sum += part;
             }

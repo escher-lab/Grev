@@ -34,6 +34,8 @@ import type {
   InboxQuery,
   InboxView,
   InvestmentSettingsView,
+  InvestmentsQuery,
+  InvestmentsView,
   KeepingView,
   LooseOriginalsView,
   LotsQuery,
@@ -41,6 +43,8 @@ import type {
   NewBookRequest,
   Outcome,
   OverviewView,
+  PerformanceQuery,
+  PerformanceView,
   PreviewStatement,
   PriceFileInput,
   PriceHistoryQuery,
@@ -67,6 +71,8 @@ import type {
   ScheduleDay,
   SchedulesView,
   SecuritiesView,
+  SecurityPageQuery,
+  SecurityPageView,
   Session,
   StatementPreview,
   StatementsView,
@@ -364,6 +370,27 @@ export class Engine {
 
   async lots(request: LotsQuery): Promise<LotsView> {
     return answerOf(await this.#transport.query({ type: "lots", ...request }), "lots");
+  }
+
+  async investments(request: InvestmentsQuery): Promise<InvestmentsView> {
+    return answerOf(
+      await this.#transport.query({ type: "investments", ...request }),
+      "investments",
+    );
+  }
+
+  async securityPage(request: SecurityPageQuery): Promise<SecurityPageView> {
+    return answerOf(
+      await this.#transport.query({ type: "securityPage", ...request }),
+      "securityPage",
+    );
+  }
+
+  async performance(request: PerformanceQuery): Promise<PerformanceView> {
+    return answerOf(
+      await this.#transport.query({ type: "performance", ...request }),
+      "performance",
+    );
   }
 
   async investmentSettings(): Promise<InvestmentSettingsView> {

@@ -17,7 +17,7 @@ import type {
   ReportView,
 } from "../../engine";
 import { formatAmount } from "../../format/amount";
-import { formatDate } from "../../format/entry";
+import { convertedOf, formatDate } from "../../format/entry";
 import type { Translate } from "../../i18n";
 import { columnHead, datesOf, rangeLabel, rowName } from "./data";
 import { counts, dimensionWords, keyWords } from "./explore";
@@ -94,10 +94,27 @@ function checkCell(t: Translate, view: ReportView, figure: string, locale: strin
 }
 
 /** What the reader should know about the figures, as the screen's notes say it. */
-function notesOf(t: Translate, view: ReportView): string[] {
-  const notes = view.notes.leftOut.map((leftOut) =>
-    t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code }),
-  );
+function notesOf(t: Translate, view: ReportView, locale: string): string[] {
+  const notes: string[] = [];
+  if (view.notes.converted.length > 0) {
+    notes.push(
+      t(view.measure === "balance" ? "report.note.converted.balance" : "report.note.converted", {
+        ...convertedOf(view.notes.converted, locale),
+        currency: view.currency.code,
+      }),
+    );
+  }
+  for (const leftOut of view.notes.leftOut) {
+    notes.push(
+      leftOut.on === null
+        ? t("report.note.leftOut", { count: leftOut.accounts, code: leftOut.commodity.code })
+        : t("report.note.noRate", {
+            count: leftOut.accounts,
+            code: leftOut.commodity.code,
+            date: formatDate(leftOut.on, locale),
+          }),
+    );
+  }
   if (view.notes.closingLeftOut) {
     notes.push(t("report.note.closing"));
   }
@@ -139,11 +156,13 @@ export function printedStatement(
     ),
   ];
   const rows = view.rows.map((row): PrintedRow => {
-    const commodity = row.account?.commodity ?? view.currency;
+    const holds = row.account?.commodity ?? view.currency;
+    // An account converted into the report's currency shows it; one left out, its own.
+    const commodity = row.converted ? view.currency : holds;
     const other = commodity.id !== view.currency.id;
     let name = rowName(t, view, row);
-    if (other) {
-      name = `${name} · ${commodity.code}`;
+    if (holds.id !== view.currency.id && name !== holds.code) {
+      name = `${name} · ${holds.code}`;
     }
     if (row.leftOut > 0) {
       name = `${name} (${t("report.row.leftOut", { count: row.leftOut })})`;
@@ -174,7 +193,7 @@ export function printedStatement(
     lines,
     columns,
     rows,
-    notes: notesOf(t, view),
+    notes: notesOf(t, view, locale),
     footer: t("report.print.footer", {
       date: formatDate(day, locale),
       page: "{page}",
@@ -195,14 +214,31 @@ function accountOf(line: ExploreLine): string | null {
 }
 
 /** What an exploration should say beside its figures, as the screen's notes say it. */
-function exploreNotes(t: Translate, view: ExploreView): string[] {
-  const notes = view.notes.leftOut.map((leftOut) =>
-    t("explore.note.leftOut", {
-      count: leftOut.entries,
-      code: leftOut.commodity.code,
-      currency: view.currency.code,
-    }),
-  );
+function exploreNotes(t: Translate, view: ExploreView, locale: string): string[] {
+  const notes: string[] = [];
+  if (view.notes.converted.length > 0) {
+    notes.push(
+      t("explore.note.converted", {
+        ...convertedOf(view.notes.converted, locale),
+        currency: view.currency.code,
+      }),
+    );
+  }
+  for (const leftOut of view.notes.leftOut) {
+    notes.push(
+      leftOut.on === null
+        ? t("explore.note.leftOut", {
+            count: leftOut.entries,
+            code: leftOut.commodity.code,
+            currency: view.currency.code,
+          })
+        : t("explore.note.noRate", {
+            count: leftOut.entries,
+            code: leftOut.commodity.code,
+            date: formatDate(leftOut.on, locale),
+          }),
+    );
+  }
   if (view.notes.closingLeftOut > 0) {
     notes.push(t("explore.note.closing"));
   }
@@ -303,7 +339,7 @@ export function printedExploration(
     lines,
     columns,
     rows,
-    notes: exploreNotes(t, view),
+    notes: exploreNotes(t, view, locale),
     footer: t("report.print.footer", {
       date: formatDate(day, locale),
       page: "{page}",

@@ -33,7 +33,7 @@ pub(crate) struct Rules<'a> {
 }
 
 /// The earliest day a book could hold, for "from the start".
-fn beginning() -> Date {
+pub(super) fn beginning() -> Date {
     Date::constant(1, 1, 1)
 }
 
@@ -61,7 +61,13 @@ fn pieces(range: DateRange) -> (Vec<Date>, Vec<DateRange>) {
     (months, parts)
 }
 
-fn add(figures: &mut Figures, account: AccountId, columns: usize, column: usize, amount: i128) {
+pub(super) fn add(
+    figures: &mut Figures,
+    account: AccountId,
+    columns: usize,
+    column: usize,
+    amount: i128,
+) {
     figures.entry(account).or_insert_with(|| vec![0; columns])[column] += amount;
 }
 
@@ -416,7 +422,7 @@ pub(crate) fn ignored_terms(filter: &str, scale: Scale) -> Vec<String> {
 }
 
 /// From the first day of the earliest range to the last of the latest.
-fn span(ranges: &[DateRange]) -> Option<DateRange> {
+pub(super) fn span(ranges: &[DateRange]) -> Option<DateRange> {
     let from = ranges.iter().map(|range| range.from).min()?;
     let to = ranges.iter().map(|range| range.to).max()?;
     Some(DateRange { from, to })

@@ -1,12 +1,13 @@
 //! Opening a book, and the one way to use it: commands and queries.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use books_docs::cache::{Cache, CachePlace};
 use books_domain::commodity::{KnownCurrency, known_currency};
-use books_domain::{AccountId, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind};
+use books_domain::{AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind};
 use books_store::{
     BookRow, ChangeSetRecord, NewChangeSet, Originals, SCHEMA_VERSION, Stamp, Store, StoreError,
 };
@@ -120,6 +121,9 @@ pub mod commands {
     /// A trade entered or changed; the detail is its transaction's description.
     pub const TRADE_ENTER: &str = "trade.enter";
     pub const TRADE_EDIT: &str = "trade.edit";
+    /// A transaction typed or brought in marked as a kind of trade; the detail is its
+    /// description.
+    pub const TRADE_MARK: &str = "trade.mark";
     /// How the book works out cost, and its tax rules; the detail is the method's code.
     pub const INVESTMENTS_SETTINGS: &str = "investments.settings";
     /// How one account works out cost, whether it is taxed, and what it is for; the detail
@@ -237,6 +241,10 @@ impl BookPlan {
 /// it altered.
 pub(crate) type Done = (CommandResult, Option<ChangeSetRecord>, Vec<String>);
 
+/// What the Investments screen was worked out for: after which change, for which day, and with
+/// holdings sold or not.
+pub(crate) type InvestmentsKey = (i64, books_domain::Date, bool);
+
 /// An open book, and the one way to use it.
 pub struct App {
     pub(crate) store: Store,
@@ -265,6 +273,11 @@ pub struct App {
     pub(crate) lots: RefCell<Option<crate::invest::LotsCache>>,
     /// The holdings as last worked out, and the change they were worked out after.
     pub(crate) holdings: RefCell<Option<(i64, crate::api::HoldingsView)>>,
+    /// The Investments screen as last worked out: after which change, for which day, and with
+    /// holdings sold or not.
+    pub(crate) investments: RefCell<Option<(InvestmentsKey, crate::api::InvestmentsView)>>,
+    /// The rates last read for converting into a currency, and the change they were read after.
+    pub(crate) rates: RefCell<Option<(i64, CommodityId, std::sync::Arc<crate::convert::Rates>)>>,
 }
 
 impl App {
@@ -294,6 +307,8 @@ impl App {
             printer: None,
             lots: RefCell::new(None),
             holdings: RefCell::new(None),
+            investments: RefCell::new(None),
+            rates: RefCell::new(None),
         }
     }
 
@@ -415,6 +430,7 @@ impl App {
             Command::ImportPrices(request) => self.import_prices(&request)?,
             Command::EnterTrade(request) => self.enter_trade(*request)?,
             Command::EditTrade(request) => self.edit_trade(*request)?,
+            Command::MarkTrade(request) => self.mark_trade(request)?,
             Command::SetInvestmentSettings(request) => self.set_investment_settings(request)?,
             Command::SetAccountInvesting(request) => self.set_account_investing(request)?,
             Command::Undo => self.undo()?,
@@ -507,6 +523,13 @@ impl App {
             Query::InvestmentSettings => {
                 Answer::InvestmentSettings(self.investment_settings_view()?)
             }
+            Query::Investments(request) => {
+                Answer::Investments(Box::new(self.investments_view(&request)?))
+            }
+            Query::SecurityPage(request) => {
+                Answer::SecurityPage(Box::new(self.security_page_view(&request)?))
+            }
+            Query::Performance(request) => Answer::Performance(self.performance_view(&request)?),
         })
     }
 
@@ -532,11 +555,100 @@ impl App {
         })
     }
 
-    /// The chart of accounts with balances, subtotals and headline figures.
+    /// The chart of accounts with balances, subtotals and headline figures. Accounts in other
+    /// commodities are converted into the book's currency at today's prices and rates, for the
+    /// headline figures and for what each account and those below it are worth.
     pub fn accounts_view(&self) -> Result<AccountsView, AppError> {
+        use books_domain::AccountKind::{Asset, Liability};
+
         let book = self.book()?;
         let index = AccountIndex::load(self.store.read())?;
-        index.view(index.commodity(book.base_currency)?)
+        let base = index.commodity(book.base_currency)?.clone();
+        let mut view = index.view(&base)?;
+        let order = index.in_order();
+        if order
+            .iter()
+            .all(|(row, _)| row.account.commodity == base.id || row.balance.minor() == 0)
+        {
+            return Ok(view);
+        }
+        let today = self.today(&crate::api::ScheduleDay { today: None })?;
+        let read = self.store.read();
+        let rates = self.rates(&index, &base)?;
+        // Each account's own balance in the book's currency, debits positive; `None` where it
+        // has no price or rate.
+        let mut worth: HashMap<AccountId, Option<i128>> = HashMap::new();
+        let mut foreign: HashSet<AccountId> = HashSet::new();
+        for (row, _) in &order {
+            let balance = row.balance.minor();
+            let commodity = index.commodity(row.account.commodity)?;
+            let value = if commodity.id == base.id || balance == 0 {
+                Some(balance)
+            } else if commodity.kind == CommodityKind::Currency {
+                rates.convert(balance, commodity.id, today)
+            } else {
+                rates
+                    .value_of_security(&read, commodity, balance, today)?
+                    .map(|valued| valued.value)
+            };
+            if commodity.id != base.id && balance != 0 {
+                foreign.insert(row.account.id);
+            }
+            worth.insert(row.account.id, value.map(i128::from));
+        }
+        // With the accounts below, those that convert: walking the order backwards reaches
+        // children first.
+        let mut with_below: HashMap<AccountId, i128> = worth
+            .iter()
+            .map(|(account, value)| (*account, value.unwrap_or(0)))
+            .collect();
+        let mut converts: HashSet<AccountId> = foreign.clone();
+        for (row, _) in order.iter().rev() {
+            let Some(parent) = row.account.parent else {
+                continue;
+            };
+            let child = with_below.get(&row.account.id).copied().unwrap_or(0);
+            *with_below.entry(parent).or_insert(0) += child;
+            if converts.contains(&row.account.id) {
+                converts.insert(parent);
+            }
+        }
+        let (mut assets, mut liabilities, mut left_out) = (0_i128, 0_i128, 0_u32);
+        for (row, _) in &order {
+            match (
+                row.account.kind,
+                worth.get(&row.account.id).copied().flatten(),
+            ) {
+                (Asset, Some(value)) => assets += value,
+                (Liability, Some(value)) => liabilities -= value,
+                (Asset | Liability, None) => left_out += 1,
+                _ => {}
+            }
+        }
+        let text = |raw: i128| -> Result<String, AppError> {
+            i64::try_from(raw)
+                .map(|minor| Amount::from_minor(minor).to_decimal(base.scale))
+                .map_err(|_| books_domain::AmountError::Overflow.into())
+        };
+        for (shown, (row, _)) in view.accounts.iter_mut().zip(&order) {
+            if !converts.contains(&row.account.id) {
+                continue;
+            }
+            // An account that does not convert itself shows nothing.
+            if worth.get(&row.account.id).copied().flatten().is_none() {
+                continue;
+            }
+            let sign = i128::from(row.account.kind.natural_sign());
+            shown.worth = with_below
+                .get(&row.account.id)
+                .map(|value| text(value * sign))
+                .transpose()?;
+        }
+        view.totals.assets = text(assets)?;
+        view.totals.liabilities = text(liabilities)?;
+        view.totals.net_worth = text(assets - liabilities)?;
+        view.totals.accounts_left_out = left_out;
+        Ok(view)
     }
 
     /// The most recent change sets, newest first.

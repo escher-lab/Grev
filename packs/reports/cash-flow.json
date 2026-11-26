@@ -6,6 +6,7 @@
   "scope": "cash",
   "lines": [
     { "id": "opening-cash", "figure": "opening-cash", "at": "start" },
+    { "id": "exchange-effect", "figure": "exchange-effect", "at": "end" },
     { "id": "closing-cash", "figure": "closing-cash", "at": "end" }
   ],
   "sections": [
@@ -20,7 +21,7 @@
   "totals": [{ "id": "net-change", "add": ["day-to-day", "other-assets", "debts-and-equity"] }],
   "check": {
     "id": "cash-difference",
-    "add": ["opening-cash", "net-change"],
+    "add": ["opening-cash", "net-change", "exchange-effect"],
     "subtract": ["closing-cash"]
   },
   "tiles": ["opening-cash", "net-change", "closing-cash"]

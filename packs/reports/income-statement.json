@@ -4,7 +4,12 @@
   "measure": "flow",
   "closing": "exclude",
   "sections": [
-    { "id": "income", "accounts": { "kinds": ["income"] }, "sign": "credit" },
+    {
+      "id": "income",
+      "accounts": { "kinds": ["income"] },
+      "sign": "credit",
+      "lines": [{ "id": "investment-gains", "figure": "investment-gains" }]
+    },
     { "id": "expenses", "accounts": { "kinds": ["expense"] }, "sign": "debit" }
   ],
   "totals": [{ "id": "net-income", "add": ["income"], "subtract": ["expenses"] }],

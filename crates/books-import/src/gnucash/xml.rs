@@ -15,9 +15,9 @@ use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcPrice, GcRecurrence,
-    GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
-    calendar_date, written_time,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcLot, GcPrice,
+    GcRecurrence, GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook,
+    Rational, calendar_date, written_time,
 };
 use crate::error::ImportError;
 
@@ -298,9 +298,19 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                     .is_some_and(|value| value.trim() == "true")
                     || node.trimmed(&format!("act:{name}")) == "true"
             };
-            book.left_behind.lots += node
-                .child("act:lots")
-                .map_or(0, |lots| lots.children_named("gnc:lot").count() as u64);
+            if let Some(lots) = node.child("act:lots") {
+                for lot in lots.children_named("gnc:lot") {
+                    let said = |key: &str| {
+                        lot.slot("lot:slots", key)
+                            .is_some_and(|text| !text.trim().is_empty())
+                    };
+                    book.lots.push(GcLot {
+                        guid: lot.trimmed("lot:id"),
+                        account: node.trimmed("act:id"),
+                        titled: said("title") || said("notes"),
+                    });
+                }
+            }
             book.accounts.push(GcAccount {
                 guid: node.trimmed("act:id"),
                 name: node.text_of("act:name"),
@@ -347,6 +357,11 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                                 .unwrap_or('n'),
                             value: Rational::parse(&split.trimmed("split:value")),
                             quantity: Rational::parse(&split.trimmed("split:quantity")),
+                            lot: Some(split.trimmed("split:lot")).filter(|lot| !lot.is_empty()),
+                            gains_source: split
+                                .slot("split:slots", "gains-source")
+                                .map(|guid| guid.trim().to_owned())
+                                .filter(|guid| !guid.is_empty()),
                         })
                         .collect()
                 })

@@ -40,9 +40,7 @@ describe("the Overview", () => {
     expect(tile("Left to spend")).toHaveTextContent("$165.80");
     expect(tile("Left to spend")).toHaveTextContent("Of 300.00 planned for Nov 2026");
     expect(
-      screen.getByText(
-        "1 account in EUR is shown in EUR and not added into the totals, until prices come to Books.",
-      ),
+      screen.getByText("1 account in EUR is shown in EUR and not added into the totals."),
     ).toBeVisible();
   });
 

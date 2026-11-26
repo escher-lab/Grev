@@ -251,6 +251,26 @@ impl Queries<'_> {
         Ok(found)
     }
 
+    /// Every mark that tells the lots more than a transaction's shape: an opening position's
+    /// date, a split's ratio, a merger, a spin-off, and a gain GnuCash posted on its own.
+    pub fn marks_for_lots(&self) -> Result<Vec<TradeRow>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, kind, details FROM trade
+              WHERE kind IN ('opening', 'split', 'merger', 'spin_off', 'gain') ORDER BY id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            found.push(TradeRow {
+                id: parse(&id, "transaction id")?,
+                kind: row.get(1)?,
+                details: row.get(2)?,
+            });
+        }
+        Ok(found)
+    }
+
     /// Every lot chosen for every sale.
     pub fn lot_choices(&self) -> Result<Vec<LotChoiceRow>, StoreError> {
         let sql = format!("SELECT {LOT_CHOICE_COLUMNS} FROM lot_choice ORDER BY txn_id, id");
@@ -313,16 +333,17 @@ impl Queries<'_> {
     }
 
     /// Every transaction with a split in an account that holds something other than a currency,
-    /// or only one such commodity, with all its splits, in the order they happened: by date,
-    /// then as entered.
+    /// or only those that touch the commodities named, with all its splits, in the order they
+    /// happened: by date, then as entered. Naming none means every such commodity.
     pub fn investment_history(
         &self,
-        commodity: Option<CommodityId>,
+        commodities: &[CommodityId],
     ) -> Result<Vec<HistoryTransaction>, StoreError> {
         let mut statement = self.conn.prepare_cached(
             "WITH held AS (
                  SELECT a.id FROM account a JOIN commodity c ON c.id = a.commodity_id
-                  WHERE c.kind <> 'currency' AND (?1 IS NULL OR c.id = ?1)),
+                  WHERE c.kind <> 'currency'
+                    AND (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1)))),
                   touched AS (
                  SELECT DISTINCT s.txn_id AS id FROM split s
                   WHERE s.account_id IN (SELECT id FROM held))
@@ -333,35 +354,76 @@ impl Queries<'_> {
                JOIN split s ON s.txn_id = t.id
               ORDER BY t.post_date, t.entered_at, t.id, s.position",
         )?;
-        let mut rows = statement.query([commodity.map(|id| id.to_string())])?;
-        let mut found: Vec<HistoryTransaction> = Vec::new();
-        let mut last_id = String::new();
-        while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            let split: String = row.get(4)?;
-            let account: String = row.get(5)?;
-            let split = HistorySplit {
-                id: parse(&split, "split id")?,
-                account: parse(&account, "account id")?,
-                value: row.get(6)?,
-                quantity: row.get(7)?,
-            };
-            match found.last_mut() {
-                Some(last) if last_id == id => last.splits.push(split),
-                _ => {
-                    let date: String = row.get(1)?;
-                    let currency: String = row.get(3)?;
-                    found.push(HistoryTransaction {
-                        id: parse(&id, "transaction id")?,
-                        date: parse(&date, "posting date")?,
-                        entered_at: row.get(2)?,
-                        currency: parse(&currency, "commodity id")?,
-                        splits: vec![split],
-                    });
-                    last_id = id;
-                }
+        let rows = statement.query([json_ids(commodities)])?;
+        history_of(rows)
+    }
+
+    /// Of the transactions named, those with a split in an account that holds something other
+    /// than a currency, with all their splits, in the order they happened.
+    pub fn investment_history_of(
+        &self,
+        transactions: &[TransactionId],
+    ) -> Result<Vec<HistoryTransaction>, StoreError> {
+        if transactions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.conn.prepare_cached(
+            "WITH held AS (
+                 SELECT a.id FROM account a JOIN commodity c ON c.id = a.commodity_id
+                  WHERE c.kind <> 'currency'),
+                  touched AS (
+                 SELECT DISTINCT s.txn_id AS id FROM split s
+                  WHERE s.txn_id IN (SELECT value FROM json_each(?1))
+                    AND s.account_id IN (SELECT id FROM held))
+             SELECT t.id, t.post_date, t.entered_at, t.currency_id,
+                    s.id, s.account_id, s.value, s.quantity
+               FROM touched
+               JOIN txn t ON t.id = touched.id
+               JOIN split s ON s.txn_id = t.id
+              ORDER BY t.post_date, t.entered_at, t.id, s.position",
+        )?;
+        let rows = statement.query([json_ids(transactions)])?;
+        history_of(rows)
+    }
+}
+
+/// Ids as a JSON array, which SQLite reads as rows; `None` for none.
+fn json_ids<T: std::fmt::Display>(ids: &[T]) -> Option<String> {
+    (!ids.is_empty()).then(|| {
+        let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+        format!("[{}]", ids.join(","))
+    })
+}
+
+/// Transactions with their splits, from rows in the order of the history queries.
+fn history_of(mut rows: rusqlite::Rows<'_>) -> Result<Vec<HistoryTransaction>, StoreError> {
+    let mut found: Vec<HistoryTransaction> = Vec::new();
+    let mut last_id = String::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let split: String = row.get(4)?;
+        let account: String = row.get(5)?;
+        let split = HistorySplit {
+            id: parse(&split, "split id")?,
+            account: parse(&account, "account id")?,
+            value: row.get(6)?,
+            quantity: row.get(7)?,
+        };
+        match found.last_mut() {
+            Some(last) if last_id == id => last.splits.push(split),
+            _ => {
+                let date: String = row.get(1)?;
+                let currency: String = row.get(3)?;
+                found.push(HistoryTransaction {
+                    id: parse(&id, "transaction id")?,
+                    date: parse(&date, "posting date")?,
+                    entered_at: row.get(2)?,
+                    currency: parse(&currency, "commodity id")?,
+                    splits: vec![split],
+                });
+                last_id = id;
             }
         }
-        Ok(found)
     }
+    Ok(found)
 }

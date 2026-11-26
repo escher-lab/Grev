@@ -36,8 +36,14 @@ export const keys = {
    * One account's register, under one filter: alone, or with the accounts below it, and only
    * the transactions that also touch some others, where asked.
    */
-  register: (account: string, filter: string, subaccounts = false, withAccounts = "") =>
-    ["book", "register", account, filter, subaccounts, withAccounts] as const,
+  register: (
+    account: string,
+    filter: string,
+    subaccounts = false,
+    withAccounts = "",
+    currency = "",
+    on = "",
+  ) => ["book", "register", account, filter, subaccounts, withAccounts, currency, on] as const,
   transaction: (id: string) => ["book", "transaction", id] as const,
   transactionHistory: (id: string) => ["book", "transactionHistory", id] as const,
   suggest: (account: string, text: string) => ["book", "suggest", account, text] as const,
@@ -69,6 +75,11 @@ export const keys = {
   holdings: ["book", "holdings"],
   /** How cost is worked out, and what the accounts are for. */
   investmentSettings: ["book", "investmentSettings"],
+  /** The Investments screen on a day, with holdings sold or not. */
+  investments: (asOf: string, sold: boolean) => ["book", "investments", asOf, sold] as const,
+  /** One security's page on a day. */
+  securityPage: (security: string, asOf: string) =>
+    ["book", "securityPage", security, asOf] as const,
   /** A trade as it would be, worked out from what is typed. */
   tradePreview: (trade: string) => ["book", "tradePreview", trade] as const,
   /** A trade as it was entered, to change it. */

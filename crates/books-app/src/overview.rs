@@ -1,20 +1,22 @@
 //! The Overview: the book at a glance, from the same figures the statements use.
 //!
 //! Net worth comes from the balances of the accounts that hold or owe money, income and
-//! spending from the flows of the income and expense accounts, each in the book's own
-//! currency; an account in another currency is left out and said to be. Months are calendar
-//! months, the last of them this one so far, whatever day the financial year starts on.
+//! spending from the flows of the income and expense accounts, in the book's own currency:
+//! accounts in another converted as the statements convert them, balances at the price and rate
+//! on their date, what moved on each transaction's own. An account with no rate is left out and
+//! said to be. Months are calendar months, the last of them this one so far, whatever day the
+//! financial year starts on.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use books_domain::{AccountId, AccountKind, Amount, AmountError, Commodity, Date, DateRange};
 use jiff::ToSpan;
 
 use crate::accounts::AccountIndex;
 use crate::api::{
-    BudgetFlow, BudgetQuery, BudgetSpan, CommodityView, LeftOut, OverBudget, OverviewAttention,
-    OverviewBudget, OverviewCategory, OverviewMonth, OverviewPoint, OverviewQuery, OverviewView,
-    ScheduleDay,
+    BudgetFlow, BudgetQuery, BudgetSpan, CommodityView, InvestmentsQuery, LeftOut, OverBudget,
+    OverviewAttention, OverviewBudget, OverviewCategory, OverviewInvestments, OverviewMonth,
+    OverviewPoint, OverviewQuery, OverviewView, ScheduleDay,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -105,8 +107,9 @@ impl App {
         let mut ends: Vec<Date> = ranges.iter().map(|range| range.to).collect();
         ends.push(before_year);
 
-        let balances = self.balances(&index, &ends, "")?;
-        let flows = self.flows(
+        let rates = self.rates(&index, &base)?;
+        let balances = self.converted_balances(&index, &ends, "", &rates, false)?;
+        let flows = self.converted_flows(
             &index,
             &ranges,
             &Rules {
@@ -114,31 +117,43 @@ impl App {
                 filter: "",
                 through: None,
             },
+            &rates,
         )?;
 
         let mut worth = vec![0_i128; ends.len()];
         let mut income = [0_i128; MONTHS];
         let mut spending = [0_i128; MONTHS];
         let mut spent_this_month: Vec<(AccountId, i128)> = Vec::new();
-        let mut left_out: BTreeMap<String, LeftOut> = BTreeMap::new();
+        let mut left_out: BTreeMap<String, (CommodityView, HashSet<AccountId>, Option<Date>)> =
+            BTreeMap::new();
         for (row, _) in index.in_order() {
             let account = &row.account;
-            let held = balances.get(&account.id);
-            let moved = flows.get(&account.id);
-            if account.commodity != base.id {
-                let figures = || held.into_iter().chain(moved).flatten();
-                if account.kind != AccountKind::Equity && figures().any(|figure| *figure != 0) {
+            let missing = [&balances.missing, &flows.missing]
+                .iter()
+                .filter_map(|found| found.get(&account.id))
+                .min()
+                .copied();
+            if let Some(date) = missing {
+                let own = || {
+                    balances
+                        .apart
+                        .get(&account.id)
+                        .into_iter()
+                        .chain(flows.apart.get(&account.id))
+                        .flatten()
+                };
+                if account.kind != AccountKind::Equity && own().any(|figure| *figure != 0) {
                     let commodity = index.commodity(account.commodity)?;
-                    left_out
+                    let entry = left_out
                         .entry(commodity.code.clone())
-                        .or_insert_with(|| LeftOut {
-                            commodity: CommodityView::from(commodity),
-                            accounts: 0,
-                        })
-                        .accounts += 1;
+                        .or_insert_with(|| (CommodityView::from(commodity), HashSet::new(), None));
+                    entry.1.insert(account.id);
+                    entry.2 = Some(entry.2.map_or(date, |kept: Date| kept.min(date)));
                 }
                 continue;
             }
+            let held = balances.figures.get(&account.id);
+            let moved = flows.figures.get(&account.id);
             match account.kind {
                 AccountKind::Asset | AccountKind::Liability => {
                     for (total, figure) in worth.iter_mut().zip(held.into_iter().flatten()) {
@@ -214,6 +229,23 @@ impl App {
             .collect::<Result<Vec<_>, AppError>>()?;
 
         let (budget, over_budget) = self.covering_budget(&today.to_string(), &base)?;
+        // The holdings, where the book has any: from the Investments screen, kept as it is.
+        let holds_securities = index.in_order().iter().any(|(row, _)| {
+            matches!(
+                row.account.kind,
+                AccountKind::Asset | AccountKind::Liability
+            ) && index
+                .commodity(row.account.commodity)
+                .is_ok_and(|commodity| commodity.kind != books_domain::CommodityKind::Currency)
+        });
+        let investments = if holds_securities {
+            Some(self.investments_view(&InvestmentsQuery {
+                as_of: Some(today.to_string()),
+                show_sold: false,
+            })?)
+        } else {
+            None
+        };
         let book_view = self.book_view()?;
         Ok(OverviewView {
             today: today.to_string(),
@@ -232,8 +264,22 @@ impl App {
                 documents_to_review: book_view.documents_to_review,
                 due_schedules: book_view.due_schedules,
                 over_budget,
+                investments: investments.as_ref().map_or(0, |view| {
+                    u32::try_from(view.attention.len()).unwrap_or(u32::MAX)
+                }),
             },
-            left_out: left_out.into_values().collect(),
+            investments: investments.map(|view| OverviewInvestments {
+                value: view.tiles.value,
+                value_before: view.tiles.value_before,
+            }),
+            left_out: left_out
+                .into_values()
+                .map(|(commodity, accounts, on)| LeftOut {
+                    commodity,
+                    accounts: u32::try_from(accounts.len()).unwrap_or(u32::MAX),
+                    on: on.map(|date| date.to_string()),
+                })
+                .collect(),
         })
     }
 

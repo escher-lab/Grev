@@ -6,11 +6,11 @@
 //! and years by name.
 
 use books_app::api::{
-    AccountKind, ColumnKind, CommodityView, ExploreKey, ExploreMeasure, ExploreValue, ExploreView,
-    Paper, PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind, PrintedReport, PrintedRow,
-    PrintedRowStyle, ReconcileState, ReconciledLine, ReconciliationReport,
-    ReconciliationReportView, ReportColumn, ReportLayout, ReportMeasure, ReportRow, ReportRowKind,
-    ReportView,
+    AccountKind, ColumnKind, CommodityKind, CommodityView, ExploreKey, ExploreMeasure,
+    ExploreValue, ExploreView, Paper, PrintedAmount, PrintedCell, PrintedColumn, PrintedColumnKind,
+    PrintedReport, PrintedRow, PrintedRowStyle, ReconcileState, ReconciledLine,
+    ReconciliationReport, ReconciliationReportView, ReportColumn, ReportLayout, ReportMeasure,
+    ReportRow, ReportRowKind, ReportView,
 };
 
 /// A statement as a file shows it, made on the day given.
@@ -145,20 +145,22 @@ fn last_day(year: i32, month: usize) -> u32 {
 }
 
 fn printed_row(view: &ReportView, row: &ReportRow, width: usize) -> PrintedRow {
-    let commodity: &CommodityView = row
+    let holds: &CommodityView = row
         .account
         .as_ref()
         .map_or(&view.currency, |account| &account.commodity);
+    // An account converted into the report's currency shows it; one left out, its own.
+    let commodity = if row.converted { &view.currency } else { holds };
     let other = commodity.id != view.currency.id;
     let mut name = row_name(view, row);
-    if other {
-        name = format!("{name} · {}", commodity.code);
+    if holds.id != view.currency.id && name != holds.code {
+        name = format!("{name} · {}", holds.code);
     }
     if row.left_out > 0 {
         let below = if row.left_out == 1 {
-            "1 below in another currency, not added in".to_owned()
+            "1 below left out".to_owned()
         } else {
-            format!("{} below in other currencies, not added in", row.left_out)
+            format!("{} below left out", row.left_out)
         };
         name = format!("{name} ({below})");
     }
@@ -241,6 +243,10 @@ pub(crate) fn row_name(view: &ReportView, row: &ReportRow) -> String {
         (ReportRowKind::Line, "earnings") => "Earnings not yet closed",
         (ReportRowKind::Line, "opening-cash") => "Cash at the start",
         (ReportRowKind::Line, "closing-cash") => "Cash at the end",
+        (ReportRowKind::Line, "investment-gains") => "Gains on investments sold",
+        (ReportRowKind::Line, "unrealized-investments") => "Unrealized gains on investments",
+        (ReportRowKind::Line, "currency-gains") => "Gains on other currencies",
+        (ReportRowKind::Line, "exchange-effect") => "Effect of exchange rates on cash",
         (ReportRowKind::Check, "difference") => "Assets less liabilities and equity",
         (ReportRowKind::Check, "cash-difference") => {
             "Cash at the start and its change, less cash at the end"
@@ -317,19 +323,58 @@ fn check(view: &ReportView, value: &str) -> PrintedCell {
     }
 }
 
+/// Codes in words: `EUR`, `EUR and GBP`, `EUR, GBP and NWT`.
+fn listed(codes: &[&str]) -> String {
+    match codes {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What was converted, as a note begins: the currencies by code after `held` (`Accounts in`),
+/// the securities by how many after `alone` (`Holdings of`) or, after currencies, `also`
+/// (`holdings of`).
+fn converted_words(converted: &[CommodityView], held: &str, alone: &str, also: &str) -> String {
+    let currencies: Vec<&str> = converted
+        .iter()
+        .filter(|commodity| commodity.kind == CommodityKind::Currency)
+        .map(|commodity| commodity.code.as_str())
+        .collect();
+    let count = converted.len() - currencies.len();
+    let securities = if count == 1 {
+        "1 security".to_owned()
+    } else {
+        format!("{count} securities")
+    };
+    match (currencies.is_empty(), count) {
+        (false, 0) => format!("{held} {}", listed(&currencies)),
+        (true, _) => format!("{alone} {securities}"),
+        (false, _) => format!("{held} {} and {also} {securities}", listed(&currencies)),
+    }
+}
+
 fn notes(view: &ReportView) -> Vec<String> {
     let mut notes = Vec::new();
+    if !view.notes.converted.is_empty() {
+        notes.push(format!(
+            "{} are converted into {}: what they hold or owe at the prices and rates on each date, and what moved on each transaction's own date.",
+            converted_words(&view.notes.converted, "Accounts in", "Holdings of", "holdings of"),
+            view.currency.code
+        ));
+    }
     for left_out in &view.notes.left_out {
         let code = &left_out.commodity.code;
-        notes.push(if left_out.accounts == 1 {
-            format!(
-                "1 account in {code} is shown in {code} and not added into the totals, until prices come to Books."
-            )
+        let (count, are) = if left_out.accounts == 1 {
+            ("1 account".to_owned(), "is")
         } else {
-            format!(
-                "{} accounts in {code} are shown in {code} and not added into the totals, until prices come to Books.",
-                left_out.accounts
-            )
+            (format!("{} accounts", left_out.accounts), "are")
+        };
+        notes.push(match &left_out.on {
+            Some(on) => format!(
+                "{count} in {code} {are} shown in {code} and not added into the totals: there is no rate or price on or before {on}."
+            ),
+            None => format!("{count} in {code} {are} shown in {code} and not added into the totals."),
         });
     }
     if view.notes.closing_left_out {
@@ -517,18 +562,28 @@ pub(crate) fn key_words(key: &ExploreKey) -> String {
 
 pub(crate) fn explore_notes(view: &ExploreView) -> Vec<String> {
     let mut notes = Vec::new();
+    if !view.notes.converted.is_empty() {
+        notes.push(format!(
+            "{} are converted into {} on their own dates.",
+            converted_words(&view.notes.converted, "Entries in", "Entries in", "in"),
+            view.currency.code
+        ));
+    }
     for left_out in &view.notes.left_out {
         let code = &left_out.commodity.code;
-        notes.push(if left_out.entries == 1 {
-            format!(
-                "1 entry in {code} is not added in: the figures are in {}.",
-                view.currency.code
-            )
+        let (count, are) = if left_out.entries == 1 {
+            ("1 entry".to_owned(), "is")
         } else {
-            format!(
-                "{} entries in {code} are not added in: the figures are in {}.",
-                left_out.entries, view.currency.code
-            )
+            (format!("{} entries", left_out.entries), "are")
+        };
+        notes.push(match &left_out.on {
+            Some(on) => {
+                format!("{count} in {code} {are} not added in: there is no rate on or before {on}.")
+            }
+            None => format!(
+                "{count} in {code} {are} not added in: the figures are in {}.",
+                view.currency.code
+            ),
         });
     }
     if view.notes.closing_left_out > 0 {

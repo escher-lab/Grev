@@ -2,18 +2,19 @@
 //! by section as the account tree, with the lines, totals and headline figures its
 //! definition names, and where the rows behind each figure are.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use books_domain::{
-    AccountId, AccountKind, Amount, AmountError, Commodity, Compare, Date, DateRange, Preset, Step,
-    YearStart, period,
+    AccountId, AccountKind, Amount, AmountError, Commodity, CommodityId, CommodityKind, Compare,
+    Date, DateRange, Preset, Step, YearStart, period,
 };
 use jiff::ToSpan;
 
+use super::converted::{Converted, foreign_accounts, holds_or_owes, holds_security, note_missing};
 use super::definitions::{
     Closing, Definition, Layout, Measure, Place, Role, Scope, Selection, Sign, Special,
 };
-use super::figures::{Figures, Rules, ignored_terms};
+use super::figures::{Figures, Rules, beginning, ignored_terms};
 use super::tree::tree;
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
@@ -24,14 +25,17 @@ use crate::api::{
     TaxAccounts, TaxLineView,
 };
 use crate::app::App;
+use crate::convert::{Rates, currency_asked};
 use crate::error::AppError;
 
 /// What a statement is being worked out with.
 struct Setting<'a> {
     definition: &'a Definition,
     index: AccountIndex,
-    /// The report's currency: the book's.
+    /// The report's currency: the book's, unless another is asked for.
     base: Commodity,
+    /// For converting accounts in other commodities into it.
+    rates: std::sync::Arc<Rates>,
     today: Date,
     year: YearStart,
     filter: String,
@@ -194,6 +198,15 @@ fn selects(
     kind && code && place && role
 }
 
+/// The currencies a report can be shown in: every one the book keeps, the report's first.
+fn currencies_of(index: &AccountIndex, base: &Commodity) -> Vec<CommodityView> {
+    index
+        .currencies(base.id)
+        .into_iter()
+        .map(CommodityView::from)
+        .collect()
+}
+
 fn amount_text(raw: i128, scale: books_domain::Scale) -> Result<String, AppError> {
     i64::try_from(raw)
         .map(|minor| Amount::from_minor(minor).to_decimal(scale))
@@ -210,7 +223,8 @@ impl App {
         })?;
         let book = self.book()?;
         let index = AccountIndex::load(self.store.read())?;
-        let base = index.commodity(book.base_currency)?.clone();
+        let base = currency_asked(&index, book.base_currency, query.currency.as_deref())?;
+        let rates = self.rates(&index, &base)?;
         let today = self.today(&ScheduleDay {
             today: query.today.clone(),
         })?;
@@ -218,6 +232,7 @@ impl App {
             definition,
             index,
             base,
+            rates,
             today,
             year: book.year_start,
             filter: query.filter.trim().to_owned(),
@@ -330,15 +345,41 @@ impl App {
             filter: &setting.filter,
             through: cash.as_ref(),
         };
-        let read: Figures = match measure {
-            Measure::Flow => self.flows(&setting.index, &columns.read, &rules)?,
+        let wanted = |special: Special| {
+            definition
+                .lines
+                .iter()
+                .chain(
+                    definition
+                        .sections
+                        .iter()
+                        .flat_map(|section| &section.lines),
+                )
+                .any(|line| line.figure == special)
+        };
+        let gaps = wanted(Special::UnrealizedInvestments) || wanted(Special::CurrencyGains);
+        let read: Converted = match measure {
+            Measure::Flow => {
+                self.converted_flows(&setting.index, &columns.read, &rules, &setting.rates)?
+            }
             Measure::Balance => {
                 let ends: Vec<Date> = columns.read.iter().map(|range| range.to).collect();
-                self.balances(&setting.index, &ends, &setting.filter)?
+                self.converted_balances(
+                    &setting.index,
+                    &ends,
+                    &setting.filter,
+                    &setting.rates,
+                    gaps,
+                )?
             }
         };
+        let mut missing: HashMap<AccountId, Date> = read.missing.clone();
+        // Each account's figures as the columns show them: in the report's currency, or for one
+        // left out, its own.
         let own: HashMap<AccountId, Vec<i128>> = read
+            .figures
             .iter()
+            .chain(&read.apart)
             .map(|(account, figures)| (*account, columns.expand(figures)))
             .collect();
         // For each role a section counts through: every account's figures in the transactions
@@ -359,11 +400,17 @@ impl App {
                     filter: &setting.filter,
                     through: Some(roles.members(role).unwrap_or(&empty)),
                 };
-                let figures = self.flows(&setting.index, &columns.read, &rules)?;
+                let found =
+                    self.converted_flows(&setting.index, &columns.read, &rules, &setting.rates)?;
+                for (account, date) in &found.missing {
+                    note_missing(&mut missing, *account, *date);
+                }
                 through_own.insert(
                     role,
-                    figures
+                    found
+                        .figures
                         .iter()
+                        .chain(&found.apart)
                         .map(|(account, figures)| (*account, columns.expand(figures)))
                         .collect(),
                 );
@@ -373,17 +420,10 @@ impl App {
 
         // Lines worked out rather than read from an account, as the ledger keeps them.
         let mut specials: HashMap<Special, Option<Vec<i128>>> = HashMap::new();
-        let in_base = |id: &AccountId| {
-            setting
-                .index
-                .get(*id)
-                .is_some_and(|row| row.account.commodity == setting.base.id)
-        };
         let earnings: Vec<i128> = {
             let mut sum = vec![0; width];
             for (account, figures) in &own {
-                let category = setting.index.is_category(*account);
-                if category && in_base(account) {
+                if setting.index.is_category(*account) && !read.missing.contains_key(account) {
                     for (total, part) in sum.iter_mut().zip(figures) {
                         *total += part;
                     }
@@ -392,22 +432,72 @@ impl App {
             sum
         };
         specials.insert(Special::Earnings, Some(earnings));
+        if wanted(Special::InvestmentGains) || gaps {
+            let ranges: Vec<DateRange> = match measure {
+                Measure::Flow => columns.read.clone(),
+                Measure::Balance => columns
+                    .read
+                    .iter()
+                    .map(|range| DateRange {
+                        from: beginning(),
+                        to: range.to,
+                    })
+                    .collect(),
+            };
+            let [unposted, investments, currencies] =
+                self.gap_lines(setting, &read, &ranges, gaps, &mut missing)?;
+            for (special, figures) in [
+                (Special::InvestmentGains, unposted),
+                (Special::UnrealizedInvestments, investments),
+                (Special::CurrencyGains, currencies),
+            ] {
+                specials.insert(special, figures.map(|read| columns.expand(&read)));
+            }
+        }
         let cash_lines_left_out = cash.is_some() && !setting.filter.is_empty();
         if let Some(cash) = &cash {
             if cash_lines_left_out {
                 specials.insert(Special::OpeningCash, None);
                 specials.insert(Special::ClosingCash, None);
+                specials.insert(Special::ExchangeEffect, None);
             } else {
+                let effect = self.exchange_effect(
+                    &setting.index,
+                    cash,
+                    &columns.read,
+                    &setting.rates,
+                    &mut missing,
+                )?;
+                specials.insert(Special::ExchangeEffect, Some(columns.expand(&effect)));
                 let opening_ends: Vec<Date> = columns
                     .read
                     .iter()
                     .map(|range| range.from.checked_sub(1.day()).unwrap_or(range.from))
                     .collect();
                 let closing_ends: Vec<Date> = columns.read.iter().map(|range| range.to).collect();
+                let opening = self.converted_balances(
+                    &setting.index,
+                    &opening_ends,
+                    "",
+                    &setting.rates,
+                    false,
+                )?;
+                let closing = self.converted_balances(
+                    &setting.index,
+                    &closing_ends,
+                    "",
+                    &setting.rates,
+                    false,
+                )?;
+                for (account, date) in opening.missing.iter().chain(&closing.missing) {
+                    if cash.contains(account) {
+                        note_missing(&mut missing, *account, *date);
+                    }
+                }
                 let sum_cash = |figures: &Figures| -> Vec<i128> {
                     let mut sum = vec![0; columns.read.len()];
                     for account in cash {
-                        if !in_base(account) {
+                        if missing.contains_key(account) {
                             continue;
                         }
                         if let Some(figures) = figures.get(account) {
@@ -418,8 +508,8 @@ impl App {
                     }
                     sum
                 };
-                let opening = sum_cash(&self.balances(&setting.index, &opening_ends, "")?);
-                let closing = sum_cash(&self.balances(&setting.index, &closing_ends, "")?);
+                let opening = sum_cash(&opening.figures);
+                let closing = sum_cash(&closing.figures);
                 // Across all the periods, cash opens where the first opens and closes where
                 // the last closes.
                 let spread = |read: &[i128], first: bool| -> Vec<i128> {
@@ -442,7 +532,11 @@ impl App {
             }
         }
 
-        let mut builder = Builder::new(setting, width);
+        let apart: HashMap<AccountId, Option<Date>> = missing
+            .iter()
+            .map(|(account, date)| (*account, Some(*date)))
+            .collect();
+        let mut builder = Builder::new(setting, width, apart);
         let with: Vec<String> = cash.iter().flatten().map(ToString::to_string).collect();
         let first_date = self
             .store
@@ -465,6 +559,7 @@ impl App {
                 specials.get(&line.figure).cloned().flatten(),
                 super::definitions::Sign::Debit,
                 special_drill(line.figure, &first_date, single_cash),
+                line.figure.only_when_some(),
             )?;
         }
         let mut taken: HashSet<AccountId> = HashSet::new();
@@ -505,6 +600,7 @@ impl App {
                     specials.get(&line.figure).cloned().flatten(),
                     section.sign,
                     special_drill(line.figure, &first_date, single_cash),
+                    line.figure.only_when_some(),
                 )?;
             }
             builder.close_section(section)?;
@@ -518,23 +614,25 @@ impl App {
                 specials.get(&line.figure).cloned().flatten(),
                 super::definitions::Sign::Debit,
                 special_drill(line.figure, &first_date, single_cash),
+                line.figure.only_when_some(),
             )?;
         }
         if let Some(check) = &definition.check {
             builder.total(check, ReportRowKind::Check)?;
         }
-        // A cash account in another currency is left out of the cash added up.
+        // A cash account with no rate is left out of the cash added up, and any other account
+        // with no rate of whatever line it would count in, such as earnings.
         for account in cash.iter().flatten() {
-            if let Some(row) = setting.index.get(*account)
-                && row.account.commodity != setting.base.id
+            if missing.contains_key(account) {
+                builder.note_left_out(*account)?;
+            }
+        }
+        for account in missing.keys() {
+            if own
+                .get(account)
+                .is_some_and(|figures| figures.iter().any(|figure| *figure != 0))
             {
-                let commodity = setting.index.commodity(row.account.commodity)?;
-                builder
-                    .left_out
-                    .entry(commodity.code.clone())
-                    .or_insert_with(|| (CommodityView::from(commodity), HashSet::new()))
-                    .1
-                    .insert(*account);
+                builder.note_left_out(*account)?;
             }
         }
 
@@ -560,6 +658,7 @@ impl App {
             periods[periods.len() - 1].to.to_string(),
             ReportNotes {
                 left_out: Vec::new(),
+                converted: Vec::new(),
                 closing_left_out,
                 ignored: ignored_terms(&setting.filter, setting.base.scale),
                 cash_lines_left_out,
@@ -586,6 +685,78 @@ impl App {
             });
         }
         Ok(view)
+    }
+
+    /// The lines converting into the report's currency makes, for each run of dates, as the
+    /// ledger keeps them: the gains on investments sold that no account was posted with; and,
+    /// where `gaps` asks, of a balance, what the investments held gained beyond that, and what
+    /// money in other currencies gained or lost. Under a filter, which they cannot follow,
+    /// each is `None` where anything is converted.
+    fn gap_lines(
+        &self,
+        setting: &Setting<'_>,
+        read: &Converted,
+        ranges: &[DateRange],
+        gaps: bool,
+        missing: &mut HashMap<AccountId, Date>,
+    ) -> Result<[Option<Vec<i128>>; 3], AppError> {
+        let index = &setting.index;
+        let columns = ranges.len();
+        let foreign = foreign_accounts(index, &setting.rates);
+        if foreign.is_empty() {
+            let nothing = || Some(vec![0; columns]);
+            return Ok([
+                nothing(),
+                gaps.then(|| vec![0; columns]),
+                gaps.then(|| vec![0; columns]),
+            ]);
+        }
+        if !setting.filter.is_empty() {
+            return Ok([None, None, None]);
+        }
+        let unposted = self
+            .unposted_gains(index, ranges, &setting.rates, missing)?
+            .unwrap_or_else(|| vec![0; columns]);
+        if !gaps {
+            return Ok([Some(unposted), None, None]);
+        }
+        let mut on_investments = vec![0_i128; columns];
+        let mut on_currencies = vec![0_i128; columns];
+        let held: HashSet<AccountId> = read
+            .history
+            .keys()
+            .chain(read.figures.keys())
+            .copied()
+            .filter(|account| {
+                foreign.contains(account)
+                    && holds_or_owes(index, *account)
+                    && !missing.contains_key(account)
+            })
+            .collect();
+        for account in held {
+            let at = |figures: &Figures, column: usize| {
+                figures
+                    .get(&account)
+                    .and_then(|figures| figures.get(column))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let gains = if holds_security(index, account) {
+                &mut on_investments
+            } else {
+                &mut on_currencies
+            };
+            for (column, gain) in gains.iter_mut().enumerate() {
+                // What it is worth on the date, less what it came to as it moved: a gain is a
+                // credit.
+                *gain -= at(&read.figures, column) - at(&read.history, column);
+            }
+        }
+        // What the investments gained, less what of it their sales took.
+        for (gain, sold) in on_investments.iter_mut().zip(&unposted) {
+            *gain -= sold;
+        }
+        Ok([Some(unposted), Some(on_investments), Some(on_currencies)])
     }
 
     /// The accounts each role counts: those asked for, each with the accounts below it, or
@@ -699,7 +870,7 @@ impl App {
             column_terms.push_str(" closing:no");
         }
         let columns = vec![column(ColumnKind::Period, range, column_terms)];
-        let figures = self.flows(
+        let read = self.converted_flows(
             index,
             &[range],
             &Rules {
@@ -707,23 +878,29 @@ impl App {
                 filter: &setting.filter,
                 through: None,
             },
+            &setting.rates,
         )?;
         let figure_of = |id: &AccountId| -> i128 {
-            figures
+            read.figures
                 .get(id)
                 .and_then(|figures| figures.first())
                 .copied()
                 .unwrap_or(0)
         };
-        let in_base = |id: &AccountId| {
-            index
-                .get(*id)
-                .is_some_and(|row| row.account.commodity == base.id)
+        let own_of = |id: &AccountId| -> i128 {
+            read.apart
+                .get(id)
+                .and_then(|figures| figures.first())
+                .copied()
+                .unwrap_or(0)
         };
+        let in_base = |id: &AccountId| !read.missing.contains_key(id);
 
         let mut rows = Vec::new();
         let mut lines = Vec::new();
-        let mut left_out: HashMap<String, (CommodityView, HashSet<AccountId>)> = HashMap::new();
+        let mut left_out: HashMap<String, (CommodityView, HashSet<AccountId>, Option<Date>)> =
+            HashMap::new();
+        let mut converted: BTreeMap<String, CommodityView> = BTreeMap::new();
         for input in &query.lines {
             let name = input.name.trim();
             if name.is_empty() {
@@ -754,18 +931,26 @@ impl App {
                 let subtree = index.subtree(*id);
                 let mut sum = 0_i128;
                 for member in &subtree {
-                    let amount = figure_of(member);
+                    let Some(row) = index.get(*member) else {
+                        continue;
+                    };
+                    let commodity = index.commodity(row.account.commodity)?;
                     if in_base(member) {
+                        let amount = figure_of(member);
                         sum += amount;
-                    } else if amount != 0
-                        && let Some(row) = index.get(*member)
-                    {
-                        let commodity = index.commodity(row.account.commodity)?;
-                        left_out
-                            .entry(commodity.code.clone())
-                            .or_insert_with(|| (CommodityView::from(commodity), HashSet::new()))
-                            .1
-                            .insert(*member);
+                        if amount != 0 && commodity.id != base.id {
+                            converted
+                                .entry(commodity.code.clone())
+                                .or_insert_with(|| CommodityView::from(commodity));
+                        }
+                    } else if own_of(member) != 0 {
+                        let entry = left_out.entry(commodity.code.clone()).or_insert_with(|| {
+                            (CommodityView::from(commodity), HashSet::new(), None)
+                        });
+                        entry.1.insert(*member);
+                        if let Some(date) = read.missing.get(member) {
+                            entry.2 = Some(entry.2.map_or(*date, |kept: Date| kept.min(*date)));
+                        }
                     }
                 }
                 account_rows.push(ReportRow {
@@ -781,6 +966,7 @@ impl App {
                         with: Vec::new(),
                     })),
                     left_out: 0,
+                    converted: false,
                 });
                 members.extend(subtree);
             }
@@ -802,6 +988,7 @@ impl App {
                     _ => None,
                 },
                 left_out: 0,
+                converted: false,
             });
             rows.extend(account_rows);
             lines.push(TaxLineView {
@@ -814,9 +1001,10 @@ impl App {
         }
         let mut left_out: Vec<LeftOut> = left_out
             .into_values()
-            .map(|(commodity, accounts)| LeftOut {
+            .map(|(commodity, accounts, on)| LeftOut {
                 commodity,
                 accounts: u32::try_from(accounts.len()).unwrap_or(u32::MAX),
+                on: on.map(|date| date.to_string()),
             })
             .collect();
         left_out.sort_by(|a, b| a.commodity.code.cmp(&b.commodity.code));
@@ -829,11 +1017,13 @@ impl App {
             today: setting.today.to_string(),
             year_start: setting.year.to_string(),
             currency: CommodityView::from(base),
+            currencies: currencies_of(&setting.index, base),
             columns,
             rows,
             tiles: Vec::new(),
             notes: ReportNotes {
                 left_out,
+                converted: converted.into_values().collect(),
                 closing_left_out,
                 ignored: ignored_terms(&setting.filter, base.scale),
                 cash_lines_left_out: false,
@@ -848,8 +1038,8 @@ impl App {
     }
 
     /// The accounts a cash flow counts as cash: those asked for, or else every asset account
-    /// a statement was imported into or that was reconciled, or else every asset account in
-    /// the book's currency that money moved through over the dates.
+    /// a statement was imported into or that was reconciled, or else every asset account
+    /// holding a currency that money moved through over the dates.
     fn cash_accounts(
         &self,
         setting: &Setting<'_>,
@@ -890,7 +1080,9 @@ impl App {
             .filter(|(row, _)| {
                 row.account.kind == AccountKind::Asset
                     && !row.account.placeholder
-                    && row.account.commodity == setting.base.id
+                    && index
+                        .commodity(row.account.commodity)
+                        .is_ok_and(|commodity| commodity.kind == CommodityKind::Currency)
                     && moved.contains(&row.account.id)
             })
             .map(|(row, _)| row.account.id)
@@ -904,7 +1096,19 @@ impl App {
     ) -> Result<ReportView, AppError> {
         let range = range_of(query, Measure::Balance, setting.year, setting.today)?;
         let on = range.to;
-        let read = self.balances(&setting.index, &[on], &setting.filter)?;
+        let read =
+            self.converted_balances(&setting.index, &[on], &setting.filter, &setting.rates, true)?;
+        let mut missing = read.missing.clone();
+        let lines = self.gap_lines(
+            setting,
+            &read,
+            &[DateRange {
+                from: beginning(),
+                to: on,
+            }],
+            true,
+            &mut missing,
+        )?;
         let date = DateRange { from: on, to: on };
         let terms = format!("to:{on}");
         let shown = vec![
@@ -915,48 +1119,115 @@ impl App {
         let section = &setting.definition.sections[0];
         let mut rows = Vec::new();
         let (mut debits, mut credits) = (0_i128, 0_i128);
-        let mut left_out: HashMap<String, (CommodityView, u32)> = HashMap::new();
+        let mut left_out: HashMap<String, (CommodityView, u32, Option<Date>)> = HashMap::new();
+        let mut converted: BTreeMap<String, CommodityView> = BTreeMap::new();
+        let debit_credit = |balance: i128, scale| -> Result<Vec<Option<String>>, AppError> {
+            Ok(if balance >= 0 {
+                vec![Some(amount_text(balance, scale)?), None]
+            } else {
+                vec![None, Some(amount_text(-balance, scale)?)]
+            })
+        };
         for (row, _) in setting.index.in_order() {
             let id = row.account.id;
             if !selects(&section.accounts, &setting.index, id, None) {
                 continue;
             }
-            let balance = read.get(&id).map_or(0, |figures| figures[0]);
+            let apart = read.missing.contains_key(&id);
+            let figures = if apart {
+                read.apart.get(&id)
+            } else {
+                read.figures.get(&id)
+            };
+            let balance = figures.map_or(0, |figures| figures[0]);
             if balance == 0 && !(setting.zero && !row.account.placeholder) {
                 continue;
             }
             let commodity = setting.index.commodity(row.account.commodity)?;
-            if commodity.id == base.id {
+            if !apart {
                 if balance >= 0 {
                     debits += balance;
                 } else {
                     credits -= balance;
                 }
+                if commodity.id != base.id && balance != 0 {
+                    converted
+                        .entry(commodity.code.clone())
+                        .or_insert_with(|| CommodityView::from(commodity));
+                }
             } else if balance != 0 {
-                left_out
+                let entry = left_out
                     .entry(commodity.code.clone())
-                    .or_insert_with(|| (CommodityView::from(commodity), 0))
-                    .1 += 1;
+                    .or_insert_with(|| (CommodityView::from(commodity), 0, None));
+                entry.1 += 1;
+                if let Some(date) = read.missing.get(&id) {
+                    entry.2 = Some(entry.2.map_or(*date, |kept: Date| kept.min(*date)));
+                }
             }
-            let (debit, credit) = if balance >= 0 {
-                (Some(amount_text(balance, commodity.scale)?), None)
-            } else {
-                (None, Some(amount_text(-balance, commodity.scale)?))
-            };
             rows.push(ReportRow {
                 kind: ReportRowKind::Account,
                 key: section.id.clone(),
                 account: Some(setting.index.account_ref(id)?),
                 depth: 0,
                 has_children: false,
-                figures: vec![debit, credit],
+                figures: debit_credit(balance, if apart { commodity.scale } else { base.scale })?,
                 drill: Some(Drill::Register(RegisterDrill {
                     account: id.to_string(),
                     subaccounts: false,
                     with: Vec::new(),
                 })),
                 left_out: 0,
+                converted: !apart && commodity.id != base.id,
             });
+        }
+        // What converting makes that no account holds, each a debit or a credit.
+        for (key, figures) in [
+            "investment-gains",
+            "unrealized-investments",
+            "currency-gains",
+        ]
+        .into_iter()
+        .zip(lines)
+        {
+            let figure = figures.as_ref().map(|figures| figures[0]);
+            if figure == Some(0) && !setting.zero {
+                continue;
+            }
+            if let Some(figure) = figure {
+                if figure >= 0 {
+                    debits += figure;
+                } else {
+                    credits -= figure;
+                }
+            }
+            rows.push(ReportRow {
+                kind: ReportRowKind::Line,
+                key: key.to_owned(),
+                account: None,
+                depth: 0,
+                has_children: false,
+                figures: match figure {
+                    Some(figure) => debit_credit(figure, base.scale)?,
+                    None => vec![None, None],
+                },
+                drill: (key != "currency-gains").then_some(Drill::Investments),
+                left_out: 0,
+                converted: false,
+            });
+        }
+        for account in missing.keys() {
+            if read.missing.contains_key(account) {
+                continue;
+            }
+            // Left out of a line, though its own figures count.
+            if let Some(row) = setting.index.get(*account) {
+                let commodity = setting.index.commodity(row.account.commodity)?;
+                let entry = left_out
+                    .entry(commodity.code.clone())
+                    .or_insert_with(|| (CommodityView::from(commodity), 0, None));
+                entry.1 += 1;
+                entry.2 = missing.get(account).copied().or(entry.2);
+            }
         }
         rows.push(ReportRow {
             kind: ReportRowKind::Total,
@@ -970,6 +1241,7 @@ impl App {
             ],
             drill: None,
             left_out: 0,
+            converted: false,
         });
         rows.push(ReportRow {
             kind: ReportRowKind::Check,
@@ -980,12 +1252,14 @@ impl App {
             figures: vec![Some(amount_text(debits - credits, base.scale)?), None],
             drill: None,
             left_out: 0,
+            converted: false,
         });
         let mut left_out: Vec<LeftOut> = left_out
             .into_values()
-            .map(|(commodity, accounts)| LeftOut {
+            .map(|(commodity, accounts, on)| LeftOut {
                 commodity,
                 accounts,
+                on: on.map(|date| date.to_string()),
             })
             .collect();
         left_out.sort_by(|a, b| a.commodity.code.cmp(&b.commodity.code));
@@ -998,6 +1272,7 @@ impl App {
             today: setting.today.to_string(),
             year_start: setting.year.to_string(),
             currency: CommodityView::from(base),
+            currencies: currencies_of(&setting.index, base),
             columns: shown,
             rows,
             tiles: vec![
@@ -1012,6 +1287,7 @@ impl App {
             ],
             notes: ReportNotes {
                 left_out,
+                converted: converted.into_values().collect(),
                 closing_left_out: false,
                 ignored: ignored_terms(&setting.filter, base.scale),
                 cash_lines_left_out: false,
@@ -1058,6 +1334,7 @@ impl App {
                 today: setting.today.to_string(),
                 year_start: setting.year.to_string(),
                 currency: CommodityView::from(base),
+                currencies: currencies_of(&setting.index, base),
                 columns: Vec::new(),
                 rows: Vec::new(),
                 tiles: Vec::new(),
@@ -1164,7 +1441,15 @@ impl App {
             own.insert(account, figures);
         }
 
-        let mut builder = Builder::new(setting, width);
+        // A budget keeps each account in its own currency: one in another is left out.
+        let apart: HashMap<AccountId, Option<Date>> = setting
+            .index
+            .in_order()
+            .iter()
+            .filter(|(row, _)| row.account.commodity != setting.base.id)
+            .map(|(row, _)| (row.account.id, None))
+            .collect();
+        let mut builder = Builder::new(setting, width, apart);
         let mut taken: HashSet<AccountId> = HashSet::new();
         for section in &setting.definition.sections {
             let members: HashSet<AccountId> = setting
@@ -1217,6 +1502,7 @@ impl App {
                 .to_string(),
             ReportNotes {
                 left_out: Vec::new(),
+                converted: Vec::new(),
                 closing_left_out,
                 ignored: ignored_terms(&setting.filter, base.scale),
                 cash_lines_left_out: false,
@@ -1269,6 +1555,8 @@ fn special_drill(
                 with: Vec::new(),
             })
         }),
+        Special::InvestmentGains | Special::UnrealizedInvestments => Some(Drill::Investments),
+        Special::CurrencyGains | Special::ExchangeEffect => None,
     }
 }
 
@@ -1277,26 +1565,69 @@ fn special_drill(
 struct Builder<'a> {
     setting: &'a Setting<'a>,
     width: usize,
+    /// Accounts whose figures are in their own commodity and left out of every total: for want
+    /// of a rate, from the date given, or, where nothing is converted, for holding another.
+    apart: HashMap<AccountId, Option<Date>>,
     rows: Vec<ReportRow>,
     /// Figures by section, line and total, as they read, in the report's currency.
     named: HashMap<String, Vec<i128>>,
-    /// Accounts in another commodity that had something, by commodity code.
-    left_out: HashMap<String, (CommodityView, HashSet<AccountId>)>,
+    /// Accounts left out that had something, by commodity code, with the first date that had
+    /// no rate.
+    left_out: HashMap<String, (CommodityView, HashSet<AccountId>, Option<Date>)>,
+    /// The commodities shown converted into the report's currency, by code.
+    converted: BTreeMap<String, CommodityView>,
     /// The section being built: its figures so far, the account its rows all sit under, and
     /// the accounts its transactions must also touch.
     current: Option<(Vec<i128>, Option<AccountId>, Vec<String>)>,
 }
 
 impl<'a> Builder<'a> {
-    fn new(setting: &'a Setting<'a>, width: usize) -> Self {
+    fn new(
+        setting: &'a Setting<'a>,
+        width: usize,
+        apart: HashMap<AccountId, Option<Date>>,
+    ) -> Self {
         Self {
             setting,
             width,
+            apart,
             rows: Vec::new(),
             named: HashMap::new(),
             left_out: HashMap::new(),
+            converted: BTreeMap::new(),
             current: None,
         }
+    }
+
+    /// The commodity an account's figures are in.
+    fn unit(&self, account: AccountId) -> Option<CommodityId> {
+        if self.apart.contains_key(&account) {
+            self.setting
+                .index
+                .get(account)
+                .map(|row| row.account.commodity)
+        } else {
+            Some(self.setting.base.id)
+        }
+    }
+
+    /// Notes an account left out of every total.
+    fn note_left_out(&mut self, account: AccountId) -> Result<(), AppError> {
+        let setting = self.setting;
+        let Some(row) = setting.index.get(account) else {
+            return Ok(());
+        };
+        let commodity = setting.index.commodity(row.account.commodity)?;
+        let date = self.apart.get(&account).copied().flatten();
+        let entry = self
+            .left_out
+            .entry(commodity.code.clone())
+            .or_insert_with(|| (CommodityView::from(commodity), HashSet::new(), None));
+        entry.1.insert(account);
+        if let Some(date) = date {
+            entry.2 = Some(entry.2.map_or(date, |kept| kept.min(date)));
+        }
+        Ok(())
     }
 
     fn texts(
@@ -1317,29 +1648,24 @@ impl<'a> Builder<'a> {
         own: &HashMap<AccountId, Vec<i128>>,
         with: &[String],
     ) -> Result<(), AppError> {
-        let index = &self.setting.index;
-        let base = self.setting.base.id;
-        let mut rows = tree(index, members, own, self.width);
-        // The section's figures: every account in it that holds the report's currency.
+        let setting = self.setting;
+        let index = &setting.index;
+        let base = setting.base.id;
+        let mut rows = tree(index, members, own, self.width, |id| self.unit(id));
+        // The section's figures: every account in it in the report's currency.
         let mut sum = vec![0_i128; self.width];
+        let mut left = Vec::new();
         for row in &rows {
-            let holds = index
-                .get(row.account)
-                .map(|stored| stored.account.commodity);
-            if holds == Some(base) {
+            if !self.apart.contains_key(&row.account) {
                 for (total, part) in sum.iter_mut().zip(&row.own) {
                     *total += section.sign.apply(*part);
                 }
-            } else if row.own.iter().any(|figure| *figure != 0)
-                && let Some(holds) = holds
-            {
-                let commodity = index.commodity(holds)?;
-                self.left_out
-                    .entry(commodity.code.clone())
-                    .or_insert_with(|| (CommodityView::from(commodity), HashSet::new()))
-                    .1
-                    .insert(row.account);
+            } else if row.own.iter().any(|figure| *figure != 0) {
+                left.push(row.account);
             }
+        }
+        for account in left {
+            self.note_left_out(account)?;
         }
         // With one account at the top of the section and nothing of its own, the section's
         // name stands for it.
@@ -1364,6 +1690,7 @@ impl<'a> Builder<'a> {
             figures: vec![None; self.width],
             drill: None,
             left_out: 0,
+            converted: false,
         });
         let depth = self.setting.depth;
         for row in &rows {
@@ -1374,7 +1701,19 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let account = index.account_ref(row.account)?;
-            let scale = index.commodity_of(row.account)?.scale;
+            let holds = index.commodity_of(row.account)?;
+            let apart = self.apart.contains_key(&row.account);
+            let scale = if apart {
+                holds.scale
+            } else {
+                setting.base.scale
+            };
+            let converted = !apart && holds.id != base;
+            if converted && row.anything {
+                self.converted
+                    .entry(holds.code.clone())
+                    .or_insert_with(|| CommodityView::from(holds));
+            }
             let shown: Vec<i128> = row
                 .totals
                 .iter()
@@ -1394,18 +1733,22 @@ impl<'a> Builder<'a> {
                     with: with.to_vec(),
                 })),
                 left_out: row.left_out,
+                converted,
             });
         }
         self.current = Some((sum, root, with.to_vec()));
         Ok(())
     }
 
+    /// A line worked out rather than read from an account. One that shows `only_when_some`
+    /// shows only where it has something, or where accounts with nothing are asked for.
     fn line(
         &mut self,
         id: &str,
         figures: Option<Vec<i128>>,
         sign: super::definitions::Sign,
         drill: Option<Drill>,
+        only_when_some: bool,
     ) -> Result<(), AppError> {
         let scale = self.setting.base.scale;
         let shown: Option<Vec<i128>> =
@@ -1419,8 +1762,14 @@ impl<'a> Builder<'a> {
             Some(shown) => self.texts(shown, scale)?,
             None => vec![None; self.width],
         };
+        let nothing = shown
+            .as_ref()
+            .is_some_and(|shown| shown.iter().all(|figure| *figure == 0));
         if let Some(shown) = shown {
             self.named.insert(id.to_owned(), shown);
+        }
+        if only_when_some && nothing && !self.setting.zero {
+            return Ok(());
         }
         self.rows.push(ReportRow {
             kind: ReportRowKind::Line,
@@ -1431,6 +1780,7 @@ impl<'a> Builder<'a> {
             figures: texts,
             drill,
             left_out: 0,
+            converted: false,
         });
         Ok(())
     }
@@ -1456,6 +1806,7 @@ impl<'a> Builder<'a> {
                 })
             }),
             left_out: 0,
+            converted: false,
         });
         Ok(())
     }
@@ -1497,6 +1848,7 @@ impl<'a> Builder<'a> {
             figures: texts,
             drill: None,
             left_out: 0,
+            converted: false,
         });
         Ok(())
     }
@@ -1550,13 +1902,15 @@ impl<'a> Builder<'a> {
         let mut left_out: Vec<LeftOut> = self
             .left_out
             .into_values()
-            .map(|(commodity, accounts)| LeftOut {
+            .map(|(commodity, accounts, on)| LeftOut {
                 commodity,
                 accounts: u32::try_from(accounts.len()).unwrap_or(u32::MAX),
+                on: on.map(|date| date.to_string()),
             })
             .collect();
         left_out.sort_by(|a, b| a.commodity.code.cmp(&b.commodity.code));
         notes.left_out = left_out;
+        notes.converted = self.converted.into_values().collect();
         Ok(ReportView {
             report: definition.id.clone(),
             measure: match definition.measure {
@@ -1574,6 +1928,7 @@ impl<'a> Builder<'a> {
             today: self.setting.today.to_string(),
             year_start: self.setting.year.to_string(),
             currency: CommodityView::from(base),
+            currencies: currencies_of(&self.setting.index, base),
             columns,
             rows: self.rows,
             tiles,

@@ -40,6 +40,10 @@ export interface Waiting {
   waitingLines: number;
   documentsToReview: number;
   dueSchedules: number;
+  /** What the holdings are worth, where the book holds securities. */
+  investments?: { value: string; valueBefore: string } | null;
+  /** How many things on the Investments screen need attention. */
+  investmentAttention?: number;
 }
 
 export interface FakeReports {
@@ -212,6 +216,7 @@ function exploreOf(
     measure: query.measure,
     accounts: roots,
     currency,
+    own: query.own,
     currencies: [currency],
     filter: query.filter.trim(),
     terms: `from:${from} to:${to}`,
@@ -229,6 +234,7 @@ function exploreOf(
     notes: {
       entries: entries.length,
       leftOut: [],
+      converted: [],
       closingLeftOut: 0,
       ignored: [],
       rowsTogether: 0,
@@ -291,6 +297,7 @@ export function fakeReports(
     figures,
     drill: { type: "register", account: path, subaccounts: false, with: [] },
     leftOut: 0,
+    converted: false,
     ...extra,
   });
   const totalRow = (key: string, figure: string, kind: ReportRow["kind"] = "total"): ReportRow => ({
@@ -302,6 +309,7 @@ export function fakeReports(
     figures: [figure],
     drill: null,
     leftOut: 0,
+    converted: false,
   });
   const section = (key: string): ReportRow => ({
     ...totalRow(key, ""),
@@ -321,7 +329,14 @@ export function fakeReports(
       today: REPORT_DAY,
       yearStart,
       currency,
-      notes: { leftOut: [], closingLeftOut: false, ignored: [], cashLinesLeftOut: false },
+      currencies: [currency],
+      notes: {
+        leftOut: [],
+        converted: [],
+        closingLeftOut: false,
+        ignored: [],
+        cashLinesLeftOut: false,
+      },
       filter: query.filter,
       cash: [],
       budget: null,
@@ -593,6 +608,9 @@ export function fakeReports(
 
   function balanceSheet(query: ReportQuery): ReportView {
     const column = balanceColumn(query);
+    if (query.currency) {
+      return convertedBalanceSheet(query, column);
+    }
     return view(query, {
       measure: "balance",
       layout: "tree",
@@ -630,8 +648,65 @@ export function fakeReports(
         { key: "liabilities", figure: "80.00" },
         { key: "net-worth", figure: "1370.00" },
       ],
+      currencies: [currency, euro],
       notes: {
-        leftOut: [{ commodity: euro, accounts: 1 }],
+        leftOut: [{ commodity: euro, accounts: 1, on: null }],
+        converted: [],
+        closingLeftOut: false,
+        ignored: [],
+        cashLinesLeftOut: false,
+      },
+    });
+  }
+
+  /**
+   * The balance sheet in one currency, as asked: the euro account converted into it, at a
+   * made-up 1.08, and what that gained shown as a line.
+   */
+  function convertedBalanceSheet(query: ReportQuery, column: ReportColumn): ReportView {
+    const shownIn = query.currency === euro.code ? euro : currency;
+    return view(query, {
+      measure: "balance",
+      layout: "tree",
+      columns: [column],
+      currency: shownIn,
+      currencies: [shownIn, shownIn.id === euro.id ? currency : euro],
+      rows: [
+        section("assets"),
+        accountRow("assets", "Assets", 0, ["1558.00"], {
+          hasChildren: true,
+          drill: { type: "register", account: "Assets", subaccounts: true, with: [] },
+        }),
+        accountRow("assets", "Assets:Checking", 1, ["1500.00"]),
+        accountRow("assets", "Assets:Cash", 1, ["-50.00"]),
+        accountRow("assets", "Assets:Euro account", 1, ["108.00"], { converted: true }),
+        totalRow("assets", "1558.00"),
+        section("liabilities"),
+        accountRow("liabilities", "Liabilities", 0, ["80.00"], {
+          hasChildren: true,
+          drill: { type: "register", account: "Liabilities", subaccounts: true, with: [] },
+        }),
+        accountRow("liabilities", "Liabilities:Credit card", 1, ["80.00"]),
+        totalRow("liabilities", "80.00"),
+        section("equity"),
+        {
+          ...totalRow("earnings", "1370.00", "line"),
+          drill: { type: "report", report: "income-statement", from: "2026-11-01" },
+        },
+        totalRow("currency-gains", "108.00", "line"),
+        totalRow("equity", "1478.00"),
+        totalRow("net-worth", "1478.00"),
+        totalRow("liabilities-and-equity", "1558.00"),
+        totalRow("difference", "0.00", "check"),
+      ],
+      tiles: [
+        { key: "assets", figure: "1558.00" },
+        { key: "liabilities", figure: "80.00" },
+        { key: "net-worth", figure: "1478.00" },
+      ],
+      notes: {
+        leftOut: [],
+        converted: [euro],
         closingLeftOut: false,
         ignored: [],
         cashLinesLeftOut: false,
@@ -709,6 +784,7 @@ export function fakeReports(
    * November, 50.00 of it for groceries.
    */
   function overview(): OverviewView {
+    const counts = waiting();
     const months: OverviewMonth[] = Array.from({ length: 12 }, (_, at) => {
       const month = at === 0 ? 12 : at;
       const year = at === 0 ? 2025 : 2026;
@@ -748,10 +824,14 @@ export function fakeReports(
         { account: refOf("Expenses:Groceries"), figure: "54.20" },
       ],
       attention: {
-        ...waiting(),
+        waitingLines: counts.waitingLines,
+        documentsToReview: counts.documentsToReview,
+        dueSchedules: counts.dueSchedules,
         overBudget: [{ account: refOf("Expenses:Groceries"), planned: "50.00", spent: "54.20" }],
+        investments: counts.investmentAttention ?? 0,
       },
-      leftOut: [{ commodity: euro, accounts: 1 }],
+      investments: counts.investments ?? null,
+      leftOut: [{ commodity: euro, accounts: 1, on: null }],
     };
   }
 

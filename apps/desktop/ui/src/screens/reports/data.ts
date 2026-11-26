@@ -52,6 +52,8 @@ export interface ReportSearch {
   tax?: string;
   /** For tax lines: each line's name, and the accounts it adds up by id. */
   lines?: TaxLineInput[];
+  /** The currency the figures are in, by code; the book's when left out. */
+  currency?: string;
 }
 
 /** Tax lines as an address holds them, checked. */
@@ -94,6 +96,7 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
   const purchases = text(search.purchases);
   const tax = text(search.tax);
   const lines = readLines(search.lines);
+  const currency = text(search.currency);
   return {
     ...(preset ? { preset } : {}),
     ...(isDate(search.from) ? { from: search.from } : {}),
@@ -113,6 +116,7 @@ export function readReportSearch(search: Record<string, unknown>): ReportSearch 
     ...(purchases ? { purchases } : {}),
     ...(tax ? { tax } : {}),
     ...(lines ? { lines } : {}),
+    ...(currency && /^[A-Za-z]{3}$/.test(currency) ? { currency: currency.toUpperCase() } : {}),
   };
 }
 
@@ -133,6 +137,7 @@ export function reportSearchOf(query: ReportQuery): ReportSearch {
     ...(query.purchases.length > 0 ? { purchases: query.purchases.join(",") } : {}),
     ...(query.tax.length > 0 ? { tax: query.tax.join(",") } : {}),
     ...(query.lines.length > 0 ? { lines: query.lines } : {}),
+    ...(query.currency ? { currency: query.currency } : {}),
   };
 }
 
@@ -154,6 +159,7 @@ export function queryOf(report: string, search: ReportSearch, day: string): Repo
     purchases: search.purchases ? search.purchases.split(",") : [],
     tax: search.tax ? search.tax.split(",") : [],
     lines: search.lines ?? [],
+    ...(search.currency ? { currency: search.currency } : {}),
     today: day,
   };
 }
@@ -261,10 +267,11 @@ export type FigureTarget =
   | {
       kind: "register";
       account: string;
-      search: { q?: string; sub?: 1; with?: string; report: string };
+      search: { q?: string; sub?: 1; with?: string; report: string; in?: string; on?: string };
     }
   | { kind: "report"; report: string; search: { from: string; to: string } }
-  | { kind: "plan"; search: { budget: string; period: number } };
+  | { kind: "plan"; search: { budget: string; period: number } }
+  | { kind: "investments"; search: { asOf: string } };
 
 export function targetOf(
   view: ReportView,
@@ -284,7 +291,13 @@ function drillTarget(view: ReportView, drill: Drill, column: ReportColumn): Figu
   if (drill.type === "report") {
     return { kind: "report", report: drill.report, search: { from: drill.from, to: column.to } };
   }
+  if (drill.type === "investments") {
+    return { kind: "investments", search: { asOf: column.to } };
+  }
   const q = [column.terms, view.filter].filter((part) => part !== "").join(" ");
+  // Where the report converted anything, its rows are shown in its currency too, and a
+  // balance at the rate on its date.
+  const converting = view.notes.converted.length > 0;
   return {
     kind: "register",
     account: drill.account,
@@ -293,6 +306,7 @@ function drillTarget(view: ReportView, drill: Drill, column: ReportColumn): Figu
       ...(drill.subaccounts ? { sub: 1 as const } : {}),
       ...(drill.with.length > 0 ? { with: drill.with.join(",") } : {}),
       report: view.report,
+      ...(converting ? { in: view.currency.code, on: column.to } : {}),
     },
   };
 }

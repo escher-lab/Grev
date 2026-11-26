@@ -50,6 +50,7 @@ function account(path: string): AccountView {
     hasChildren: false,
     balance: "0.00",
     total: "0.00",
+    worth: null,
   };
 }
 
@@ -73,6 +74,8 @@ function view(splits: [string, string][], simple = true): TransactionView {
     enteredAt: "2026-11-14T10:00:00Z",
     simple,
     documents: [],
+    trade: null,
+    marked: false,
     splits: splits.map(([path, quantity], index) => ({
       id: `s${index + 1}`,
       accountId: path,

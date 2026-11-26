@@ -87,7 +87,11 @@ export function RegisterTable(props: {
   // An account holding a security shows its trades: shares, price and value, and the shares
   // held after each. Trades are entered and changed in the trade drawer, not in the row.
   const trading = account.commodity.kind !== "currency" && !sub;
-  const columns = trading ? 8 : sub ? 9 : 8;
+  // Opened from a converted figure, each row is shown in the report's currency too, and a row
+  // opens in full rather than being changed in place.
+  const shownIn = view.converted?.currency ?? null;
+  const fixed = sub || shownIn !== null;
+  const columns = (trading ? 8 : sub ? 9 : 8) + (shownIn ? 1 : 0);
 
   const postable = useMemo(
     () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
@@ -95,7 +99,7 @@ export function RegisterTable(props: {
   );
   const dataCount = view.matchCount;
   // A placeholder only groups other accounts, so nothing is entered in its register.
-  const entryIndex = account.placeholder || sub || trading ? null : dataCount;
+  const entryIndex = account.placeholder || fixed || trading ? null : dataCount;
   const count = dataCount + (entryIndex === null ? 0 : 1);
 
   // --- what is open, and where the cursor is -----------------------------------------
@@ -278,14 +282,15 @@ export function RegisterTable(props: {
     }
     if (trading) {
       setActive(index);
-      if (row.trade !== null && props.onOpenTrade) {
+      // A trade entered as one opens as a trade; one only marked opens as a transaction.
+      if (row.trade !== null && !row.marked && props.onOpenTrade) {
         props.onOpenTrade(row.transactionId);
       } else {
         props.onShowTransaction(row.transactionId);
       }
       return;
     }
-    if (!row.simple || sub) {
+    if (!row.simple || fixed) {
       // Money moving between currencies is shown, not edited, until investments arrive.
       props.onShowTransaction(row.transactionId);
       return;
@@ -530,6 +535,7 @@ export function RegisterTable(props: {
           row={rowAt(index)}
           selected={index === activeIndex}
           commodity={account.commodity}
+          shownIn={shownIn}
           locale={locale}
           columns={columns}
           measureRef={virtualizer.measureElement}
@@ -543,6 +549,7 @@ export function RegisterTable(props: {
         row={rowAt(index)}
         selected={index === activeIndex}
         commodity={account.commodity}
+        shownIn={shownIn}
         money={money}
         locale={locale}
         columns={columns}
@@ -595,6 +602,7 @@ export function RegisterTable(props: {
             <col className="col-figure" />
             <col className="col-figure" />
             <col className="col-value" />
+            {shownIn && <col className="col-figure" />}
             <col className="col-balance" />
           </colgroup>
         ) : (
@@ -607,6 +615,7 @@ export function RegisterTable(props: {
             <col className="col-status" />
             <col className="col-figure" />
             <col className="col-figure" />
+            {shownIn && <col className="col-figure" />}
             <col className="col-balance" />
           </colgroup>
         )}
@@ -626,6 +635,11 @@ export function RegisterTable(props: {
               <th scope="col" className="num">
                 {t("register.column.value")}
               </th>
+              {shownIn && (
+                <th scope="col" className="num">
+                  {t("register.column.in", { code: shownIn.code })}
+                </th>
+              )}
               <th scope="col" className="num">
                 {t("register.column.held")}
               </th>
@@ -644,6 +658,11 @@ export function RegisterTable(props: {
               <th scope="col" className="num">
                 {t(names.credit)}
               </th>
+              {shownIn && (
+                <th scope="col" className="num">
+                  {t("register.column.in", { code: shownIn.code })}
+                </th>
+              )}
               <th scope="col" className="num">
                 {t("register.column.balance")}
               </th>
@@ -712,6 +731,8 @@ const RowBody = memo(function RowBody(props: {
   row: RegisterRow | undefined;
   selected: boolean;
   commodity: CommodityView;
+  /** The currency each row is shown in too, where a converted figure opened them. */
+  shownIn: CommodityView | null;
   money: boolean;
   locale: string;
   columns: number;
@@ -778,6 +799,11 @@ const RowBody = memo(function RowBody(props: {
         <td data-field="credit" className={props.money ? "num neg" : "num"}>
           {!zero && shown.negative && shown.magnitude}
         </td>
+        {props.shownIn && (
+          <td className="num">
+            <Converted row={row} currency={props.shownIn} />
+          </td>
+        )}
         <td className="num">
           <Figure amount={row.balance} commodity={props.commodity} />
         </td>
@@ -795,6 +821,8 @@ const TradeRowBody = memo(function TradeRowBody(props: {
   row: RegisterRow | undefined;
   selected: boolean;
   commodity: CommodityView;
+  /** The currency each row is shown in too, where a converted figure opened them. */
+  shownIn: CommodityView | null;
   locale: string;
   columns: number;
   measureRef: (element: HTMLTableSectionElement | null) => void;
@@ -854,6 +882,11 @@ const TradeRowBody = memo(function TradeRowBody(props: {
             <Figure amount={row.value} commodity={row.valueCurrency} showCode />
           )}
         </td>
+        {props.shownIn && (
+          <td className="num">
+            <Converted row={row} currency={props.shownIn} />
+          </td>
+        )}
         <td className="num">
           <Figure amount={row.balance} commodity={props.commodity} />
         </td>
@@ -861,6 +894,15 @@ const TradeRowBody = memo(function TradeRowBody(props: {
     </tbody>
   );
 });
+
+/** A row's amount in the currency it is shown in too, or a word where it had no rate. */
+function Converted({ row, currency }: { row: RegisterRow; currency: CommodityView }) {
+  const t = useT();
+  if (row.converted === null) {
+    return <span className="muted">{t("register.noRateShort")}</span>;
+  }
+  return <Figure amount={row.converted} commodity={currency} />;
+}
 
 /** An account's path below the account the register is of: Fresh for Expenses:Food:Fresh. */
 function ownName(path: string, root: string): string {

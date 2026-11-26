@@ -11,15 +11,16 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcPrice, GcRecurrence,
-    GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook, Rational,
-    calendar_date, posting_date, stored_time,
+    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcLot, GcPrice,
+    GcRecurrence, GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook,
+    Rational, calendar_date, posting_date, stored_time,
 };
 use crate::error::ImportError;
 
 /// GnuCash's numbers for the kinds of value a slot holds.
 const SLOT_INT64: i64 = 1;
 const SLOT_STRING: i64 = 4;
+const SLOT_GUID: i64 = 5;
 const SLOT_FRAME: i64 = 9;
 const SLOT_GDATE: i64 = 10;
 
@@ -120,9 +121,11 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
 
     // Splits, gathered by transaction, in the order GnuCash wrote them.
     let mut splits_by_txn: HashMap<String, Vec<GcSplit>> = HashMap::new();
+    // The split a gain was posted for, by the guid of the split that posts it.
+    let gains_sources = guid_slots(&conn, "gains-source")?;
     let mut statement = conn.prepare(
         "SELECT tx_guid, guid, account_guid, memo, action, reconcile_state,
-                value_num, value_denom, quantity_num, quantity_denom
+                value_num, value_denom, quantity_num, quantity_denom, lot_guid
            FROM splits ORDER BY rowid",
     )?;
     let mut rows = statement.query([])?;
@@ -132,8 +135,13 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             (Some(num), Some(den)) if den > 0 => Some(Rational { num, den }),
             _ => None,
         };
+        let guid: String = row.get(1)?;
         splits_by_txn.entry(txn).or_default().push(GcSplit {
-            guid: row.get(1)?,
+            gains_source: gains_sources.get(&guid).cloned(),
+            lot: row
+                .get::<_, Option<String>>(10)?
+                .filter(|lot| !lot.trim().is_empty()),
+            guid,
             account: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
             memo: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
             action: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
@@ -244,8 +252,25 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         book.prices = prices(&conn, &commodities)?;
     }
 
+    if tables.contains("lots") {
+        let titles = string_slots(&conn, "title")?;
+        let lot_notes = string_slots(&conn, "notes")?;
+        let said = |found: &HashMap<String, String>, guid: &str| {
+            found.get(guid).is_some_and(|text| !text.trim().is_empty())
+        };
+        let mut statement = conn.prepare("SELECT guid, account_guid FROM lots ORDER BY rowid")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let guid: String = row.get(0)?;
+            book.lots.push(GcLot {
+                titled: said(&titles, &guid) || said(&lot_notes, &guid),
+                account: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                guid,
+            });
+        }
+    }
+
     let left = &mut book.left_behind;
-    left.lots = count("lots")?;
     for (table, kind) in BUSINESS_TABLES {
         let rows = count(table)?;
         if rows > 0 {
@@ -483,6 +508,23 @@ fn template_slots(conn: &Connection) -> Result<HashMap<String, TemplateSlots>, I
 }
 
 /// Every top-level string slot with this name, by the guid of the object it belongs to.
+/// Every slot of one name that holds a guid, by the guid of what it belongs to.
+fn guid_slots(conn: &Connection, name: &str) -> Result<HashMap<String, String>, ImportError> {
+    let mut statement =
+        conn.prepare("SELECT obj_guid, guid_val FROM slots WHERE name = ?1 AND slot_type = ?2")?;
+    let slots = statement
+        .query_map(rusqlite::params![name, SLOT_GUID], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .filter_map(|row| match row {
+            Ok((owner, Some(guid))) if !guid.trim().is_empty() => Some(Ok((owner, guid))),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(slots)
+}
+
 fn string_slots(conn: &Connection, name: &str) -> Result<HashMap<String, String>, ImportError> {
     let mut statement =
         conn.prepare("SELECT obj_guid, string_val FROM slots WHERE name = ?1 AND slot_type = ?2")?;

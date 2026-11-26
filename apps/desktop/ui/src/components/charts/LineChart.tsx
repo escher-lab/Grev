@@ -31,6 +31,11 @@ export function LineChart(props: {
   color: string;
   points: readonly LinePoint[];
   locale: string;
+  /**
+   * `spaced`, the default: every few labels, as many as fit. `given`: every label that is not
+   * empty, for points labelled only where a month or a year begins.
+   */
+  labels?: "spaced" | "given";
   describe: (point: LinePoint) => string;
   renderHit: (point: LinePoint, attributes: HitAttributes) => ReactNode;
 }) {
@@ -86,7 +91,8 @@ export function LineChart(props: {
         ))}
         {props.points.map(
           (point, index) =>
-            (lastIndex - index) % every === 0 && (
+            point.label !== "" &&
+            (props.labels === "given" || (lastIndex - index) % every === 0) && (
               <text
                 key={point.key}
                 className="chart-axis-text"

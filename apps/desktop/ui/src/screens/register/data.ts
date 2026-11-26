@@ -13,13 +13,16 @@ export const PAGE_SIZE = 200;
 /**
  * What the register's address can say: a filter, in the filter language; whether the
  * accounts below come too; only the transactions that also touch some accounts, by id, comma
- * between; and the report whose figure led here.
+ * between; the report whose figure led here; and the currency that report was in, by code,
+ * with the day its balance was on, to show the rows in it too.
  */
 export interface RegisterSearch {
   q?: string;
   sub?: 1;
   with?: string;
   report?: string;
+  in?: string;
+  on?: string;
 }
 
 export function readRegisterSearch(search: Record<string, unknown>): RegisterSearch {
@@ -27,19 +30,27 @@ export function readRegisterSearch(search: Record<string, unknown>): RegisterSea
   const q = text(search.q);
   const withAccounts = text(search.with);
   const report = text(search.report);
+  const currency = text(search.in);
+  const on = text(search.on);
   return {
     ...(q ? { q } : {}),
     ...(search.sub === 1 || search.sub === "1" || search.sub === true ? { sub: 1 as const } : {}),
     ...(withAccounts ? { with: withAccounts } : {}),
     ...(report ? { report } : {}),
+    ...(currency && /^[A-Za-z]{3}$/.test(currency) ? { in: currency.toUpperCase() } : {}),
+    ...(on && /^\d{4}-\d{2}-\d{2}$/.test(on) ? { on } : {}),
   };
 }
 
-/** Which rows a register holds, beyond its filter. */
+/** Which rows a register holds, beyond its filter, and the currency they are shown in too. */
 export interface RegisterScope {
   subaccounts: boolean;
   /** Ids, comma between; empty for no limit. */
   withAccounts: string;
+  /** A currency's code to show each row in besides its own; empty for none. */
+  currency?: string;
+  /** The day the balance in that currency is on, as YYYY-MM-DD; empty for today. */
+  on?: string;
 }
 
 export const ALONE: RegisterScope = { subaccounts: false, withAccounts: "" };
@@ -48,7 +59,21 @@ function scopeQuery(scope: RegisterScope) {
   return {
     subaccounts: scope.subaccounts,
     with: scope.withAccounts === "" ? [] : scope.withAccounts.split(","),
+    ...(scope.currency ? { currency: scope.currency } : {}),
+    ...(scope.currency && scope.on ? { on: scope.on } : {}),
   };
+}
+
+/** The cache's key for a register under a filter and scope. */
+function registerKey(account: string, filter: string, scope: RegisterScope) {
+  return keys.register(
+    account,
+    filter,
+    scope.subaccounts,
+    scope.withAccounts,
+    scope.currency ?? "",
+    scope.on ?? "",
+  );
 }
 
 /**
@@ -58,7 +83,7 @@ function scopeQuery(scope: RegisterScope) {
 export function useRegisterSummary(account: string, filter: string, scope: RegisterScope = ALONE) {
   const engine = useEngine();
   return useQuery({
-    queryKey: [...keys.register(account, filter, scope.subaccounts, scope.withAccounts), "summary"],
+    queryKey: [...registerKey(account, filter, scope), "summary"],
     queryFn: async () => ({
       filter,
       view: await engine.register({
@@ -108,11 +133,7 @@ export function useRegisterRows(
 
   const results = useQueries({
     queries: pages.map((page) => ({
-      queryKey: [
-        ...keys.register(account, filter, scope.subaccounts, scope.withAccounts),
-        "page",
-        page,
-      ],
+      queryKey: [...registerKey(account, filter, scope), "page", page],
       queryFn: () =>
         engine.register({
           account,

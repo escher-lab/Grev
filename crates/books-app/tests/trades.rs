@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use books_app::api::{
     AccountInvestingInput, AccountRole, AccountTax, Command, CommandResult, CostBasis,
     CreateAccount, DeleteTransaction, EditTrade, EditTransaction, InvestmentSettingsInput,
-    LotChoiceInput, LotsQuery, LotsView, NewSplit, PostTransaction, SecurityInput, SetPrice,
-    TaxRules, TradeDraftQuery, TradeInput, TradeKind, TradePreviewQuery,
+    LotChoiceInput, LotsQuery, LotsView, MarkKind, MarkTrade, NewSplit, PostTransaction,
+    SecurityInput, SetPrice, TaxRules, Term, TradeDraftQuery, TradeInput, TradeKind,
+    TradePreviewQuery,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -115,6 +116,9 @@ fn trade(kind: TradeKind, date: &str) -> TradeInput {
         withheld_account: None,
         to_account: None,
         acquired: None,
+        ratio_new: None,
+        ratio_old: None,
+        cost_share: None,
         lots: Vec::new(),
         description: None,
         memo: None,
@@ -826,6 +830,7 @@ fn every_trade_in_the_sample_opens_again_as_it_was_entered() {
                 limit: 1_000,
                 subaccounts: false,
                 with: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
         for row in &register.rows {
@@ -853,10 +858,445 @@ fn every_trade_in_the_sample_opens_again_as_it_was_entered() {
         "ReturnOfCapital",
         "Opening",
         "Move",
+        "Split",
+        "Merger",
+        "SpinOff",
     ] {
         assert!(kinds.contains(kind), "no {kind} in {kinds:?}");
     }
     // Some sales chose their lots.
     let lots = app.lots_view(&LotsQuery { account: None }).unwrap();
     assert!(!lots.sales.is_empty());
+}
+
+/// Adds a made-up security, and an account holding it in the brokerage.
+fn second_security(app: &mut App, code: &str, places: u8) -> String {
+    app.dispatch(Command::CreateSecurity(SecurityInput {
+        code: code.into(),
+        name: format!("{code} (made up)"),
+        exchange: "NYSE".into(),
+        places,
+        identifier: String::new(),
+        quote_symbol: String::new(),
+        fetch: false,
+    }))
+    .unwrap();
+    account(app, code, "Assets:Brokerage", Some(code), false);
+    format!("Assets:Brokerage:{code}")
+}
+
+fn ratio(kind: TradeKind, date: &str, account: &str, new: &str, old: &str) -> TradeInput {
+    TradeInput {
+        account: account.into(),
+        ratio_new: Some(new.into()),
+        ratio_old: Some(old.into()),
+        ..trade(kind, date)
+    }
+}
+
+#[test]
+fn a_split_multiplies_every_lot_and_a_reverse_one_pays_cash_in_lieu() {
+    let mut app = book();
+    enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
+    let split = enter(
+        &mut app,
+        ratio(TradeKind::Split, "2026-02-01", SHARES, "2", "1"),
+    )
+    .unwrap();
+    assert_eq!(
+        splits(&app, &split),
+        [(SHARES.into(), "10.000".into(), "0.00".into())]
+    );
+    assert_eq!(
+        app.transaction_view(&split).unwrap().description,
+        "Split 2 for 1 NWT"
+    );
+    assert_eq!(
+        open_lots(&app, SHARES),
+        [("2026-01-05".into(), "20.000".into(), "1000.00".into())]
+    );
+
+    // Whole shares only: 22 one for four is 5.5, and the half is paid in cash.
+    let whole = second_security(&mut app, "WHL", 0);
+    enter(
+        &mut app,
+        TradeInput {
+            account: whole.clone(),
+            ..buy("2026-01-05", "22", "10", None)
+        },
+    )
+    .unwrap();
+    let reverse = enter(
+        &mut app,
+        TradeInput {
+            total: Some("21".into()),
+            cash: Some(CASH.into()),
+            ..ratio(TradeKind::Split, "2026-03-01", &whole, "1", "4")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        splits(&app, &reverse),
+        [
+            (whole.clone(), "-17".into(), "0.00".into()),
+            (whole.clone(), "0".into(), "-21.00".into()),
+            (CASH.into(), "21.00".into(), "21.00".into()),
+        ]
+    );
+    let whole_lots: Vec<_> = lots(&app)
+        .lots
+        .into_iter()
+        .filter(|lot| lot.account.path == whole)
+        .map(|lot| (lot.left, lot.left_cost))
+        .collect();
+    // The half of 5.5 shares cost 20 of the 220.
+    assert_eq!(whole_lots, [("5".to_owned(), "200.00".to_owned())]);
+    let fraction = lots(&app)
+        .sales
+        .into_iter()
+        .find(|sale| sale.account.path == whole)
+        .unwrap();
+    assert_eq!(
+        (fraction.proceeds.as_str(), fraction.cost.as_str()),
+        ("21.00", "20.00")
+    );
+
+    // A share kept to three places: the cash pays for the two-thirds of a share short of six.
+    let lieu = enter(
+        &mut app,
+        TradeInput {
+            total: Some("50".into()),
+            cash: Some(CASH.into()),
+            ..ratio(TradeKind::Split, "2026-04-01", SHARES, "1", "3")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        splits(&app, &lieu)[0],
+        (SHARES.into(), "-14.000".into(), "0.00".into())
+    );
+    assert_eq!(
+        open_lots(&app, SHARES),
+        [("2026-01-05".into(), "6.000".into(), "900.00".into())]
+    );
+
+    let error = enter(
+        &mut app,
+        ratio(TradeKind::Split, "2026-03-01", SHARES, "0", "1"),
+    )
+    .unwrap_err();
+    assert_eq!(code(error), "trade.ratio");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_merger_carries_the_lots_over_and_its_cash_is_a_part_sale() {
+    let mut app = book();
+    let new = second_security(&mut app, "NEWCO", 3);
+    enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
+    let input = TradeInput {
+        to_account: Some(new.clone()),
+        shares: Some("5".into()),
+        price: Some("200".into()),
+        total: Some("300".into()),
+        cash: Some(CASH.into()),
+        ..trade(TradeKind::Merger, "2026-03-01")
+    };
+    // Before it is entered: the lot it carries into the new shares, in their own places,
+    // apart from the part sold for cash.
+    let preview = app
+        .trade_preview(&TradePreviewQuery {
+            trade: input.clone(),
+            editing: None,
+        })
+        .unwrap();
+    assert_eq!(
+        preview.into.as_ref().map(|into| into.code.as_str()),
+        Some("NEWCO")
+    );
+    let carried: Vec<(&str, &str, &str)> = preview
+        .carried
+        .iter()
+        .map(|lot| {
+            (
+                lot.acquired.as_deref().unwrap_or(""),
+                lot.shares.as_str(),
+                lot.cost.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(carried, [("2026-01-05", "5.000", "769.23")]);
+    assert_eq!(preview.parts.len(), 1);
+    assert_eq!(preview.parts[0].proceeds.as_deref(), Some("300.00"));
+    let merger = enter(&mut app, input).unwrap();
+    assert_eq!(
+        splits(&app, &merger),
+        [
+            (SHARES.into(), "-10.000".into(), "-1300.00".into()),
+            (new.clone(), "5.000".into(), "1000.00".into()),
+            (CASH.into(), "300.00".into(), "300.00".into()),
+        ]
+    );
+    assert_eq!(
+        app.transaction_view(&merger).unwrap().description,
+        "Merger of NWT into NEWCO"
+    );
+    // The cash is 300 of 1,300: so is the part of the cost sold.
+    assert_eq!(
+        open_lots(&app, &new),
+        [("2026-01-05".into(), "5.000".into(), "769.23".into())]
+    );
+    assert_eq!(sales(&app), [sale("300.00", "230.77", "69.23", "0.000")]);
+    let draft = app.trade_draft(&TradeDraftQuery { id: merger }).unwrap();
+    assert!(!draft.edited);
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_spin_off_passes_part_of_each_lot_s_cost_and_keeps_its_date() {
+    let mut app = book();
+    let new = second_security(&mut app, "SPUN", 3);
+    enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
+    enter(&mut app, buy("2026-02-05", "10", "200", None)).unwrap();
+    let spin = enter(
+        &mut app,
+        TradeInput {
+            to_account: Some(new.clone()),
+            shares: Some("6".into()),
+            cost_share: Some("10".into()),
+            ..trade(TradeKind::SpinOff, "2026-03-01")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        splits(&app, &spin),
+        [
+            (SHARES.into(), "0.000".into(), "-300.00".into()),
+            (new.clone(), "6.000".into(), "300.00".into()),
+        ]
+    );
+    assert_eq!(
+        open_lots(&app, SHARES),
+        [
+            ("2026-01-05".into(), "10.000".into(), "900.00".into()),
+            ("2026-02-05".into(), "10.000".into(), "1800.00".into()),
+        ]
+    );
+    assert_eq!(
+        open_lots(&app, &new),
+        [
+            ("2026-01-05".into(), "3.000".into(), "100.00".into()),
+            ("2026-02-05".into(), "3.000".into(), "200.00".into()),
+        ]
+    );
+    let error = enter(
+        &mut app,
+        TradeInput {
+            to_account: Some(new.clone()),
+            shares: Some("1".into()),
+            cost_share: Some("120".into()),
+            ..trade(TradeKind::SpinOff, "2026-03-02")
+        },
+    )
+    .unwrap_err();
+    assert_eq!(code(error), "trade.cost_share");
+}
+
+#[test]
+fn a_merger_typed_by_hand_is_a_sale_and_a_purchase_until_it_is_marked() {
+    let mut app = book();
+    let new = second_security(&mut app, "NEWCO", 3);
+    enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
+    let typed = app
+        .dispatch(Command::PostTransaction(PostTransaction {
+            date: "2026-03-01".into(),
+            description: "NWT merged into NEWCO".into(),
+            number: None,
+            currency: None,
+            notes: None,
+            splits: vec![
+                NewSplit {
+                    value: Some("-1000".into()),
+                    ..split(SHARES, "-10")
+                },
+                NewSplit {
+                    value: Some("1000".into()),
+                    ..split(&new, "7")
+                },
+            ],
+        }))
+        .unwrap();
+    let CommandResult::TransactionPosted(typed) = typed.result else {
+        panic!("posted")
+    };
+    assert_eq!(sales(&app).len(), 1, "read as a sale");
+    assert_eq!(
+        open_lots(&app, &new),
+        [("2026-03-01".into(), "7.000".into(), "1000.00".into())]
+    );
+
+    let wrong = app
+        .dispatch(Command::MarkTrade(MarkTrade {
+            id: typed.id.clone(),
+            kind: MarkKind::SpinOff,
+            ratio_new: None,
+            ratio_old: None,
+            cost_share: None,
+        }))
+        .unwrap_err();
+    assert_eq!(wrong.report().code, "trade.mark_shape");
+    let before = app.content_digest().unwrap();
+    app.dispatch(Command::MarkTrade(MarkTrade {
+        id: typed.id.clone(),
+        kind: MarkKind::Merger,
+        ratio_new: None,
+        ratio_old: None,
+        cost_share: None,
+    }))
+    .unwrap();
+    assert!(
+        sales(&app).is_empty(),
+        "a merger without cash sells nothing"
+    );
+    assert_eq!(
+        open_lots(&app, &new),
+        [("2026-01-05".into(), "7.000".into(), "1000.00".into())]
+    );
+    let view = app.transaction_view(&typed.id).unwrap();
+    assert_eq!((view.trade, view.marked), (Some(TradeKind::Merger), true));
+    // Marked, not entered: it keeps its splits as typed, and is never entered again.
+    let draft = app
+        .trade_draft(&TradeDraftQuery {
+            id: typed.id.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(code(draft), "trade.not_a_trade");
+    app.dispatch(Command::MarkTrade(MarkTrade {
+        id: typed.id.clone(),
+        kind: MarkKind::None,
+        ratio_new: None,
+        ratio_old: None,
+        cost_share: None,
+    }))
+    .unwrap();
+    assert_eq!(app.transaction_view(&typed.id).unwrap().trade, None);
+    app.dispatch(Command::Undo).unwrap();
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), before);
+    assert_eq!(sales(&app).len(), 1);
+
+    // A trade entered as one keeps what it was entered as.
+    let bought = enter(&mut app, buy("2026-04-01", "1", "100", None)).unwrap();
+    let kept = app
+        .dispatch(Command::MarkTrade(MarkTrade {
+            id: bought,
+            kind: MarkKind::None,
+            ratio_new: None,
+            ratio_old: None,
+            cost_share: None,
+        }))
+        .unwrap_err();
+    assert_eq!(kept.report().code, "trade.mark_kept");
+    assert_eq!(
+        kept.report().details.get("kind").map(String::as_str),
+        Some("buy")
+    );
+}
+
+#[test]
+fn under_us_rules_sales_have_terms_and_possible_wash_sales_are_listed() {
+    let mut app = book();
+    app.dispatch(Command::SetInvestmentSettings(InvestmentSettingsInput {
+        cost_basis: CostBasis::Fifo,
+        tax_rules: TaxRules::Us,
+        accounts: Vec::new(),
+    }))
+    .unwrap();
+    enter(&mut app, buy("2024-06-03", "5", "100", None)).unwrap();
+    enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
+    enter(&mut app, sell("2026-02-02", "5", "150")).unwrap();
+    enter(&mut app, sell("2026-03-02", "10", "80")).unwrap();
+    // Bought back within thirty days of the loss: the preview says so first.
+    let back = buy("2026-03-20", "4", "82", None);
+    let preview = app
+        .trade_preview(&TradePreviewQuery {
+            trade: back.clone(),
+            editing: None,
+        })
+        .unwrap();
+    assert!(
+        preview.warnings.contains(&"trade.wash_sale".to_owned()),
+        "{:?}",
+        preview.warnings
+    );
+    enter(&mut app, back).unwrap();
+
+    let view = lots(&app);
+    let terms: Vec<_> = view.sales.iter().map(|sale| sale.term).collect();
+    assert_eq!(terms, [Some(Term::Long), Some(Term::Short)]);
+    let wash = view.sales[1].wash.as_ref().expect("a possible wash sale");
+    assert_eq!(
+        (wash.replaced.as_str(), wash.disallowed.as_str()),
+        ("4.000", "80.00")
+    );
+    assert_eq!(wash.replacements[0].acquired, "2026-03-20");
+    assert!(view.sales[0].wash.is_none());
+
+    // Without the United States' rules, neither is said.
+    app.dispatch(Command::SetInvestmentSettings(InvestmentSettingsInput {
+        cost_basis: CostBasis::Fifo,
+        tax_rules: TaxRules::None,
+        accounts: Vec::new(),
+    }))
+    .unwrap();
+    assert!(
+        lots(&app)
+            .sales
+            .iter()
+            .all(|sale| sale.term.is_none() && sale.wash.is_none())
+    );
+}
+
+#[test]
+fn trading_accounts_hold_securities_but_are_no_holdings() {
+    let mut app = book();
+    app.dispatch(Command::CreateAccount(CreateAccount {
+        name: "Trading".into(),
+        parent: Some("Equity".into()),
+        kind: None,
+        commodity: Some("NWT".into()),
+        code: None,
+        placeholder: false,
+    }))
+    .unwrap();
+    // A purchase as GnuCash books it with trading accounts: the shares balanced in equity.
+    app.dispatch(Command::PostTransaction(PostTransaction {
+        date: "2026-01-05".into(),
+        description: "Bought NWT".into(),
+        number: None,
+        currency: None,
+        notes: None,
+        splits: vec![
+            NewSplit {
+                value: Some("1000".into()),
+                ..split(SHARES, "10")
+            },
+            NewSplit {
+                value: Some("-1000".into()),
+                ..split("Equity:Trading", "-10")
+            },
+            split(CASH, "-1000"),
+            split("Equity:Opening balances", "1000"),
+        ],
+    }))
+    .unwrap();
+    let holdings = app.holdings_view().unwrap();
+    let held: Vec<&str> = holdings
+        .holdings
+        .iter()
+        .map(|holding| holding.account.path.as_str())
+        .collect();
+    assert_eq!(held, [SHARES]);
+    assert!(holdings.problems.is_empty(), "{:?}", holdings.problems);
+    assert!(app.verify_view().unwrap().healthy);
 }

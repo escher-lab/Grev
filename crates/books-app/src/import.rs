@@ -3,12 +3,11 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use books_domain::{BookId, TransactionId};
+use books_domain::{Amount, BookId, TransactionId};
 use books_import::ImportPlan;
-use books_store::PriceRow;
 use books_store::{
-    BudgetAmountRow, BudgetLineRow, BudgetRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store,
-    StoreError,
+    AccountInvesting, BudgetAmountRow, BudgetLineRow, BudgetRow, LotChoiceRow, PriceRow,
+    ScheduleEntry, ScheduleRow, ScheduleSplitRow, Store, StoreError, TradeRow,
 };
 
 use crate::api::{ImportNote, ImportReport};
@@ -92,6 +91,32 @@ impl App {
                     closing.contains(&transaction.id),
                 )?;
             }
+            for mark in &plan.marks {
+                writer.put_trade(&TradeRow {
+                    id: mark.txn,
+                    kind: mark.kind.to_owned(),
+                    details: mark.details.clone(),
+                })?;
+            }
+            for choice in &plan.lot_choices {
+                writer.insert_lot_choice(&LotChoiceRow {
+                    id: choice.id,
+                    txn: choice.txn,
+                    split: choice.split,
+                    lot_split: choice.lot_split,
+                    quantity: choice.quantity,
+                })?;
+            }
+            for setting in &plan.investing {
+                writer.set_account_investing(
+                    setting.account,
+                    &AccountInvesting {
+                        cost_basis: setting.cost_basis.map(str::to_owned),
+                        tax: "taxable".to_owned(),
+                        role: setting.role.to_owned(),
+                    },
+                )?;
+            }
             for schedule in &plan.schedules {
                 writer.insert_schedule(&ScheduleRow {
                     id: schedule.id,
@@ -165,6 +190,29 @@ impl App {
         }
 
         let report = &plan.report;
+        let mut notes: Vec<ImportNote> = report
+            .notes
+            .iter()
+            .map(|note| ImportNote {
+                code: note.code.to_owned(),
+                count: count(note.count),
+                detail: note.detail.clone(),
+            })
+            .collect();
+        let differ = self.gains_that_differ()?;
+        if !differ.is_empty() {
+            notes.push(ImportNote {
+                code: "import.gains_differ".to_owned(),
+                count: count(differ.len() as u64),
+                detail: differ
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            });
+            notes.sort_by(|a, b| a.code.cmp(&b.code));
+        }
         Ok(ImportReport {
             source,
             format: report.format.as_str().to_owned(),
@@ -175,17 +223,32 @@ impl App {
             schedules: count(report.schedules),
             budgets: count(report.budgets),
             prices: count(report.prices),
+            lots: count(report.lots),
             balances_checked: count(accounts.len() as u64),
-            notes: report
-                .notes
-                .iter()
-                .map(|note| ImportNote {
-                    code: note.code.to_owned(),
-                    count: count(note.count),
-                    detail: note.detail.clone(),
-                })
-                .collect(),
+            notes,
         })
+    }
+
+    /// The sales whose gain GnuCash posted differs from the gain the lots work out, each in
+    /// words: what it was, when, and both figures. A gain posted on its own counts for the sale
+    /// it was joined to, and one posted inside a sale for that sale.
+    fn gains_that_differ(&self) -> Result<Vec<String>, AppError> {
+        let worked = self.worked_out()?;
+        let read = self.store.read();
+        let mut differ = Vec::new();
+        for differs in self.gains_differing(&worked)? {
+            let scale = read
+                .commodity(differs.currency)?
+                .map_or(books_domain::Scale::ZERO, |found| found.scale);
+            differ.push(format!(
+                "{} on {}: posted {}, worked out {}",
+                differs.description,
+                differs.date,
+                Amount::from_minor(differs.posted).to_decimal(scale),
+                Amount::from_minor(differs.worked).to_decimal(scale),
+            ));
+        }
+        Ok(differ)
     }
 }
 

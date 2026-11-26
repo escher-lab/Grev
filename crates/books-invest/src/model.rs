@@ -57,6 +57,29 @@ pub struct Leg {
     pub value: i64,
 }
 
+/// What a transaction is, where its shape alone would not say.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum EventKind {
+    /// Read by its shape: shares in at a cost, shares out, the same shares moved, or cost alone.
+    /// Shares in or out with no value, where some are held, are a split.
+    #[default]
+    Plain,
+    /// A gain posted on its own for a sale elsewhere, as GnuCash posts them. The sale has the
+    /// lots already, so it changes none of them.
+    PostedGain,
+    /// A split or a reverse split: each lot's shares times new over old, its cost and date kept.
+    /// Without a ratio, the shares held before and after give it. Money that came out of the
+    /// account besides is cash in lieu of a fraction, sold from the newest lot.
+    Split { ratio: Option<(i64, i64)> },
+    /// Old shares given up for new shares of another security: every lot passes, dates and
+    /// cost, and any money received besides is a sale of a part of them.
+    Merger,
+    /// New shares of another security received while keeping the old: a part of each lot's cost
+    /// passes to the new shares, which keep the lot's date. The part is the portion given, or
+    /// else the value that left the old shares' account.
+    SpinOff { portion: Option<(i64, i64)> },
+}
+
 /// A transaction that touches an account holding a security, with all its splits.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Event {
@@ -65,6 +88,7 @@ pub struct Event {
     /// The currency every leg's value is counted in.
     pub currency: CommodityId,
     pub legs: Vec<Leg>,
+    pub kind: EventKind,
 }
 
 /// Everything the lots are worked out from.

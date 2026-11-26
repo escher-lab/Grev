@@ -239,6 +239,32 @@ pub(crate) enum Special {
     OpeningCash,
     /// The cash accounts' balance on the last of the dates.
     ClosingCash,
+    /// Gains on investments sold that no account was posted with, worked out from the lots:
+    /// over the dates, or for a balance, up to its date.
+    InvestmentGains,
+    /// What the investments held have gained beyond what they cost, converted into the
+    /// report's currency, less the gains taken when they were sold.
+    UnrealizedInvestments,
+    /// What money in other currencies gained or lost as rates moved, kept or spent: the
+    /// accounts that hold or owe it, at the rate on the date, less what they came to as each
+    /// transaction was converted on its own.
+    CurrencyGains,
+    /// What rates did to the cash accounts kept in other currencies over the dates.
+    ExchangeEffect,
+}
+
+impl Special {
+    /// Whether the line shows only where it has something, being about investments or other
+    /// currencies a book may not hold.
+    pub(crate) fn only_when_some(self) -> bool {
+        matches!(
+            self,
+            Special::InvestmentGains
+                | Special::UnrealizedInvestments
+                | Special::CurrencyGains
+                | Special::ExchangeEffect
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]

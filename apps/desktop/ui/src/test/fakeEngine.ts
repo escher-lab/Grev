@@ -77,6 +77,7 @@ function account(
     hasChildren: false,
     balance,
     total: balance,
+    worth: null,
     ...extra,
   };
 }
@@ -273,6 +274,8 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
         valueCurrency: null,
         price: null,
         trade: null,
+        marked: false,
+        converted: null,
       });
     }
   }
@@ -288,12 +291,19 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
         words.every((word) => row.description.toLowerCase().includes(word)),
     )
     .map((row, index) => ({ ...row, index }));
+  // Asked for another currency, each row is shown in it too: here at a made-up 1.08.
+  const into = query.currency;
+  const converting = into !== undefined && found.commodity.code !== into;
+  const inUsd = (amount: bigint) => canonical((amount * 108n) / 100n, 2);
+  const shownRows = converting
+    ? kept.map((row) => ({ ...row, converted: inUsd(minor(row.amount)) }))
+    : kept;
   return {
     account: found,
     totalCount: rows.length,
     matchCount: kept.length,
     offset: query.offset,
-    rows: kept.slice(query.offset, query.offset + query.limit),
+    rows: shownRows.slice(query.offset, query.offset + query.limit),
     balance: canonical(balance, 2),
     cleared: canonical(cleared, 2),
     reconciled: canonical(reconciled, 2),
@@ -301,6 +311,15 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
     waiting: 0,
     subaccounts: query.subaccounts,
     with: query.with.map(refOf),
+    converted: converting
+      ? {
+          currency: USD,
+          sum: inUsd(kept.reduce((sum, row) => sum + minor(row.amount), 0n)),
+          balance: inUsd(balance),
+          on: query.on ?? "2026-11-21",
+          missing: null,
+        }
+      : null,
   };
 }
 
@@ -404,6 +423,8 @@ function viewOf(transaction: FakeTransaction): TransactionView {
       state: split.state,
     })),
     documents: [],
+    trade: null,
+    marked: false,
   };
 }
 
@@ -422,9 +443,10 @@ export const IMPORTED: ImportOutcome["report"] = {
   schedules: 0,
   budgets: 0,
   prices: 12,
+  lots: 3,
   balancesChecked: 9,
   notes: [
-    { code: "import.lots", count: 3, detail: "" },
+    { code: "import.gains_joined", count: 2, detail: "" },
     { code: "import.imbalance", count: 1, detail: "Gift" },
   ],
 };
@@ -466,6 +488,8 @@ export function fakeEngine(
     budgets?: boolean;
     /** Whether the chart has a brokerage holding a made-up share, with its trades. */
     investing?: boolean;
+    /** Whether the share's register also holds a spin-off typed by hand, not yet marked. */
+    typedTrade?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -480,7 +504,7 @@ export function fakeEngine(
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
   const invest = fakeInvest(USD, EUR);
-  const trading = fakeTrades(USD);
+  const trading = fakeTrades(USD, { typed: options.typedTrade === true });
   const chart = (): AccountsView =>
     options.investing
       ? { ...ACCOUNTS, accounts: [...ACCOUNTS.accounts, ...trading.accounts(USD)] }
@@ -489,6 +513,8 @@ export function fakeEngine(
     waitingLines: inbox.waiting(),
     documentsToReview: documents.waiting(),
     dueSchedules: schedules.dueToAsk(),
+    investments: options.investing ? { value: "3802.00", valueBefore: "0.00" } : null,
+    investmentAttention: options.investing ? 1 : 0,
   }));
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
@@ -826,12 +852,17 @@ export function fakeEngine(
             waiting: inbox.waiting(query.account),
           };
         }
-        case "transaction":
+        case "transaction": {
+          const typed = trading.transaction(query.id);
+          if (typed) {
+            return { type: "transaction", ...typed };
+          }
           return {
             type: "transaction",
             ...viewOf(find(query.id)),
             documents: documents.ofTransaction(query.id),
           };
+        }
         case "suggest": {
           const typed = query.text.toLowerCase();
           const latest = new Map<string, FakeTransaction>();
@@ -843,6 +874,9 @@ export function fakeEngine(
           return { type: "suggest", transactions: [...latest.values()].map(viewOf) };
         }
         case "transactionHistory":
+          if (trading.transaction(query.id)) {
+            return { type: "transactionHistory", entries: [] };
+          }
           return { type: "transactionHistory", ...transactionHistory(query.id) };
         case "reconcile": {
           const view = reconcileOf(transactions, reconciliations, query.account, query.statement);

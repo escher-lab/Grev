@@ -1,6 +1,7 @@
 //! Reports: statements defined as data, worked out from the kept monthly totals or, under a
 //! filter, from each account's transactions as its own register reads them.
 
+mod converted;
 mod definitions;
 mod explore;
 mod figures;

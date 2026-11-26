@@ -40,6 +40,9 @@ export function RegisterScreen() {
   const scope: RegisterScope = {
     subaccounts: search.sub === 1,
     withAccounts: search.with ?? "",
+    // A converted figure opens its rows in the report's currency too.
+    ...(search.in ? { currency: search.in } : {}),
+    ...(search.in && search.on ? { on: search.on } : {}),
   };
   const summary = useRegisterSummary(accountId, filter, scope);
   const tableRef = useRef<RegisterTableHandle>(null);
@@ -223,6 +226,7 @@ export function RegisterScreen() {
                   />
                 </div>
               )}
+              {view.converted && <ConvertedTiles view={view} />}
 
               <div className="control-strip">
                 <input
@@ -250,6 +254,7 @@ export function RegisterScreen() {
                 </span>
                 {!view.account.placeholder &&
                   !sub &&
+                  !view.converted &&
                   (trading ? (
                     <button
                       type="button"
@@ -295,6 +300,50 @@ export function RegisterScreen() {
         onClose={() => setTrade(null)}
         onDone={setAnnouncement}
       />
+    </>
+  );
+}
+
+/**
+ * What the rows come to in the currency of the report that opened them: those shown, each
+ * converted on its own date, and the account's balance at the rate on the report's date.
+ */
+function ConvertedTiles({ view }: { view: RegisterView }) {
+  const t = useT();
+  const converted = view.converted;
+  if (!converted) {
+    return null;
+  }
+  const locale = readerLocale();
+  const code = converted.currency.code;
+  return (
+    <>
+      <div className="tiles tiles-fit">
+        {converted.sum !== null && (
+          <Tile
+            label={t("register.tile.inRows", { code })}
+            amount={converted.sum}
+            commodity={converted.currency}
+            note={t("register.tile.inRowsSub")}
+          />
+        )}
+        {converted.balance !== null && (
+          <Tile
+            label={t("register.tile.inBalance", { code })}
+            amount={converted.balance}
+            commodity={converted.currency}
+            note={t("register.tile.inBalanceSub", { date: formatDate(converted.on, locale) })}
+          />
+        )}
+      </div>
+      {converted.missing !== null && (
+        <p className="register-waiting">
+          <span className="status status-warning">
+            <Icon name="warning" size={18} />
+            {t("register.noRate", { code, date: formatDate(converted.missing, locale) })}
+          </span>
+        </p>
+      )}
     </>
   );
 }

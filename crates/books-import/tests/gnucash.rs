@@ -152,7 +152,7 @@ fn an_xml_book_is_read_whole_except_for_templates() {
     let left = &book.left_behind;
     // Read whole, for the plan to bring across where it can.
     assert_eq!((book.schedules.len(), book.templates.len()), (1, 1));
-    assert_eq!((book.budgets.len(), left.lots), (1, 1));
+    assert_eq!((book.budgets.len(), book.lots.len()), (1, 1));
     assert_eq!(left.business.get("Customer"), Some(&1));
 }
 
@@ -351,7 +351,6 @@ fn everything_adjusted_or_left_behind_is_in_the_report() {
             ("import.commodity_renamed", 1),
             ("import.imbalance", 1),
             ("import.inexact_amount", 1),
-            ("import.lots", 1),
             ("import.orphan_account", 1),
             ("import.placeholder_cleared", 1),
             ("import.quantity_aligned", 1),
@@ -1039,4 +1038,266 @@ fn a_sqlite_book_s_prices_keep_one_a_day_from_each_source_and_skip_what_cannot_b
         .find(|note| note.code == "import.price_skipped")
         .unwrap();
     assert_eq!(skipped.count, 3);
+}
+
+// ---------------------------------------------------------------------------------------
+// Lots and gains
+// ---------------------------------------------------------------------------------------
+
+fn investing_fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/investments.gnucash")
+}
+
+/// Each lot choice as the sale's split, its shares and the purchase it takes from.
+fn choices(plan: &ImportPlan) -> Vec<(Uuid, i64, Uuid)> {
+    plan.lot_choices
+        .iter()
+        .map(|choice| {
+            (
+                choice.split.as_uuid(),
+                choice.quantity,
+                choice.lot_split.as_uuid(),
+            )
+        })
+        .collect()
+}
+
+/// Each planned account setting as its guid, its method and its role.
+fn settings(plan: &ImportPlan) -> Vec<(Uuid, Option<&'static str>, &'static str)> {
+    plan.investing
+        .iter()
+        .map(|setting| (setting.account.as_uuid(), setting.cost_basis, setting.role))
+        .collect()
+}
+
+#[test]
+fn an_xml_book_s_lots_and_the_links_between_sales_and_gains_are_read() {
+    let book = gnucash::read(&investing_fixture()).unwrap();
+
+    let lots: Vec<(&str, &str, bool)> = book
+        .lots
+        .iter()
+        .map(|lot| (lot.guid.as_str(), lot.account.as_str(), lot.titled))
+        .collect();
+    assert_eq!(
+        lots,
+        [
+            (
+                "d5000000000000000000000000000001",
+                "a5000000000000000000000000000003",
+                true
+            ),
+            (
+                "d5000000000000000000000000000002",
+                "a5000000000000000000000000000003",
+                false
+            ),
+            (
+                "d5000000000000000000000000000003",
+                "a5000000000000000000000000000004",
+                false
+            ),
+            (
+                "d5000000000000000000000000000004",
+                "a5000000000000000000000000000004",
+                true
+            ),
+        ]
+    );
+    let split = |guid: &str| {
+        book.transactions
+            .iter()
+            .flat_map(|transaction| &transaction.splits)
+            .find(|split| split.guid == guid)
+            .unwrap()
+    };
+    assert_eq!(
+        split("f5000000000000000000000000000402").lot.as_deref(),
+        Some("d5000000000000000000000000000002")
+    );
+    assert_eq!(split("f5000000000000000000000000000403").lot, None);
+    // A gain posted on its own, and one posted inside its sale.
+    assert_eq!(
+        split("f5000000000000000000000000000501")
+            .gains_source
+            .as_deref(),
+        Some("f5000000000000000000000000000401")
+    );
+    assert_eq!(
+        split("f5000000000000000000000000000902")
+            .gains_source
+            .as_deref(),
+        Some("f5000000000000000000000000000901")
+    );
+    assert_eq!(split("f5000000000000000000000000000401").gains_source, None);
+}
+
+#[test]
+fn gnucash_s_lots_become_the_lots_each_sale_chose_and_its_gains_join_their_sales() {
+    let plan = planned(&investing_fixture());
+
+    // The sale cut across two lots takes ten shares from the first and five from the
+    // second; the fund's sale takes the lot bought second, as GnuCash's lot says.
+    assert_eq!(
+        choices(&plan),
+        [
+            (
+                guid("f5000000000000000000000000000401"),
+                10_0000,
+                guid("f5000000000000000000000000000201")
+            ),
+            (
+                guid("f5000000000000000000000000000402"),
+                5_0000,
+                guid("f5000000000000000000000000000301")
+            ),
+            (
+                guid("f5000000000000000000000000000901"),
+                5_000,
+                guid("f5000000000000000000000000000801")
+            ),
+        ]
+    );
+    for choice in &plan.lot_choices {
+        let sale = plan
+            .transactions
+            .iter()
+            .find(|(transaction, _)| {
+                transaction
+                    .splits
+                    .iter()
+                    .any(|split| split.id == choice.split)
+            })
+            .unwrap();
+        assert_eq!(choice.txn, sale.0.id, "each choice belongs to its sale");
+    }
+
+    // Each gains transaction posted on its own is marked and joined to its sale; the gain
+    // inside the fund's sale needs no mark.
+    let sale = guid("e5000000000000000000000000000004");
+    let marks: Vec<(Uuid, &str, String)> = plan
+        .marks
+        .iter()
+        .map(|mark| (mark.txn.as_uuid(), mark.kind, mark.details.clone()))
+        .collect();
+    let joined = format!(r#"{{"sale":"{sale}"}}"#);
+    assert_eq!(
+        marks,
+        [
+            (
+                guid("e5000000000000000000000000000005"),
+                "gain",
+                joined.clone()
+            ),
+            (guid("e5000000000000000000000000000006"), "gain", joined),
+        ]
+    );
+
+    // The accounts with lots choose them; both income accounts gains went to receive gains,
+    // the orphaned gains account included. The trading account is neither.
+    assert_eq!(
+        settings(&plan),
+        [
+            (guid("a5000000000000000000000000000003"), Some("chosen"), ""),
+            (guid("a5000000000000000000000000000004"), Some("chosen"), ""),
+            (guid("a5000000000000000000000000000012"), None, "gains"),
+            (guid("a5000000000000000000000000000013"), None, "gains"),
+        ]
+    );
+
+    assert_eq!(plan.report.lots, 4);
+    assert_eq!(note(&plan, "import.lot_titles"), 2);
+    assert_eq!(note(&plan, "import.gains_joined"), 2);
+    assert_eq!(
+        note(&plan, "import.lots"),
+        0,
+        "lots are no longer left behind"
+    );
+}
+
+#[test]
+fn a_sqlite_book_s_lots_and_gains_come_across_as_an_xml_book_s_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("investing.gnucash");
+    sqlite_book(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE lots (guid text(32) PRIMARY KEY NOT NULL, account_guid text(32),
+                           is_closed integer NOT NULL);
+        INSERT INTO commodities VALUES
+          ('c1000000000000000000000000000002', 'LSE', 'NWT', 'Northwind Tools (made up)',
+           'XX0000000001', 100, 0, '', '');
+        INSERT INTO accounts VALUES
+          ('a1000000000000000000000000000003', 'Brokerage', 'BANK', 'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000000', '', '', 0, 0),
+          ('a1000000000000000000000000000004', 'NWT', 'STOCK', 'c1000000000000000000000000000002', 100, 0, 'a1000000000000000000000000000003', '', '', 0, 0),
+          ('a1000000000000000000000000000005', 'Capital gains', 'INCOME', 'c1000000000000000000000000000001', 100, 0, 'a1000000000000000000000000000000', '', '', 0, 0);
+        INSERT INTO transactions VALUES
+          ('e1000000000000000000000000000003', 'c1000000000000000000000000000001', '', '2026-03-02 10:59:00', '2026-03-02 12:00:00', 'Bought NWT'),
+          ('e1000000000000000000000000000004', 'c1000000000000000000000000000001', '', '2026-03-03 10:59:00', '2026-03-03 12:00:00', 'Bought NWT'),
+          ('e1000000000000000000000000000005', 'c1000000000000000000000000000001', '', '2026-04-01 10:59:00', '2026-04-01 12:00:00', 'Sold NWT'),
+          ('e1000000000000000000000000000006', 'c1000000000000000000000000000001', '', '2026-04-01 10:59:00', '2026-04-01 12:00:01', 'Realized Gain/Loss');
+        INSERT INTO splits VALUES
+          ('f1000000000000000000000000000031', 'e1000000000000000000000000000003', 'a1000000000000000000000000000004', '', 'Buy', 'n', NULL, 100000, 100, 1000, 100, 'd1000000000000000000000000000001'),
+          ('f1000000000000000000000000000032', 'e1000000000000000000000000000003', 'a1000000000000000000000000000003', '', '', 'n', NULL, -100000, 100, -100000, 100, NULL),
+          ('f1000000000000000000000000000041', 'e1000000000000000000000000000004', 'a1000000000000000000000000000004', '', 'Buy', 'n', NULL, 120000, 100, 1000, 100, 'd1000000000000000000000000000001'),
+          ('f1000000000000000000000000000042', 'e1000000000000000000000000000004', 'a1000000000000000000000000000003', '', '', 'n', NULL, -120000, 100, -120000, 100, NULL),
+          ('f1000000000000000000000000000051', 'e1000000000000000000000000000005', 'a1000000000000000000000000000004', '', 'Sell', 'n', NULL, -225000, 100, -1500, 100, 'd1000000000000000000000000000001'),
+          ('f1000000000000000000000000000052', 'e1000000000000000000000000000005', 'a1000000000000000000000000000003', '', '', 'n', NULL, 225000, 100, 225000, 100, NULL),
+          ('f1000000000000000000000000000061', 'e1000000000000000000000000000006', 'a1000000000000000000000000000004', '', '', 'n', NULL, 65000, 100, 0, 100, 'd1000000000000000000000000000001'),
+          ('f1000000000000000000000000000062', 'e1000000000000000000000000000006', 'a1000000000000000000000000000005', '', '', 'n', NULL, -65000, 100, -65000, 100, NULL);
+        INSERT INTO lots VALUES ('d1000000000000000000000000000001', 'a1000000000000000000000000000004', 0);
+        INSERT INTO slots (obj_guid, name, slot_type, string_val, guid_val) VALUES
+          ('d1000000000000000000000000000001', 'title', 4, 'Spring purchases', NULL),
+          ('f1000000000000000000000000000051', 'gains-split', 5, NULL, 'f1000000000000000000000000000061'),
+          ('f1000000000000000000000000000061', 'gains-source', 5, NULL, 'f1000000000000000000000000000051');
+        "#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let book = gnucash::read(&path).unwrap();
+    assert_eq!(book.lots.len(), 1);
+    assert!(book.lots[0].titled);
+    assert_eq!(book.lots[0].account, "a1000000000000000000000000000004");
+
+    let plan = planned(&path);
+    // One lot of two purchases: the sale takes the older first.
+    assert_eq!(
+        choices(&plan),
+        [
+            (
+                guid("f1000000000000000000000000000051"),
+                10_00,
+                guid("f1000000000000000000000000000031")
+            ),
+            (
+                guid("f1000000000000000000000000000051"),
+                5_00,
+                guid("f1000000000000000000000000000041")
+            ),
+        ]
+    );
+    assert_eq!(plan.marks.len(), 1);
+    assert_eq!(
+        plan.marks[0].txn.as_uuid(),
+        guid("e1000000000000000000000000000006")
+    );
+    assert_eq!(
+        plan.marks[0].details,
+        format!(
+            r#"{{"sale":"{}"}}"#,
+            guid("e1000000000000000000000000000005")
+        )
+    );
+    assert_eq!(
+        settings(&plan),
+        [
+            (guid("a1000000000000000000000000000004"), Some("chosen"), ""),
+            (guid("a1000000000000000000000000000005"), None, "gains"),
+        ]
+    );
+    assert_eq!(plan.report.lots, 1);
+    assert_eq!(note(&plan, "import.lot_titles"), 1);
+    assert_eq!(note(&plan, "import.gains_joined"), 1);
 }

@@ -18,9 +18,9 @@ use books_domain::commodity::known_currency;
 use books_domain::recurrence::End;
 use books_domain::{
     Account, AccountId, AccountKind, Amount, BudgetAmountId, BudgetId, BudgetLineId, BudgetPeriod,
-    Commodity, CommodityId, CommodityKind, Date, Listing, MonthDay, Periods, Price, PriceId,
-    PriceSource, ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId, Split,
-    SplitId, Transaction, TransactionId, Weekend,
+    Commodity, CommodityId, CommodityKind, Date, Listing, LotChoiceId, MonthDay, Periods, Price,
+    PriceId, PriceSource, ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId,
+    Split, SplitId, Transaction, TransactionId, Weekend,
 };
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
@@ -55,7 +55,43 @@ pub struct ImportPlan {
     pub budgets: Vec<PlannedBudget>,
     /// The price database: one price a day from each source for each commodity and currency.
     pub prices: Vec<PlannedPrice>,
+    /// What some transactions are, as a trade's mark: each gain GnuCash posted on its own,
+    /// joined to its sale.
+    pub marks: Vec<PlannedMark>,
+    /// The lots each sale took, from GnuCash's lots.
+    pub lot_choices: Vec<PlannedLotChoice>,
+    /// How accounts work out cost, and which receive gains.
+    pub investing: Vec<PlannedInvesting>,
     pub report: ImportReport,
+}
+
+/// What a transaction is, as a trade's mark: its kind, and its details as JSON.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedMark {
+    pub txn: TransactionId,
+    pub kind: &'static str,
+    pub details: String,
+}
+
+/// Shares a sale took from one lot, by the split that bought it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedLotChoice {
+    pub id: LotChoiceId,
+    pub txn: TransactionId,
+    /// The sale's split of shares.
+    pub split: SplitId,
+    pub lot_split: SplitId,
+    pub quantity: i64,
+}
+
+/// How an account works out cost, where it chooses its lots, and whether it receives gains.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlannedInvesting {
+    pub account: AccountId,
+    /// `chosen`, or `None` to take the book's.
+    pub cost_basis: Option<&'static str>,
+    /// `gains`, or nothing.
+    pub role: &'static str,
 }
 
 /// A price from GnuCash's price database, as one of this book's.
@@ -135,6 +171,8 @@ pub struct ImportReport {
     pub schedules: u64,
     pub budgets: u64,
     pub prices: u64,
+    /// GnuCash's lots, brought across as the lots each sale chose.
+    pub lots: u64,
     pub notes: Vec<ImportNote>,
 }
 
@@ -169,6 +207,7 @@ pub fn plan(
         account_ids: HashMap::new(),
         imbalance_accounts: HashMap::new(),
         closing: Vec::new(),
+        split_info: HashMap::new(),
     };
 
     planner.plan_commodities(book);
@@ -178,6 +217,7 @@ pub fn plan(
     let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
     let schedules = planner.plan_schedules(book);
     let budgets = planner.plan_budgets(book);
+    let investing = planner.plan_investing(book);
     planner.clear_busy_placeholders(&balances);
     planner.note_left_behind(book);
 
@@ -194,6 +234,7 @@ pub fn plan(
         schedules: schedules.len() as u64,
         budgets: budgets.len() as u64,
         prices: prices.len() as u64,
+        lots: investing.lots,
         notes: planner.notes.finish(),
     };
     Ok(ImportPlan {
@@ -207,8 +248,31 @@ pub fn plan(
         schedules,
         budgets,
         prices,
+        marks: investing.marks,
+        lot_choices: investing.choices,
+        investing: investing.settings,
         report,
     })
+}
+
+/// Where one of GnuCash's splits went: its split and transaction here, its account, its shares
+/// or amount, and when it happened, to put a lot's splits in order.
+#[derive(Clone, Copy, Debug)]
+struct SplitInfo {
+    split: SplitId,
+    txn: TransactionId,
+    account: AccountId,
+    quantity: i64,
+    order: (Date, Timestamp, usize, usize),
+}
+
+/// What the investing part of a book plans.
+struct Investing {
+    marks: Vec<PlannedMark>,
+    choices: Vec<PlannedLotChoice>,
+    settings: Vec<PlannedInvesting>,
+    /// The lots that held any split; an empty one brings nothing across.
+    lots: u64,
 }
 
 struct CommodityDraft {
@@ -251,6 +315,8 @@ struct Planner<'a> {
     imbalance_accounts: HashMap<usize, AccountId>,
     /// The transactions GnuCash marked as closing entries.
     closing: Vec<TransactionId>,
+    /// Where each of GnuCash's splits went, by its guid.
+    split_info: HashMap<String, SplitInfo>,
 }
 
 impl Planner<'_> {
@@ -789,10 +855,25 @@ impl Planner<'_> {
         let mut balances: HashMap<AccountId, i64> = HashMap::new();
         let mut split_count = 0_u64;
 
-        for source in &book.transactions {
+        for (at, source) in book.transactions.iter().enumerate() {
             let Some(transaction) = self.plan_transaction(source, now)? else {
                 continue;
             };
+            let entered = source.entered.unwrap_or(now);
+            for (position, (from, split)) in
+                source.splits.iter().zip(&transaction.splits).enumerate()
+            {
+                self.split_info.insert(
+                    from.guid.clone(),
+                    SplitInfo {
+                        split: split.id,
+                        txn: transaction.id,
+                        account: split.account,
+                        quantity: split.quantity.minor(),
+                        order: (transaction.post_date, entered, at, position),
+                    },
+                );
+            }
             for split in &transaction.splits {
                 let balance = balances.entry(split.account).or_default();
                 *balance = balance.checked_add(split.quantity.minor()).ok_or_else(|| {
@@ -1239,9 +1320,156 @@ impl Planner<'_> {
         ))
     }
 
+    // -----------------------------------------------------------------------------------
+    // Lots and gains
+    // -----------------------------------------------------------------------------------
+
+    /// What the book's lots and posted gains become: each gain GnuCash posted on its own,
+    /// marked and joined to its sale; each lot's sales choosing its purchases, the oldest
+    /// first within the lot; the accounts with lots choosing them; and the income accounts
+    /// gains were posted to marked as receiving gains.
+    fn plan_investing(&mut self, book: &GnuCashBook) -> Investing {
+        let kinds: HashMap<AccountId, AccountKind> = self
+            .drafts
+            .iter()
+            .map(|draft| (draft.account.id, draft.account.kind))
+            .collect();
+        let holds: HashMap<AccountId, usize> = self.account_ids.values().copied().collect();
+        // Trading accounts hold the securities too, only to balance a trade's commodities.
+        let trading: HashSet<AccountId> = book
+            .accounts
+            .iter()
+            .filter(|account| account.account_type == "TRADING")
+            .filter_map(|account| self.account_ids.get(&account.guid).map(|(id, _)| *id))
+            .collect();
+
+        let mut marks = Vec::new();
+        let mut joined: HashSet<TransactionId> = HashSet::new();
+        let mut gains_accounts: Vec<AccountId> = Vec::new();
+        for source in &book.transactions {
+            for split in &source.splits {
+                let Some(sale) = split.gains_source.as_deref() else {
+                    continue;
+                };
+                let (Some(here), Some(sale)) =
+                    (self.split_info.get(&split.guid), self.split_info.get(sale))
+                else {
+                    continue;
+                };
+                // The gain is posted against an income account beside it.
+                for other in &source.splits {
+                    if let Some(info) = self.split_info.get(&other.guid)
+                        && info.split != here.split
+                        && kinds.get(&info.account) == Some(&AccountKind::Income)
+                        && !gains_accounts.contains(&info.account)
+                    {
+                        gains_accounts.push(info.account);
+                    }
+                }
+                if here.txn != sale.txn && joined.insert(here.txn) {
+                    marks.push(PlannedMark {
+                        txn: here.txn,
+                        kind: "gain",
+                        details: format!("{{\"sale\":\"{}\"}}", sale.txn),
+                    });
+                }
+            }
+        }
+
+        // Each transaction's splits, to tell shares moved from shares bought.
+        let mut by_txn: HashMap<TransactionId, Vec<SplitInfo>> = HashMap::new();
+        for info in self.split_info.values() {
+            by_txn.entry(info.txn).or_default().push(*info);
+        }
+        let moved_in = |info: &SplitInfo| {
+            let commodity = holds.get(&info.account);
+            by_txn.get(&info.txn).is_some_and(|splits| {
+                splits.iter().any(|other| {
+                    other.quantity < 0
+                        && other.account != info.account
+                        && !trading.contains(&other.account)
+                        && holds.get(&other.account) == commodity
+                })
+            })
+        };
+
+        let mut by_lot: HashMap<&str, Vec<SplitInfo>> = HashMap::new();
+        for source in &book.transactions {
+            for split in &source.splits {
+                if let (Some(lot), Some(info)) =
+                    (split.lot.as_deref(), self.split_info.get(&split.guid))
+                {
+                    by_lot.entry(lot).or_default().push(*info);
+                }
+            }
+        }
+        let mut choices = Vec::new();
+        let mut choosing: Vec<AccountId> = Vec::new();
+        let mut lots = 0;
+        for lot in &book.lots {
+            let Some(splits) = by_lot.get_mut(lot.guid.as_str()) else {
+                continue;
+            };
+            lots += 1;
+            splits.sort_by_key(|info| info.order);
+            let mut purchases: Vec<(SplitId, i64)> = splits
+                .iter()
+                .filter(|info| info.quantity > 0 && !moved_in(info))
+                .map(|info| (info.split, info.quantity))
+                .collect();
+            for sale in splits.iter().filter(|info| info.quantity < 0) {
+                let mut wanted = -sale.quantity;
+                for (purchase, left) in &mut purchases {
+                    if wanted == 0 {
+                        break;
+                    }
+                    let taking = (*left).min(wanted);
+                    if taking <= 0 {
+                        continue;
+                    }
+                    *left -= taking;
+                    wanted -= taking;
+                    choices.push(PlannedLotChoice {
+                        id: LotChoiceId::from_uuid(self.ids.fresh()),
+                        txn: sale.txn,
+                        split: sale.split,
+                        lot_split: *purchase,
+                        quantity: taking,
+                    });
+                    if !choosing.contains(&sale.account) {
+                        choosing.push(sale.account);
+                    }
+                }
+            }
+        }
+
+        let mut settings: Vec<PlannedInvesting> = choosing
+            .into_iter()
+            .map(|account| PlannedInvesting {
+                account,
+                cost_basis: Some("chosen"),
+                role: "",
+            })
+            .collect();
+        settings.extend(gains_accounts.into_iter().map(|account| PlannedInvesting {
+            account,
+            cost_basis: None,
+            role: "gains",
+        }));
+
+        let titled = book.lots.iter().filter(|lot| lot.titled).count() as u64;
+        self.notes.count("import.lot_titles", titled);
+        self.notes.count("import.gains_joined", joined.len() as u64);
+        Investing {
+            marks,
+            choices,
+            settings,
+            lots,
+        }
+    }
+
     fn note_left_behind(&mut self, book: &GnuCashBook) {
         let left = &book.left_behind;
-        self.notes.count("import.lots", left.lots);
         let business: u64 = left.business.values().sum();
         if business > 0 {
             let detail = left

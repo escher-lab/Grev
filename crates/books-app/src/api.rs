@@ -125,6 +125,9 @@ pub enum Command {
     /// Enter a trade: a purchase, a sale, a dividend and the like, as one balanced transaction
     /// marked with its kind.
     EnterTrade(Box<TradeInput>),
+    /// Says what a transaction typed or brought in is: a split, a merger, a spin-off or a move
+    /// of shares, or nothing in particular.
+    MarkTrade(MarkTrade),
     /// Change a trade entered as one, as it would be entered now.
     EditTrade(Box<EditTrade>),
     /// Set how the book works out cost, and the tax rules it follows.
@@ -355,6 +358,7 @@ pub enum CommandResult {
     PricesImported(Counted),
     /// The trade's transaction.
     TradeEntered(Created),
+    TradeMarked(Created),
     TradeEdited(Created),
     InvestmentSettingsSet(InvestmentSettingsInput),
     AccountInvestingSet(AccountInvestingInput),
@@ -494,6 +498,13 @@ pub enum Query {
     Lots(LotsQuery),
     /// How the book and each account work out cost, and the tax rules.
     InvestmentSettings,
+    /// The Investments screen: every holding on a day, with what it cost and is worth, the
+    /// year's gains, income and returns, and what needs looking at.
+    Investments(InvestmentsQuery),
+    /// One security's page: what is held of it, its prices, lots, sales, trades and returns.
+    SecurityPage(SecurityPageQuery),
+    /// The returns of one account, one security, or every holding, over each period.
+    Performance(PerformanceQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -517,6 +528,16 @@ pub struct RegisterQuery {
     /// Only transactions that also touch one of these accounts, by id or by path.
     #[serde(default)]
     pub with: Vec<String>,
+    /// A currency, by code, to show each row in besides its own, converted on its own date as
+    /// a report converts it. Leave out for none.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// With `currency`: the day the balance is converted on, at the price and rate that day, as
+    /// a report's balance on that day is. Leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -593,6 +614,9 @@ pub enum Answer {
     Holdings(HoldingsView),
     Lots(LotsView),
     InvestmentSettings(InvestmentSettingsView),
+    Investments(Box<InvestmentsView>),
+    SecurityPage(Box<SecurityPageView>),
+    Performance(PerformanceView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -624,6 +648,27 @@ pub struct RegisterView {
     pub subaccounts: bool,
     /// The accounts its transactions must also touch, when asked for.
     pub with: Vec<AccountRef>,
+    /// Where another currency was asked for and the account, or one below it shown with it,
+    /// holds another commodity: what the rows come to in it.
+    pub converted: Option<RegisterConverted>,
+}
+
+/// What a register's rows come to in another currency, as a report converts them.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterConverted {
+    pub currency: CommodityView,
+    /// The rows the filter keeps, each converted on its own date, added up and signed the way
+    /// a person reads the account: what a report's figure over their dates shows. `None` where
+    /// a row had no rate.
+    pub sum: Option<String>,
+    /// The account's balance at the end of `on`, with the accounts below it where they are
+    /// shown, at the price and rate that day, signed the way a person reads it: what a report's
+    /// balance on that day shows. `None` where there is no price or rate so early.
+    pub balance: Option<String>,
+    pub on: String,
+    /// The first date that had no rate or price, where any did not.
+    pub missing: Option<String>,
 }
 
 /// One transaction as an account's register shows it.
@@ -661,8 +706,16 @@ pub struct RegisterRow {
     /// For an account holding a security: the price of one share, as the trade gave it, or
     /// else the value over the shares.
     pub price: Option<String>,
-    /// For an account holding a security: what kind of trade the transaction was entered as.
+    /// For an account holding a security: what kind of trade the transaction was entered or
+    /// marked as.
     pub trade: Option<TradeKind>,
+    /// Whether it was marked as that trade after being typed or brought in, rather than entered
+    /// as one: it opens as a transaction, not as a trade.
+    pub marked: bool,
+    /// Where another currency was asked for: what the transaction did to the account in it,
+    /// converted on its own date, debits positive. `None` where there was no rate, or nothing
+    /// was asked.
+    pub converted: Option<String>,
 }
 
 /// Where the money in a register row came from or went.
@@ -714,6 +767,11 @@ pub struct TransactionView {
     pub simple: bool,
     /// The documents linked to it, in the order they were linked.
     pub documents: Vec<DocumentSummary>,
+    /// What kind of trade it was entered or marked as.
+    pub trade: Option<TradeKind>,
+    /// Whether it was marked as that trade after being typed or brought in: only then can
+    /// marking change what it was.
+    pub marked: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -928,9 +986,14 @@ pub struct AccountView {
     /// The balance including every sub-account, or `null` when some sub-account holds a
     /// different commodity and the figures cannot simply be added.
     pub total: Option<String>,
+    /// Where it, or an account below it, holds another commodity than the book's: its balance
+    /// with every sub-account in the book's currency, at today's prices and rates, signed as
+    /// `balance` is. `null` where nothing needs converting, or a price or rate is missing.
+    pub worth: Option<String>,
 }
 
-/// The book's headline figures, in its base currency.
+/// The book's headline figures, in its base currency, accounts in other commodities converted
+/// at today's prices and rates.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
@@ -939,8 +1002,8 @@ pub struct Totals {
     pub liabilities: String,
     /// Assets less liabilities.
     pub net_worth: String,
-    /// How many asset and liability accounts with a balance hold some other commodity,
-    /// and so are left out of these figures until prices can convert them.
+    /// How many asset and liability accounts with a balance hold some other commodity with no
+    /// price or rate to convert by, and so are left out of these figures.
     pub accounts_left_out: u32,
 }
 
@@ -1053,6 +1116,8 @@ pub struct ImportReport {
     pub budgets: u32,
     /// Prices and exchange rates brought across from the price database.
     pub prices: u32,
+    /// GnuCash's lots, brought across as the lots each sale took.
+    pub lots: u32,
     /// How many accounts' balances were checked, once written, against the file.
     pub balances_checked: u32,
     pub notes: Vec<ImportNote>,
@@ -2532,6 +2597,12 @@ pub struct ReportQuery {
     /// For tax lines: each line by name, with the accounts it adds up.
     #[serde(default)]
     pub lines: Vec<TaxLineInput>,
+    /// The currency figures are in, by code. Leave out for the book's. An account in another
+    /// commodity is converted into it: a balance at the price and rate on its date, what moved
+    /// on each transaction's own date.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
     /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
     #[serde(default)]
     #[ts(optional)]
@@ -2551,8 +2622,11 @@ pub struct ReportView {
     pub today: String,
     /// The month and day the financial year starts on, as MM-DD.
     pub year_start: String,
-    /// Totals are in this currency; accounts in others are shown, and left out of them.
+    /// Every figure is in this currency, accounts in others converted into it, except an
+    /// account left out for want of a rate, which is shown in its own.
     pub currency: CommodityView,
+    /// Every currency the book keeps, which the report can be shown in: the report's first.
+    pub currencies: Vec<CommodityView>,
     pub columns: Vec<ReportColumn>,
     /// Sections, accounts, lines and totals, in order.
     pub rows: Vec<ReportRow>,
@@ -2664,8 +2738,12 @@ pub struct ReportRow {
     pub figures: Vec<Option<String>>,
     /// Where the rows behind its figures are.
     pub drill: Option<Drill>,
-    /// How many accounts below it hold another commodity and so are left out of its figures.
+    /// How many accounts below it are left out of its figures, for want of a rate, or for
+    /// being in another commodity where nothing is converted.
     pub left_out: u32,
+    /// Whether the account holds another commodity and its figures were converted into the
+    /// report's currency. An account in another commodity that was not shows its own.
+    pub converted: bool,
 }
 
 /// Where the rows behind a figure are.
@@ -2676,6 +2754,9 @@ pub enum Drill {
     Register(RegisterDrill),
     /// Another report, up to the column's last date.
     Report(ReportDrill),
+    /// The Investments screen, on the column's last date: the holdings, their lots and the
+    /// gains behind a figure worked out from them.
+    Investments,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -2707,8 +2788,11 @@ pub struct ReportTile {
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportNotes {
-    /// Accounts holding another commodity than the report's, which no total includes.
+    /// Accounts left out of every total: for want of a rate or price, or for holding another
+    /// commodity where nothing is converted.
     pub left_out: Vec<LeftOut>,
+    /// The commodities converted into the report's currency, besides it.
+    pub converted: Vec<CommodityView>,
     /// Whether closing entries fell in the dates and were left out.
     pub closing_left_out: bool,
     /// Filter terms that could not be understood, and were left out.
@@ -2722,6 +2806,8 @@ pub struct ReportNotes {
 pub struct LeftOut {
     pub commodity: CommodityView,
     pub accounts: u32,
+    /// The first date that had no rate or price to convert by, where converting was tried.
+    pub on: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2781,11 +2867,15 @@ pub struct ExploreQuery {
     /// would apply it.
     #[serde(default)]
     pub filter: String,
-    /// The currency the figures are in, by code. Leave out for the book's. Entries in others
-    /// are counted and left out.
+    /// The currency the figures are in, by code. Leave out for the book's. An entry in another
+    /// commodity is converted into it on its own date, as a report converts it.
     #[serde(default)]
     #[ts(optional)]
     pub currency: Option<String>,
+    /// Whether each entry stays in its own currency: then only those in `currency` are counted,
+    /// and the rest left out. A security's shares are always counted this way.
+    #[serde(default)]
+    pub own: bool,
     /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
     #[serde(default)]
     #[ts(optional)]
@@ -2808,6 +2898,9 @@ pub struct ExploreView {
     /// The accounts explored, each with the accounts below it; empty for every account.
     pub accounts: Vec<AccountRef>,
     pub currency: CommodityView,
+    /// Whether each entry stayed in its own currency, only those in `currency` counted;
+    /// otherwise every entry was converted into it.
+    pub own: bool,
     /// Every currency the explored accounts hold, the book's first.
     pub currencies: Vec<CommodityView>,
     /// The filter as applied.
@@ -2914,8 +3007,11 @@ pub struct ExploreDocument {
 pub struct ExploreNotes {
     /// How many entries the figures count.
     pub entries: u32,
-    /// Entries in other currencies than the figures', which none includes.
+    /// Entries in other currencies than the figures', which none includes: where each stays in
+    /// its own, or for want of a rate to convert by.
     pub left_out: Vec<EntriesLeftOut>,
+    /// The commodities converted into the figures' currency, besides it.
+    pub converted: Vec<CommodityView>,
     /// How many closing entries fell in the dates and were left out.
     pub closing_left_out: u32,
     /// Filter terms that could not be understood, and were left out.
@@ -2930,6 +3026,8 @@ pub struct ExploreNotes {
 pub struct EntriesLeftOut {
     pub commodity: CommodityView,
     pub entries: u32,
+    /// The first date that had no rate to convert by, where converting was tried.
+    pub on: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3292,8 +3390,19 @@ pub struct OverviewView {
     /// it. Only categories with spending are listed.
     pub categories: Vec<OverviewCategory>,
     pub attention: OverviewAttention,
+    /// What the holdings are worth, where the book holds securities.
+    pub investments: Option<OverviewInvestments>,
     /// Accounts in other currencies, left out of every figure here until prices come.
     pub left_out: Vec<LeftOut>,
+}
+
+/// What the holdings are worth today, and were the day before the financial year began, in the
+/// book's currency.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewInvestments {
+    pub value: String,
+    pub value_before: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3347,6 +3456,9 @@ pub struct OverviewAttention {
     pub due_schedules: u32,
     /// The accounts the budget plans for whose spending this period is over its plan.
     pub over_budget: Vec<OverBudget>,
+    /// Things on the Investments screen that need looking at: prices missing or old, and the
+    /// like.
+    pub investments: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3776,6 +3888,12 @@ pub enum TradeKind {
     Opening,
     /// Shares moved from one account to another, with their lots.
     Move,
+    /// A split or a reverse split, by a ratio of new shares for old.
+    Split,
+    /// Old shares exchanged for new shares of another security, and perhaps money.
+    Merger,
+    /// New shares of another security received while the old are kept.
+    SpinOff,
 }
 
 /// A trade as typed. Amounts are canonical decimal text: shares in the security's places,
@@ -3829,6 +3947,18 @@ pub struct TradeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub acquired: Option<String>,
+    /// For a split: how many new shares for how many old, as whole numbers: 2 for 1, or 1 for 5
+    /// in a reverse split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ratio_new: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ratio_old: Option<String>,
+    /// For a spin-off: the percentage of what the shares cost that passes to the new shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cost_share: Option<String>,
     /// For a sale from an account that chooses its lots: how many shares from which lots.
     #[serde(default)]
     pub lots: Vec<LotChoiceInput>,
@@ -3839,6 +3969,369 @@ pub struct TradeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub memo: Option<String>,
+}
+
+/// Says what a transaction typed or brought in is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkTrade {
+    /// The transaction.
+    pub id: String,
+    pub kind: MarkKind,
+    /// For a split: new shares for old. Left out, the shares before and after give it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ratio_new: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ratio_old: Option<String>,
+    /// For a spin-off: the percentage of the cost that passes. Left out, the value that left
+    /// the old shares' account is what passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cost_share: Option<String>,
+}
+
+/// What a transaction can be marked as.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkKind {
+    Split,
+    Merger,
+    SpinOff,
+    Move,
+    /// Nothing in particular: read by its shape.
+    None,
+}
+
+/// How long shares were held when they were sold, under the United States' rules.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Term {
+    /// A year or less.
+    Short,
+    /// More than a year.
+    Long,
+}
+
+/// A sale at a loss with the same security bought within thirty days before or after it: a
+/// possible wash sale, listed but not adjusted.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WashView {
+    /// How many of the shares sold the purchases replace.
+    pub replaced: String,
+    /// The part of the loss that may not be allowed.
+    pub disallowed: String,
+    pub replacements: Vec<WashReplacementView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WashReplacementView {
+    pub account: AccountRef,
+    /// The lot, by the split that bought it.
+    pub lot: String,
+    pub acquired: String,
+    pub shares: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// The Investments screen and a security's page
+// ---------------------------------------------------------------------------------------
+
+/// The holdings on a day.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentsQuery {
+    /// The day, as YYYY-MM-DD. Left out, today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub as_of: Option<String>,
+    /// Whether holdings sold in full are listed too.
+    #[serde(default)]
+    pub show_sold: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentsView {
+    pub as_of: String,
+    /// The currency the totals and tiles are in: the book's.
+    pub currency: CommodityView,
+    /// The first day of the financial year the day falls in.
+    pub year_began: String,
+    pub tiles: InvestmentTiles,
+    /// The holdings, by the account they are under, such as a brokerage, in the chart's order.
+    pub groups: Vec<InvestmentGroup>,
+    pub total: InvestmentTotal,
+    /// What needs looking at.
+    pub attention: Vec<InvestmentAttention>,
+    /// Holdings valued in another currency than the book's, left out of the totals until
+    /// totals in one currency arrive.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// The Investments screen's headline figures, in the book's currency.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentTiles {
+    /// What the holdings and the cash beside them are worth on the day, and were worth at the
+    /// end of the day before the financial year began.
+    pub value: String,
+    pub value_before: String,
+    /// What the shares held cost.
+    pub cost: String,
+    /// Value less cost, of the shares held.
+    pub unrealized: String,
+    /// Gains taken this financial year, as the lots work them out.
+    pub realized: String,
+    /// Dividends and other income the holdings paid this financial year, reinvested or not.
+    pub income: String,
+    /// This financial year's return, time-weighted and money-weighted (the person's own), as
+    /// decimal percentages to one place; `null` where it cannot be worked out.
+    pub time_weighted: Option<String>,
+    pub money_weighted: Option<String>,
+}
+
+/// The holdings under one account, such as a brokerage.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentGroup {
+    /// The account they are under; `null` for holdings at the top of the chart.
+    pub account: Option<AccountRef>,
+    /// What that account holds itself, in the book's currency: a brokerage's cash. `null` where
+    /// it holds none.
+    pub cash: Option<String>,
+    pub rows: Vec<InvestmentRow>,
+    /// The group's value, its cash included, cost and gain, in the book's currency; `null`
+    /// where nothing in it is valued in that currency.
+    pub value: Option<String>,
+    pub cost: Option<String>,
+    pub gain: Option<String>,
+}
+
+/// One account's holding of a security.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentRow {
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub shares: String,
+    /// The latest price on or before the day.
+    pub price: Option<PriceView>,
+    /// Said beside the price: there is none, or none for more than five working days.
+    pub price_status: Option<PriceStatus>,
+    /// The currency its value is in: its price's.
+    pub currency: Option<CommodityView>,
+    pub value: Option<String>,
+    /// What the shares held cost, where that is in the value's currency.
+    pub cost: Option<String>,
+    pub gain: Option<String>,
+    /// Gain over cost, as a decimal percentage to one place.
+    pub gain_percent: Option<String>,
+    /// Its value's part of the whole, as a decimal percentage to one place; `null` where it is
+    /// left out of the totals.
+    pub share: Option<String>,
+}
+
+/// What is wrong with a holding's price.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PriceStatus {
+    /// There is no price on or before the day.
+    Missing,
+    /// The latest is more than five working days before the day.
+    Old,
+}
+
+/// What every holding comes to, in the book's currency.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentTotal {
+    pub value: String,
+    pub cost: String,
+    pub gain: String,
+    /// Gain over cost, as a decimal percentage to one place.
+    pub gain_percent: Option<String>,
+}
+
+/// Something on the Investments screen that needs looking at.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentAttention {
+    /// `price.missing`, `price.old`, `lots.short`, `tax.wash_sale` or `gains.differ`.
+    pub code: String,
+    pub security: Option<CommodityView>,
+    pub account: Option<AccountRef>,
+    /// The day it concerns: the latest price's, or the sale's.
+    pub date: Option<String>,
+    /// For `tax.wash_sale`: how many sales this financial year may be wash sales.
+    pub count: u32,
+    /// For `gains.differ`: the gain GnuCash posted, and the one the lots give, in `currency`.
+    pub posted: Option<String>,
+    pub worked: Option<String>,
+    pub currency: Option<CommodityView>,
+    /// The transaction it concerns: the sale.
+    pub transaction: Option<String>,
+}
+
+/// One security's page, by the security.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityPageQuery {
+    /// The security, by id, symbol, or EXCHANGE:SYMBOL.
+    pub security: String,
+    /// The day, as YYYY-MM-DD. Left out, today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub as_of: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityPageView {
+    pub security: SecurityView,
+    pub as_of: String,
+    /// The currency its figures are in: its prices', else what it cost, else the book's.
+    pub currency: CommodityView,
+    /// Its shares held in every account, and what they are worth and cost.
+    pub shares: String,
+    pub price: Option<PriceView>,
+    pub value: Option<String>,
+    pub cost: Option<String>,
+    pub unrealized: Option<String>,
+    /// Every gain taken, as the lots work them out.
+    pub realized: String,
+    /// Every dividend and other income it paid.
+    pub income: String,
+    /// Its returns over each period its holdings span.
+    pub returns: Vec<PeriodReturn>,
+    /// Its prices in `currency`, oldest first: one a day, the strongest source's.
+    pub prices: Vec<PricePoint>,
+    /// The lots held, oldest first.
+    pub lots: Vec<SecurityLot>,
+    /// Every part of every sale, as the lots give them.
+    pub sales: Vec<SaleView>,
+    /// Its newest trades and income, newest first.
+    pub trades: Vec<SecurityTrade>,
+    /// How many there are in all.
+    pub trade_count: u32,
+    /// The accounts that hold it, each with how it works out cost.
+    pub accounts: Vec<AccountInvestingView>,
+}
+
+/// A price on a day.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PricePoint {
+    pub date: String,
+    /// As decimal text, rounded to twelve places where it does not end within them.
+    pub price: String,
+}
+
+/// A lot still held, at the day's price.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityLot {
+    /// The lot, by the split that bought it.
+    pub lot: String,
+    pub account: AccountRef,
+    pub acquired: String,
+    /// What is left of it, and what that cost.
+    pub shares: String,
+    pub cost: String,
+    pub currency: CommodityView,
+    /// What one share of it cost, as decimal text rounded to four places.
+    pub cost_per_share: Option<String>,
+    /// Its shares at the day's price, where that is in its cost's currency, and the gain.
+    pub value: Option<String>,
+    pub gain: Option<String>,
+    /// Under the United States' rules: how long it has been held.
+    pub term: Option<Term>,
+}
+
+/// A transaction that moved a security's shares or paid its income.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityTrade {
+    pub transaction: String,
+    pub date: String,
+    pub account: AccountRef,
+    /// What it was entered or marked as.
+    pub kind: Option<TradeKind>,
+    pub description: String,
+    /// The shares it moved in or out.
+    pub shares: String,
+    /// What those shares were worth, debits positive, in `currency`: the transaction's.
+    pub value: String,
+    /// Income it brought, such as a dividend's.
+    pub income: Option<String>,
+    pub currency: CommodityView,
+}
+
+/// A span of time a return is given for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReturnPeriod {
+    /// This financial year so far.
+    Year,
+    OneYear,
+    ThreeYears,
+    FiveYears,
+    TenYears,
+    /// Since the holdings began.
+    All,
+}
+
+/// The returns over one period.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodReturn {
+    pub period: ReturnPeriod,
+    /// The first day counted, and the last.
+    pub from: String,
+    pub to: String,
+    /// Time-weighted and money-weighted, over the whole period and, for one longer than a
+    /// year, per year, as decimal percentages to one place.
+    pub time_weighted: Option<String>,
+    pub time_weighted_per_year: Option<String>,
+    pub money_weighted: Option<String>,
+    pub money_weighted_per_year: Option<String>,
+    /// What the holdings were worth at the end of the day before and of the last day, and the
+    /// money that came in and went out between.
+    pub start_value: String,
+    pub end_value: String,
+    pub money_in: String,
+    pub money_out: String,
+}
+
+/// Whose returns: one account, one security, or every holding in the book's currency.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceQuery {
+    /// One account, by id or path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// One security, by id or symbol, in every account that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub security: Option<String>,
+    /// The day, as YYYY-MM-DD. Left out, today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub as_of: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceView {
+    pub as_of: String,
+    pub currency: CommodityView,
+    pub periods: Vec<PeriodReturn>,
+    /// Holdings in another currency, left out of every holding's returns.
+    pub left_out: Vec<LeftOut>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3877,8 +4370,15 @@ pub struct TradePreviewView {
     pub security: CommodityView,
     /// The transaction's splits.
     pub splits: Vec<TradeSplitView>,
-    /// For a sale or a move: each lot it takes shares from.
+    /// For a sale, or a split or merger paying cash: each lot it takes shares from, with what
+    /// they cost and brought.
     pub parts: Vec<TradePartView>,
+    /// For a move, a merger or a spin-off: each lot as it arrives in the other account, keeping
+    /// the date it was bought and carrying its cost.
+    pub carried: Vec<TradePartView>,
+    /// The security those lots are of: the same for a move, the new one for a merger or a
+    /// spin-off.
+    pub into: Option<CommodityView>,
     /// For a sale: what it brings after fees, what the shares cost, and the difference.
     pub proceeds: Option<String>,
     pub cost: Option<String>,
@@ -3892,7 +4392,8 @@ pub struct TradePreviewView {
     pub open_lots: Vec<OpenLotView>,
     /// What stands in the trade's way, or would follow from it: `trade.more_than_held` and
     /// `trade.choices_unmet` stop it being entered; `trade.later_short` says a later sale would
-    /// then sell more than is held.
+    /// then sell more than is held, and `trade.wash_sale` that, under the United States' rules,
+    /// a loss and a purchase within thirty days of it may make a wash sale.
     pub warnings: Vec<String>,
 }
 
@@ -3917,6 +4418,8 @@ pub struct TradePartView {
     /// For a sale: what these shares bring, and the gain.
     pub proceeds: Option<String>,
     pub gain: Option<String>,
+    /// Under the United States' rules, for a sale: how long they were held.
+    pub term: Option<Term>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -4115,6 +4618,10 @@ pub struct SaleView {
     pub cost_currency: CommodityView,
     /// Proceeds less cost, where both are in one currency.
     pub gain: Option<String>,
+    /// Under the United States' rules: how long the shares were held, and whether a purchase
+    /// within thirty days may make the loss a wash sale.
+    pub term: Option<Term>,
+    pub wash: Option<WashView>,
 }
 
 /// Something the lots could not follow exactly.

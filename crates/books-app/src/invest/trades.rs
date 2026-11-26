@@ -12,22 +12,24 @@ use books_domain::{
     AccountId, Amount, Commodity, CommodityKind, Date, LotChoiceId, Price, ReconcileState,
     Rounding, Scale, Split, SplitId, Transaction, TransactionError, TransactionId,
 };
-use books_invest::{Disposal, Event, Inputs, Leg, Lot, Lots, Method, Problem, work_out};
+use books_invest::{
+    Disposal, Event, EventKind, Inputs, Leg, Lot, Lots, Method, Problem, term, wash_sales, work_out,
+};
 use books_store::{AccountRow, LotChoiceRow, RegisterEntry, StoreError, TradeRow};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AccountIndex;
 use crate::actions::{guard_reconciled, parse_date, tidy, validate};
 use crate::api::{
-    CommandResult, CommodityView, Created, EditTrade, LotChoiceInput, OpenLotView, TradeDraftQuery,
-    TradeDraftView, TradeInput, TradeKind, TradePartView, TradePreviewQuery, TradePreviewView,
-    TradeSplitView,
+    CommandResult, CommodityView, Created, EditTrade, LotChoiceInput, MarkKind, MarkTrade,
+    OpenLotView, TradeDraftQuery, TradeDraftView, TradeInput, TradeKind, TradePartView,
+    TradePreviewQuery, TradePreviewView, TradeSplitView,
 };
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
 
 impl TradeKind {
-    const ALL: [TradeKind; 7] = [
+    const ALL: [TradeKind; 10] = [
         TradeKind::Buy,
         TradeKind::Sell,
         TradeKind::Dividend,
@@ -35,6 +37,9 @@ impl TradeKind {
         TradeKind::ReturnOfCapital,
         TradeKind::Opening,
         TradeKind::Move,
+        TradeKind::Split,
+        TradeKind::Merger,
+        TradeKind::SpinOff,
     ];
 
     /// The code kept in the book.
@@ -47,6 +52,9 @@ impl TradeKind {
             TradeKind::ReturnOfCapital => "return_of_capital",
             TradeKind::Opening => "opening",
             TradeKind::Move => "move",
+            TradeKind::Split => "split",
+            TradeKind::Merger => "merger",
+            TradeKind::SpinOff => "spin_off",
         }
     }
 
@@ -56,7 +64,15 @@ impl TradeKind {
 
     /// Whether it gives up shares, and so takes them from lots.
     const fn takes_lots(self) -> bool {
-        matches!(self, TradeKind::Sell | TradeKind::Move)
+        matches!(self, TradeKind::Sell | TradeKind::Move | TradeKind::Merger)
+    }
+
+    /// Whether its shares go to another account, keeping their lots' dates.
+    const fn carries_lots(self) -> bool {
+        matches!(
+            self,
+            TradeKind::Move | TradeKind::Merger | TradeKind::SpinOff
+        )
     }
 }
 
@@ -87,6 +103,35 @@ struct Details {
     to_account: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     acquired: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ratio_new: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ratio_old: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost_share: Option<String>,
+    /// For a gain GnuCash posted on its own: the sale's transaction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sale: Option<String>,
+    /// Set when a transaction typed or brought in was marked as the trade, rather than entered
+    /// as one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    marked: Option<bool>,
+}
+
+/// Whether a mark was set on a transaction typed or brought in, rather than by entering a trade.
+pub(crate) fn is_marked(mark: &TradeRow) -> bool {
+    serde_json::from_str::<Details>(&mark.details)
+        .ok()
+        .and_then(|details| details.marked)
+        .unwrap_or(false)
+}
+
+/// A transaction entered as a trade: its mark, for a kind of trade the drawer enters.
+fn entered_mark(mark: Option<TradeRow>, id: TransactionId) -> Result<TradeRow, AppError> {
+    match mark {
+        Some(mark) if TradeKind::from_code(&mark.kind).is_some() && !is_marked(&mark) => Ok(mark),
+        _ => Err(AppError::TradeNotATrade { id: id.to_string() }),
+    }
 }
 
 /// One split of the trade, before it has an id.
@@ -121,6 +166,10 @@ struct Planned {
     /// For a position bought before the trade's date: when.
     acquired: Option<Date>,
     details: Details,
+    /// What the lots make of it.
+    event_kind: EventKind,
+    /// For a move, a merger or a spin-off: the account the shares go to.
+    to_account: Option<AccountId>,
 }
 
 impl Planned {
@@ -138,6 +187,8 @@ impl Planned {
 /// A planned trade with the lots worked out around it.
 struct Worked {
     planned: Planned,
+    /// Whether the book follows the United States' rules.
+    us: bool,
     /// The lots of the security's accounts on the trade's date, without it.
     before: Lots,
     /// The lots of the security's accounts with the trade in place.
@@ -176,9 +227,8 @@ impl App {
     pub(crate) fn edit_trade(&mut self, request: EditTrade) -> Result<Done, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
         let existing = self.stored_transaction(id)?;
-        if self.store.read().trade(id)?.is_none() {
-            return Err(AppError::TradeNotATrade { id: id.to_string() });
-        }
+        // Only a trade entered as one is entered again; one marked keeps the splits typed.
+        entered_mark(self.store.read().trade(id)?, id)?;
         let index = AccountIndex::load(self.store.read())?;
         let worked = self.work_trade(&index, &request.trade, Some(&existing))?;
         refuse(&worked, &index)?;
@@ -219,9 +269,9 @@ impl App {
     pub fn trade_draft(&self, request: &TradeDraftQuery) -> Result<TradeDraftView, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
         let stored = self.stored_transaction(id)?;
-        let not_a_trade = || AppError::TradeNotATrade { id: id.to_string() };
-        let mark = self.store.read().trade(id)?.ok_or_else(not_a_trade)?;
-        let kind = TradeKind::from_code(&mark.kind).ok_or_else(not_a_trade)?;
+        let mark = entered_mark(self.store.read().trade(id)?, id)?;
+        let kind = TradeKind::from_code(&mark.kind)
+            .ok_or_else(|| AppError::TradeNotATrade { id: id.to_string() })?;
         let details: Details = serde_json::from_str(&mark.details).unwrap_or_default();
         let index = AccountIndex::load(self.store.read())?;
 
@@ -263,6 +313,9 @@ impl App {
             withheld_account: details.withheld_account,
             to_account: details.to_account,
             acquired: details.acquired,
+            ratio_new: details.ratio_new,
+            ratio_old: details.ratio_old,
+            cost_share: details.cost_share,
             lots,
             description: Some(stored.description.clone()),
             memo: Some(memo),
@@ -287,10 +340,18 @@ impl App {
         input: &TradeInput,
         editing: Option<&Transaction>,
     ) -> Result<Worked, AppError> {
-        let mut planned = self.plan_trade(index, input, editing)?;
-        // Only the accounts holding this security matter to its lots, since shares move only
-        // between them: its own history is read, not every security's.
-        let own = self.lot_inputs(Some(planned.security.id))?;
+        // Only the accounts holding this security matter to its lots, and for a merger or a
+        // spin-off those holding the new one: their own history is read, not every security's.
+        let holding = index.resolve(&input.account)?;
+        let mut scope = vec![holding.account.commodity];
+        if let Some(to) = input.to_account.as_deref().map(str::trim)
+            && !to.is_empty()
+            && let Ok(to) = index.resolve(to)
+            && !scope.contains(&to.account.commodity)
+        {
+            scope.push(to.account.commodity);
+        }
+        let own = self.lot_inputs(&scope)?;
         let leaving = editing.map(|transaction| transaction.id);
         let leaving_splits: HashSet<SplitId> = editing
             .map(|transaction| transaction.splits.iter().map(|split| split.id).collect())
@@ -320,10 +381,12 @@ impl App {
                 .collect(),
         };
 
+        let before = work_out(&inputs(Some(parse_date(&input.date)?)));
+        let mut planned = self.plan_trade(index, input, editing, &before)?;
         let already = work_out(&inputs(None));
-        let before = work_out(&inputs(Some(planned.transaction.post_date)));
         let mut with = inputs(None);
-        with.events.push(event_of(&planned.transaction));
+        with.events
+            .push(event_of(&planned.transaction, planned.event_kind));
         if !planned.choices.is_empty() {
             with.choices
                 .insert(planned.share_split().id, planned.choices.clone());
@@ -335,8 +398,9 @@ impl App {
         let id = planned.transaction.id;
 
         // Moved shares carry what they cost, so the move's value is what its lots cost.
-        if planned.kind == TradeKind::Move {
-            let into = planned.transaction.splits[1].account;
+        if planned.kind == TradeKind::Move
+            && let Some(into) = planned.to_account
+        {
             let moved: Vec<&Lot> = after
                 .lots
                 .iter()
@@ -377,21 +441,43 @@ impl App {
         {
             warnings.push("trade.later_short");
         }
+        // A loss this trade takes, or one its purchase may make a wash sale of.
+        let us = self.store.read().book_investing()?.tax_rules == "us";
+        if us {
+            let opened_here = |account: AccountId, lot: SplitId| {
+                after
+                    .lots
+                    .iter()
+                    .any(|found| found.opened == id && found.account == account && found.id == lot)
+            };
+            let washing = wash_sales(&after).iter().any(|wash| {
+                after.disposals[wash.disposal].sale == id
+                    || wash
+                        .replacements
+                        .iter()
+                        .any(|(account, lot, _)| opened_here(*account, *lot))
+            });
+            if washing {
+                warnings.push("trade.wash_sale");
+            }
+        }
 
         Ok(Worked {
             planned,
+            us,
             before,
             after,
             warnings,
         })
     }
 
-    /// Makes a trade into a transaction.
+    /// Makes a trade into a transaction. `before` is the lots on the trade's date without it.
     fn plan_trade(
         &self,
         index: &AccountIndex,
         input: &TradeInput,
         editing: Option<&Transaction>,
+        before: &Lots,
     ) -> Result<Planned, AppError> {
         let book = self.book()?;
         let date = parse_date(&input.date)?;
@@ -410,6 +496,9 @@ impl App {
         };
 
         let mut shares = None;
+        let mut made = None;
+        let mut event_kind = EventKind::Plain;
+        let mut to_account = None;
         let (currency, lines) = match input.kind {
             TradeKind::Buy | TradeKind::Sell | TradeKind::Opening => {
                 let bought = need_shares(input, &security)?;
@@ -521,6 +610,7 @@ impl App {
                     });
                 }
                 details.to_account = Some(to.account.id.to_string());
+                to_account = Some(to.account.id);
                 // The value is what the moved lots cost, set once they are worked out.
                 let currency = index.commodity(book.base_currency)?.clone();
                 let lines = vec![
@@ -528,6 +618,157 @@ impl App {
                     Line::new(to.account.id, moving, Amount::ZERO),
                 ];
                 (currency, lines)
+            }
+            TradeKind::Split => {
+                let (new, old) = ratio(input.ratio_new.as_deref(), input.ratio_old.as_deref())?
+                    .ok_or(AppError::TradeNeeds { field: "ratio" })?;
+                let held = before.held(account);
+                if held <= 0 {
+                    return Err(AppError::TradeNothingHeld {
+                        account: path(index, account),
+                    });
+                }
+                let paid = input
+                    .total
+                    .as_deref()
+                    .is_some_and(|total| !total.trim().is_empty());
+                // The shares round down. Cash in lieu pays for whatever falls short of a whole
+                // share; without it, they keep the places the security has.
+                let exact = i128::from(held) * i128::from(new) / i128::from(old);
+                let whole = i128::from(security.scale.units_per_whole());
+                let after = i64::try_from(if paid { exact - exact % whole } else { exact })
+                    .map_err(|_| AppError::Transaction(TransactionError::Overflow))?;
+                let change = Amount::from_minor(after - held);
+                details.ratio_new = Some(new.to_string());
+                details.ratio_old = Some(old.to_string());
+                made = Some(format!("Split {new} for {old} {}", security.code));
+                event_kind = EventKind::Split {
+                    ratio: Some((new, old)),
+                };
+                if paid {
+                    // Cash in lieu of the fraction, apart from the shares, which have no value.
+                    let cash = money_account(index, input.cash.as_deref(), "cash")?;
+                    let currency = index.commodity(cash.account.commodity)?.clone();
+                    let total = need_total(input, &currency, &mut details)?;
+                    details.cash = Some(cash.account.id.to_string());
+                    let lines = vec![
+                        Line::new(account, change, Amount::ZERO),
+                        Line::new(account, Amount::ZERO, negate(total)?),
+                        Line::new(cash.account.id, total, total),
+                    ];
+                    (currency, lines)
+                } else {
+                    if change.is_zero() {
+                        return Err(AppError::TradeRatio);
+                    }
+                    let currency = index.commodity(book.base_currency)?.clone();
+                    (currency, vec![Line::new(account, change, Amount::ZERO)])
+                }
+            }
+            TradeKind::Merger | TradeKind::SpinOff => {
+                let to = other_security(index, input, account, &security)?;
+                let new_security = index.commodity(to.account.commodity)?.clone();
+                let received = need_shares(input, &new_security)?;
+                details.shares = Some(received.to_decimal(new_security.scale));
+                details.to_account = Some(to.account.id.to_string());
+                to_account = Some(to.account.id);
+                let held = before.held(account);
+                if held <= 0 {
+                    return Err(AppError::TradeNothingHeld {
+                        account: path(index, account),
+                    });
+                }
+                let open: Vec<&Lot> = before.open_in(account).collect();
+                let lots_currency = match open
+                    .iter()
+                    .map(|lot| lot.currency)
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()[..]
+                {
+                    [only] => Some(only),
+                    _ => None,
+                };
+                let carried: i64 = open.iter().map(|lot| lot.left_cost).sum();
+                if input.kind == TradeKind::Merger {
+                    made = Some(format!(
+                        "Merger of {} into {}",
+                        security.code, new_security.code
+                    ));
+                    event_kind = EventKind::Merger;
+                    let paid = input
+                        .total
+                        .as_deref()
+                        .is_some_and(|total| !total.trim().is_empty());
+                    let (currency, cash) = if paid {
+                        let cash = money_account(index, input.cash.as_deref(), "cash")?;
+                        let currency = index.commodity(cash.account.commodity)?.clone();
+                        let total = need_total(input, &currency, &mut details)?;
+                        details.cash = Some(cash.account.id.to_string());
+                        (currency, Some((cash.account.id, total)))
+                    } else {
+                        let currency = lots_currency.unwrap_or(book.base_currency);
+                        (index.commodity(currency)?.clone(), None)
+                    };
+                    // What the new shares are worth sets the part of the cost the money takes.
+                    let new_value = match input.price.as_deref().map(str::trim) {
+                        Some(text) if !text.is_empty() => {
+                            let price = Price::parse_decimal(text)?;
+                            details.price = Some(text.to_owned());
+                            price.value_of(
+                                received,
+                                new_security.scale,
+                                currency.scale,
+                                Rounding::HalfAwayFromZero,
+                            )?
+                        }
+                        _ if cash.is_some() => {
+                            return Err(AppError::TradeNeeds { field: "price" });
+                        }
+                        _ if lots_currency == Some(currency.id) => Amount::from_minor(carried),
+                        _ => Amount::ZERO,
+                    };
+                    let paid_out = cash.map_or(Amount::ZERO, |(_, total)| total);
+                    let mut lines = vec![
+                        Line::new(
+                            account,
+                            Amount::from_minor(-held),
+                            negate(add(new_value, paid_out)?)?,
+                        ),
+                        Line::new(to.account.id, received, new_value),
+                    ];
+                    if let Some((cash, total)) = cash {
+                        lines.push(Line::new(cash, total, total));
+                    }
+                    (currency, lines)
+                } else {
+                    made = Some(format!(
+                        "Spin-off of {} from {}",
+                        new_security.code, security.code
+                    ));
+                    let text = input
+                        .cost_share
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .ok_or(AppError::TradeNeeds {
+                            field: "cost_share",
+                        })?;
+                    let (part, whole) = portion(text)?;
+                    details.cost_share = Some(text.to_owned());
+                    event_kind = EventKind::SpinOff {
+                        portion: Some((part, whole)),
+                    };
+                    let currency = lots_currency.unwrap_or(book.base_currency);
+                    let passing = Amount::from_minor(carried)
+                        .share(part, whole, Rounding::HalfAwayFromZero)
+                        .unwrap_or(Amount::ZERO);
+                    let lines = vec![
+                        Line::new(account, Amount::ZERO, negate(passing)?),
+                        Line::new(to.account.id, received, passing),
+                    ];
+                    (index.commodity(currency)?.clone(), lines)
+                }
             }
         };
         if let Some(shares) = shares {
@@ -564,6 +805,7 @@ impl App {
             SplitId::from_uuid(self.environment.new_uuid())
         });
         let description = tidy(input.description.clone())
+            .or(made)
             .unwrap_or_else(|| made_description(input.kind, shares, &security));
         let transaction = Transaction {
             id: editing.map_or_else(
@@ -591,6 +833,8 @@ impl App {
             choices,
             acquired,
             details,
+            event_kind,
+            to_account,
         })
     }
 
@@ -629,6 +873,8 @@ pub(crate) struct Traded {
     pub(crate) currency: CommodityView,
     pub(crate) price: Option<String>,
     pub(crate) kind: Option<TradeKind>,
+    /// Marked as the trade after it was typed or brought in.
+    pub(crate) marked: bool,
 }
 
 impl App {
@@ -637,6 +883,7 @@ impl App {
     pub(crate) fn traded(
         &self,
         entry: &RegisterEntry,
+        account: AccountId,
         security: &Commodity,
         currency: &Commodity,
     ) -> Result<Traded, AppError> {
@@ -644,21 +891,39 @@ impl App {
         let kind = mark
             .as_ref()
             .and_then(|mark| TradeKind::from_code(&mark.kind));
+        let marked = mark.as_ref().is_some_and(is_marked);
+        let details = mark.and_then(|mark| serde_json::from_str::<Details>(&mark.details).ok());
         // The price as typed, where the trade had one; else the value over the shares, which
-        // counts any fees.
-        let typed = mark
-            .and_then(|mark| serde_json::from_str::<Details>(&mark.details).ok())
-            .and_then(|details| details.price);
-        let price = typed.or_else(|| {
+        // counts any fees. A split, a spin-off, a dividend or capital returned has no price of
+        // its shares, and a merger's typed price is the new shares', for their account alone.
+        let implied = || {
             Price::implied(entry.value, currency.scale, entry.quantity, security.scale)
                 .ok()
                 .map(|price| price.to_decimal(2, 6))
-        });
+        };
+        let typed = details.as_ref().and_then(|details| details.price.clone());
+        let price = match kind {
+            Some(
+                TradeKind::Split
+                | TradeKind::SpinOff
+                | TradeKind::Dividend
+                | TradeKind::ReturnOfCapital,
+            ) => None,
+            Some(TradeKind::Merger) => {
+                let into = details
+                    .as_ref()
+                    .and_then(|details| details.to_account.as_deref())
+                    == Some(account.to_string().as_str());
+                if into { typed.or_else(implied) } else { None }
+            }
+            _ => typed.or_else(implied),
+        };
         Ok(Traded {
             value: entry.value.to_decimal(currency.scale),
             currency: CommodityView::from(currency),
             price,
             kind,
+            marked,
         })
     }
 }
@@ -734,37 +999,47 @@ fn preview_view(worked: &Worked, index: &AccountIndex) -> Result<TradePreviewVie
         .filter(|disposal| disposal.sale == id && disposal.account == planned.account)
         .collect();
     let mut parts = Vec::new();
-    if planned.kind == TradeKind::Move {
-        let into = planned.transaction.splits[1].account;
+    for disposal in &disposals {
+        parts.push(TradePartView {
+            lot: disposal.lot.map(|lot| lot.to_string()),
+            acquired: disposal.acquired.map(|date| date.to_string()),
+            shares: shares(disposal.quantity),
+            cost: money(disposal.cost, disposal.cost_currency)?,
+            proceeds: Some(money(disposal.proceeds, disposal.currency)?),
+            gain: disposal
+                .gain()
+                .map(|gain| money(gain, disposal.currency))
+                .transpose()?,
+            term: disposal
+                .acquired
+                .filter(|_| worked.us)
+                .map(|acquired| term(acquired, disposal.date).into()),
+        });
+    }
+    // The lots a move, merger or spin-off brings into the other account, in its security.
+    let mut carried = Vec::new();
+    let mut into = None;
+    if planned.kind.carries_lots()
+        && let Some(to) = planned.to_account
+    {
+        let holds = index.commodity_of(to)?;
         for lot in worked
             .after
             .lots
             .iter()
-            .filter(|lot| lot.opened == id && lot.account == into)
+            .filter(|lot| lot.opened == id && lot.account == to)
         {
-            parts.push(TradePartView {
+            carried.push(TradePartView {
                 lot: Some(lot.id.to_string()),
                 acquired: Some(lot.acquired.to_string()),
-                shares: shares(lot.quantity),
+                shares: Amount::from_minor(lot.quantity).to_decimal(holds.scale),
                 cost: money(lot.cost, lot.currency)?,
                 proceeds: None,
                 gain: None,
+                term: None,
             });
         }
-    } else {
-        for disposal in &disposals {
-            parts.push(TradePartView {
-                lot: disposal.lot.map(|lot| lot.to_string()),
-                acquired: disposal.acquired.map(|date| date.to_string()),
-                shares: shares(disposal.quantity),
-                cost: money(disposal.cost, disposal.cost_currency)?,
-                proceeds: Some(money(disposal.proceeds, disposal.currency)?),
-                gain: disposal
-                    .gain()
-                    .map(|gain| money(gain, disposal.currency))
-                    .transpose()?,
-            });
-        }
+        into = Some(CommodityView::from(holds));
     }
     let (proceeds, cost, gain) = if disposals.is_empty() {
         (None, None, None)
@@ -811,6 +1086,8 @@ fn preview_view(worked: &Worked, index: &AccountIndex) -> Result<TradePreviewVie
         security: CommodityView::from(security),
         splits,
         parts,
+        carried,
+        into,
         proceeds,
         cost,
         gain,
@@ -838,6 +1115,202 @@ pub(crate) fn opening_acquired(mark: &TradeRow) -> Option<(AccountId, Date)> {
     Some((account, acquired))
 }
 
+/// What the lots make of a transaction marked as a split, a merger, a spin-off or a gain posted
+/// on its own; `None` for any other mark.
+pub(crate) fn event_kind(mark: &TradeRow) -> Option<EventKind> {
+    let details: Details = serde_json::from_str(&mark.details).unwrap_or_default();
+    match mark.kind.as_str() {
+        "split" => Some(EventKind::Split {
+            ratio: ratio(details.ratio_new.as_deref(), details.ratio_old.as_deref())
+                .ok()
+                .flatten(),
+        }),
+        "merger" => Some(EventKind::Merger),
+        "spin_off" => Some(EventKind::SpinOff {
+            portion: details
+                .cost_share
+                .as_deref()
+                .and_then(|text| portion(text).ok()),
+        }),
+        "gain" => Some(EventKind::PostedGain),
+        _ => None,
+    }
+}
+
+/// A ratio of new shares for old, as two whole numbers above nought; `None` where neither is
+/// given.
+fn ratio(new: Option<&str>, old: Option<&str>) -> Result<Option<(i64, i64)>, AppError> {
+    fn given(text: Option<&str>) -> Option<&str> {
+        text.map(str::trim).filter(|text| !text.is_empty())
+    }
+    match (given(new), given(old)) {
+        (None, None) => Ok(None),
+        (Some(new), Some(old)) => match (new.parse::<i64>(), old.parse::<i64>()) {
+            (Ok(new), Ok(old)) if new > 0 && old > 0 => Ok(Some((new, old))),
+            _ => Err(AppError::TradeRatio),
+        },
+        _ => Err(AppError::TradeRatio),
+    }
+}
+
+/// A percentage of a cost, above nought and at most 100, as a fraction of it.
+fn portion(text: &str) -> Result<(i64, i64), AppError> {
+    let percent = Price::parse_decimal(text.trim()).map_err(|_| AppError::TradeCostShare)?;
+    let (part, whole) = (
+        i128::from(percent.numerator()),
+        i128::from(percent.denominator()) * 100,
+    );
+    if part <= 0 || part > whole {
+        return Err(AppError::TradeCostShare);
+    }
+    Ok((
+        i64::try_from(part).map_err(|_| AppError::TradeCostShare)?,
+        i64::try_from(whole).map_err(|_| AppError::TradeCostShare)?,
+    ))
+}
+
+/// The account a merger's or spin-off's new shares go to: one holding another security.
+fn other_security<'a>(
+    index: &'a AccountIndex,
+    input: &TradeInput,
+    account: AccountId,
+    security: &Commodity,
+) -> Result<&'a AccountRow, AppError> {
+    let to = match input.to_account.as_deref().map(str::trim) {
+        None | Some("") => {
+            return Err(AppError::TradeNeeds {
+                field: "to_account",
+            });
+        }
+        Some(reference) => index.resolve(reference)?,
+    };
+    let holds_security = index.commodity(to.account.commodity)?.kind != CommodityKind::Currency;
+    if to.account.id == account || to.account.commodity == security.id || !holds_security {
+        return Err(AppError::TradeOtherSecurity {
+            account: path(index, to.account.id),
+        });
+    }
+    Ok(to)
+}
+
+impl App {
+    /// Says what a transaction typed or brought in is, so its lots follow: a split, a merger, a
+    /// spin-off or a move. Its splits are left as they are.
+    pub(crate) fn mark_trade(&mut self, request: MarkTrade) -> Result<Done, AppError> {
+        let id: TransactionId = request.id.trim().parse()?;
+        let existing = self.stored_transaction(id)?;
+        // A trade entered as one, or a gain joined to its sale, keeps its mark.
+        if let Some(mark) = self.store.read().trade(id)?
+            && !is_marked(&mark)
+        {
+            return Err(AppError::TradeMarkKept { kind: mark.kind });
+        }
+        let index = AccountIndex::load(self.store.read())?;
+        // What it does to each account holding a security: its shares and value, added up.
+        let mut nets: Vec<(AccountId, books_domain::CommodityId, i64, i64)> = Vec::new();
+        for split in &existing.splits {
+            let Some(row) = index.get(split.account) else {
+                continue;
+            };
+            if index.commodity(row.account.commodity)?.kind == CommodityKind::Currency {
+                continue;
+            }
+            match nets.iter_mut().find(|net| net.0 == split.account) {
+                Some(net) => {
+                    net.2 += split.quantity.minor();
+                    net.3 += split.value.minor();
+                }
+                None => nets.push((
+                    split.account,
+                    row.account.commodity,
+                    split.quantity.minor(),
+                    split.value.minor(),
+                )),
+            }
+        }
+        let giving = nets.iter().find(|net| net.2 < 0);
+        let receiving = nets.iter().find(|net| net.2 > 0);
+        let mut details = Details {
+            marked: Some(true),
+            ..Details::default()
+        };
+        let (kind, shaped, main) = match request.kind {
+            MarkKind::Split => {
+                let changing: Vec<_> = nets.iter().filter(|net| net.2 != 0).collect();
+                if let Some((new, old)) =
+                    ratio(request.ratio_new.as_deref(), request.ratio_old.as_deref())?
+                {
+                    details.ratio_new = Some(new.to_string());
+                    details.ratio_old = Some(old.to_string());
+                }
+                (
+                    "split",
+                    changing.len() == 1,
+                    changing.first().map(|net| net.0),
+                )
+            }
+            MarkKind::Merger => (
+                "merger",
+                matches!((giving, receiving), (Some(from), Some(into)) if from.1 != into.1),
+                giving.map(|net| net.0),
+            ),
+            MarkKind::SpinOff => {
+                let from = nets.iter().find(|net| net.2 == 0 && net.3 < 0);
+                if let Some(text) = request.cost_share.as_deref().map(str::trim)
+                    && !text.is_empty()
+                {
+                    portion(text)?;
+                    details.cost_share = Some(text.to_owned());
+                }
+                (
+                    "spin_off",
+                    matches!((from, receiving), (Some(from), Some(into)) if from.1 != into.1),
+                    from.map(|net| net.0),
+                )
+            }
+            MarkKind::Move => (
+                "move",
+                matches!((giving, receiving), (Some(from), Some(into)) if from.1 == into.1),
+                giving.map(|net| net.0),
+            ),
+            MarkKind::None => ("", true, None),
+        };
+        if !shaped {
+            return Err(AppError::TradeMarkShape { kind });
+        }
+        details.account = main.map(|account| account.to_string());
+        if kind == "move" {
+            details.to_account = receiving.map(|net| net.0.to_string());
+        }
+        let new = self.change(commands::TRADE_MARK, &existing.description);
+        let committed = self.store.write(&new, |writer| {
+            if kind.is_empty() {
+                writer.delete_trade(id)
+            } else {
+                writer.put_trade(&TradeRow {
+                    id,
+                    kind: kind.to_owned(),
+                    details: serde_json::to_string(&details).unwrap_or_else(|_| "{}".to_owned()),
+                })
+            }
+        })?;
+        Ok((
+            CommandResult::TradeMarked(Created { id: id.to_string() }),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+}
+
+impl From<books_invest::Term> for crate::api::Term {
+    fn from(term: books_invest::Term) -> Self {
+        match term {
+            books_invest::Term::Short => crate::api::Term::Short,
+            books_invest::Term::Long => crate::api::Term::Long,
+        }
+    }
+}
+
 /// The mark that says what a transaction was entered as.
 fn mark_of(planned: &Planned) -> TradeRow {
     TradeRow {
@@ -848,8 +1321,9 @@ fn mark_of(planned: &Planned) -> TradeRow {
 }
 
 /// A transaction as the lots see it.
-fn event_of(transaction: &Transaction) -> Event {
+fn event_of(transaction: &Transaction, kind: EventKind) -> Event {
     Event {
+        kind,
         id: transaction.id,
         date: transaction.post_date,
         currency: transaction.currency,
@@ -935,6 +1409,9 @@ fn made_description(kind: TradeKind, shares: Option<Amount>, security: &Commodit
         TradeKind::ReturnOfCapital => format!("Return of capital {code}"),
         TradeKind::Opening => format!("Opening position {shares} {code}"),
         TradeKind::Move => format!("Move {shares} {code}"),
+        TradeKind::Split => format!("Split {code}"),
+        TradeKind::Merger => format!("Merger of {code}"),
+        TradeKind::SpinOff => format!("Spin-off from {code}"),
     }
 }
 

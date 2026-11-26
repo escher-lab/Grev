@@ -302,6 +302,23 @@ pub enum AppError {
     TradeMoveAccount { account: String },
     #[error("the transaction {id} was not entered as a trade")]
     TradeNotATrade { id: String },
+    #[error("a ratio is two whole numbers above nought: new shares for old, such as 2 for 1")]
+    TradeRatio,
+    #[error("`{account}` holds no shares then")]
+    TradeNothingHeld { account: String },
+    #[error(
+        "the new shares must go to an account holding another security, and `{account}` does not"
+    )]
+    TradeOtherSecurity { account: String },
+    #[error("the part of the cost that passes is a percentage above nought and at most 100")]
+    TradeCostShare,
+    #[error("the transaction is marked as a {kind}, which only entering it again can change")]
+    TradeMarkKept { kind: String },
+    #[error("the transaction does not have the shape of a {kind}")]
+    TradeMarkShape {
+        /// `split`, `merger`, `spin_off` or `move`.
+        kind: &'static str,
+    },
     #[error("`{account}` holds no security, so it has no way of working out cost")]
     InvestmentsMethod { account: String },
     #[error("only an income account can receive realized gains, and `{account}` is not one")]
@@ -319,6 +336,8 @@ fn needed_words(field: &str) -> &'static str {
         "income" => "an income account",
         "withheld_account" => "an account for the tax withheld",
         "to_account" => "an account to move the shares to",
+        "ratio" => "a ratio of new shares for old",
+        "cost_share" => "the part of the cost that passes to the new shares",
         _ => "more details",
     }
 }
@@ -458,6 +477,12 @@ impl ErrorCode for AppError {
             AppError::TradeLotsNotChosen { .. } => "trade.lots_not_chosen",
             AppError::TradeMoveAccount { .. } => "trade.move_account",
             AppError::TradeNotATrade { .. } => "trade.not_a_trade",
+            AppError::TradeRatio => "trade.ratio",
+            AppError::TradeNothingHeld { .. } => "trade.nothing_held",
+            AppError::TradeOtherSecurity { .. } => "trade.other_security",
+            AppError::TradeCostShare => "trade.cost_share",
+            AppError::TradeMarkShape { .. } => "trade.mark_shape",
+            AppError::TradeMarkKept { .. } => "trade.mark_kept",
             AppError::InvestmentsMethod { .. } => "investments.method",
             AppError::InvestmentsGainsAccount { .. } => "investments.gains_account",
         }
@@ -624,6 +649,8 @@ impl AppError {
             | AppError::TradeCashAccount { account }
             | AppError::TradeLotsNotChosen { account }
             | AppError::TradeMoveAccount { account }
+            | AppError::TradeNothingHeld { account }
+            | AppError::TradeOtherSecurity { account }
             | AppError::InvestmentsMethod { account }
             | AppError::InvestmentsGainsAccount { account } => {
                 vec![("account", account.clone())]
@@ -641,6 +668,8 @@ impl AppError {
                 vec![("chosen", chosen.clone()), ("selling", selling.clone())]
             }
             AppError::TradeNotATrade { id } => vec![("id", id.clone())],
+            AppError::TradeMarkKept { kind } => vec![("kind", kind.clone())],
+            AppError::TradeMarkShape { kind } => vec![("kind", (*kind).to_owned())],
             AppError::Commodity(CommodityError::InvalidCode { code }) => {
                 vec![("code", code.clone())]
             }

@@ -351,6 +351,7 @@ fn a_figure_s_rows_are_its_register_with_its_terms() {
             limit: 1_000,
             subaccounts: drill.subaccounts,
             with: drill.with.clone(),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(rows.match_count, 12);
@@ -403,6 +404,7 @@ fn sum_of_rows(app: &App, account: &str, subaccounts: bool, with: &[String], fil
                 limit: 1_000,
                 subaccounts,
                 with: with.to_vec(),
+                ..Default::default()
             })
             .unwrap();
         for row in &page.rows {
