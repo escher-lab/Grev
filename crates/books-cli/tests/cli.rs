@@ -484,3 +484,79 @@ fn a_statement_is_written_as_a_csv_file_a_workbook_or_a_pdf() {
     let output = sandbox.run(&["report", &book, "balance-sheet", "--format", "pdf"]);
     assert!(!output.status.success());
 }
+
+#[test]
+fn prices_are_fetched_from_recorded_responses_only_once_turned_on() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["new", &book, "--name", "Household"]);
+    sandbox.ok(&[
+        "security",
+        &book,
+        "--add",
+        "NWT",
+        "--name",
+        "Northwind Tools (made up)",
+        "--exchange",
+        "NYSE",
+        "--fetch",
+        "yes",
+    ]);
+    sandbox.ok(&["price", &book, "NWT", "2026-11-20", "100"]);
+    let responses = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-fetch/tests/responses")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let today = ["--today", "2026-11-27"];
+
+    // What would be sent, and to whom, is said before anything is.
+    let what = sandbox.ok(&[&["fetch-prices", &book, "--what"][..], &today].concat());
+    assert!(what.contains("To eodhd.com"), "{what}");
+    assert!(what.contains("NWT.US"), "{what}");
+    assert!(what.contains("2026-11-21 to 2026-11-27"), "{what}");
+    assert!(what.contains("Fetching is off for this book"), "{what}");
+
+    let fetch = [
+        &["fetch-prices", &book, "--fixtures", &responses][..],
+        &today,
+    ]
+    .concat();
+    let refused = sandbox.run(&fetch);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("error[fetch.off]"));
+
+    let settings = sandbox.ok(&["fetch-prices", &book, "--on", "--rates", "no"]);
+    assert!(
+        settings.contains("Fetching prices from the internet: on."),
+        "{settings}"
+    );
+    assert!(
+        settings.contains("Rates from the European Central Bank: off."),
+        "{settings}"
+    );
+    let stored = sandbox.ok(&fetch);
+    assert!(
+        stored.starts_with("Stored 5 price(s) and 0 rate(s), up to 2026-11-27."),
+        "{stored}"
+    );
+    let securities = sandbox.ok(&["securities", &book]);
+    assert!(securities.contains("on 2026-11-27, EODHD"), "{securities}");
+    let again = sandbox.ok(&[&["fetch-prices", &book, "--what"][..], &today].concat());
+    assert!(again.contains("Nothing would be asked for"), "{again}");
+
+    let found = sandbox.ok(&[
+        "fetch-prices",
+        &book,
+        "--fixtures",
+        &responses,
+        "--search",
+        "Northwind",
+    ]);
+    assert!(found.starts_with("NWT.US"), "{found}");
+    // The made-up key the recorded responses take is kept nowhere.
+    let kept =
+        std::fs::read_to_string(sandbox.dir.path().join("settings/price-fetching.json")).unwrap();
+    assert!(kept.contains("\"last\": \"2026-11-27\""), "{kept}");
+    assert!(!kept.contains("recorded"), "{kept}");
+}

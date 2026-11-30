@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    Command, CommandResult, CreateAccount, EditSecurity, PriceFileInput, PriceHistoryQuery,
-    PriceIds, PriceSourceView, SecurityInput, SecurityRef, SetPrice,
+    AddFetchedPrices, Command, CommandResult, CreateAccount, EditSecurity, FetchedPrice,
+    PriceFetchQuery, PriceFileInput, PriceHistoryQuery, PriceIds, PriceSourceView, SecurityInput,
+    SecurityRef, SetPrice,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -50,6 +51,7 @@ fn security(code: &str, exchange: &str) -> SecurityInput {
         places: 4,
         identifier: String::new(),
         quote_symbol: String::new(),
+        quote_currency: None,
         fetch: false,
     }
 }
@@ -401,4 +403,130 @@ fn a_file_of_one_security_s_prices_needs_the_security_chosen() {
     app.dispatch(Command::ImportPrices(Box::new(input)))
         .unwrap();
     assert_eq!(history(&app, "NWT")[0].1, "187.45");
+}
+
+fn fetch_plan(app: &App, today: &str) -> books_app::api::PriceFetchPlan {
+    app.price_fetch_plan(&PriceFetchQuery {
+        today: Some(today.into()),
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_fetch_plan_names_only_the_securities_set_to_be_fetched_from_after_their_latest_price() {
+    let mut app = book();
+    create(
+        &mut app,
+        SecurityInput {
+            fetch: true,
+            ..security("NWT", "NYSE")
+        },
+    )
+    .unwrap();
+    create(
+        &mut app,
+        SecurityInput {
+            fetch: true,
+            quote_symbol: "SAPX.XETRA".into(),
+            ..security("SAPX", "Frankfurt")
+        },
+    )
+    .unwrap();
+    create(&mut app, security("QUIET", "NYSE")).unwrap();
+    set_price(&mut app, "NWT", "2026-11-20", "187.45").unwrap();
+
+    let plan = fetch_plan(&app, "2026-11-26");
+    let named: Vec<(&str, &str)> = plan
+        .securities
+        .iter()
+        .map(|found| (found.symbol.as_str(), found.from.as_str()))
+        .collect();
+    // Its own symbol where it has one; a share never held starts today.
+    assert_eq!(
+        named,
+        [("NWT.US", "2026-11-21"), ("SAPX.XETRA", "2026-11-26")]
+    );
+    // A book of one currency wants no rates.
+    assert!(plan.rates.is_empty());
+
+    // A share whose prices are up to date is not asked for.
+    set_price(&mut app, "NWT", "2026-11-26", "190").unwrap();
+    let plan = fetch_plan(&app, "2026-11-26");
+    assert!(plan.securities.iter().all(|found| found.symbol != "NWT.US"));
+}
+
+#[test]
+fn fetched_prices_are_stored_in_one_change_with_the_euro_they_need() {
+    let mut app = book();
+    let nwt = create(
+        &mut app,
+        SecurityInput {
+            fetch: true,
+            ..security("NWT", "NYSE")
+        },
+    )
+    .unwrap();
+    app.dispatch(Command::CreateAccount(CreateAccount {
+        name: "Pound account".into(),
+        parent: Some("Assets".into()),
+        kind: None,
+        commodity: Some("GBP".into()),
+        code: None,
+        placeholder: false,
+    }))
+    .unwrap();
+    // Dollars and pounds: the bank's rates for both, against a euro the book does not have yet.
+    let plan = fetch_plan(&app, "2026-11-26");
+    let wanted: Vec<&str> = plan
+        .rates
+        .iter()
+        .map(|rate| rate.currency.code.as_str())
+        .collect();
+    assert_eq!(wanted, ["GBP", "USD"]);
+
+    let before = app.content_digest().unwrap();
+    let fetched = |commodity: &str, currency: &str, price: &str, source| FetchedPrice {
+        commodity: commodity.into(),
+        currency: currency.into(),
+        date: "2026-11-26".into(),
+        price: price.into(),
+        source,
+    };
+    let outcome = app
+        .dispatch(Command::AddFetchedPrices(AddFetchedPrices {
+            prices: vec![
+                fetched(&nwt, "USD", "188.12", PriceSourceView::Eodhd),
+                fetched("EUR", "USD", "1.0841", PriceSourceView::Ecb),
+                fetched("EUR", "GBP", "0.8706", PriceSourceView::Ecb),
+            ],
+        }))
+        .unwrap();
+    assert!(
+        matches!(outcome.result, CommandResult::PricesFetched(ref counted) if counted.count == 3)
+    );
+    let after = app.content_digest().unwrap();
+    let euro = app
+        .price_list_view()
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|entry| entry.commodity.code == "EUR")
+        .expect("the euro, added for its rates");
+    assert_eq!(euro.count, 2);
+    // Undone and done again as one.
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), before);
+    app.dispatch(Command::Redo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), after);
+    // Next time, each starts after what it has.
+    let plan = fetch_plan(&app, "2026-11-27");
+    assert!(plan.rates.iter().all(|rate| rate.from == "2026-11-27"));
+
+    // Only what was fetched is stored this way.
+    let refused = app
+        .dispatch(Command::AddFetchedPrices(AddFetchedPrices {
+            prices: vec![fetched(&nwt, "USD", "1", PriceSourceView::Typed)],
+        }))
+        .unwrap_err();
+    assert_eq!(refused.code(), "prices.not_fetched");
 }

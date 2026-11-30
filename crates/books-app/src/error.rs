@@ -266,6 +266,8 @@ pub enum AppError {
     PricesNoCommodity,
     #[error("the file gives no prices that can be brought in")]
     PricesEmpty,
+    #[error("only prices fetched from EODHD or the European Central Bank are stored this way")]
+    PricesNotFetched,
 
     #[error("`{account}` does not hold a security")]
     TradeNotSecurity { account: String },
@@ -464,6 +466,7 @@ impl ErrorCode for AppError {
             AppError::PriceNotFound => "price.not_found",
             AppError::PricesNoCommodity => "prices.no_commodity",
             AppError::PricesEmpty => "prices.empty",
+            AppError::PricesNotFetched => "prices.not_fetched",
             AppError::TradeNotSecurity { .. } => "trade.not_security",
             AppError::TradeCashAccount { .. } => "trade.cash_account",
             AppError::TradeCurrency { .. } => "trade.currency",

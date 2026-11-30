@@ -51,6 +51,14 @@ export function httpTransport(base = "/api"): Transport {
     // The development server watches the folder it was started with, if any. Only that
     // command can change it.
     watchedFolder: async () => (await call<{ folder: string | null }>("/watch")).folder,
+    // The development server fetches only from recorded responses, and offers no fetching
+    // (null) when started without them.
+    fetchSettings: () => call("/fetch"),
+    saveFetchSettings: (settings) => call("/fetch/settings", settings),
+    savePriceKey: (key) => call("/fetch/key", { key }),
+    forgetPriceKey: () => call("/fetch/forget", {}),
+    fetchPrices: () => call("/fetch/run", {}),
+    searchSymbols: (words) => call("/fetch/search", { words }),
 
     onChanged(listener) {
       const source = new EventSource(`${base}/events`);

@@ -1,0 +1,24 @@
+[
+ {
+  "Code": "NWT",
+  "Exchange": "US",
+  "Name": "Northwind Tools (made up)",
+  "Type": "Common Stock",
+  "Country": "USA",
+  "Currency": "USD",
+  "ISIN": "XS0000000017",
+  "previousClose": 187.45,
+  "previousCloseDate": "2026-11-25"
+ },
+ {
+  "Code": "NWT",
+  "Exchange": "LSE",
+  "Name": "Northwind Tools (made up)",
+  "Type": "Common Stock",
+  "Country": "UK",
+  "Currency": "GBX",
+  "ISIN": "XS0000000017",
+  "previousClose": 14850,
+  "previousCloseDate": "2026-11-25"
+ }
+]

@@ -1,6 +1,6 @@
 // Every security and currency besides the book's own, each with its latest price: where it came
 // from, on what day, and how many the book holds. Each opens its history. Prices can be brought
-// in from a file.
+// in from a file, and fetched from the internet where the app can.
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -12,6 +12,7 @@ import { readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
+import { FetchDrawer } from "./FetchDrawer";
 import { ImportPricesDrawer } from "./ImportPricesDrawer";
 import { InvestmentsHead, priceText, Rounded, sourceWords } from "./InvestmentsHead";
 
@@ -21,7 +22,14 @@ export function PricesScreen() {
   const list = useQuery({ queryKey: keys.priceList, queryFn: () => engine.priceList() });
   const [announcement, announce] = useAnnouncement();
   const [importing, setImporting] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  // Null where prices cannot be fetched here, and then nothing offers to.
+  const fetchable = useQuery({
+    queryKey: keys.fetchSettings,
+    queryFn: () => engine.fetchSettings(),
+  });
   const entries = list.data?.entries ?? [];
+  const sources = new Set(entries.map((entry) => entry.latest?.source));
 
   return (
     <main className="main">
@@ -29,10 +37,18 @@ export function PricesScreen() {
         <ProblemBanner />
         <InvestmentsHead
           actions={
-            <button type="button" className="btn" onClick={() => setImporting(true)}>
-              <Icon name="upload" />
-              {t("prices.import")}
-            </button>
+            <>
+              {fetchable.data && (
+                <button type="button" className="btn" onClick={() => setFetching(true)}>
+                  <Icon name="internet" />
+                  {t("prices.fetch")}
+                </button>
+              )}
+              <button type="button" className="btn" onClick={() => setImporting(true)}>
+                <Icon name="upload" />
+                {t("prices.import")}
+              </button>
+            </>
           }
         />
         <p className="register-note" role="status">
@@ -83,9 +99,24 @@ export function PricesScreen() {
                 ))}
               </tbody>
             </table>
+            {(sources.has("ecb") || sources.has("eodhd")) && (
+              <p className="field-hint prices-attribution">
+                {[
+                  sources.has("ecb") ? t("prices.attribution.ecb") : "",
+                  sources.has("eodhd") ? t("prices.attribution.eodhd") : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              </p>
+            )}
           </div>
         )}
       </div>
+      <FetchDrawer
+        isOpen={fetching}
+        onClose={() => setFetching(false)}
+        onDone={(text) => announce(text)}
+      />
       <ImportPricesDrawer
         open={importing}
         onClose={() => setImporting(false)}

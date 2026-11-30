@@ -3360,6 +3360,7 @@ The Rust crates Books depends on directly, outside the project itself:
 | image               | 0.25.10 | MIT OR Apache-2.0                                       |
 | imageproc           | 0.27.0  | MIT                                                     |
 | jiff                | 1.0.0   | Unlicense OR MIT                                        |
+| keyring             | 4.2.0   | MIT OR Apache-2.0                                       |
 | notify              | 8.2.2   | CC0-1.0                                                 |
 | pdf-writer          | 0.15.0  | MIT OR Apache-2.0                                       |
 | pdfium-render       | 0.9.5   | MIT OR Apache-2.0                                       |
@@ -3381,9 +3382,11 @@ The Rust crates Books depends on directly, outside the project itself:
 | typst               | 0.15.1  | Apache-2.0                                              |
 | typst-layout        | 0.15.1  | Apache-2.0                                              |
 | typst-pdf           | 0.15.1  | Apache-2.0                                              |
+| ureq                | 3.5.2   | MIT OR Apache-2.0                                       |
 | uuid                | 1.29.2  | Apache-2.0 OR MIT                                       |
 | win32job            | 2.1.0   | MIT OR Apache-2.0                                       |
 | windows             | 0.62.2  | MIT OR Apache-2.0                                       |
+| zip                 | 9.8.1   | MIT                                                     |
 
 ## Packages
 

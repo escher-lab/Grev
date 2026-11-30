@@ -47,6 +47,15 @@ const PATHS = {
   save: "M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z",
   /** Exploring: bars of different heights on a baseline. */
   chart: "M4 20h16M7 16V11M12 16V6M17 16v-7",
+  /** A key kept in the system's keychain. */
+  key: "M7.5 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM11 12h9.5M17 12v3M20.5 12v2.5",
+  /** Something that comes from the internet: a globe. */
+  internet:
+    "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3.5 12h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9",
+  /** Fetching again: an arrow coming round. */
+  refresh: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.8 4.2v4.3h-4.3",
+  /** Searching: a magnifying glass. */
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
 } as const;
 
 export type IconName = keyof typeof PATHS;

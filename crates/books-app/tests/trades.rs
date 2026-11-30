@@ -67,6 +67,7 @@ fn book() -> App {
         places: 3,
         identifier: String::new(),
         quote_symbol: String::new(),
+        quote_currency: None,
         fetch: false,
     }))
     .unwrap();
@@ -878,6 +879,7 @@ fn second_security(app: &mut App, code: &str, places: u8) -> String {
         places,
         identifier: String::new(),
         quote_symbol: String::new(),
+        quote_currency: None,
         fetch: false,
     }))
     .unwrap();

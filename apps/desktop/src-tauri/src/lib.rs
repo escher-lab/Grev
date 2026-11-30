@@ -8,6 +8,9 @@
 //! Documents are read by this same program, started again with `--read-documents` as the
 //! reading helper: see `main.rs`. A folder can be watched for new documents for each book;
 //! which folder is a setting of this computer, kept with the shell's other settings.
+//!
+//! Prices are fetched from the internet here too, never by the engine, and only for a book
+//! whose person turned fetching on. The EODHD key is kept in the system's keychain.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,13 +18,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use books_app::api::{
-    Answer, Command, CurrencyChoice, ErrorReport, ImportOutcome, NewBookRequest, Outcome, Query,
-    ReportFileQuery, Session,
+    Answer, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings, FetchSettingsView,
+    ImportOutcome, NewBookRequest, Outcome, PriceFetchQuery, Query, ReportFileQuery, Session,
+    SymbolFound,
 };
 use books_app::{
     App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
     known_currencies,
 };
+use books_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -38,6 +43,9 @@ type StartReading = Box<dyn Fn(&mut App) + Send + Sync>;
 
 /// Makes what hands the files found in a watched folder to the open book.
 type MakeDeliver = Box<dyn Fn() -> Deliver + Send + Sync>;
+
+/// Starts a fetch in the background, for a book that fetches as it opens.
+type FetchOnOpen = Box<dyn Fn() + Send + Sync>;
 
 /// Where the shell notes which book was open, so it can be opened again next time.
 const LAST_BOOK_FILE: &str = "last-book.json";
@@ -61,6 +69,17 @@ struct Desk {
     deliver: Option<MakeDeliver>,
     /// Makes reports into files for whichever book is open. Tests of the desk go without.
     printer: Option<Arc<dyn PrintReports>>,
+    /// Where the EODHD key is kept: the system's keychain. Tests of the desk keep it in memory.
+    keychain: Arc<dyn Keychain>,
+    /// How the price services are reached. Tests of the desk answer from recorded responses,
+    /// or go without.
+    transport: Option<Arc<dyn Transport>>,
+    /// Held while prices are fetched, so that a second fetch plans after the first has stored.
+    fetching: Mutex<()>,
+    /// What the last fetch did, and for which book.
+    last_fetch: Mutex<Option<(String, FetchReport)>>,
+    /// Fetches in the background as a book opens, where it is due. Tests of the desk go without.
+    fetch_on_open: Option<FetchOnOpen>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +98,11 @@ impl Desk {
             watching: Mutex::new(None),
             deliver: None,
             printer: None,
+            keychain: Arc::new(InMemory::default()),
+            transport: None,
+            fetching: Mutex::new(()),
+            last_fetch: Mutex::new(None),
+            fetch_on_open: None,
         }
     }
 
@@ -120,6 +144,9 @@ impl Desk {
         }
         // Failing to note the book's place costs only the convenience of reopening it.
         let _ = self.remember(Some(dir));
+        if let Some(fetch) = &self.fetch_on_open {
+            fetch();
+        }
         self.session()
     }
 
@@ -261,6 +288,139 @@ impl Desk {
         if let Ok(last) = serde_json::from_str::<LastBook>(&note) {
             let _ = self.open(&last.path);
         }
+    }
+}
+
+// Prices from the internet
+impl Desk {
+    /// The open book's id.
+    fn open_book_id(&self) -> Reply<String> {
+        self.book()
+            .as_ref()
+            .ok_or_else(no_book_open)?
+            .book_id()
+            .map_err(refusal)
+    }
+
+    /// Does `work` with the open book, if it is still the one with `book_id`: another may have
+    /// been opened while prices were being fetched.
+    fn with_book<T>(&self, book_id: &str, work: impl FnOnce(&mut App) -> Reply<T>) -> Reply<T> {
+        let mut book = self.book();
+        let app = book.as_mut().ok_or_else(no_book_open)?;
+        if app.book_id().map_err(refusal)? != book_id {
+            return Err(shell_failure(
+                "fetch.book_changed",
+                "Another book was opened while prices were being fetched.",
+            ));
+        }
+        work(app)
+    }
+
+    /// How prices are fetched for the open book on this computer, where the key is kept, and
+    /// what the last fetch did.
+    fn fetch_view(&self) -> Reply<FetchSettingsView> {
+        let book_id = self.open_book_id()?;
+        let last = self
+            .last_fetch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(id, _)| *id == book_id)
+            .map(|(_, report)| report.clone());
+        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
+        Ok(books_fetch::view(settings, self.keychain.as_ref(), last))
+    }
+
+    /// Keeps the open book's choices. The day of the last fetch is kept as it is.
+    fn save_fetch_settings(&self, given: FetchSettings) -> Reply<FetchSettingsView> {
+        let book_id = self.open_book_id()?;
+        let last = books_fetch::settings::load(&self.config_dir, &book_id).last;
+        books_fetch::settings::save(&self.config_dir, &book_id, &FetchSettings { last, ..given })
+            .map_err(|error| shell_failure("fetch.settings", error))?;
+        self.fetch_view()
+    }
+
+    fn save_price_key(&self, key: &str) -> Reply<FetchSettingsView> {
+        self.keychain
+            .save(key)
+            .map_err(|error| books_fetch::keychain_refusal(&error))?;
+        self.fetch_view()
+    }
+
+    fn forget_price_key(&self) -> Reply<FetchSettingsView> {
+        self.keychain
+            .forget()
+            .map_err(|error| books_fetch::keychain_refusal(&error))?;
+        self.fetch_view()
+    }
+
+    fn transport(&self) -> Reply<Arc<dyn Transport>> {
+        self.transport.clone().ok_or_else(|| {
+            shell_failure(
+                "fetch.unavailable",
+                "Prices cannot be fetched from the internet here.",
+            )
+        })
+    }
+
+    /// Fetches what the open book's plan names, and stores it in one change. The book is held
+    /// only to plan and to store, never while the answers are awaited. `told` hears of the
+    /// change.
+    fn fetch_prices(&self, told: &dyn Fn(&Outcome)) -> Reply<FetchReport> {
+        let transport = self.transport()?;
+        let _one_at_a_time = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+        let book_id = self.open_book_id()?;
+        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
+        let report = books_fetch::fetch(
+            &settings,
+            self.keychain.as_ref(),
+            transport.as_ref(),
+            &std::thread::sleep,
+            || {
+                self.with_book(&book_id, |app| {
+                    app.price_fetch_plan(&PriceFetchQuery::default())
+                        .map_err(refusal)
+                })
+            },
+            |command| {
+                let outcome = self.with_book(&book_id, |app| {
+                    app.dispatch(Command::AddFetchedPrices(command))
+                        .map_err(refusal)
+                })?;
+                told(&outcome);
+                Ok(())
+            },
+        )?;
+        // The prices are stored; failing to note the day only means asking again.
+        let _ = books_fetch::settings::note_fetched(&self.config_dir, &book_id, &report.day);
+        *self
+            .last_fetch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((book_id, report.clone()));
+        Ok(report)
+    }
+
+    /// Fetches for the open book if it fetches as it opens and has not fetched today.
+    fn fetch_if_due(&self, told: &dyn Fn(&Outcome)) -> Reply<Option<FetchReport>> {
+        let book_id = self.open_book_id()?;
+        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
+        if !books_fetch::settings::due_on_open(&settings) {
+            return Ok(None);
+        }
+        self.fetch_prices(told).map(Some)
+    }
+
+    /// Asks EODHD for the securities a name or an ISIN finds: one call.
+    fn search_symbols(&self, words: &str) -> Reply<Vec<SymbolFound>> {
+        let transport = self.transport()?;
+        books_fetch::find_symbols(words, self.keychain.as_ref(), transport.as_ref())
+    }
+}
+
+/// Tells every window what changed.
+fn tell(windows: &AppHandle, outcome: &Outcome) {
+    if let Some(changed) = outcome.changed() {
+        let _ = windows.emit(BOOK_CHANGED, changed);
     }
 }
 
@@ -512,6 +672,51 @@ fn open_original(app: AppHandle, desk: State<'_, Desk>, id: String) -> Reply<()>
         .map_err(|error| shell_failure("shell.open", error))
 }
 
+/// How prices are fetched for the open book, where the key is kept, and what the last fetch
+/// did. Asking the keychain may wait on it, so this runs away from the window's own thread.
+#[tauri::command]
+async fn fetch_settings(desk: State<'_, Desk>) -> Reply<FetchSettingsView> {
+    desk.fetch_view()
+}
+
+#[tauri::command]
+async fn save_fetch_settings(
+    desk: State<'_, Desk>,
+    settings: FetchSettings,
+) -> Reply<FetchSettingsView> {
+    desk.save_fetch_settings(settings)
+}
+
+/// Saves the EODHD key in the system's keychain, in place of any saved before.
+#[tauri::command]
+async fn save_price_key(desk: State<'_, Desk>, key: String) -> Reply<FetchSettingsView> {
+    desk.save_price_key(&key)
+}
+
+#[tauri::command]
+async fn forget_price_key(desk: State<'_, Desk>) -> Reply<FetchSettingsView> {
+    desk.forget_price_key()
+}
+
+/// Fetches prices and rates for the open book, on a worker: the answers may take a while.
+#[tauri::command]
+async fn fetch_prices(app: AppHandle) -> Reply<FetchReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Desk>()
+            .fetch_prices(&|outcome| tell(&app, outcome))
+    })
+    .await
+    .map_err(|_| shell_failure("fetch.stopped", "The fetch stopped before it finished."))?
+}
+
+/// Asks EODHD for the securities a name or an ISIN finds.
+#[tauri::command]
+async fn search_symbols(app: AppHandle, words: String) -> Reply<Vec<SymbolFound>> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Desk>().search_symbols(&words))
+        .await
+        .map_err(|_| shell_failure("fetch.stopped", "The search stopped before it finished."))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -525,6 +730,19 @@ pub fn run() {
             let identity = Identity::load_or_create(&config_dir)?;
             let mut desk = Desk::new(config_dir, identity);
             desk.printer = Some(Arc::new(books_print::Printer::new()));
+            desk.keychain = Arc::new(books_fetch::System);
+            desk.transport = Some(Arc::new(books_fetch::Https::new()));
+            // A book that fetches as it opens does so in the background, and every window
+            // hears of the prices stored. What it did shows with the fetching settings.
+            let windows = app.handle().clone();
+            desk.fetch_on_open = Some(Box::new(move || {
+                let windows = windows.clone();
+                std::thread::spawn(move || {
+                    let _ = windows
+                        .state::<Desk>()
+                        .fetch_if_due(&|outcome| tell(&windows, outcome));
+                });
+            }));
             let handle = app.handle().clone();
             desk.start_reading = Some(Box::new(move |book: &mut App| {
                 let Ok(program) = std::env::current_exe() else {
@@ -574,7 +792,13 @@ pub fn run() {
             save_report_file,
             watched_folder,
             watch_folder,
-            stop_watching
+            stop_watching,
+            fetch_settings,
+            save_fetch_settings,
+            save_price_key,
+            forget_price_key,
+            fetch_prices,
+            search_symbols
         ])
         .run(tauri::generate_context!())
         .expect("the desktop shell could not start");
@@ -707,6 +931,116 @@ mod tests {
         let desk = Desk::new(settings.path().to_owned(), identity());
         desk.reopen_last();
         assert_eq!(desk.watched(), None);
+    }
+
+    /// A household in dollars with a euro account and a made-up share set to be fetched,
+    /// each last priced on 20 November 2026.
+    fn priced_book(desk: &Desk, dir: &Path) {
+        use books_app::api::{CreateAccount, SecurityInput, SetPrice};
+        desk.create(dir, &request("Household")).unwrap();
+        let mut book = desk.book();
+        let app = book.as_mut().unwrap();
+        app.dispatch(Command::CreateAccount(CreateAccount {
+            name: "Euro account".into(),
+            parent: Some("Assets".into()),
+            kind: None,
+            commodity: Some("EUR".into()),
+            code: None,
+            placeholder: false,
+        }))
+        .unwrap();
+        app.dispatch(Command::CreateSecurity(SecurityInput {
+            code: "NWT".into(),
+            name: "Northwind Tools (made up)".into(),
+            exchange: "NYSE".into(),
+            places: 0,
+            identifier: String::new(),
+            quote_symbol: String::new(),
+            quote_currency: None,
+            fetch: true,
+        }))
+        .unwrap();
+        for (commodity, price) in [("NWT", "100"), ("EUR", "1.08")] {
+            app.dispatch(Command::SetPrice(SetPrice {
+                commodity: commodity.into(),
+                currency: None,
+                date: "2026-11-20".into(),
+                price: price.into(),
+                replaces: None,
+            }))
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn prices_are_fetched_only_once_turned_on_and_the_key_stays_in_the_keychain() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let mut desk = Desk::new(settings.path().to_owned(), identity());
+        let told = std::sync::atomic::AtomicUsize::new(0);
+        let tell = |_: &Outcome| {
+            told.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        assert_eq!(desk.fetch_view().unwrap_err().code, "shell.no_book");
+        priced_book(&desk, &books.path().join("Household"));
+
+        // Off, with no key saved, until the person says otherwise.
+        let view = desk.fetch_view().unwrap();
+        assert!(!view.settings.on && view.settings.rates && !view.settings.on_open);
+        assert!(!view.key_saved && view.last_report.is_none());
+        assert_eq!(
+            desk.fetch_prices(&tell).unwrap_err().code,
+            "fetch.unavailable"
+        );
+        let responses = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../crates/books-fetch/tests/responses");
+        desk.transport = Some(Arc::new(books_fetch::Recorded::open(&responses).unwrap()));
+        assert_eq!(desk.fetch_prices(&tell).unwrap_err().code, "fetch.off");
+        assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+        let on = FetchSettings {
+            on: true,
+            ..FetchSettings::default()
+        };
+        assert!(desk.save_fetch_settings(on.clone()).unwrap().settings.on);
+        // Without a key, the rates still come from the bank, and the share says why it did not.
+        let report = desk.fetch_prices(&tell).unwrap();
+        assert_eq!((report.prices, report.problems.len()), (0, 1));
+        assert_eq!(report.problems[0].code, "fetch.no_key");
+        assert!(report.rates > 0, "{report:?}");
+        assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        let key = "made-up-key-for-tests";
+        assert_eq!(
+            desk.save_price_key("two words").unwrap_err().code,
+            "fetch.bad_key"
+        );
+        assert!(desk.save_price_key(key).unwrap().key_saved);
+        let report = desk.fetch_prices(&tell).unwrap();
+        assert!(
+            report.prices > 0 && report.problems.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 2);
+        let view = desk.fetch_view().unwrap();
+        assert_eq!(view.last_report.as_ref(), Some(&report));
+        assert_eq!(view.settings.last.as_deref(), Some(report.day.as_str()));
+
+        // Fetched today already, so opening the book fetches nothing more.
+        assert_eq!(desk.fetch_if_due(&tell).unwrap(), None);
+        let on_open = FetchSettings {
+            on_open: true,
+            ..on
+        };
+        let view = desk.save_fetch_settings(on_open).unwrap();
+        assert_eq!(view.settings.last.as_deref(), Some(report.day.as_str()));
+        assert_eq!(desk.fetch_if_due(&tell).unwrap(), None);
+
+        assert!(!desk.forget_price_key().unwrap().key_saved);
+        let kept = fs::read_to_string(settings.path().join(books_fetch::settings::FILE)).unwrap();
+        assert!(!kept.contains(key), "the key is never in the settings");
+        let found = desk.search_symbols("Northwind").unwrap_err();
+        assert_eq!(found.code, "fetch.no_key");
     }
 
     #[test]

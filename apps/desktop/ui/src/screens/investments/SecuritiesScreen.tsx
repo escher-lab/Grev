@@ -22,6 +22,7 @@ const NEW_SECURITY: SecurityDraft = {
   places: "4",
   identifier: "",
   quoteSymbol: "",
+  quoteCurrency: "",
   fetch: false,
 };
 

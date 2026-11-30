@@ -68,6 +68,10 @@ export const keys = {
   securities: ["book", "securities"],
   /** Every security and currency besides the book's own, with its latest price. */
   priceList: ["book", "priceList"],
+  /** How prices are fetched from the internet for the book, on this computer. */
+  fetchSettings: ["book", "fetchSettings"],
+  /** What fetching prices would ask for, and of whom. */
+  fetchPlan: ["book", "fetchPlan"],
   /** One security's or currency's prices, in one currency or all. */
   priceHistory: (commodity: string, currency: string) =>
     ["book", "priceHistory", commodity, currency] as const,

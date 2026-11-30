@@ -56,6 +56,7 @@ describe("investments", () => {
       places: 3,
       identifier: "",
       quoteSymbol: "",
+      quoteCurrency: "",
       fetch: false,
     });
     expect(await screen.findByText("Saved LRK.")).toBeVisible();

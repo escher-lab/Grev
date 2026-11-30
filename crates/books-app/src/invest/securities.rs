@@ -33,8 +33,11 @@ impl App {
     pub(crate) fn edit_security(&mut self, request: EditSecurity) -> Result<Done, AppError> {
         let existing = self.security(&request.id)?;
         let mut security = security_from(existing.id, existing.kind, &request.security)?;
-        // What the price service says it quotes in is the service's to say, not a person's.
-        security.listing.quote_currency = existing.listing.quote_currency.clone();
+        // What the price service says it quotes in comes from the service's search; without
+        // it, what it was stays.
+        if request.security.quote_currency.is_none() {
+            security.listing.quote_currency = existing.listing.quote_currency.clone();
+        }
         if security == existing {
             return Ok((
                 CommandResult::SecurityEdited(Created {
@@ -190,7 +193,11 @@ fn security_from(
     security.listing = Listing {
         identifier: input.identifier.trim().to_owned(),
         quote_symbol: input.quote_symbol.trim().to_owned(),
-        quote_currency: String::new(),
+        quote_currency: input
+            .quote_currency
+            .as_deref()
+            .map(|code| code.trim().to_owned())
+            .unwrap_or_default(),
         fetch: input.fetch,
     };
     Ok(security)

@@ -473,6 +473,8 @@ export interface FakeEngine {
   announceChange: () => void;
   /** Says that a document's original has been read, as the reading queue does. */
   announceRead: (hash: string) => void;
+  /** The EODHD key saved through the stand-in desktop app, if any. */
+  priceKey: () => string | null;
 }
 
 /** The folder the stand-in desktop app lets a person choose to watch. */
@@ -490,6 +492,8 @@ export function fakeEngine(
     investing?: boolean;
     /** Whether the share's register also holds a spin-off typed by hand, not yet marked. */
     typedTrade?: boolean;
+    /** Whether prices can be fetched from the internet, as in the desktop app. */
+    fetching?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -619,7 +623,45 @@ export function fakeEngine(
     };
   };
 
+  const announceChange = () => {
+    const change: BookChanged = {
+      changeSet: {
+        id: "change",
+        seq: 1,
+        kind: "do",
+        command: "transaction.post",
+        detail: "",
+        at: "2026-11-16T10:00:00Z",
+      },
+      touched: ["txn", "split"],
+      undo,
+    };
+    for (const listener of listeners) {
+      listener(change);
+    }
+  };
+  const fetching = invest.fetching;
+  const fetchTransport: Partial<Transport> =
+    options.fetching === false
+      ? {}
+      : {
+          fetchSettings: fetching.fetchSettings,
+          saveFetchSettings: fetching.saveFetchSettings,
+          savePriceKey: fetching.savePriceKey,
+          forgetPriceKey: fetching.forgetPriceKey,
+          fetchPrices: async () => {
+            const report = await fetching.fetchPrices();
+            // The prices are stored in one change, which every screen hears of.
+            if (report.prices + report.rates > 0) {
+              announceChange();
+            }
+            return report;
+          },
+          searchSymbols: fetching.searchSymbols,
+        };
+
   const transport: Transport = {
+    ...fetchTransport,
     canChooseBook: options.canChooseBook ?? true,
     watchedFolder: async () => watched,
     watchFolder: async () => {
@@ -918,23 +960,8 @@ export function fakeEngine(
     dispatched,
     saved,
     created,
-    announceChange: () => {
-      const change: BookChanged = {
-        changeSet: {
-          id: "change",
-          seq: 1,
-          kind: "do",
-          command: "transaction.post",
-          detail: "",
-          at: "2026-11-16T10:00:00Z",
-        },
-        touched: ["txn", "split"],
-        undo,
-      };
-      for (const listener of listeners) {
-        listener(change);
-      }
-    },
+    announceChange,
+    priceKey: fetching.key,
     announceRead: (hash) => {
       for (const listener of readers) {
         listener(hash);

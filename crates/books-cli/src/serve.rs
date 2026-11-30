@@ -6,11 +6,14 @@
 //!
 //! It is for development and tests only. It listens on this machine alone, and refuses
 //! any request that a web page on another site could have been tricked into sending.
+//!
+//! It fetches prices only from recorded responses (`--fetch-fixtures`), never from the
+//! services themselves, and keeps the key it is given in memory, never in the keychain.
 
 use std::convert::Infallible;
 use std::io;
 use std::net::Ipv4Addr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -20,9 +23,13 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use books_app::api::{Answer, Command, CurrencyChoice, Outcome, Query, Session};
-use books_app::{App, AppError, FolderWatch, known_currencies};
+use books_app::api::{
+    Answer, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings, FetchSettingsView,
+    Outcome, PriceFetchQuery, Query, Session, SymbolFound,
+};
+use books_app::{App, AppError, FolderWatch, Identity, known_currencies};
 use books_domain::ErrorCode;
+use books_fetch::{InMemory, Keychain, Recorded};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
@@ -40,6 +47,42 @@ struct Shared {
     changes: broadcast::Sender<(&'static str, String)>,
     /// The folder watched for new documents, if one was given.
     watched: Option<String>,
+    /// Fetching prices, where recorded responses were given to answer from.
+    fetching: Option<Arc<Fetching>>,
+}
+
+/// Fetching prices for the one book, answered from recorded responses.
+struct Fetching {
+    transport: Recorded,
+    /// The key the person typed, held until the server stops.
+    keychain: InMemory,
+    config_dir: PathBuf,
+    book_id: String,
+    /// What the last fetch did.
+    last_report: Mutex<Option<FetchReport>>,
+}
+
+impl Fetching {
+    fn settings(&self) -> FetchSettings {
+        books_fetch::settings::load(&self.config_dir, &self.book_id)
+    }
+
+    fn view(&self) -> FetchSettingsView {
+        let last = self
+            .last_report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        books_fetch::view(self.settings(), &self.keychain, last)
+    }
+
+    fn keep(&self, settings: &FetchSettings) -> Result<(), Refused> {
+        books_fetch::settings::save(&self.config_dir, &self.book_id, settings).map_err(|error| {
+            let mut report = books_fetch::refused("fetch.settings", &error.to_string());
+            report.details.insert("why".to_owned(), error.to_string());
+            Refused(report)
+        })
+    }
 }
 
 /// The folder watched for new documents, as the interface asks about it.
@@ -63,7 +106,27 @@ pub fn serve(
     port: u16,
     reader: Box<dyn books_docs::helper::ReadFiles>,
     watch: Option<&Path>,
+    fetch_fixtures: Option<&Path>,
 ) -> io::Result<()> {
+    let fetching = match fetch_fixtures {
+        Some(folder) => {
+            let config_dir = Identity::config_dir().ok_or_else(|| {
+                io::Error::other("this system has no folder for application settings")
+            })?;
+            println!(
+                "Fetching prices from the recorded responses in {}.",
+                folder.display()
+            );
+            Some(Arc::new(Fetching {
+                transport: Recorded::open(folder)?,
+                keychain: InMemory::default(),
+                config_dir,
+                book_id: app.book_id().map_err(io::Error::other)?,
+                last_report: Mutex::new(None),
+            }))
+        }
+        None => None,
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -111,6 +174,7 @@ pub fn serve(
             app,
             changes,
             watched: watch.map(|folder| folder.display().to_string()),
+            fetching,
         };
         let router = Router::new()
             .route("/api/session", get(session))
@@ -119,6 +183,12 @@ pub fn serve(
             .route("/api/dispatch", post(dispatch))
             .route("/api/query", post(query))
             .route("/api/events", get(events))
+            .route("/api/fetch", get(fetch_settings))
+            .route("/api/fetch/settings", post(save_fetch_settings))
+            .route("/api/fetch/key", post(save_price_key))
+            .route("/api/fetch/forget", post(forget_price_key))
+            .route("/api/fetch/run", post(fetch_prices))
+            .route("/api/fetch/search", post(search_symbols))
             // A statement file travels inside a command, as base64, so a request may be a
             // good deal larger than the 2 MB a server accepts by default.
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -195,6 +265,140 @@ async fn events(
         .filter_map(|message| message.ok())
         .map(|(name, json)| Ok(Event::default().event(name).data(json)));
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+/// How prices are fetched for the book, or null where the server was started without
+/// recorded responses to answer from: then the interface offers no fetching.
+async fn fetch_settings(State(shared): State<Shared>) -> Json<Option<FetchSettingsView>> {
+    Json(shared.fetching.as_ref().map(|fetching| fetching.view()))
+}
+
+fn fetching(shared: &Shared) -> Result<Arc<Fetching>, Refused> {
+    shared.fetching.clone().ok_or_else(|| {
+        Refused(books_fetch::refused(
+            "fetch.unavailable",
+            "This server fetches only from recorded responses: start it with --fetch-fixtures.",
+        ))
+    })
+}
+
+/// Turns fetching on or off, and its choices. The day of the last fetch is kept as it is.
+async fn save_fetch_settings(
+    State(shared): State<Shared>,
+    Json(given): Json<FetchSettings>,
+) -> Result<Json<FetchSettingsView>, Refused> {
+    let fetching = fetching(&shared)?;
+    let settings = FetchSettings {
+        last: fetching.settings().last,
+        ..given
+    };
+    fetching.keep(&settings)?;
+    Ok(Json(fetching.view()))
+}
+
+/// A key, as the interface sends it to be saved.
+#[derive(serde::Deserialize)]
+struct KeyGiven {
+    key: String,
+}
+
+async fn save_price_key(
+    State(shared): State<Shared>,
+    Json(given): Json<KeyGiven>,
+) -> Result<Json<FetchSettingsView>, Refused> {
+    let fetching = fetching(&shared)?;
+    fetching
+        .keychain
+        .save(&given.key)
+        .map_err(|error| Refused(books_fetch::keychain_refusal(&error)))?;
+    Ok(Json(fetching.view()))
+}
+
+async fn forget_price_key(
+    State(shared): State<Shared>,
+) -> Result<Json<FetchSettingsView>, Refused> {
+    let fetching = fetching(&shared)?;
+    fetching
+        .keychain
+        .forget()
+        .map_err(|error| Refused(books_fetch::keychain_refusal(&error)))?;
+    Ok(Json(fetching.view()))
+}
+
+/// Fetches what the book's plan names. The book is held only to plan and to store, never while
+/// the answers are awaited, and the screens hear of the prices stored.
+async fn fetch_prices(State(shared): State<Shared>) -> Result<Json<FetchReport>, Refused> {
+    let fetching = fetching(&shared)?;
+    let (app, changes) = (shared.app.clone(), shared.changes.clone());
+    let report = tokio::task::spawn_blocking(move || -> Result<FetchReport, ErrorReport> {
+        let settings = fetching.settings();
+        let report = books_fetch::fetch(
+            &settings,
+            &fetching.keychain,
+            &fetching.transport,
+            &std::thread::sleep,
+            || {
+                app.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .price_fetch_plan(&PriceFetchQuery::default())
+                    .map_err(|error| error.report())
+            },
+            |command| {
+                let outcome = app
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .dispatch(Command::AddFetchedPrices(command))
+                    .map_err(|error| error.report())?;
+                tell(&changes, &outcome);
+                Ok(())
+            },
+        )?;
+        // The prices are stored; failing to note the day only means asking again.
+        let _ = books_fetch::settings::note_fetched(
+            &fetching.config_dir,
+            &fetching.book_id,
+            &report.day,
+        );
+        *fetching
+            .last_report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(report.clone());
+        Ok(report)
+    })
+    .await
+    .map_err(|_| {
+        Refused(books_fetch::refused(
+            "fetch.stopped",
+            "The fetch stopped before it finished.",
+        ))
+    })?
+    .map_err(Refused)?;
+    Ok(Json(report))
+}
+
+/// Words to search EODHD by: a name or an ISIN.
+#[derive(serde::Deserialize)]
+struct SearchGiven {
+    words: String,
+}
+
+async fn search_symbols(
+    State(shared): State<Shared>,
+    Json(given): Json<SearchGiven>,
+) -> Result<Json<Vec<SymbolFound>>, Refused> {
+    let fetching = fetching(&shared)?;
+    books_fetch::find_symbols(&given.words, &fetching.keychain, &fetching.transport)
+        .map(Json)
+        .map_err(Refused)
+}
+
+/// Fetching said no, in the same form as the engine's refusals.
+struct Refused(ErrorReport);
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(self.0)).into_response()
+    }
 }
 
 /// The engine said no. The interface gets the code and the English, as it does in the

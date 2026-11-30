@@ -1,0 +1,14 @@
+[
+  { "url": "https://eodhd.com/api/*", "query": { "api_token": "refused-key" }, "status": 401, "file": "eodhd/refused.txt" },
+  { "url": "https://eodhd.com/api/eod/NWT.US", "status": 200, "file": "eodhd/NWT.US.json" },
+  { "url": "https://eodhd.com/api/eod/BRLO.LSE", "status": 200, "file": "eodhd/BRLO.LSE.json" },
+  { "url": "https://eodhd.com/api/eod/AMIN.US", "status": 200, "file": "eodhd/AMIN.US.json" },
+  { "url": "https://eodhd.com/api/eod/KTOP.XETRA", "status": 200, "file": "eodhd/KTOP.XETRA.json" },
+  { "url": "https://eodhd.com/api/eod/LIMIT.US", "status": 402, "file": "eodhd/limit.txt" },
+  { "url": "https://eodhd.com/api/eod/PLAN.LSE", "status": 403, "file": "eodhd/not-in-plan.txt" },
+  { "url": "https://eodhd.com/api/eod/FAST.US", "status": 429, "retryAfter": 2, "file": "eodhd/too-many.txt" },
+  { "url": "https://eodhd.com/api/search/Northwind", "status": 200, "file": "eodhd/search-northwind.json" },
+  { "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", "status": 200, "file": "ecb/eurofxref-daily.xml" },
+  { "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml", "status": 200, "file": "ecb/eurofxref-hist-90d.xml" },
+  { "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip", "status": 200, "zipped": "ecb/eurofxref-hist.csv" }
+]

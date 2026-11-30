@@ -51,6 +51,7 @@ fn security(app: &mut App, code: &str) {
         places: 3,
         identifier: String::new(),
         quote_symbol: String::new(),
+        quote_currency: None,
         fetch: false,
     }))
     .unwrap();

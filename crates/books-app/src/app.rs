@@ -118,6 +118,8 @@ pub mod commands {
     pub const PRICE_DELETE: &str = "price.delete";
     /// Prices brought in from a file; the detail is the file's name.
     pub const PRICE_IMPORT: &str = "price.import";
+    /// Prices and rates fetched from the internet; the detail is how many.
+    pub const PRICE_FETCH: &str = "price.fetch";
     /// A trade entered or changed; the detail is its transaction's description.
     pub const TRADE_ENTER: &str = "trade.enter";
     pub const TRADE_EDIT: &str = "trade.edit";
@@ -428,6 +430,7 @@ impl App {
             Command::SetPrice(request) => self.set_price(&request)?,
             Command::DeletePrices(request) => self.delete_prices(&request)?,
             Command::ImportPrices(request) => self.import_prices(&request)?,
+            Command::AddFetchedPrices(request) => self.add_fetched_prices(&request)?,
             Command::EnterTrade(request) => self.enter_trade(*request)?,
             Command::EditTrade(request) => self.edit_trade(*request)?,
             Command::MarkTrade(request) => self.mark_trade(request)?,
@@ -508,6 +511,9 @@ impl App {
             Query::LooseOriginals => Answer::LooseOriginals(self.loose_originals_view()?),
             Query::Securities => Answer::Securities(self.securities_view()?),
             Query::PriceList => Answer::PriceList(self.price_list_view()?),
+            Query::PriceFetchPlan(request) => {
+                Answer::PriceFetchPlan(self.price_fetch_plan(&request)?)
+            }
             Query::PriceHistory(request) => {
                 Answer::PriceHistory(self.price_history_view(&request)?)
             }
@@ -531,6 +537,11 @@ impl App {
             }
             Query::Performance(request) => Answer::Performance(self.performance_view(&request)?),
         })
+    }
+
+    /// The book's id, without counting what it holds.
+    pub fn book_id(&self) -> Result<String, AppError> {
+        Ok(self.book()?.id.to_string())
     }
 
     /// The book's name, currency and size.

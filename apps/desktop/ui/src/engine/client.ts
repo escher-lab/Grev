@@ -27,6 +27,9 @@ import type {
   ErrorReport,
   ExploreQuery,
   ExploreView,
+  FetchReport,
+  FetchSettings,
+  FetchSettingsView,
   HistoryView,
   HoldingsView,
   ImportOutcome,
@@ -46,6 +49,8 @@ import type {
   PerformanceQuery,
   PerformanceView,
   PreviewStatement,
+  PriceFetchPlan,
+  PriceFetchQuery,
   PriceFileInput,
   PriceHistoryQuery,
   PriceHistoryView,
@@ -78,6 +83,7 @@ import type {
   StatementsView,
   SuggestionsView,
   SuggestQuery,
+  SymbolFound,
   TestRule,
   TradeDraftView,
   TradePreviewQuery,
@@ -187,6 +193,35 @@ export interface Transport {
 
   /** Stops watching the open book's folder. */
   stopWatching?(): Promise<void>;
+
+  /**
+   * How prices are fetched from the internet for the open book on this computer, where the
+   * EODHD key is kept, and what the last fetch did. Resolves with null where prices cannot be
+   * fetched: the development server started without recorded responses. A transport that
+   * never fetches leaves this and the five below out.
+   */
+  fetchSettings?(): Promise<FetchSettingsView | null>;
+  /** Turns fetching on or off for the open book, and keeps its choices. */
+  saveFetchSettings?(settings: FetchSettings): Promise<FetchSettingsView>;
+  /** Saves the EODHD key in the system's keychain. It is never sent back. */
+  savePriceKey?(key: string): Promise<FetchSettingsView>;
+  /** Forgets the EODHD key. */
+  forgetPriceKey?(): Promise<FetchSettingsView>;
+  /** Fetches the prices and rates the open book's plan names, stored in one change. */
+  fetchPrices?(): Promise<FetchReport>;
+  /** Asks EODHD for the securities a name or an ISIN finds: one call. */
+  searchSymbols?(words: string): Promise<SymbolFound[]>;
+}
+
+/** The refusal where prices cannot be fetched from the internet. */
+function cannotFetch(): Promise<never> {
+  return Promise.reject(
+    new EngineError({
+      code: "fetch.unavailable",
+      message: "Prices cannot be fetched from the internet here.",
+      details: {},
+    }),
+  );
 }
 
 /** The engine, with a typed method for each question the interface asks. */
@@ -252,6 +287,39 @@ export class Engine {
 
   async stopWatching(): Promise<void> {
     await this.#transport.stopWatching?.();
+  }
+
+  /** Fetching prices for the open book, or null where it cannot be done here. */
+  async fetchSettings(): Promise<FetchSettingsView | null> {
+    return (await this.#transport.fetchSettings?.()) ?? null;
+  }
+
+  saveFetchSettings(settings: FetchSettings): Promise<FetchSettingsView> {
+    return this.#transport.saveFetchSettings?.(settings) ?? cannotFetch();
+  }
+
+  savePriceKey(key: string): Promise<FetchSettingsView> {
+    return this.#transport.savePriceKey?.(key) ?? cannotFetch();
+  }
+
+  forgetPriceKey(): Promise<FetchSettingsView> {
+    return this.#transport.forgetPriceKey?.() ?? cannotFetch();
+  }
+
+  fetchPrices(): Promise<FetchReport> {
+    return this.#transport.fetchPrices?.() ?? cannotFetch();
+  }
+
+  searchSymbols(words: string): Promise<SymbolFound[]> {
+    return this.#transport.searchSymbols?.(words) ?? cannotFetch();
+  }
+
+  /** What fetching prices would ask for, and of whom. */
+  async priceFetchPlan(request: PriceFetchQuery = {}): Promise<PriceFetchPlan> {
+    return answerOf(
+      await this.#transport.query({ type: "priceFetchPlan", ...request }),
+      "priceFetchPlan",
+    );
   }
 
   async book(): Promise<BookView> {

@@ -1,13 +1,14 @@
 // Adding a security, or changing one: its symbol, name and exchange, how finely a holding of it
-// divides, and how its prices are found. One that nothing holds or prices can be deleted.
+// divides, and how its prices are found. Where prices are fetched from the internet, its symbol
+// at EODHD can be found by its name or ISIN. One that nothing holds or prices can be deleted.
 
-import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, type KeyboardEvent, useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
-import type { SecurityInput, SecurityView } from "../../engine";
+import type { SecurityInput, SecurityView, SymbolFound } from "../../engine";
 import { describeError, useT } from "../../i18n";
 
 /** A security as the drawer holds it. */
@@ -20,6 +21,8 @@ export interface SecurityDraft {
   places: string;
   identifier: string;
   quoteSymbol: string;
+  /** The currency the price service quotes it in, such as GBX for pence. */
+  quoteCurrency: string;
   fetch: boolean;
   /** Whether nothing holds or prices it, so it can be deleted. */
   deletable?: boolean;
@@ -34,6 +37,7 @@ export function securityDraftOf(security: SecurityView): SecurityDraft {
     places: String(security.commodity.scale),
     identifier: security.identifier,
     quoteSymbol: security.quoteSymbol,
+    quoteCurrency: security.quoteCurrency,
     fetch: security.fetch,
     deletable: security.deletable,
   };
@@ -81,6 +85,7 @@ function SecurityForm(props: {
     places: useId(),
     identifier: useId(),
     quote: useId(),
+    quoteCurrency: useId(),
   };
   const [draft, setDraft] = useState(props.draft);
   const [problem, setProblem] = useState<unknown>(null);
@@ -101,6 +106,7 @@ function SecurityForm(props: {
       places: Number.parseInt(draft.places, 10) || 0,
       identifier: draft.identifier.trim(),
       quoteSymbol: draft.quoteSymbol.trim(),
+      quoteCurrency: draft.quoteCurrency.trim(),
       fetch: draft.fetch,
     };
     try {
@@ -232,6 +238,30 @@ function SecurityForm(props: {
             {t("security.quoteSymbol.hint")}
           </span>
         </div>
+        <div className="field">
+          <label htmlFor={ids.quoteCurrency}>{t("security.quoteCurrency")}</label>
+          <input
+            id={ids.quoteCurrency}
+            type="text"
+            autoComplete="off"
+            aria-describedby={`${ids.quoteCurrency}-hint`}
+            value={draft.quoteCurrency}
+            onChange={(event) => change({ quoteCurrency: event.target.value })}
+          />
+          <span id={`${ids.quoteCurrency}-hint`} className="field-hint">
+            {t("security.quoteCurrency.hint")}
+          </span>
+        </div>
+        <FindSymbol
+          words={draft.identifier.trim() || draft.name.trim() || draft.code.trim()}
+          onUse={(found) =>
+            change({
+              quoteSymbol: found.symbol,
+              quoteCurrency: found.currency,
+              identifier: draft.identifier.trim() === "" ? found.isin : draft.identifier,
+            })
+          }
+        />
         <label className="check">
           <input
             type="checkbox"
@@ -277,5 +307,157 @@ function SecurityForm(props: {
         onCancel={() => setConfirming(false)}
       />
     </>
+  );
+}
+
+/**
+ * Finding a security's symbol at EODHD by its name or ISIN: offered only where prices are
+ * fetched from the internet, with a key saved, since each search is one of the day's calls.
+ * It sits inside the security's form, so it has no form of its own: Enter searches.
+ */
+function FindSymbol(props: { words: string; onUse: (found: SymbolFound) => void }) {
+  const engine = useEngine();
+  const t = useT();
+  const ids = { words: useId(), title: useId() };
+  const fetching = useQuery({
+    queryKey: keys.fetchSettings,
+    queryFn: () => engine.fetchSettings(),
+  });
+  const [open, setOpen] = useState(false);
+  const [words, setWords] = useState("");
+  const [found, setFound] = useState<SymbolFound[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<unknown>(null);
+  const [status, setStatus] = useState("");
+  const view = fetching.data;
+  if (!view?.settings.on || !view.keySaved) {
+    return null;
+  }
+
+  async function search() {
+    if (words.trim() === "") {
+      return;
+    }
+    setProblem(null);
+    setBusy(true);
+    setStatus(t("security.find.searching"));
+    try {
+      const answer = await engine.searchSymbols(words.trim());
+      setFound(answer);
+      setStatus(answer.length === 0 ? t("security.find.none") : "");
+    } catch (error) {
+      setFound(null);
+      setStatus("");
+      setProblem(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      // Enter here searches; it does not save the security.
+      event.preventDefault();
+      void search();
+    }
+  }
+
+  if (!open) {
+    return (
+      <div>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setWords(props.words);
+            setOpen(true);
+          }}
+        >
+          <Icon name="search" />
+          {t("security.find")}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <section className="find-symbol" aria-labelledby={ids.title}>
+      <h3 id={ids.title}>{t("security.find")}</h3>
+      <div className="find-symbol-row">
+        <div className="field">
+          <label htmlFor={ids.words}>{t("security.find.words")}</label>
+          <input
+            id={ids.words}
+            type="text"
+            autoComplete="off"
+            aria-describedby={`${ids.words}-hint`}
+            value={words}
+            onChange={(event) => setWords(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </div>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || words.trim() === ""}
+          onClick={() => void search()}
+        >
+          <Icon name="search" />
+          {t("security.find.search")}
+        </button>
+      </div>
+      <span id={`${ids.words}-hint`} className="field-hint">
+        {t("security.find.hint")}
+      </span>
+      {found !== null && found.length > 0 && (
+        <table className="table">
+          <caption className="sr-only">{t("security.find.caption")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("security.find.symbol")}</th>
+              <th scope="col">{t("security.find.name")}</th>
+              <th scope="col">{t("security.find.currency")}</th>
+              <th scope="col">
+                <span className="sr-only">{t("security.find.action")}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {found.slice(0, 10).map((one) => (
+              <tr key={one.symbol}>
+                <td>{one.symbol}</td>
+                <td>
+                  {one.name} <span className="muted">{one.kind}</span>
+                </td>
+                <td>{one.currency}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn find-symbol-use"
+                    aria-label={t("security.find.use", { symbol: one.symbol })}
+                    onClick={() => {
+                      props.onUse(one);
+                      setStatus(
+                        t("security.find.used", { symbol: one.symbol, currency: one.currency }),
+                      );
+                    }}
+                  >
+                    {t("security.find.useShort")}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {problem !== null && (
+        <div className="banner banner-negative" role="alert">
+          <Icon name="error" />
+          <span>{describeError(t, problem)}</span>
+        </div>
+      )}
+      <p className="fetch-status" role="status">
+        {status}
+      </p>
+    </section>
   );
 }

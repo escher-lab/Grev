@@ -9,6 +9,7 @@
 //! marks the transaction with it. The lots and gains are worked out from the transactions
 //! whenever they are wanted, and kept until the book changes.
 
+pub mod fetch;
 mod holdings;
 mod investments;
 pub(crate) mod lots;

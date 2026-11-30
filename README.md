@@ -29,6 +29,9 @@ income and returns, time-weighted and money-weighted, and what needs attention; 
 has a page of its own with its price over time, its lots, its sales and its trades. Every
 statement, the Overview, the Explorer and the Accounts screen now count accounts in other
 currencies and holdings of securities in one currency, with lines for the gains that leaves.
+Prices and exchange rates can be fetched from the internet once you turn it on: each day's
+close from EODHD, with a key of your own kept in the system's keychain, and the European
+Central Bank's euro rates. What would be sent, and to whom, is shown before anything is.
 
 ## How it is built
 
@@ -424,7 +427,8 @@ places stay as they are.
 
 Prices and exchange rates are kept as a history: what one whole unit of a security or currency
 was worth in a currency on a day, as an exact fraction, so a rate read as `1.0823` stays
-10823/10000. Each says where it came from: typed, from a file, or brought from GnuCash. A day
+10823/10000. Each says where it came from: typed, from a file, fetched from the internet, or
+brought from GnuCash. A day
 keeps one price from each source, and where several give one, what was typed is taken first,
 then a file's, then what was fetched, then GnuCash's. Typing a price for a day that has one
 typed takes its place, and like everything else each change is one step Undo takes back.
@@ -544,6 +548,57 @@ part of the return. Shares that arrive in kind, by a move, a merger or a spin-of
 their worth that day, so a merger's premium is the old company's return, not the new one's.
 Every figure is worked out with whole numbers to eighteen places, never floating point, so every
 computer gives the same answer.
+
+### Prices from the internet
+
+Fetching is off for every book on every computer until it is turned on, in the Prices tab's
+"Prices from the internet" drawer or with `books fetch-prices --on`. Before anything is sent,
+the drawer, and `books fetch-prices --what`, say what would be sent and to whom, naming each
+symbol and the days wanted:
+
+- **To eodhd.com,** over HTTPS: your EODHD key, and for each security with "Fetch its prices"
+  ticked, its symbol at EODHD (its own symbol and its exchange's, such as `NWT.US`, unless
+  another is given) with the days since its latest price. One call per security.
+- **To www.ecb.europa.eu:** a request for one of the bank's published files of euro reference
+  rates: the day's, the last ninety days', or the whole history since 1999 when more is needed.
+  No key, and nothing from the book.
+
+Nothing else in the book leaves the computer. The connection is checked against the system's
+own certificates, and `HTTPS_PROXY` is honoured.
+
+EODHD gives a key to anyone who signs up with it; Books never signs up for anything. The key is
+kept in the system's keychain, under "Books": Windows Credential Manager, the macOS Keychain, or
+the Secret Service on Linux, such as GNOME Keyring or KWallet. It is never written into the book,
+its history, a settings file, a log, an export or an error message, and never shown again once
+saved: the drawer says where it is kept, with Replace and Forget. `books price-key --set` reads
+it from standard input into the same entry, and `--forget` removes it. On Linux without a Secret
+Service the key cannot be saved, and Books says so.
+
+A price fetched is the day's close as traded, never the adjusted close, kept exactly as EODHD
+gives it. Prices given in hundredths, such as a London share's in pence (`GBX`), are kept in
+pounds. A rate is kept as the euro priced in the currency, 1 EUR = 1.0841 USD, and other pairs
+cross through the euro. Every fetch is one change, "Prices fetched", which one Undo takes back,
+and a price typed or read from a file for the same day still comes first. Rates are asked for
+only where the book keeps more than one currency.
+
+Each problem is said in words, for the security or currency it is about: the key refused, the
+day's calls used up (EODHD's free plan allows 20 a day, counted again after midnight GMT), asked
+too fast (Books waits as long as it is told, up to a minute, and asks once more), a symbol EODHD
+does not know or your plan does not cover, no connection, or a currency the bank gives no rate
+for. A refused key or a day's calls used up stops the asking; what did come is stored, and
+nothing is half stored. The drawer keeps the last fetch's report, whether asked for or made as
+the book opened.
+
+The choices, kept for each book on each computer in `price-fetching.json` beside the app's other
+settings: the bank's rates on or off (on), and fetching when the book opens in the desktop app,
+at most once a day (off). The Prices tab names the European Central Bank and EODHD beside the
+prices each gave. Where fetching is on and a key is saved, a security's drawer can also find its
+symbol and the currency of its prices at EODHD by its name or ISIN, for one call.
+
+Tests and the development server never reach either service. They answer from recorded
+responses in `crates/books-fetch/tests/responses`, written by hand from each service's
+documentation with made-up figures: answers, a refused key, the day's calls used up, a symbol
+outside the plan, an unknown one, and a request to wait.
 
 ## Speed, measured
 
@@ -750,6 +805,20 @@ when the computer had read it lately. Such a book takes 367 MB on disk. Each pri
 115 MB of it. The upgrade was timed on a copy of the 100,000-transaction book above, from
 milestone 4's schema.
 
+Fetching, on a copy of the same book with all 61 securities set to be fetched and the services
+stood in for (`crates/books-fetch/tests/speed.rs`), the optimized build:
+
+| What                                                          | Measured |
+| ------------------------------------------------------------- | -------- |
+| Storing a day's prices of 61 securities, in one change        | 5 ms     |
+| The bank's history for three currencies over the book's years | 0.23 s   |
+
+The second is the whole fetch of the zipped history, unzipped and read, with 5,225 rates
+stored in one change; storing them took 0.22 s of it. Reaching the services is not measured:
+it takes as long as they do. Fetching makes the command line 2.9 MB larger, from 65.5 MB to
+68.3 MB, for HTTPS, its encryption, the keychain and reading the bank's files; the desktop app
+links the same.
+
 ## Working on it
 
 You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build tools.
@@ -902,6 +971,28 @@ cargo run -p books-cli -- prices ./my-book NWT --from 2026-11-01
 A security is named by its symbol, or as `EXCHANGE:SYMBOL` where two exchanges list it.
 `import-prices` reads a CSV file of a date and a price on each line, with the security and the
 currency where the file names them; `--security` and `--currency` say what the file does not.
+
+Prices from the internet from a terminal:
+
+```
+cargo run -p books-cli -- security ./my-book --edit NWT --fetch yes
+cargo run -p books-cli -- security ./my-book --edit LSE:BRLO --quote-symbol BRLO.LSE --quote-currency GBX --fetch yes
+cargo run -p books-cli -- fetch-prices ./my-book --what
+cargo run -p books-cli -- fetch-prices ./my-book --on --rates yes --on-open no
+cargo run -p books-cli -- price-key --set
+cargo run -p books-cli -- fetch-prices ./my-book
+cargo run -p books-cli -- fetch-prices ./my-book --search "Northwind Tools"
+cargo run -p books-cli -- price-key --forget
+cargo run -p books-cli -- fetch-prices ./my-book --fixtures crates/books-fetch/tests/responses --today 2026-11-27
+cargo run -p books-cli -- serve ./my-book --fetch-fixtures crates/books-fetch/tests/responses
+```
+
+`fetch-prices` with `--on`, `--off`, `--rates` or `--on-open` changes the book's settings on this
+computer and sends nothing; `--what` says what a fetch would send, and to whom, and sends
+nothing. `price-key --set` reads one line from standard input, so the key can be pasted and
+Enter pressed, or piped in; it never prints the key, only whether one is saved and where.
+`--fixtures`, and `serve --fetch-fixtures`, answer from recorded responses with a made-up key,
+never from the services: without it, the development server offers no fetching at all.
 
 Trades and lots from a terminal:
 

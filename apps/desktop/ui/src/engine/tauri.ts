@@ -37,6 +37,12 @@ export function tauriTransport(): Transport {
     watchedFolder: () => call("watched_folder"),
     watchFolder: () => call("watch_folder"),
     stopWatching: () => call("stop_watching"),
+    fetchSettings: () => call("fetch_settings"),
+    saveFetchSettings: (settings) => call("save_fetch_settings", { settings }),
+    savePriceKey: (key) => call("save_price_key", { key }),
+    forgetPriceKey: () => call("forget_price_key"),
+    fetchPrices: () => call("fetch_prices"),
+    searchSymbols: (words) => call("search_symbols", { words }),
 
     onChanged(listener) {
       return subscribe<BookChanged>(BOOK_CHANGED, listener);

@@ -122,6 +122,8 @@ pub enum Command {
     DeletePrices(PriceIds),
     /// Bring in the prices a file gives.
     ImportPrices(Box<PriceFileInput>),
+    /// Store prices and rates fetched from the internet, all together.
+    AddFetchedPrices(AddFetchedPrices),
     /// Enter a trade: a purchase, a sale, a dividend and the like, as one balanced transaction
     /// marked with its kind.
     EnterTrade(Box<TradeInput>),
@@ -356,6 +358,8 @@ pub enum CommandResult {
     PricesDeleted(Counted),
     /// How many prices the file brought in.
     PricesImported(Counted),
+    /// How many prices and rates fetched were stored.
+    PricesFetched(Counted),
     /// The trade's transaction.
     TradeEntered(Created),
     TradeMarked(Created),
@@ -487,6 +491,8 @@ pub enum Query {
     PriceHistory(PriceHistoryQuery),
     /// What a file of prices holds, and what importing it would bring in.
     PreviewPrices(Box<PriceFileInput>),
+    /// What fetching prices from the internet would ask for, and from when.
+    PriceFetchPlan(PriceFetchQuery),
     /// The transaction a trade would be, and for a sale or a move, what it would take from
     /// which lots.
     TradePreview(Box<TradePreviewQuery>),
@@ -609,6 +615,7 @@ pub enum Answer {
     PriceList(PriceListView),
     PriceHistory(PriceHistoryView),
     PreviewPrices(Box<PricePreview>),
+    PriceFetchPlan(PriceFetchPlan),
     TradePreview(Box<TradePreviewView>),
     TradeDraft(Box<TradeDraftView>),
     Holdings(HoldingsView),
@@ -3625,6 +3632,11 @@ pub struct SecurityInput {
     /// Its symbol at the price service, such as `NWT.US`. Empty to work it out.
     #[serde(default)]
     pub quote_symbol: String,
+    /// The currency the price service quotes it in, as the service's search said, such as
+    /// `GBX` for pence. Leave out to keep what it was.
+    #[serde(default)]
+    #[ts(optional)]
+    pub quote_currency: Option<String>,
     /// Whether its prices are fetched, once fetching is turned on.
     #[serde(default)]
     pub fetch: bool,
@@ -5810,4 +5822,168 @@ impl From<CountedFrom> for books_store::CountedFrom {
             CountedFrom::YearEnd => books_store::CountedFrom::YearEnd,
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Prices from the internet
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceFetchQuery {
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// What fetching prices would ask for: the prices of the securities set to be fetched, from
+/// EODHD, and the rates of the book's currencies against the euro, from the European Central
+/// Bank. Nothing else in the book is sent.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceFetchPlan {
+    /// The last day asked for, as YYYY-MM-DD.
+    pub today: String,
+    /// The securities whose prices are wanted, each from the day after its latest.
+    pub securities: Vec<FetchSecurity>,
+    /// The currencies whose rates against the euro are wanted, each from the day after its
+    /// latest. Empty where the book keeps one currency.
+    pub rates: Vec<FetchRate>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSecurity {
+    pub security: CommodityView,
+    /// Its symbol at EODHD, such as `NWT.US`: the one it was given, or its code with its
+    /// exchange's.
+    pub symbol: String,
+    /// What EODHD gives its prices in, by code: such as `GBX`, for pence, which are kept as
+    /// pounds.
+    pub quoted_in: String,
+    /// The currency its prices are kept in, by code.
+    pub currency: String,
+    /// The first day asked for, as YYYY-MM-DD.
+    pub from: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchRate {
+    /// A currency whose rate against the euro is wanted.
+    pub currency: CommodityView,
+    /// The first day asked for, as YYYY-MM-DD.
+    pub from: String,
+}
+
+/// Prices and rates fetched from the internet, stored in one change, undone as one.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AddFetchedPrices {
+    pub prices: Vec<FetchedPrice>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchedPrice {
+    /// What is priced, by id or code. A currency the book lacks is added, such as the euro
+    /// that exchange rates are given against.
+    pub commodity: String,
+    /// What it is priced in, by id or code. A currency the book lacks is added.
+    pub currency: String,
+    pub date: String,
+    /// As canonical decimal text, such as `187.45`.
+    pub price: String,
+    /// Where it came from: `ecb` or `eodhd`.
+    pub source: PriceSourceView,
+}
+
+/// How prices are fetched for the open book on this computer. Off until the person turns it
+/// on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSettings {
+    /// Whether prices are fetched at all.
+    pub on: bool,
+    /// Whether the European Central Bank's exchange rates are fetched too.
+    pub rates: bool,
+    /// Whether prices are fetched when the book opens, at most once a day.
+    pub on_open: bool,
+    /// The last day prices were fetched, as YYYY-MM-DD.
+    pub last: Option<String>,
+}
+
+impl Default for FetchSettings {
+    fn default() -> Self {
+        Self {
+            on: false,
+            rates: true,
+            on_open: false,
+            last: None,
+        }
+    }
+}
+
+/// Fetching as the open book's screens see it: its settings, and where the EODHD key is
+/// kept. The key itself never leaves the keychain but to be sent to EODHD.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSettingsView {
+    pub settings: FetchSettings,
+    /// The keychain the key is kept in, as people know it, such as Windows Credential
+    /// Manager.
+    pub key_store: String,
+    /// Whether a key is saved there.
+    pub key_saved: bool,
+    /// Whether the keychain could not be reached, and why, in words.
+    pub key_problem: Option<String>,
+    /// What the last fetch since the program started did, whether asked for or made when the
+    /// book opened.
+    pub last_report: Option<FetchReport>,
+}
+
+/// What a fetch did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchReport {
+    /// The last day asked for, as YYYY-MM-DD.
+    pub day: String,
+    /// How many securities' prices were asked for, and how many currencies' rates.
+    pub securities: u32,
+    pub currencies: u32,
+    /// How many prices and how many rates were stored.
+    pub prices: u32,
+    pub rates: u32,
+    /// What went wrong, by what it was about.
+    pub problems: Vec<FetchProblem>,
+}
+
+/// Something a fetch could not do.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchProblem {
+    /// What it was about: a security's symbol, a currency's code, or a service, such as
+    /// `EODHD`.
+    pub about: String,
+    /// The problem, as a code the interface puts into words, such as `fetch.limit`.
+    pub code: String,
+    /// More about it, by name, such as `seconds` to wait.
+    pub details: BTreeMap<String, String>,
+}
+
+/// A security EODHD lists, found by its name, symbol or ISIN.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolFound {
+    /// Its symbol at EODHD, such as `NWT.US`.
+    pub symbol: String,
+    pub name: String,
+    /// Where EODHD says it is listed, such as `US` or `LSE`.
+    pub exchange: String,
+    /// What it is, as EODHD says: Common Stock, ETF, Fund.
+    pub kind: String,
+    /// The currency EODHD gives its prices in, such as `USD` or `GBX`.
+    pub currency: String,
+    pub isin: String,
 }

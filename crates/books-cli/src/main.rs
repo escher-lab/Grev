@@ -16,14 +16,15 @@ use books_app::api::{
     BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, ColumnKind,
     Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
     DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
-    ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation, HistoryView,
-    ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit, OtherSide, Outcome,
-    Paper, PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
-    ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
-    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
-    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
-    SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
-    SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput, VerifyView,
+    ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation,
+    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit,
+    OtherSide, Outcome, Paper, PostTransaction, Proposal, ProposalLevel, ReadingStatus,
+    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, ReconciliationReportQuery,
+    ReconciliationReportView, RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare,
+    ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView,
+    ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay,
+    SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput,
+    VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -33,6 +34,7 @@ use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+mod fetch;
 mod invest;
 mod investments;
 mod printed;
@@ -545,6 +547,9 @@ enum Commands {
         /// Its symbol at the price service, such as NWT.US.
         #[arg(long)]
         quote_symbol: Option<String>,
+        /// The currency the price service quotes it in, such as GBX for pence.
+        #[arg(long)]
+        quote_currency: Option<String>,
         /// Whether its prices are fetched once fetching is turned on: yes or no.
         #[arg(long, value_parser = invest::yes)]
         fetch: Option<bool>,
@@ -598,6 +603,47 @@ enum Commands {
         /// Only show what the file would bring in.
         #[arg(long)]
         preview: bool,
+    },
+    /// Fetch prices from EODHD and exchange rates from the European Central Bank: for each
+    /// security set to be fetched, the days since its latest price. Off for every book until
+    /// turned on with --on. --what says what would be sent, and to whom, and sends nothing.
+    FetchPrices {
+        dir: PathBuf,
+        /// Turn fetching on for this book, on this computer.
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Turn fetching off for this book, on this computer.
+        #[arg(long)]
+        off: bool,
+        /// Whether exchange rates are fetched from the European Central Bank: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        rates: Option<bool>,
+        /// Whether the desktop app fetches when the book opens, at most once a day: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        on_open: Option<bool>,
+        /// Say what a fetch would send, and to whom, without sending anything.
+        #[arg(long, conflicts_with_all = ["on", "off", "rates", "on_open", "search"])]
+        what: bool,
+        /// Ask EODHD for the symbols of securities with this name or ISIN. One call.
+        #[arg(long, conflicts_with_all = ["on", "off", "rates", "on_open"])]
+        search: Option<String>,
+        /// Answer from the recorded responses in this folder, never the services themselves,
+        /// with a made-up key: for trying it out, and for tests.
+        #[arg(long)]
+        fixtures: Option<PathBuf>,
+        /// The last day to fetch, as YYYY-MM-DD. Defaults to today.
+        #[arg(long)]
+        today: Option<String>,
+    },
+    /// Save the EODHD key in this computer's keychain, read from standard input, or forget it.
+    /// Either way, says whether a key is saved. The key itself is never shown.
+    PriceKey {
+        /// Read the key from standard input and save it, in place of any saved before.
+        #[arg(long, conflicts_with = "forget")]
+        set: bool,
+        /// Forget the saved key.
+        #[arg(long)]
+        forget: bool,
     },
     /// Enter a trade: buy, sell, dividend, reinvest, return-of-capital, opening, move, split,
     /// merger or spin-off.
@@ -743,6 +789,10 @@ enum Commands {
         /// stop growing. They are left where they are.
         #[arg(long)]
         watch: Option<PathBuf>,
+        /// Fetch prices from the recorded responses in this folder. Without it, the server
+        /// offers no fetching: it never reaches the services themselves.
+        #[arg(long)]
+        fetch_fixtures: Option<PathBuf>,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
     /// output. The program starts it itself; a person has no need to.
@@ -1010,6 +1060,8 @@ enum Failure {
     Io { what: String, source: io::Error },
     /// The command line left out something the command needs.
     Usage(String),
+    /// Fetching prices was refused before anything was asked, or the keychain failed.
+    Fetch(ErrorReport),
 }
 
 impl From<AppError> for Failure {
@@ -1040,6 +1092,7 @@ impl Failure {
             Failure::Reader(error) => (error.code, error.to_string()),
             Failure::Io { what, source } => ("cli.io", format!("{what}: {source}")),
             Failure::Usage(message) => ("cli.usage", message.clone()),
+            Failure::Fetch(report) => (report.code.as_str(), report.message.clone()),
         };
         if json {
             let body = serde_json::json!({ "error": { "code": code, "message": message } });
@@ -1845,6 +1898,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             places,
             identifier,
             quote_symbol,
+            quote_currency,
             fetch,
             ..
         } => invest::security(
@@ -1858,6 +1912,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 places: *places,
                 identifier: identifier.as_deref(),
                 quote_symbol: quote_symbol.as_deref(),
+                quote_currency: quote_currency.as_deref(),
                 fetch: *fetch,
             },
         )?,
@@ -1896,6 +1951,31 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             currency.as_deref(),
             *preview,
         )?,
+        Commands::FetchPrices {
+            dir,
+            on,
+            off,
+            rates,
+            on_open,
+            what,
+            search,
+            fixtures,
+            today,
+        } => fetch::fetch_prices(
+            dir,
+            json,
+            &fetch::FetchArguments {
+                on: *on,
+                off: *off,
+                rates: *rates,
+                on_open: *on_open,
+                what: *what,
+                search: search.as_deref(),
+                fixtures: fixtures.as_deref(),
+                today: today.as_deref(),
+            },
+        )?,
+        Commands::PriceKey { set, forget } => fetch::price_key(json, *set, *forget)?,
         Commands::Trade {
             dir,
             kind,
@@ -2199,12 +2279,18 @@ Worked out in {:.1} ms.",
             None => print!("{}", typescript_bindings()),
         },
         #[cfg(feature = "dev-server")]
-        Commands::Serve { dir, port, watch } => {
+        Commands::Serve {
+            dir,
+            port,
+            watch,
+            fetch_fixtures,
+        } => {
             serve::serve(
                 open(dir)?,
                 *port,
                 Box::new(reading_helper()?),
                 watch.as_deref(),
+                fetch_fixtures.as_deref(),
             )
             .map_err(Failure::io(format!("could not serve on port {port}")))?;
         }
@@ -2958,6 +3044,7 @@ fn describe(command: &str) -> &str {
         "price.set" => "Record the price of",
         "price.delete" => "Delete prices:",
         "price.import" => "Bring in prices from",
+        "price.fetch" => "Fetch prices and rates from the internet, stored:",
         "trade.enter" => "Enter trade",
         "trade.edit" => "Change trade",
         "trade.mark" => "Mark the kind of trade of",
@@ -3276,6 +3363,9 @@ fn render_outcome(outcome: &Outcome) -> String {
         }
         CommandResult::PricesImported(counted) => {
             format!("Brought in {} price(s) from `{detail}`.\n", counted.count)
+        }
+        CommandResult::PricesFetched(counted) => {
+            format!("Stored {} price(s) and rate(s) fetched.\n", counted.count)
         }
         CommandResult::TradeEntered(_) => format!("Entered `{detail}`.\n"),
         CommandResult::TradeEdited(_) => format!("Changed `{detail}`.\n"),

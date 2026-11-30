@@ -394,6 +394,17 @@ pub fn typescript_bindings() -> String {
         api::PerformanceQuery,
         api::PerformanceView,
         api::OverviewInvestments,
+        api::PriceFetchQuery,
+        api::PriceFetchPlan,
+        api::FetchSecurity,
+        api::FetchRate,
+        api::AddFetchedPrices,
+        api::FetchedPrice,
+        api::FetchSettings,
+        api::FetchSettingsView,
+        api::FetchReport,
+        api::FetchProblem,
+        api::SymbolFound,
         api::ErrorReport,
     );
 

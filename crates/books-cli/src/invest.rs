@@ -23,6 +23,7 @@ pub(crate) struct SecurityArguments<'a> {
     pub places: Option<u8>,
     pub identifier: Option<&'a str>,
     pub quote_symbol: Option<&'a str>,
+    pub quote_currency: Option<&'a str>,
     pub fetch: Option<bool>,
 }
 
@@ -48,6 +49,7 @@ pub(crate) fn security(
             places: given.places.unwrap_or(4),
             identifier: given.identifier.unwrap_or_default().to_owned(),
             quote_symbol: given.quote_symbol.unwrap_or_default().to_owned(),
+            quote_currency: given.quote_currency.map(str::to_owned),
             fetch: given.fetch.unwrap_or(false),
         }),
         (None, Some(reference)) => {
@@ -70,6 +72,7 @@ pub(crate) fn security(
                     quote_symbol: given
                         .quote_symbol
                         .map_or_else(|| existing.quote_symbol.clone(), str::to_owned),
+                    quote_currency: given.quote_currency.map(str::to_owned),
                     fetch: given.fetch.unwrap_or(existing.fetch),
                 },
             })
