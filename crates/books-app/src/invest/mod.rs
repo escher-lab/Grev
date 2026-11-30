@@ -10,10 +10,10 @@
 //! whenever they are wanted, and kept until the book changes.
 
 pub mod fetch;
-mod holdings;
+pub(crate) mod holdings;
 mod investments;
 pub(crate) mod lots;
-mod performance;
+pub(crate) mod performance;
 mod prices;
 mod securities;
 mod trades;
@@ -35,7 +35,7 @@ use crate::error::AppError;
 const PRICE_PLACES: u8 = 12;
 
 /// A price as decimal text, and whether that text is exact.
-fn price_text(price: Price) -> (String, bool) {
+pub(crate) fn price_text(price: Price) -> (String, bool) {
     (
         price.to_decimal(0, PRICE_PLACES),
         price.is_exact_in(PRICE_PLACES),
@@ -43,7 +43,7 @@ fn price_text(price: Price) -> (String, bool) {
 }
 
 /// Every commodity in the book, by id.
-fn commodities_by_id(app: &App) -> Result<HashMap<CommodityId, Commodity>, AppError> {
+pub(crate) fn commodities_by_id(app: &App) -> Result<HashMap<CommodityId, Commodity>, AppError> {
     Ok(app
         .store
         .read()
@@ -53,7 +53,10 @@ fn commodities_by_id(app: &App) -> Result<HashMap<CommodityId, Commodity>, AppEr
         .collect())
 }
 
-fn price_view(row: &PriceRow, commodities: &HashMap<CommodityId, Commodity>) -> PriceView {
+pub(crate) fn price_view(
+    row: &PriceRow,
+    commodities: &HashMap<CommodityId, Commodity>,
+) -> PriceView {
     let view = |id: CommodityId| {
         commodities
             .get(&id)

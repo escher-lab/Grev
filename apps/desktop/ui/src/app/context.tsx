@@ -81,6 +81,8 @@ export const keys = {
   investmentSettings: ["book", "investmentSettings"],
   /** The Investments screen on a day, with holdings sold or not. */
   investments: (asOf: string, sold: boolean) => ["book", "investments", asOf, sold] as const,
+  /** One of the investment reports, as asked for. */
+  investmentReport: (query: string) => ["book", "investmentReport", query] as const,
   /** One security's page on a day. */
   securityPage: (security: string, asOf: string) =>
     ["book", "securityPage", security, asOf] as const,

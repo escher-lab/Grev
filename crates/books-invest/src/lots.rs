@@ -1,6 +1,6 @@
 //! Lots and sales, worked out from the transactions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use books_domain::{AccountId, Amount, CommodityId, Date, Rounding, SplitId, TransactionId};
 
@@ -137,6 +137,66 @@ pub fn work_out(inputs: &Inputs) -> Lots {
         state.apply(event);
     }
     state.lots
+}
+
+/// What some accounts held once a transaction touching them was worked out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub event: TransactionId,
+    pub date: Date,
+    /// How many shares they held, any shares sold beyond what was held taken off.
+    pub held: i64,
+    /// What the shares held cost, in each currency their lots are counted in, in the order the
+    /// currencies first came.
+    pub costs: Vec<(CommodityId, i64)>,
+}
+
+/// Works out the lots as [`work_out`] does, noting after each transaction that touches one of
+/// `accounts` what they then held and what it cost: a holding's cost, trade by trade.
+pub fn trace(inputs: &Inputs, accounts: &HashSet<AccountId>) -> (Lots, Vec<Step>) {
+    let mut state = State {
+        inputs,
+        lots: Lots::default(),
+        open: HashMap::new(),
+        sequence: 0,
+    };
+    let mut steps = Vec::new();
+    let mut costs_seen: Vec<CommodityId> = Vec::new();
+    for event in ordered(inputs) {
+        state.apply(event);
+        if !event.legs.iter().any(|leg| accounts.contains(&leg.account)) {
+            continue;
+        }
+        let mut held = 0_i64;
+        let mut costs: HashMap<CommodityId, i64> = HashMap::new();
+        // Only the accounts' own open lots, not every lot in the book.
+        for account in accounts {
+            for &at in state.open.get(account).into_iter().flatten() {
+                let lot = &state.lots.lots[at];
+                if lot.left <= 0 {
+                    continue;
+                }
+                held += lot.left;
+                *costs.entry(lot.currency).or_default() += lot.left_cost;
+                if !costs_seen.contains(&lot.currency) {
+                    costs_seen.push(lot.currency);
+                }
+            }
+        }
+        for account in accounts {
+            held -= state.lots.short.get(account).copied().unwrap_or(0);
+        }
+        steps.push(Step {
+            event: event.id,
+            date: event.date,
+            held,
+            costs: costs_seen
+                .iter()
+                .filter_map(|currency| costs.get(currency).map(|cost| (*currency, *cost)))
+                .collect(),
+        });
+    }
+    (state.lots, steps)
 }
 
 /// The events in order, and on each day, those that only bring shares in before the rest, so
@@ -1117,6 +1177,32 @@ mod tests {
         assert_eq!(open, [(5, 750)]);
         assert_eq!(lots.held(account(BROKER)), 5);
         assert_eq!(lots.lots[0].closed, Some(Date::constant(2026, 3, 5)));
+    }
+
+    #[test]
+    fn a_trace_says_what_was_held_and_what_it_cost_after_each_trade() {
+        let mut book = Trades::new(Method::Fifo);
+        book.buy(1, 5, 10, 1_000);
+        book.buy(2, 5, 10, 1_500);
+        // Another account's trade is not one of this holding's steps.
+        book.post(2, 6, &[(OTHER_BROKER, 4, 600), (CASH, -600, -600)]);
+        book.sell(3, 5, 15, 3_000);
+        let (lots, steps) = trace(&book.inputs, &HashSet::from([account(BROKER)]));
+        assert_eq!(lots, book.lots(), "the lots are the same as work_out gives");
+        let seen: Vec<(i64, Vec<(CommodityId, i64)>)> = steps
+            .iter()
+            .map(|step| (step.held, step.costs.clone()))
+            .collect();
+        let usd = commodity(USD);
+        assert_eq!(
+            seen,
+            [
+                (10, vec![(usd, 1_000)]),
+                (20, vec![(usd, 2_500)]),
+                (5, vec![(usd, 750)]),
+            ]
+        );
+        assert_eq!(steps[2].date, Date::constant(2026, 3, 5));
     }
 
     #[test]

@@ -536,6 +536,9 @@ impl App {
                 Answer::SecurityPage(Box::new(self.security_page_view(&request)?))
             }
             Query::Performance(request) => Answer::Performance(self.performance_view(&request)?),
+            Query::InvestmentReport(request) => {
+                Answer::InvestmentReport(Box::new(self.investment_report_view(&request)?))
+            }
         })
     }
 

@@ -271,6 +271,22 @@ impl Queries<'_> {
         Ok(found)
     }
 
+    /// The fees each trade entered here gave, by its transaction, as decimal text in its
+    /// currency.
+    pub fn trade_fees(&self) -> Result<Vec<(TransactionId, String)>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, json_extract(details, '$.fees') FROM trade
+              WHERE json_extract(details, '$.fees') IS NOT NULL ORDER BY id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            found.push((parse(&id, "transaction id")?, row.get(1)?));
+        }
+        Ok(found)
+    }
+
     /// Every lot chosen for every sale.
     pub fn lot_choices(&self) -> Result<Vec<LotChoiceRow>, StoreError> {
         let sql = format!("SELECT {LOT_CHOICE_COLUMNS} FROM lot_choice ORDER BY txn_id, id");

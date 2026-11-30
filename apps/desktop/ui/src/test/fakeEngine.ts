@@ -41,6 +41,7 @@ import { fakeBudgets } from "./fakeBudgets";
 import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
+import { fakeInvestmentReports } from "./fakeInvestmentReports";
 import { fakeReports } from "./fakeReports";
 import { fakeSchedules } from "./fakeSchedules";
 import { fakeTrades } from "./fakeTrades";
@@ -508,6 +509,7 @@ export function fakeEngine(
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
   const invest = fakeInvest(USD, EUR);
+  const investmentReports = fakeInvestmentReports(USD);
   const trading = fakeTrades(USD, { typed: options.typedTrade === true });
   const chart = (): AccountsView =>
     options.investing
@@ -937,6 +939,7 @@ export function fakeEngine(
             documents.query(query) ??
             trading.query(query) ??
             invest.query(query) ??
+            investmentReports.query(query) ??
             reports.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);

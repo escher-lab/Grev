@@ -896,7 +896,7 @@ export function fakeReports(
                 name: report.name,
                 notes: report.notes,
                 kind: report.definition.kind,
-                report: report.definition.kind === "statement" ? report.definition.report : null,
+                report: report.definition.kind === "exploration" ? null : report.definition.report,
               })),
           };
         case "report": {

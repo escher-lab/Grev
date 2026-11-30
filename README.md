@@ -31,7 +31,10 @@ statement, the Overview, the Explorer and the Accounts screen now count accounts
 currencies and holdings of securities in one currency, with lines for the gains that leaves.
 Prices and exchange rates can be fetched from the internet once you turn it on: each day's
 close from EODHD, with a key of your own kept in the system's keychain, and the European
-Central Bank's euro rates. What would be sent, and to whom, is shown before anything is.
+Central Bank's euro rates. What would be sent, and to whom, is shown before anything is. The
+Reports screen gains six investment reports: a portfolio, the lots, a tax year's realized
+gains as Form 8949 sets them out, a price history, a holding's cost basis trade by trade, and
+performance over every period and year.
 
 ## How it is built
 
@@ -600,6 +603,39 @@ responses in `crates/books-fetch/tests/responses`, written by hand from each ser
 documentation with made-up figures: answers, a refused key, the day's calls used up, a symbol
 outside the plan, an unknown one, and a request to wait.
 
+### Investment reports
+
+The Reports screen's Investments group has six reports, each worked out from the same lots,
+prices and money in and out as the Investments screen, so their figures agree with it. Each
+keeps its choices in its address, can be saved by name, and makes a PDF, an Excel workbook or a
+CSV file as the screen shows it. A period by name, such as this year, ends today.
+
+- **Portfolio:** every holding on a day, under the account it is in, with its shares, price,
+  value, cost and the gain not yet taken; and over the dates, the gains taken, income, fees,
+  money in and out, what it made, and both returns. A brokerage's own cash counts in its value.
+  Made is the value at the end, less the value at the start, less money in, plus money out.
+- **Investment lots:** each lot with what it cost and what one share cost, each sale beneath it
+  with what it brought, its gain and its term, and what is left, its worth and the gain not yet
+  taken. A possible wash sale, and anything the lots could not follow, is said beside the sale.
+- **Realized gains:** a tax year's gains, the year starting as the book's does, set out as Form
+  8949's Part I, held a year or less, and Part II, held longer: the description, the dates
+  acquired and sold, proceeds, cost, the code, and the gain or loss, with each part's totals. W
+  marks a possible wash sale with the part of the loss that may be disallowed; it is listed and
+  not taken from the gain. Accounts outside tax, such as an IRA, are left out unless asked for,
+  and said to be. A merger's cash reads as cash for part of the shares.
+- **Price history:** a security's or a currency's prices over the dates, one a day with where it
+  came from, drawn as a line with the same figures as a table, the first, the last, the lowest
+  and the highest, and your trades with what each share cost or brought.
+- **Cost basis history:** one holding, trade by trade: the shares in, out and held, the cost
+  added, removed and held, the cost a share, and what each sale brought and gained, as a
+  weighted-average ledger sets it out. Dates that begin later open on what was held before them.
+- **Performance:** both returns, time-weighted and your own, over every period and year by
+  year, with the value at the start and the end, money in and out, income, the gains taken and
+  what it made.
+
+A security opens its page, and a sale, a trade or a step of a cost basis history opens its day in
+the account's register.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -757,26 +793,32 @@ sales and 162,323 prices (`books sample --spread --years 10 --transactions 85000
 --securities 60`), the optimized build, each a whole round trip over the development server
 with `tools/perf/measure-investments.mjs`:
 
-| What                                                 | Measured                 |
-| ---------------------------------------------------- | ------------------------ |
-| Every holding, its lots worked out from the book     | 138 ms, once             |
-| Every holding after a trade, or after another change | 4 to 27 ms               |
-| Every holding again, until the book changes          | 1 ms                     |
-| The Investments screen after a trade                 | 58 to 81 ms              |
-| The Investments screen after another change          | 62 ms                    |
-| The Investments screen again, until the book changes | under 1 ms               |
-| A security's page                                    | 28 to 39 ms              |
-| One security's returns over every period             | 8 to 9 ms                |
-| Every holding's returns over every period            | 206 to 254 ms            |
-| A trade's preview, a purchase or a sale              | 4 to 6 ms                |
-| A split's or a merger's preview                      | 4 to 6 ms                |
-| Saving a trade, once its preview is shown            | 6 to 14 ms               |
-| A security's register, a page of 200 rows            | 2 to 4 ms                |
-| One account's lots and sales                         | 5 to 8 ms                |
-| Every lot and sale in the book                       | 132 to 167 ms            |
-| The securities, and every price list's latest        | 11 to 31 ms, 10 to 13 ms |
-| One security's prices over ten years                 | 10 to 22 ms              |
-| Upgrading the 100,000-transaction book to schema 14  | 0.2 s, once              |
+| What                                                 | Measured                   |
+| ---------------------------------------------------- | -------------------------- |
+| Every holding, its lots worked out from the book     | 138 ms, once               |
+| Every holding after a trade, or after another change | 4 to 27 ms                 |
+| Every holding again, until the book changes          | 1 ms                       |
+| The Investments screen after a trade                 | 58 to 81 ms                |
+| The Investments screen after another change          | 62 ms                      |
+| The Investments screen again, until the book changes | under 1 ms                 |
+| A security's page                                    | 28 to 39 ms                |
+| One security's returns over every period             | 8 to 9 ms                  |
+| Every holding's returns over every period            | 206 to 254 ms              |
+| A trade's preview, a purchase or a sale              | 4 to 6 ms                  |
+| A split's or a merger's preview                      | 4 to 6 ms                  |
+| Saving a trade, once its preview is shown            | 6 to 14 ms                 |
+| A security's register, a page of 200 rows            | 2 to 4 ms                  |
+| One account's lots and sales                         | 5 to 8 ms                  |
+| Every lot and sale in the book                       | 132 to 167 ms              |
+| The securities, and every price list's latest        | 11 to 31 ms, 10 to 13 ms   |
+| One security's prices over ten years                 | 10 to 22 ms                |
+| Upgrading the 100,000-transaction book to schema 14  | 0.2 s, once                |
+| The portfolio over this year, first and then again   | 104 ms, then 60 to 61 ms   |
+| Investment lots, every holding                       | 13 ms                      |
+| Last year's realized gains                           | 7 ms                       |
+| Ten years of one security's prices, with its trades  | 13 to 15 ms                |
+| One holding's cost basis history                     | 24 to 25 ms                |
+| Performance over every period and year               | 316 ms, then 276 to 278 ms |
 
 In one currency, with every holding and the euro accounts converted into dollars, each first
 after a change that touches no account, then again (`tools/perf/measure-converted.mjs`):
@@ -993,6 +1035,23 @@ nothing. `price-key --set` reads one line from standard input, so the key can be
 Enter pressed, or piped in; it never prints the key, only whether one is saved and where.
 `--fixtures`, and `serve --fetch-fixtures`, answer from recorded responses with a made-up key,
 never from the services: without it, the development server offers no fetching at all.
+
+Investment reports from a terminal, shown as columns of text or written as a file:
+
+```
+cargo run -p books-cli -- report ./my-book portfolio --period this-year
+cargo run -p books-cli -- report ./my-book lots --account Brokerage:NWT --sold
+cargo run -p books-cli -- report ./my-book realized-gains --year 2026 --untaxed --format pdf --out gains.pdf
+cargo run -p books-cli -- report ./my-book price-history --security NWT --period last-12-months
+cargo run -p books-cli -- report ./my-book cost-basis --account Brokerage:NWT --from 2026-04-01
+cargo run -p books-cli -- report ./my-book performance --security NWT --format xlsx --out performance.xlsx
+```
+
+`report` takes an investment report's code where it takes a statement's, with `--account` (one
+holding, or an account above some), `--security`, `--year` for the realized gains, `--untaxed`
+to count accounts outside tax, and `--sold` for holdings sold in full and lots used up.
+`--period`, `--from`, `--to` and `--on` choose the dates, and a saved investment report opens
+with `--saved` as a statement does.
 
 Trades and lots from a terminal:
 

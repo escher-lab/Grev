@@ -511,6 +511,8 @@ pub enum Query {
     SecurityPage(SecurityPageQuery),
     /// The returns of one account, one security, or every holding, over each period.
     Performance(PerformanceQuery),
+    /// One of the investment reports.
+    InvestmentReport(InvestmentReportQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -624,6 +626,7 @@ pub enum Answer {
     Investments(Box<InvestmentsView>),
     SecurityPage(Box<SecurityPageView>),
     Performance(PerformanceView),
+    InvestmentReport(Box<InvestmentReportView>),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3049,6 +3052,8 @@ pub enum SavedDefinition {
     Statement(ReportQuery),
     /// An exploration.
     Exploration(ExploreQuery),
+    /// An investment report, with its dates, holdings and choices.
+    Investment(InvestmentReportQuery),
 }
 
 /// The kind of report saved.
@@ -3057,6 +3062,7 @@ pub enum SavedDefinition {
 pub enum SavedKind {
     Statement,
     Exploration,
+    Investment,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3099,7 +3105,7 @@ pub struct SavedReportEntry {
     pub name: String,
     pub notes: String,
     pub kind: SavedKind,
-    /// For a statement, which, such as `balance-sheet`.
+    /// For a statement or an investment report, which, such as `balance-sheet` or `portfolio`.
     pub report: Option<String>,
 }
 
@@ -4344,6 +4350,476 @@ pub struct PerformanceView {
     pub periods: Vec<PeriodReturn>,
     /// Holdings in another currency, left out of every holding's returns.
     pub left_out: Vec<LeftOut>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Investment reports
+// ---------------------------------------------------------------------------------------
+
+/// Which investment report.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum InvestmentReportKind {
+    /// What is held on a day, by account and security, and what it made over the dates.
+    #[default]
+    Portfolio,
+    /// Each lot: what it cost, what of it was sold and for how much, and what is left.
+    Lots,
+    /// The gains taken in a tax year, short and long term, in the columns of the United States'
+    /// Form 8949.
+    RealizedGains,
+    /// A security's or a currency's prices over the dates, with the trades made at them.
+    PriceHistory,
+    /// One holding's shares and what they cost, trade by trade.
+    CostBasis,
+    /// Returns over every period and every year.
+    Performance,
+}
+
+impl InvestmentReportKind {
+    pub const ALL: [InvestmentReportKind; 6] = [
+        InvestmentReportKind::Portfolio,
+        InvestmentReportKind::Lots,
+        InvestmentReportKind::RealizedGains,
+        InvestmentReportKind::PriceHistory,
+        InvestmentReportKind::CostBasis,
+        InvestmentReportKind::Performance,
+    ];
+
+    /// Its code, as an address and the command line write it.
+    pub const fn code(self) -> &'static str {
+        match self {
+            InvestmentReportKind::Portfolio => "portfolio",
+            InvestmentReportKind::Lots => "lots",
+            InvestmentReportKind::RealizedGains => "realized-gains",
+            InvestmentReportKind::PriceHistory => "price-history",
+            InvestmentReportKind::CostBasis => "cost-basis",
+            InvestmentReportKind::Performance => "performance",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<InvestmentReportKind> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.code() == code.trim())
+    }
+}
+
+/// An investment report, as asked for. What a report does not use is left aside.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentReportQuery {
+    pub report: InvestmentReportKind,
+    /// Dates by name, as a statement's. The portfolio's dates are those its gains, income and
+    /// returns cover, and what is held is as of the last; the lots and the performance are as
+    /// of the last day; the price history and the cost basis history cover the dates. Left out
+    /// with `from` and `to`: this financial year, today, or for the cost basis history,
+    /// everything up to today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub preset: Option<DatePreset>,
+    /// Dates given outright, as YYYY-MM-DD, in place of a preset.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+    /// For the realized gains: the tax year, by the year it begins in, as the book's financial
+    /// year starts. Left out, the year today falls in.
+    #[serde(default)]
+    #[ts(optional)]
+    pub year: Option<i32>,
+    /// One account, by id or path: one holding, or an account above some, such as a brokerage,
+    /// for the holdings below it. For the cost basis history, the holding.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// One security, by id, symbol or EXCHANGE:SYMBOL, in every account that holds it. For the
+    /// price history, a security or a currency.
+    #[serde(default)]
+    #[ts(optional)]
+    pub security: Option<String>,
+    /// For the price history: the currency its prices are in, by code. Left out, the book's
+    /// where it has prices in it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// Whether holdings sold in full, and lots used up, are shown too.
+    #[serde(default)]
+    pub sold: bool,
+    /// For the realized gains: whether accounts outside tax, such as an IRA, are counted too.
+    #[serde(default)]
+    pub untaxed: bool,
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// An investment report, worked out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestmentReportView {
+    pub report: InvestmentReportKind,
+    /// The dates it covers: from, left out where it is as of one day, and to.
+    pub from: Option<String>,
+    pub to: String,
+    pub today: String,
+    /// The month and day the financial year starts on, as MM-DD.
+    pub year_start: String,
+    /// The currency its money is in: the book's, or a security's own where it is about one.
+    pub currency: CommodityView,
+    /// What can be chosen: every account holding a security, in the chart's order, the
+    /// accounts above them, and every security and currency with prices, by code.
+    pub accounts: Vec<AccountRef>,
+    pub securities: Vec<CommodityView>,
+    /// The account and the security it is about, where one was asked for or is needed.
+    pub account: Option<AccountRef>,
+    pub security: Option<CommodityView>,
+    /// For the realized gains: the tax year, by the year it begins in.
+    pub year: Option<i32>,
+    pub sold: bool,
+    pub untaxed: bool,
+    /// Whether the book follows the United States' rules, which give each sale a term and list
+    /// possible wash sales.
+    pub us: bool,
+    pub body: InvestmentReportBody,
+    /// Holdings left out of its totals, for want of a rate into its currency.
+    pub left_out: Vec<LeftOut>,
+    /// What the lots could not follow exactly, among what it shows.
+    pub problems: Vec<LotProblemView>,
+}
+
+/// What an investment report shows.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum InvestmentReportBody {
+    Portfolio(PortfolioReport),
+    Lots(LotsReport),
+    RealizedGains(GainsReport),
+    PriceHistory(PriceHistoryReport),
+    CostBasis(CostBasisReport),
+    Performance(PerformanceReport),
+    /// Nothing to show: the book holds no security, or the report needs one it has not.
+    Empty,
+}
+
+/// Every holding on the last day, by the account it is under, with what it made over the dates.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PortfolioReport {
+    pub groups: Vec<PortfolioGroup>,
+    pub total: PortfolioFigures,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PortfolioGroup {
+    /// The account they are under, such as a brokerage; `null` for those at the top of the chart.
+    pub account: Option<AccountRef>,
+    /// What that account holds itself on the last day, in the report's currency: a brokerage's
+    /// cash. Its value counts in the group's.
+    pub cash: Option<String>,
+    pub rows: Vec<PortfolioRow>,
+    pub total: PortfolioFigures,
+}
+
+/// One account's holding of a security.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PortfolioRow {
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub exchange: String,
+    /// Held on the last day.
+    pub shares: String,
+    /// The latest price on or before it, and what is wrong with it, if anything.
+    pub price: Option<PriceView>,
+    pub price_status: Option<PriceStatus>,
+    /// The currency its figures are in: the report's, or, where it has no rate into that, its
+    /// price's.
+    pub currency: Option<CommodityView>,
+    /// Whether it is left out of the totals, for want of a rate.
+    pub left_out: bool,
+    pub figures: PortfolioFigures,
+}
+
+/// Money in the currency given beside it, and returns as decimal percentages to one place;
+/// `null` where there is nothing to say.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PortfolioFigures {
+    /// On the last day: what the shares are worth and cost, and the difference.
+    pub value: Option<String>,
+    pub cost: Option<String>,
+    pub unrealized: Option<String>,
+    /// Over the dates: the gains taken, the income paid, the fees on trades, and the money that
+    /// came in and went out.
+    pub realized: Option<String>,
+    pub income: Option<String>,
+    pub fees: Option<String>,
+    pub money_in: Option<String>,
+    pub money_out: Option<String>,
+    /// What they made over the dates: worth at the end, less worth at the start, less the money
+    /// that came in, plus the money that went out.
+    pub total_return: Option<String>,
+    pub time_weighted: Option<String>,
+    pub money_weighted: Option<String>,
+}
+
+/// Every lot of the holdings asked for, on the last day, with its sales beneath it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotsReport {
+    pub holdings: Vec<LotsHolding>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotsHolding {
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub method: CostBasis,
+    /// The price on the last day that its lots' shares left are worth.
+    pub price: Option<PriceView>,
+    pub lots: Vec<LotEntry>,
+    /// Parts of sales that came from no lot: shares sold beyond what was held, and capital
+    /// returned beyond what the shares had cost.
+    pub unlotted: Vec<LotSale>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotEntry {
+    /// The lot, by the split that bought it.
+    pub lot: String,
+    pub acquired: String,
+    /// The day it came into this account, where that was after it was acquired: a move, or a
+    /// position held from before the book began.
+    pub came_in: Option<String>,
+    pub currency: CommodityView,
+    /// Acquired: the shares, what they cost, and what one cost, to four places.
+    pub shares: String,
+    pub cost: String,
+    pub cost_per_share: Option<String>,
+    /// Its sales, oldest first, and what they come to: the shares, what they brought, where it
+    /// is all in one currency, what they had cost, and the gain.
+    pub sales: Vec<LotSale>,
+    pub sold: String,
+    pub proceeds: Option<String>,
+    pub sold_cost: String,
+    pub gain: Option<String>,
+    /// Left on the last day: the shares, what they cost, what they are worth at the day's
+    /// price, where that is in the lot's currency, the gain not yet taken, and, under the
+    /// United States' rules, the term they have been held for.
+    pub left: String,
+    pub left_cost: String,
+    pub value: Option<String>,
+    pub unrealized: Option<String>,
+    pub term: Option<Term>,
+    /// The day its last share went.
+    pub closed: Option<String>,
+}
+
+/// What one sale took from one lot.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotSale {
+    pub transaction: String,
+    pub date: String,
+    pub shares: String,
+    pub proceeds: String,
+    pub currency: CommodityView,
+    pub cost: String,
+    pub cost_currency: CommodityView,
+    pub gain: Option<String>,
+    pub term: Option<Term>,
+    pub wash: Option<WashView>,
+    /// What the lots say of the sale, as codes: `lots.choice_unmet`, `lots.currencies` or
+    /// `lots.gains_unshared`.
+    pub warnings: Vec<String>,
+}
+
+/// The gains taken in a tax year, in the book's currency, as Form 8949 sets them out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GainsReport {
+    /// Part I: held a year or less.
+    pub short: GainsPart,
+    /// Part II: held more than a year.
+    pub long: GainsPart,
+    /// Parts of sales not listed: shares sold beyond what was held, which have no date acquired,
+    /// and sales with no rate into the book's currency.
+    pub unlisted: u32,
+    /// The accounts left out as outside tax, where they were.
+    pub untaxed_accounts: Vec<AccountRef>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GainsPart {
+    pub rows: Vec<GainsRow>,
+    pub proceeds: String,
+    pub cost: String,
+    pub gain: String,
+    /// What possible wash sales may disallow, listed and not taken from the gain.
+    pub disallowed: String,
+}
+
+/// One part of one sale: a line of Form 8949.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GainsRow {
+    pub transaction: String,
+    pub account: AccountRef,
+    pub security: CommodityView,
+    pub shares: String,
+    pub acquired: String,
+    pub sold: String,
+    pub proceeds: String,
+    pub cost: String,
+    /// `W` where a purchase within thirty days may make the loss a wash sale, with the part of
+    /// the loss that may be disallowed. The gain is not adjusted.
+    pub code: Option<String>,
+    pub disallowed: Option<String>,
+    pub gain: String,
+}
+
+/// A security's or a currency's prices over the dates.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceHistoryReport {
+    pub commodity: CommodityView,
+    pub exchange: String,
+    /// The currency the prices are in, and every currency it has prices in.
+    pub currency: CommodityView,
+    pub currencies: Vec<CommodityView>,
+    /// One a day, the strongest source's, oldest first.
+    pub prices: Vec<PriceDay>,
+    /// The first and the last, the lowest and the highest, and the change from the first to the
+    /// last as a decimal percentage to one place.
+    pub first: Option<PriceDay>,
+    pub last: Option<PriceDay>,
+    pub low: Option<PriceDay>,
+    pub high: Option<PriceDay>,
+    pub change: Option<String>,
+    /// The trades made in it over the dates, oldest first, each with what a share cost or
+    /// brought.
+    pub trades: Vec<PricedTrade>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceDay {
+    pub date: String,
+    /// As decimal text, rounded to twelve places where it does not end within them.
+    pub price: String,
+    pub exact: bool,
+    pub source: PriceSourceView,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PricedTrade {
+    pub transaction: String,
+    pub date: String,
+    pub account: AccountRef,
+    pub kind: Option<TradeKind>,
+    pub description: String,
+    /// The shares it moved: in positive, out negative.
+    pub shares: String,
+    /// What one share cost or brought, in `currency`: the trade's.
+    pub price: Option<String>,
+    pub currency: CommodityView,
+}
+
+/// One holding's shares and what they cost, trade by trade, as a weighted-average ledger sets
+/// them out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBasisReport {
+    /// The currency its cost is counted in.
+    pub currency: CommodityView,
+    /// What was held at the end of the day before the first date, where the dates begin after
+    /// the holding did.
+    pub opening: Option<CostOpening>,
+    pub steps: Vec<CostStep>,
+    /// Over the dates: the shares in and out, the cost added and removed, and what sales brought
+    /// and gained.
+    pub shares_in: String,
+    pub shares_out: String,
+    pub cost_added: String,
+    pub cost_removed: String,
+    pub proceeds: String,
+    pub gain: String,
+    /// Whether some of its lots cost another currency, left out of these figures.
+    pub other_currencies: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostOpening {
+    pub date: String,
+    pub held: String,
+    pub cost: String,
+    pub cost_per_share: Option<String>,
+}
+
+/// What one transaction did to the holding.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostStep {
+    pub transaction: String,
+    pub date: String,
+    pub account: AccountRef,
+    pub kind: Option<TradeKind>,
+    pub description: String,
+    pub shares_in: Option<String>,
+    pub shares_out: Option<String>,
+    /// Held after it.
+    pub held: String,
+    pub cost_added: Option<String>,
+    pub cost_removed: Option<String>,
+    /// What the shares held after it cost, and what one cost, to four places.
+    pub cost: String,
+    pub cost_per_share: Option<String>,
+    /// For a sale: what it brought, and the gain.
+    pub proceeds: Option<String>,
+    pub gain: Option<String>,
+}
+
+/// Returns over every period, and year by year.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceReport {
+    pub periods: Vec<PerformanceLine>,
+    /// Each financial year the holdings span, newest first, the first and the last cut to the
+    /// days held and to the last day.
+    pub years: Vec<PerformanceLine>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PerformanceLine {
+    /// For a period, which; `null` for a year.
+    pub period: Option<ReturnPeriod>,
+    pub from: String,
+    pub to: String,
+    /// What the holdings were worth at the end of the day before and of the last day, the
+    /// money that came in and went out between, the income they paid, the gains taken, and
+    /// what they made: the end less the start, less money in, plus money out.
+    pub start_value: String,
+    pub end_value: String,
+    pub money_in: String,
+    pub money_out: String,
+    pub income: String,
+    pub realized: String,
+    pub total_return: String,
+    pub time_weighted: Option<String>,
+    pub time_weighted_per_year: Option<String>,
+    pub money_weighted: Option<String>,
+    pub money_weighted_per_year: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]

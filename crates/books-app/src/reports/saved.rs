@@ -20,6 +20,7 @@ fn kind_of(definition: &SavedDefinition) -> &'static str {
     match definition {
         SavedDefinition::Statement(_) => "statement",
         SavedDefinition::Exploration(_) => "exploration",
+        SavedDefinition::Investment(_) => "investment",
     }
 }
 
@@ -43,6 +44,11 @@ fn checked(definition: &SavedDefinition) -> Result<SavedDefinition, AppError> {
             query.today = None;
             Ok(SavedDefinition::Exploration(query))
         }
+        SavedDefinition::Investment(query) => {
+            let mut query = query.clone();
+            query.today = None;
+            Ok(SavedDefinition::Investment(query))
+        }
     }
 }
 
@@ -57,7 +63,12 @@ fn written(definition: &SavedDefinition) -> Result<String, AppError> {
 
 /// What a saved report shows, as this version reads it.
 fn read(row: &SavedReportRow) -> Result<SavedDefinition, AppError> {
-    if row.format > FORMAT || !matches!(row.kind.as_str(), "statement" | "exploration") {
+    if row.format > FORMAT
+        || !matches!(
+            row.kind.as_str(),
+            "statement" | "exploration" | "investment"
+        )
+    {
         return Err(AppError::NewerDefinition {
             name: row.name.clone(),
         });
@@ -114,6 +125,9 @@ impl App {
             let (kind, report) = match definition {
                 SavedDefinition::Statement(query) => (SavedKind::Statement, Some(query.report)),
                 SavedDefinition::Exploration(_) => (SavedKind::Exploration, None),
+                SavedDefinition::Investment(query) => {
+                    (SavedKind::Investment, Some(query.report.code().to_owned()))
+                }
             };
             entries.push(SavedReportEntry {
                 id: row.id.to_string(),

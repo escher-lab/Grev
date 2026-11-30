@@ -1,7 +1,8 @@
 // Times the investments' answers from the engine itself, over the development server: the
 // holdings and every lot, worked out after a change and then again, a trade's preview and
 // its saving, a split's and a merger's preview, the register of an account holding a
-// security, the prices, the Investments screen, a security's page, and the returns.
+// security, the prices, the Investments screen, a security's page, the returns, and the six
+// investment reports.
 //
 //   1. books sample <dir> --spread --years 10 --transactions 85000 --investments --securities 60
 //   2. books serve <dir> --port 4329          an optimized build of the command line
@@ -144,6 +145,26 @@ timings.investmentSettings = await thrice({ type: "investmentSettings" });
 timings.securities = await thrice({ type: "securities" });
 timings.priceList = await thrice({ type: "priceList" });
 timings.priceHistoryOfOne = await thrice({ type: "priceHistory", commodity: shares.commodity.id });
+
+// The investment reports, each while nothing changes: the portfolio over this year, every lot,
+// last year's realized gains, ten years of one security's prices, one holding's cost basis
+// history, and every holding's performance.
+const report = (kind, more = {}) => ({
+  type: "investmentReport",
+  report: kind,
+  sold: false,
+  untaxed: false,
+  ...more,
+});
+const year = Number(today.slice(0, 4));
+timings.reportPortfolio = await thrice(report("portfolio"));
+timings.reportLots = await thrice(report("lots"));
+timings.reportGainsOfAYear = await thrice(report("realized-gains", { year: year - 1 }));
+timings.reportPriceHistoryTenYears = await thrice(
+  report("price-history", { security: shares.commodity.id, from: `${year - 10}-01-01` }),
+);
+timings.reportCostBasis = await thrice(report("cost-basis", { account: shares.id }));
+timings.reportPerformance = await thrice(report("performance"));
 
 console.log(
   JSON.stringify(

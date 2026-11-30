@@ -36,6 +36,8 @@ import { RegisterScreen } from "../screens/register/RegisterScreen";
 import { readReportSearch } from "../screens/reports/data";
 import { ExploreScreen } from "../screens/reports/ExploreScreen";
 import { readExploreSearch } from "../screens/reports/explore";
+import { InvestmentReportScreen } from "../screens/reports/InvestmentReportScreen";
+import { readInvestmentSearch } from "../screens/reports/investment";
 import { ReconciliationScreen } from "../screens/reports/ReconciliationScreen";
 import { ReportScreen } from "../screens/reports/ReportScreen";
 import { ReportsScreen } from "../screens/reports/ReportsScreen";
@@ -221,6 +223,14 @@ const reconciliationRoute = createRoute({
   component: ReconciliationScreen,
 });
 
+/** An investment report, with its dates, holdings and choices in the address. */
+const investmentReportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/investments/$report",
+  validateSearch: readInvestmentSearch,
+  component: InvestmentReportScreen,
+});
+
 /** A report saved by name, opened on the screen it was saved from. */
 const savedReportRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -255,6 +265,7 @@ const routeTree = rootRoute.addChildren([
   reportsRoute,
   exploreRoute,
   reconciliationRoute,
+  investmentReportRoute,
   savedReportRoute,
   reportRoute,
   historyRoute,

@@ -169,15 +169,37 @@ impl History {
         rates: &Rates,
         until: Date,
     ) -> Result<History, AppError> {
+        Self::of_events(
+            &worked.inputs.events,
+            &worked.inputs.gains_accounts,
+            index,
+            read,
+            accounts,
+            rates,
+            until,
+        )
+    }
+
+    /// The same, from only `events`: those that touch the accounts, in the order they happened.
+    /// Where many holdings each want their own history, each is read from its own transactions
+    /// rather than from every one in the book.
+    pub(crate) fn of_events<'a>(
+        events: impl IntoIterator<Item = &'a books_invest::Event>,
+        gains: &HashSet<AccountId>,
+        index: &AccountIndex,
+        read: &Queries<'_>,
+        accounts: &HashSet<AccountId>,
+        rates: &Rates,
+        until: Date,
+    ) -> Result<History, AppError> {
         let currency = rates.into.id;
         let currency_scale = rates.into.scale;
         let mut positions: HashMap<AccountId, Position> = HashMap::new();
         let mut flows: BTreeMap<Date, i64> = BTreeMap::new();
         let mut income: BTreeMap<Date, i64> = BTreeMap::new();
         let mut first = None;
-        let gains = &worked.inputs.gains_accounts;
         let mut splits: Vec<(AccountId, i64, i64)> = Vec::new();
-        for event in &worked.inputs.events {
+        for event in events {
             if event.date > until {
                 break;
             }

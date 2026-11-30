@@ -136,7 +136,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery | { "type": "investmentReport" } & InvestmentReportQuery;
 
 export type HistoryQuery = { 
 /**
@@ -195,7 +195,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView | { "type": "investmentReport" } & InvestmentReportView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -2132,9 +2132,9 @@ export type EntriesLeftOut = { commodity: CommodityView, entries: number,
  */
 on: string | null, };
 
-export type SavedDefinition = { "kind": "statement" } & ReportQuery | { "kind": "exploration" } & ExploreQuery;
+export type SavedDefinition = { "kind": "statement" } & ReportQuery | { "kind": "exploration" } & ExploreQuery | { "kind": "investment" } & InvestmentReportQuery;
 
-export type SavedKind = "statement" | "exploration";
+export type SavedKind = "statement" | "exploration" | "investment";
 
 export type SaveReport = { name: string, notes: string, definition: SavedDefinition, };
 
@@ -2148,7 +2148,7 @@ export type SavedReportRef = { id: string, };
 
 export type SavedReportEntry = { id: string, name: string, notes: string, kind: SavedKind, 
 /**
- * For a statement, which, such as `balance-sheet`.
+ * For a statement or an investment report, which, such as `balance-sheet` or `portfolio`.
  */
 report: string | null, };
 
@@ -3776,6 +3776,317 @@ kind: string,
  * The currency EODHD gives its prices in, such as `USD` or `GBX`.
  */
 currency: string, isin: string, };
+
+export type InvestmentReportKind = "portfolio" | "lots" | "realized-gains" | "price-history" | "cost-basis" | "performance";
+
+export type InvestmentReportQuery = { report: InvestmentReportKind, 
+/**
+ * Dates by name, as a statement's. The portfolio's dates are those its gains, income and
+ * returns cover, and what is held is as of the last; the lots and the performance are as
+ * of the last day; the price history and the cost basis history cover the dates. Left out
+ * with `from` and `to`: this financial year, today, or for the cost basis history,
+ * everything up to today.
+ */
+preset?: DatePreset, 
+/**
+ * Dates given outright, as YYYY-MM-DD, in place of a preset.
+ */
+from?: string, to?: string, 
+/**
+ * For the realized gains: the tax year, by the year it begins in, as the book's financial
+ * year starts. Left out, the year today falls in.
+ */
+year?: number, 
+/**
+ * One account, by id or path: one holding, or an account above some, such as a brokerage,
+ * for the holdings below it. For the cost basis history, the holding.
+ */
+account?: string, 
+/**
+ * One security, by id, symbol or EXCHANGE:SYMBOL, in every account that holds it. For the
+ * price history, a security or a currency.
+ */
+security?: string, 
+/**
+ * For the price history: the currency its prices are in, by code. Left out, the book's
+ * where it has prices in it.
+ */
+currency?: string, 
+/**
+ * Whether holdings sold in full, and lots used up, are shown too.
+ */
+sold: boolean, 
+/**
+ * For the realized gains: whether accounts outside tax, such as an IRA, are counted too.
+ */
+untaxed: boolean, 
+/**
+ * Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+ */
+today?: string, };
+
+export type InvestmentReportView = { report: InvestmentReportKind, 
+/**
+ * The dates it covers: from, left out where it is as of one day, and to.
+ */
+from: string | null, to: string, today: string, 
+/**
+ * The month and day the financial year starts on, as MM-DD.
+ */
+yearStart: string, 
+/**
+ * The currency its money is in: the book's, or a security's own where it is about one.
+ */
+currency: CommodityView, 
+/**
+ * What can be chosen: every account holding a security, in the chart's order, the
+ * accounts above them, and every security and currency with prices, by code.
+ */
+accounts: Array<AccountRef>, securities: Array<CommodityView>, 
+/**
+ * The account and the security it is about, where one was asked for or is needed.
+ */
+account: AccountRef | null, security: CommodityView | null, 
+/**
+ * For the realized gains: the tax year, by the year it begins in.
+ */
+year: number | null, sold: boolean, untaxed: boolean, 
+/**
+ * Whether the book follows the United States' rules, which give each sale a term and list
+ * possible wash sales.
+ */
+us: boolean, body: InvestmentReportBody, 
+/**
+ * Holdings left out of its totals, for want of a rate into its currency.
+ */
+leftOut: Array<LeftOut>, 
+/**
+ * What the lots could not follow exactly, among what it shows.
+ */
+problems: Array<LotProblemView>, };
+
+export type InvestmentReportBody = { "type": "portfolio" } & PortfolioReport | { "type": "lots" } & LotsReport | { "type": "realizedGains" } & GainsReport | { "type": "priceHistory" } & PriceHistoryReport | { "type": "costBasis" } & CostBasisReport | { "type": "performance" } & PerformanceReport | { "type": "empty" };
+
+export type PortfolioReport = { groups: Array<PortfolioGroup>, total: PortfolioFigures, };
+
+export type PortfolioGroup = { 
+/**
+ * The account they are under, such as a brokerage; `null` for those at the top of the chart.
+ */
+account: AccountRef | null, 
+/**
+ * What that account holds itself on the last day, in the report's currency: a brokerage's
+ * cash. Its value counts in the group's.
+ */
+cash: string | null, rows: Array<PortfolioRow>, total: PortfolioFigures, };
+
+export type PortfolioRow = { account: AccountRef, security: CommodityView, exchange: string, 
+/**
+ * Held on the last day.
+ */
+shares: string, 
+/**
+ * The latest price on or before it, and what is wrong with it, if anything.
+ */
+price: PriceView | null, priceStatus: PriceStatus | null, 
+/**
+ * The currency its figures are in: the report's, or, where it has no rate into that, its
+ * price's.
+ */
+currency: CommodityView | null, 
+/**
+ * Whether it is left out of the totals, for want of a rate.
+ */
+leftOut: boolean, figures: PortfolioFigures, };
+
+export type PortfolioFigures = { 
+/**
+ * On the last day: what the shares are worth and cost, and the difference.
+ */
+value: string | null, cost: string | null, unrealized: string | null, 
+/**
+ * Over the dates: the gains taken, the income paid, the fees on trades, and the money that
+ * came in and went out.
+ */
+realized: string | null, income: string | null, fees: string | null, moneyIn: string | null, moneyOut: string | null, 
+/**
+ * What they made over the dates: worth at the end, less worth at the start, less the money
+ * that came in, plus the money that went out.
+ */
+totalReturn: string | null, timeWeighted: string | null, moneyWeighted: string | null, };
+
+export type LotsReport = { holdings: Array<LotsHolding>, };
+
+export type LotsHolding = { account: AccountRef, security: CommodityView, method: CostBasis, 
+/**
+ * The price on the last day that its lots' shares left are worth.
+ */
+price: PriceView | null, lots: Array<LotEntry>, 
+/**
+ * Parts of sales that came from no lot: shares sold beyond what was held, and capital
+ * returned beyond what the shares had cost.
+ */
+unlotted: Array<LotSale>, };
+
+export type LotEntry = { 
+/**
+ * The lot, by the split that bought it.
+ */
+lot: string, acquired: string, 
+/**
+ * The day it came into this account, where that was after it was acquired: a move, or a
+ * position held from before the book began.
+ */
+cameIn: string | null, currency: CommodityView, 
+/**
+ * Acquired: the shares, what they cost, and what one cost, to four places.
+ */
+shares: string, cost: string, costPerShare: string | null, 
+/**
+ * Its sales, oldest first, and what they come to: the shares, what they brought, where it
+ * is all in one currency, what they had cost, and the gain.
+ */
+sales: Array<LotSale>, sold: string, proceeds: string | null, soldCost: string, gain: string | null, 
+/**
+ * Left on the last day: the shares, what they cost, what they are worth at the day's
+ * price, where that is in the lot's currency, the gain not yet taken, and, under the
+ * United States' rules, the term they have been held for.
+ */
+left: string, leftCost: string, value: string | null, unrealized: string | null, term: Term | null, 
+/**
+ * The day its last share went.
+ */
+closed: string | null, };
+
+export type LotSale = { transaction: string, date: string, shares: string, proceeds: string, currency: CommodityView, cost: string, costCurrency: CommodityView, gain: string | null, term: Term | null, wash: WashView | null, 
+/**
+ * What the lots say of the sale, as codes: `lots.choice_unmet`, `lots.currencies` or
+ * `lots.gains_unshared`.
+ */
+warnings: Array<string>, };
+
+export type GainsReport = { 
+/**
+ * Part I: held a year or less.
+ */
+short: GainsPart, 
+/**
+ * Part II: held more than a year.
+ */
+long: GainsPart, 
+/**
+ * Parts of sales not listed: shares sold beyond what was held, which have no date acquired,
+ * and sales with no rate into the book's currency.
+ */
+unlisted: number, 
+/**
+ * The accounts left out as outside tax, where they were.
+ */
+untaxedAccounts: Array<AccountRef>, };
+
+export type GainsPart = { rows: Array<GainsRow>, proceeds: string, cost: string, gain: string, 
+/**
+ * What possible wash sales may disallow, listed and not taken from the gain.
+ */
+disallowed: string, };
+
+export type GainsRow = { transaction: string, account: AccountRef, security: CommodityView, shares: string, acquired: string, sold: string, proceeds: string, cost: string, 
+/**
+ * `W` where a purchase within thirty days may make the loss a wash sale, with the part of
+ * the loss that may be disallowed. The gain is not adjusted.
+ */
+code: string | null, disallowed: string | null, gain: string, };
+
+export type PriceHistoryReport = { commodity: CommodityView, exchange: string, 
+/**
+ * The currency the prices are in, and every currency it has prices in.
+ */
+currency: CommodityView, currencies: Array<CommodityView>, 
+/**
+ * One a day, the strongest source's, oldest first.
+ */
+prices: Array<PriceDay>, 
+/**
+ * The first and the last, the lowest and the highest, and the change from the first to the
+ * last as a decimal percentage to one place.
+ */
+first: PriceDay | null, last: PriceDay | null, low: PriceDay | null, high: PriceDay | null, change: string | null, 
+/**
+ * The trades made in it over the dates, oldest first, each with what a share cost or
+ * brought.
+ */
+trades: Array<PricedTrade>, };
+
+export type PriceDay = { date: string, 
+/**
+ * As decimal text, rounded to twelve places where it does not end within them.
+ */
+price: string, exact: boolean, source: PriceSourceView, };
+
+export type PricedTrade = { transaction: string, date: string, account: AccountRef, kind: TradeKind | null, description: string, 
+/**
+ * The shares it moved: in positive, out negative.
+ */
+shares: string, 
+/**
+ * What one share cost or brought, in `currency`: the trade's.
+ */
+price: string | null, currency: CommodityView, };
+
+export type CostBasisReport = { 
+/**
+ * The currency its cost is counted in.
+ */
+currency: CommodityView, 
+/**
+ * What was held at the end of the day before the first date, where the dates begin after
+ * the holding did.
+ */
+opening: CostOpening | null, steps: Array<CostStep>, 
+/**
+ * Over the dates: the shares in and out, the cost added and removed, and what sales brought
+ * and gained.
+ */
+sharesIn: string, sharesOut: string, costAdded: string, costRemoved: string, proceeds: string, gain: string, 
+/**
+ * Whether some of its lots cost another currency, left out of these figures.
+ */
+otherCurrencies: boolean, };
+
+export type CostOpening = { date: string, held: string, cost: string, costPerShare: string | null, };
+
+export type CostStep = { transaction: string, date: string, account: AccountRef, kind: TradeKind | null, description: string, sharesIn: string | null, sharesOut: string | null, 
+/**
+ * Held after it.
+ */
+held: string, costAdded: string | null, costRemoved: string | null, 
+/**
+ * What the shares held after it cost, and what one cost, to four places.
+ */
+cost: string, costPerShare: string | null, 
+/**
+ * For a sale: what it brought, and the gain.
+ */
+proceeds: string | null, gain: string | null, };
+
+export type PerformanceReport = { periods: Array<PerformanceLine>, 
+/**
+ * Each financial year the holdings span, newest first, the first and the last cut to the
+ * days held and to the last day.
+ */
+years: Array<PerformanceLine>, };
+
+export type PerformanceLine = { 
+/**
+ * For a period, which; `null` for a year.
+ */
+period: ReturnPeriod | null, from: string, to: string, 
+/**
+ * What the holdings were worth at the end of the day before and of the last day, the
+ * money that came in and went out between, the income they paid, the gains taken, and
+ * what they made: the end less the start, less money in, plus money out.
+ */
+startValue: string, endValue: string, moneyIn: string, moneyOut: string, income: string, realized: string, totalReturn: string, timeWeighted: string | null, timeWeightedPerYear: string | null, moneyWeighted: string | null, moneyWeightedPerYear: string | null, };
 
 export type ErrorReport = { 
 /**

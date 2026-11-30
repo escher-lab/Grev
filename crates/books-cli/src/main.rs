@@ -17,14 +17,14 @@ use books_app::api::{
     Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
     DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
     ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation,
-    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, NewSplit,
-    OtherSide, Outcome, Paper, PostTransaction, Proposal, ProposalLevel, ReadingStatus,
-    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, ReconciliationReportQuery,
-    ReconciliationReportView, RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare,
-    ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView,
-    ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay,
-    SchedulesView, SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput,
-    VerifyView,
+    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView,
+    InvestmentReportKind, InvestmentReportQuery, NewSplit, OtherSide, Outcome, Paper,
+    PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
+    ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
+    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
+    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
+    SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
+    SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput, VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -36,6 +36,7 @@ use serde::Serialize;
 
 mod fetch;
 mod invest;
+mod invest_reports;
 mod investments;
 mod printed;
 #[cfg(feature = "dev-server")]
@@ -355,7 +356,8 @@ enum Commands {
     /// year's.
     Report {
         dir: PathBuf,
-        /// Which statement.
+        /// Which statement, or which investment report: portfolio, lots, realized-gains,
+        /// price-history, cost-basis or performance.
         #[arg(required_unless_present = "saved")]
         report: Option<String>,
         /// Open a report saved by name, or by id, with the options it was saved with.
@@ -411,9 +413,26 @@ enum Commands {
         #[arg(long)]
         line: Vec<String>,
         /// The currency the figures are in, by code: accounts in others are converted into
-        /// it. The book's if left out.
+        /// it. The book's if left out. For a price history, the currency its prices are in.
         #[arg(long)]
         currency: Option<String>,
+        /// For an investment report: one account holding a security, or an account above some,
+        /// such as a brokerage, by path.
+        #[arg(long)]
+        account: Option<String>,
+        /// For an investment report: one security, by symbol or EXCHANGE:SYMBOL, in every account
+        /// that holds it. For a price history, a currency too.
+        #[arg(long)]
+        security: Option<String>,
+        /// For the realized gains: the tax year, by the year it begins in.
+        #[arg(long)]
+        year: Option<i32>,
+        /// For the realized gains: count accounts outside tax too, such as an IRA.
+        #[arg(long)]
+        untaxed: bool,
+        /// For the portfolio and the lots: show holdings sold in full and lots used up too.
+        #[arg(long)]
+        sold: bool,
         /// Count from this day, as YYYY-MM-DD, instead of today.
         #[arg(long)]
         today: Option<String>,
@@ -1757,6 +1776,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             tax,
             line,
             currency,
+            account,
+            security,
+            year,
+            untaxed,
+            sold,
             today,
             time,
             format,
@@ -1764,6 +1788,22 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             paper,
         } => {
             let mut app = open(dir)?;
+            if let Some(kind) = report.as_deref().and_then(InvestmentReportKind::from_code) {
+                let query = InvestmentReportQuery {
+                    report: kind,
+                    preset: period.map(Into::into),
+                    from: from.clone(),
+                    to: on.clone().or_else(|| to.clone()),
+                    year: *year,
+                    account: account.clone(),
+                    security: security.clone(),
+                    currency: currency.clone(),
+                    sold: *sold,
+                    untaxed: *untaxed,
+                    today: today.clone(),
+                };
+                return invest_reports::run(&mut app, &query, json, *time, *format, out, *paper);
+            }
             let lines = line
                 .iter()
                 .map(|text| {
@@ -1786,6 +1826,12 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     SavedDefinition::Exploration(mut query) => {
                         query.today = today.clone();
                         return explore(&mut app, &query, json, *time, *format, out, *paper);
+                    }
+                    SavedDefinition::Investment(mut query) => {
+                        query.today = today.clone();
+                        return invest_reports::run(
+                            &mut app, &query, json, *time, *format, out, *paper,
+                        );
                     }
                 },
                 None => None,
@@ -2084,6 +2130,15 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                         printed::title(&statement.id)
                     );
                 }
+                text.push_str("\nInvestments:\n");
+                for kind in InvestmentReportKind::ALL {
+                    let _ = writeln!(
+                        text,
+                        "  {:<18} {}",
+                        kind.code(),
+                        invest_reports::title(kind)
+                    );
+                }
                 if view.saved.is_empty() {
                     text.push_str("\nNo reports are saved by name.\n");
                 } else {
@@ -2091,6 +2146,10 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     for saved in &view.saved {
                         let what = match (saved.kind, &saved.report) {
                             (SavedKind::Statement, Some(report)) => printed::title(report),
+                            (SavedKind::Investment, Some(report)) => {
+                                InvestmentReportKind::from_code(report)
+                                    .map_or("Investment report", invest_reports::title)
+                            }
                             _ => "Exploration",
                         };
                         let _ = writeln!(text, "  {}  ({what})", saved.name);

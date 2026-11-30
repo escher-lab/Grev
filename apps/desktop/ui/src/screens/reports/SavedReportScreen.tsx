@@ -9,6 +9,7 @@ import { Icon } from "../../components/Icon";
 import { describeError, useT } from "../../i18n";
 import { reportSearchOf } from "./data";
 import { exploreSearchOf } from "./explore";
+import { investmentSearchOf } from "./investment";
 
 const route = getRouteApi("/reports/saved/$id");
 
@@ -33,6 +34,13 @@ export function SavedReportScreen() {
         to: "/reports/$report",
         params: { report: definition.report },
         search: { ...reportSearchOf(definition), saved: id },
+        replace: true,
+      });
+    } else if (definition.kind === "investment") {
+      void navigate({
+        to: "/reports/investments/$report",
+        params: { report: definition.report },
+        search: { ...investmentSearchOf(definition), saved: id },
         replace: true,
       });
     } else {

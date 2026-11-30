@@ -36,6 +36,8 @@ import type {
   InboxLineView,
   InboxQuery,
   InboxView,
+  InvestmentReportQuery,
+  InvestmentReportView,
   InvestmentSettingsView,
   InvestmentsQuery,
   InvestmentsView,
@@ -458,6 +460,14 @@ export class Engine {
     return answerOf(
       await this.#transport.query({ type: "performance", ...request }),
       "performance",
+    );
+  }
+
+  /** One of the investment reports. */
+  async investmentReport(request: InvestmentReportQuery): Promise<InvestmentReportView> {
+    return answerOf(
+      await this.#transport.query({ type: "investmentReport", ...request }),
+      "investmentReport",
     );
   }
 

@@ -11,6 +11,12 @@ import { readerLocale } from "../../format/amount";
 import { describeError, type Translate, useT } from "../../i18n";
 import { isMessageId } from "../../i18n/en";
 import { useAnnouncement } from "../inbox/InboxFrame";
+import {
+  INVESTMENT_REPORTS,
+  investmentAbout,
+  investmentTitle,
+  isInvestmentReport,
+} from "./investment";
 
 /** A month and day, MM-DD, in the reader's words: 1 January. */
 export function yearStartWords(yearStart: string, locale: string): string {
@@ -98,6 +104,25 @@ export function ReportsScreen() {
               </ul>
             </section>
 
+            <section aria-labelledby="reports-investments">
+              <h2 id="reports-investments">{t("reports.investments")}</h2>
+              <ul className="report-list">
+                {INVESTMENT_REPORTS.map((report) => (
+                  <li key={report}>
+                    <Link
+                      to="/reports/investments/$report"
+                      params={{ report }}
+                      className="report-link"
+                    >
+                      <span className="report-link-title">{investmentTitle(t, report)}</span>
+                      <span className="report-link-about">{investmentAbout(t, report)}</span>
+                      <Icon name="chevron" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
             <section aria-labelledby="reports-explore">
               <h2 id="reports-explore">{t("reports.explore")}</h2>
               <ul className="report-list">
@@ -129,7 +154,11 @@ export function ReportsScreen() {
                           {[
                             saved.kind === "statement" && saved.report
                               ? reportTitle(t, saved.report)
-                              : t("explore.title"),
+                              : saved.kind === "investment" &&
+                                  saved.report &&
+                                  isInvestmentReport(saved.report)
+                                ? investmentTitle(t, saved.report)
+                                : t("explore.title"),
                             saved.notes,
                           ]
                             .filter((part) => part !== "")

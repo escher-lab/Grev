@@ -5,6 +5,7 @@ mod converted;
 mod definitions;
 mod explore;
 mod figures;
+mod investment;
 mod reconciliation;
 mod saved;
 mod statement;

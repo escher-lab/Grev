@@ -560,3 +560,37 @@ fn prices_are_fetched_from_recorded_responses_only_once_turned_on() {
     assert!(kept.contains("\"last\": \"2026-11-27\""), "{kept}");
     assert!(!kept.contains("recorded"), "{kept}");
 }
+
+#[test]
+fn investment_reports_are_shown_and_written_from_the_command_line() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&[
+        "sample",
+        &book,
+        "--spread",
+        "--years",
+        "1",
+        "--transactions",
+        "1500",
+        "--investments",
+        "--securities",
+        "6",
+    ]);
+    let portfolio = sandbox.ok(&["report", &book, "portfolio"]);
+    assert!(portfolio.starts_with("Portfolio\n"), "{portfolio}");
+    assert!(portfolio.contains("Holding"), "{portfolio}");
+    assert!(portfolio.contains("\nTotal "), "{portfolio}");
+    let gains = sandbox.ok(&["report", &book, "realized-gains"]);
+    assert!(gains.contains("Part I · Short term"), "{gains}");
+    assert!(gains.contains("Part II · Long term"), "{gains}");
+    let performance = sandbox.ok(&["report", &book, "performance"]);
+    assert!(performance.contains("Year by year"), "{performance}");
+    let lots = sandbox.path("lots.csv");
+    sandbox.ok(&["report", &book, "lots", "--format", "csv", "--out", &lots]);
+    let written = std::fs::read_to_string(&lots).unwrap();
+    assert!(written.contains("Lot or sale"), "{written}");
+    let listed = sandbox.ok(&["reports", &book]);
+    assert!(listed.contains("realized-gains"), "{listed}");
+    assert!(listed.contains("Cost basis history"), "{listed}");
+}

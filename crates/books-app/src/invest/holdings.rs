@@ -478,7 +478,7 @@ impl App {
 }
 
 /// Shares as decimal text in the account's security's places.
-fn shares_text(index: &AccountIndex) -> impl Fn(AccountId, i64) -> String + '_ {
+pub(crate) fn shares_text(index: &AccountIndex) -> impl Fn(AccountId, i64) -> String + '_ {
     move |account, quantity| match index.commodity_of(account) {
         Ok(security) => Amount::from_minor(quantity).to_decimal(security.scale),
         Err(_) => quantity.to_string(),

@@ -870,7 +870,48 @@ impl App {
         let index = AccountIndex::load(self.store.read())?;
         let worked = self.worked_as_of(day)?;
         let read = self.store.read();
-        let (accounts, currency_id, left_out) = match (&query.account, &query.security) {
+        let (accounts, currency_id, left_out) = self.performance_scope(
+            query.account.as_deref(),
+            query.security.as_deref(),
+            day,
+            &index,
+            &worked,
+        )?;
+        let currency = index.commodity(currency_id)?.clone();
+        let rates = self.rates(&index, &currency)?;
+        let history = History::of(&worked, &index, &read, &accounts, &rates, day)?;
+        let prices = PriceBook::load(&read, history.securities(), &rates, None, day)?;
+        let year = book.year_start.year_of(day);
+        let periods = history
+            .periods(day, year.from)
+            .into_iter()
+            .map(|(period, from)| {
+                history
+                    .period(from, day, &prices)
+                    .view(period, currency.scale)
+            })
+            .collect();
+        Ok(PerformanceView {
+            as_of: day.to_string(),
+            currency: CommodityView::from(&currency),
+            periods,
+            left_out,
+        })
+    }
+
+    /// Whose returns are asked for: one account's, one security's in every account that holds
+    /// it, or every holding's that converts into the book's currency. Gives the accounts, the
+    /// currency their figures are in, and the holdings left out for want of a rate.
+    pub(crate) fn performance_scope(
+        &self,
+        account: Option<&str>,
+        security: Option<&str>,
+        day: Date,
+        index: &AccountIndex,
+        worked: &WorkedOut,
+    ) -> Result<(HashSet<AccountId>, CommodityId, Vec<LeftOut>), AppError> {
+        let book = self.book()?;
+        Ok(match (account, security) {
             (Some(reference), _) => {
                 let row = index.resolve(reference)?;
                 let account = row.account.id;
@@ -881,7 +922,7 @@ impl App {
                 };
                 let security = index.commodity(holding.commodity)?.clone();
                 let open: Vec<&Lot> = worked.lots.open_in(account).collect();
-                let currency = self.currency_of_security(&index, &security, &open, day)?;
+                let currency = self.currency_of_security(index, &security, &open, day)?;
                 (HashSet::from([account]), currency, Vec::new())
             }
             (None, Some(reference)) => {
@@ -899,7 +940,7 @@ impl App {
                     .iter()
                     .filter(|lot| accounts.contains(&lot.account) && lot.left > 0)
                     .collect();
-                let currency = self.currency_of_security(&index, &security, &open, day)?;
+                let currency = self.currency_of_security(index, &security, &open, day)?;
                 (accounts, currency, Vec::new())
             }
             (None, None) => {
@@ -929,26 +970,6 @@ impl App {
                     .collect();
                 (accounts, book.base_currency, investments.left_out)
             }
-        };
-        let currency = index.commodity(currency_id)?.clone();
-        let rates = self.rates(&index, &currency)?;
-        let history = History::of(&worked, &index, &read, &accounts, &rates, day)?;
-        let prices = PriceBook::load(&read, history.securities(), &rates, None, day)?;
-        let year = book.year_start.year_of(day);
-        let periods = history
-            .periods(day, year.from)
-            .into_iter()
-            .map(|(period, from)| {
-                history
-                    .period(from, day, &prices)
-                    .view(period, currency.scale)
-            })
-            .collect();
-        Ok(PerformanceView {
-            as_of: day.to_string(),
-            currency: CommodityView::from(&currency),
-            periods,
-            left_out,
         })
     }
 }

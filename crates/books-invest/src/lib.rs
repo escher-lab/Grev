@@ -30,7 +30,7 @@ mod model;
 mod returns;
 mod tax;
 
-pub use lots::{Disposal, Lot, Lots, Problem, work_out};
+pub use lots::{Disposal, Lot, Lots, Problem, Step, trace, work_out};
 pub use model::{Event, EventKind, Holding, Inputs, Leg, Method};
 pub use returns::{
     Fixed, Point, Rate, compound, days_between, money_weighted, rate, time_weighted,
