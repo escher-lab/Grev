@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 4, reports, done.** You can import a GnuCash book, then work in
+**Status: milestone 5, investments, done.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -19,7 +19,7 @@ transactions behind it, an Explorer adds transactions up by whatever they are gr
 reconciliation can be set out long after it was done, sales tax and the lines of a tax return
 are summed from accounts you choose, any report can be saved by name, and any of them, or a
 register, saves as a PDF, an Excel workbook or a CSV file. Other programs can read the ledger
-through documented views. Investments are under way: securities are records of their own, a
+through documented views. As for investments, securities are records of their own, a
 history of prices and exchange rates is kept, typed, read from a file or brought from GnuCash,
 and trades are entered through a guide, splits, mergers and spin-offs among them, with lots and
 gains worked out from them under the United States' rules where asked. A GnuCash book's lots
@@ -549,8 +549,11 @@ gives the rate per year. Money crosses into the holdings from accounts that hold
 equity; a dividend paid out leaves them, one reinvested does not, and fees and tax withheld are
 part of the return. Shares that arrive in kind, by a move, a merger or a spin-off, count at
 their worth that day, so a merger's premium is the old company's return, not the new one's.
-Every figure is worked out with whole numbers to eighteen places, never floating point, so every
-computer gives the same answer.
+So do shares held from before the book began, which come in set against equity: they count at
+their worth the day they come in, at that day's price or else the first after it, not at what
+they cost years before, which would count all they made before the book as made in its first
+days. Every figure is worked out with whole numbers to eighteen places, never floating point,
+so every computer gives the same answer.
 
 ### Prices from the internet
 
@@ -639,23 +642,23 @@ the account's register.
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
-desktop build, WebView2), measured again for milestone 4:
+desktop build, WebView2), measured again for milestone 5:
 
 | What                                  | Measured                                  |
 | ------------------------------------- | ----------------------------------------- |
 | Opening the book                      | under 50 ms                               |
 | Opening the register the first time   | about 0.5 s                               |
 | Any page of 200 rows                  | 1 to 3 ms                                 |
-| Saving, then the register catching up | 5 to 8 ms, then 10 ms                     |
-| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 16.8 ms |
-| A jump to the middle                  | filled in 13 to 26 ms                     |
-| A key typed, to the screen            | 18 ms most often, at most 34 ms           |
-| A filter over all 100,000             | 1 to 10 ms                                |
+| Saving, then the register catching up | 5 to 7 ms, then 11 to 12 ms               |
+| Scrolling, steady and a fast fling    | 60 frames a second, slowest frame 17.2 ms |
+| A jump to the middle                  | filled in 14 to 30 ms                     |
+| A key typed, to the screen            | 11 ms most often, at most 28 ms           |
+| A filter over all 100,000             | 1 to 9 ms                                 |
 | Autocomplete                          | 1 to 2 ms, from the first letter          |
 
 The engine's own answers (a page, a save, a filter, autocomplete) are timed over the
 development server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app
-with `tools/perf/measure-register.mjs`. A filter's first answer takes up to 10 ms, and the
+with `tools/perf/measure-register.mjs`. A filter's first answer takes up to 9 ms, and the
 same filter again about 1 ms; a save waits on the disk, so the odd one takes longer. Not yet
 measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
 
@@ -671,18 +674,18 @@ cargo run --release -p books-store --example space -- ./big-book
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
 transactions in all (the optimized build, timed from the command line), measured again for
-milestone 4:
+milestone 5:
 
-| What                                           | Measured                    |
-| ---------------------------------------------- | --------------------------- |
-| Importing a 10,000-line OFX file               | 0.6 to 0.7 s                |
-| The inbox's first answer, 10,000 lines waiting | 0.42 to 0.48 s              |
-| Entering 9,036 ready lines                     | 2.5 s                       |
-| The reconcile screen's answer                  | 19 ms                       |
-| Reconciling 9,036 splits, then reopening them  | 0.83 to 0.98 s, then 0.32 s |
-| A month of a budget against what happened      | 1 ms                        |
-| A whole year of it                             | 1 ms                        |
-| A new budget from last year's figures          | 0.064 s                     |
+| What                                           | Measured                            |
+| ---------------------------------------------- | ----------------------------------- |
+| Importing a 10,000-line OFX file               | 0.6 to 0.7 s                        |
+| The inbox's first answer, 10,000 lines waiting | 0.42 to 0.45 s                      |
+| Entering 9,036 ready lines                     | 2.5 s                               |
+| The reconcile screen's answer                  | 16 to 18 ms                         |
+| Reconciling 9,036 splits, then reopening them  | 0.78 to 0.87 s, then 0.32 to 0.34 s |
+| A month of a budget against what happened      | 1 ms                                |
+| A whole year of it                             | 1 ms                                |
+| A new budget from last year's figures          | 0.065 to 0.068 s                    |
 
 Importing those 10,000 lines adds 12 MB to the book, and entering them 31 MB more, most of
 it the change history that lets each step be undone. Entering is about a tenth slower than
@@ -736,9 +739,10 @@ read before keeps its larger page until it is read again), a 10 KB thumbnail, an
 of the cache's own database, 56 MB for the words of all 10,000. The Keeping tab shows both.
 
 The same answers over the development server, with `tools/perf/measure-documents.mjs`, on
-the book of 1,000 receipts: the list's first answer 0.46 s and later ones 4 to 5 ms, a search
-2 to 6 ms, a review 0.9 ms, a page 1.6 ms, the Keeping tab's periods 1.8 ms and the room
-taken 0.17 s, and adding a 2 MB file 17 ms, with the list caught up 0.11 s later.
+the book of 1,000 receipts, measured again for milestone 5: the list's first answer 0.45 s and
+later ones 3 to 5 ms, a search 2 to 6 ms, a review 0.6 ms, a page 1.2 to 1.3 ms, the Keeping
+tab's periods 1.5 ms and the room taken 0.11 s, and adding a 2 MB file 15 to 17 ms, with the
+list caught up 0.11 s later.
 
 ```
 cargo run --release -p books-app --example search-speed -- ./big-docs
@@ -748,32 +752,32 @@ cargo run --release -p books-app --example search-speed -- ./big-docs
 
 On a made-up household book of 99,530 transactions over eight years and 89 accounts
 (`books sample --spread`), the optimized build, each a whole round trip over the
-development server with `tools/perf/measure-reports.mjs`:
+development server with `tools/perf/measure-reports.mjs`, measured again for milestone 5:
 
-| What                                                    | Measured               |
-| ------------------------------------------------------- | ---------------------- |
-| The Overview, every figure and chart on it              | 6 to 7 ms              |
-| A balance sheet, income statement or trial balance      | 2 to 4 ms              |
-| Cash flow, and the budget against what happened         | 11 to 16 ms, and 3 ms  |
-| By month over two years, or set against a year before   | 3 to 6 ms              |
-| With a filter, over a year                              | 14 to 31 ms            |
-| With a filter, over all eight years                     | 137 to 264 ms          |
-| An exploration over a year                              | 16 to 21 ms            |
-| An exploration over all eight years                     | 155 to 182 ms          |
-| Expenses with every account below it, in the register   | 0.6 s, then 1 to 2 ms  |
-| Upgrading the 100,000-transaction book to these reports | 0.32 s, once           |
-| A PDF of one page, and of six                           | 8 and 49 ms            |
-| A statement as a workbook, or as a CSV file             | 1 to 3 ms, 0.4 to 3 ms |
-| Sales tax over a year by quarter, two years by month    | 15 to 20, 28 to 37 ms  |
-| Sales tax over all eight years, by year                 | 139 to 156 ms          |
-| Tax lines over a year                                   | 2 ms                   |
-| The reconciliation report: the latest, the first of 95  | 34 ms, 116 to 129 ms   |
+| What                                                    | Measured                   |
+| ------------------------------------------------------- | -------------------------- |
+| The Overview, every figure and chart on it              | 5 to 7 ms                  |
+| A balance sheet, income statement or trial balance      | 2 to 5 ms                  |
+| Cash flow, and the budget against what happened         | 11 to 17 ms, and 3 ms      |
+| By month over two years, or set against a year before   | 3 to 6 ms                  |
+| With a filter, over a year                              | 14 to 32 ms                |
+| With a filter, over all eight years                     | 139 to 292 ms              |
+| An exploration over a year                              | 16 to 22 ms                |
+| An exploration over all eight years                     | 158 to 173 ms              |
+| Expenses with every account below it, in the register   | 0.56 s, then 1 to 3 ms     |
+| Upgrading the 100,000-transaction book to these reports | 0.32 s, once               |
+| A PDF of one page, and of six                           | 8 to 10 and 48 to 51 ms    |
+| A statement as a workbook, or as a CSV file             | 1 to 4 ms, 0.4 to 1.6 ms   |
+| Sales tax over a year by quarter, two years by month    | 15 to 19, 28 to 30 ms      |
+| Sales tax over all eight years, by year                 | 141 to 165 ms              |
+| Tax lines over a year                                   | 2 ms                       |
+| The reconciliation report: the latest, the first of 95  | 33 to 34 ms, 103 to 121 ms |
 
-The first answer after the book opens, the Overview's, takes 40 ms, or 0.28 s when the
+The first answer after the book opens, the Overview's, takes 44 ms, or 0.32 s when the
 computer has not read the book for a while. Figures come from a total for each account and
 month, kept by the database as each transaction is saved; a save is no slower for it (5 to
 8 ms, as before). When the computer has not read the book for a while, the first filter over
-all eight years waits about 1.1 s for the disk, and the first register of Expenses 0.82 s.
+all eight years waits about 2 s for the disk, and the first register of Expenses 0.83 s.
 The upgrade was timed on a copy of the documents book above, from milestone 3's schema.
 
 A reconciliation report takes longer the more reconciliations came after the one it sets out,
@@ -791,47 +795,47 @@ On a made-up book of 98,606 transactions over ten years, with 61 securities held
 accounts, 13,962 trades (two splits, a merger and a spin-off among them), 2,051 lots chosen for
 sales and 162,323 prices (`books sample --spread --years 10 --transactions 85000 --investments
 --securities 60`), the optimized build, each a whole round trip over the development server
-with `tools/perf/measure-investments.mjs`:
+with `tools/perf/measure-investments.mjs`, measured again at the milestone's end:
 
-| What                                                 | Measured                   |
-| ---------------------------------------------------- | -------------------------- |
-| Every holding, its lots worked out from the book     | 138 ms, once               |
-| Every holding after a trade, or after another change | 4 to 27 ms                 |
-| Every holding again, until the book changes          | 1 ms                       |
-| The Investments screen after a trade                 | 58 to 81 ms                |
-| The Investments screen after another change          | 62 ms                      |
-| The Investments screen again, until the book changes | under 1 ms                 |
-| A security's page                                    | 28 to 39 ms                |
-| One security's returns over every period             | 8 to 9 ms                  |
-| Every holding's returns over every period            | 206 to 254 ms              |
-| A trade's preview, a purchase or a sale              | 4 to 6 ms                  |
-| A split's or a merger's preview                      | 4 to 6 ms                  |
-| Saving a trade, once its preview is shown            | 6 to 14 ms                 |
-| A security's register, a page of 200 rows            | 2 to 4 ms                  |
-| One account's lots and sales                         | 5 to 8 ms                  |
-| Every lot and sale in the book                       | 132 to 167 ms              |
-| The securities, and every price list's latest        | 11 to 31 ms, 10 to 13 ms   |
-| One security's prices over ten years                 | 10 to 22 ms                |
-| Upgrading the 100,000-transaction book to schema 14  | 0.2 s, once                |
-| The portfolio over this year, first and then again   | 104 ms, then 60 to 61 ms   |
-| Investment lots, every holding                       | 13 ms                      |
-| Last year's realized gains                           | 7 ms                       |
-| Ten years of one security's prices, with its trades  | 13 to 15 ms                |
-| One holding's cost basis history                     | 24 to 25 ms                |
-| Performance over every period and year               | 316 ms, then 276 to 278 ms |
+| What                                                 | Measured                          |
+| ---------------------------------------------------- | --------------------------------- |
+| Every holding, its lots worked out from the book     | 128 to 135 ms, once               |
+| Every holding after a trade, or after another change | 4 to 27 ms                        |
+| Every holding again, until the book changes          | 1 to 1.5 ms                       |
+| The Investments screen after a trade                 | 42 to 65 ms                       |
+| The Investments screen after another change          | 64 to 68 ms                       |
+| The Investments screen again, until the book changes | about 1 ms                        |
+| A security's page                                    | 31 to 44 ms                       |
+| One security's returns over every period             | 10 to 12 ms                       |
+| Every holding's returns over every period            | 243 to 307 ms                     |
+| A trade's preview, a purchase or a sale              | 4 to 6 ms                         |
+| A split's or a merger's preview                      | 4 to 5 ms                         |
+| Saving a trade, once its preview is shown            | 6 to 14 ms                        |
+| A security's register, a page of 200 rows            | 2 to 5 ms                         |
+| One account's lots and sales                         | 5 to 8 ms                         |
+| Every lot and sale in the book                       | 131 to 161 ms                     |
+| The securities, and every price list's latest        | 10 to 13 ms, 9 to 10 ms           |
+| One security's prices over ten years                 | 10 to 12 ms                       |
+| Upgrading the 100,000-transaction book to schema 14  | 0.2 s, once                       |
+| The portfolio over this year, first and then again   | 107 to 110 ms, then 60 to 62 ms   |
+| Investment lots, every holding                       | 12 to 14 ms                       |
+| Last year's realized gains                           | 7 to 8 ms                         |
+| Ten years of one security's prices, with its trades  | 12 to 15 ms                       |
+| One holding's cost basis history                     | 24 to 25 ms                       |
+| Performance over every period and year               | 317 to 320 ms, then 275 to 279 ms |
 
 In one currency, with every holding and the euro accounts converted into dollars, each first
 after a change that touches no account, then again (`tools/perf/measure-converted.mjs`):
 
-| What                                               | Measured                |
-| -------------------------------------------------- | ----------------------- |
-| A balance sheet, or a trial balance                | 10 to 15 ms             |
-| An income statement over a year, and over ten      | 3 to 4 ms, 17 to 20 ms  |
-| A cash flow over a year                            | 17 to 19 ms             |
-| The Overview, every figure converted               | 72 to 76 ms, then 25 ms |
-| The Accounts screen                                | 2 ms                    |
-| An exploration over a year, month by month         | 16 to 19 ms             |
-| A euro account's register with each row in dollars | 1 to 2 ms               |
+| What                                               | Measured                      |
+| -------------------------------------------------- | ----------------------------- |
+| A balance sheet, or a trial balance                | 10 to 14 ms                   |
+| An income statement over a year, and over ten      | 3 to 4 ms, 17 to 20 ms        |
+| A cash flow over a year                            | 17 to 21 ms                   |
+| The Overview, every figure converted               | 68 to 77 ms, then 23 to 26 ms |
+| The Accounts screen                                | 2 to 3 ms                     |
+| An exploration over a year, month by month         | 15 to 19 ms                   |
+| A euro account's register with each row in dollars | 1 to 2 ms                     |
 
 The rates are read once and kept until a price, an account or a commodity changes. The
 household book's reports above, whose euro account has no rate and is left out, take as long as

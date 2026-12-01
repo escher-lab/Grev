@@ -309,7 +309,10 @@ export function fakeInvestmentReports(usd: CommodityView): FakeInvestmentReports
             { ...line, period: "year" },
             { ...line, period: "all" },
           ],
-          years: [{ ...line, period: null }],
+          years: [
+            { ...line, period: null },
+            { ...line, from: "2025-01-01", to: "2025-12-31", period: null },
+          ],
         };
       }
       default:

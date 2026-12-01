@@ -941,8 +941,11 @@ fieldset.segmented {
 
 /* --- statements and rules ------------------------------------------------------------------ */
 
-/* A table wider than the window scrolls sideways within its own region. */
+/* A table wider than the window scrolls sideways within its own region. The region holds its
+ * own positioned text, such as the words a screen reader hears for a negative figure: without
+ * it, that text is placed against the page and widens the whole page past the window. */
 .table-scroll {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -2547,6 +2550,15 @@ a.ranked-row:hover .ranked-name {
 }
 .returns-per-year {
   display: block;
+}
+/* In an investment report, a period's dates under its name, and a return's rate per year under
+ * the return, each on a line of its own. */
+.investment-span,
+.investment-per-year {
+  display: block;
+}
+.investment-per-year {
+  white-space: nowrap;
 }
 /* Each period names its row in the row's own type: only the table's head is ruled. */
 .returns-table .returns-period {

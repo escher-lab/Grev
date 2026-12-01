@@ -725,3 +725,59 @@ fn a_book_with_no_securities_has_nothing_to_report() {
         assert_eq!(view.body, InvestmentReportBody::Empty, "{kind:?}");
     }
 }
+
+#[test]
+fn shares_held_from_before_the_book_count_at_their_worth_when_they_come_in() {
+    let mut app = book();
+    security(&mut app, "OLDC");
+    account(&mut app, "OLDC", "Assets:Brokerage", Some("OLDC"), false);
+    // Bought for 2,000 in 2020; the book first prices them at 40 a share, after they came in.
+    enter(
+        &mut app,
+        TradeInput {
+            shares: Some("100".into()),
+            total: Some("2000".into()),
+            cash: Some("Equity:Opening balances".into()),
+            acquired: Some("2020-01-01".into()),
+            ..trade(TradeKind::Opening, "2026-01-02", OLD)
+        },
+    );
+    price(&mut app, "OLDC", "2026-01-05", "40");
+    price(&mut app, "OLDC", "2026-06-30", "44");
+    let view = report(
+        &app,
+        &InvestmentReportQuery {
+            security: Some("OLDC".into()),
+            to: Some("2026-06-30".into()),
+            ..query(InvestmentReportKind::Performance)
+        },
+    );
+    let InvestmentReportBody::Performance(performance) = &view.body else {
+        panic!("performance: {:?}", view.body);
+    };
+    let year = &performance.periods[0];
+    assert_eq!(year.period, Some(ReturnPeriod::Year));
+    // They came in worth 4,000, not the 2,000 they cost: what they made before the book is
+    // not counted as made in its first days.
+    assert_eq!(
+        (
+            year.money_in.as_str(),
+            year.end_value.as_str(),
+            year.total_return.as_str(),
+        ),
+        ("4000.00", "4400.00", "400.00")
+    );
+    assert_eq!(year.time_weighted.as_deref(), Some("10.0"));
+    // Their cost, and so their gains, are still what they cost.
+    let lots = report(
+        &app,
+        &InvestmentReportQuery {
+            account: Some(OLD.into()),
+            ..query(InvestmentReportKind::Lots)
+        },
+    );
+    let InvestmentReportBody::Lots(lots) = &lots.body else {
+        panic!("lots");
+    };
+    assert_eq!(lots.holdings[0].lots[0].cost, "2000.00");
+}

@@ -158,5 +158,8 @@ describe("investment reports", () => {
     expect(periods.getByRole("row", { name: /^This year/ })).toHaveTextContent("1.2%");
     const years = within(screen.getByRole("table", { name: "Year by year" }));
     expect(years.getByRole("row", { name: /^2026/ })).toHaveTextContent("15.00");
+    // A part of a year says which dates; a whole year is named once, not over its own dates.
+    expect(years.getByRole("rowheader", { name: /^2026/ }).textContent).not.toBe("2026");
+    expect(years.getByRole("rowheader", { name: /^2025/ }).textContent).toBe("2025");
   });
 });

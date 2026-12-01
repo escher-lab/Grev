@@ -569,7 +569,9 @@ function PortfolioBody(props: {
           <caption className="sr-only">{t("investmentReport.portfolio.caption")}</caption>
           <thead>
             <tr>
-              <th scope="col">{t("investmentReport.column.holding")}</th>
+              <th scope="col" className="report-head report-account-head">
+                {t("investmentReport.column.holding")}
+              </th>
               {heads.map((head) => (
                 <th key={head} scope="col" className="num">
                   {t(head)}
@@ -753,8 +755,8 @@ function LotsBody(props: {
               </caption>
               <thead>
                 <tr>
-                  {heads.map(([head, figure]) => (
-                    <th key={head} scope="col" className={figure ? "num" : undefined}>
+                  {heads.map(([head, figure], index) => (
+                    <th key={head} scope="col" className={headClass(figure, index)}>
                       {t(head)}
                     </th>
                   ))}
@@ -856,7 +858,9 @@ function GainsBody(props: {
             <caption className="sr-only">{t(title)}</caption>
             <thead>
               <tr>
-                <th scope="col">{t("investmentReport.column.description")}</th>
+                <th scope="col" className="report-head report-account-head">
+                  {t("investmentReport.column.description")}
+                </th>
                 <th scope="col">{t("investmentReport.column.acquired")}</th>
                 <th scope="col">{t("investmentReport.column.sold")}</th>
                 <th scope="col" className="num">
@@ -1213,8 +1217,8 @@ function CostBasisBody(props: {
           <caption className="sr-only">{t("investmentReport.costBasis.caption")}</caption>
           <thead>
             <tr>
-              {heads.map(([head, figure]) => (
-                <th key={head} scope="col" className={figure ? "num" : undefined}>
+              {heads.map(([head, figure], index) => (
+                <th key={head} scope="col" className={headClass(figure, index, 1)}>
                   {t(head)}
                 </th>
               ))}
@@ -1336,44 +1340,51 @@ function PerformanceBody(props: {
           <caption className="sr-only">{t(title)}</caption>
           <thead>
             <tr>
-              {heads.map(([head, figure]) => (
-                <th key={head} scope="col" className={figure ? "num" : undefined}>
+              {heads.map(([head, figure], index) => (
+                <th key={head} scope="col" className={headClass(figure, index)}>
                   {t(head)}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {lines.map((line) => (
-              <tr key={`${line.from}-${line.to}-${line.period ?? "year"}`} className="report-row">
-                <th scope="row" className="report-name">
-                  {named(line)}
-                  <span className="muted investment-span">
-                    {rangeLabel(t, line.from, line.to, locale)}
-                  </span>
-                </th>
-                {[
-                  line.startValue,
-                  line.endValue,
-                  line.moneyIn,
-                  line.moneyOut,
-                  line.income,
-                  line.realized,
-                  line.totalReturn,
-                ].map((amount, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: the columns are fixed.
-                  <td key={index} className="num">
-                    <Money amount={amount} commodity={currency} />
+            {lines.map((line) => {
+              const name = named(line);
+              // A whole year's dates say no more than its name.
+              const dates = rangeLabel(t, line.from, line.to, locale);
+              return (
+                <tr key={`${line.from}-${line.to}-${line.period ?? "year"}`} className="report-row">
+                  <th scope="row" className="report-name">
+                    {name}
+                    {dates !== name && <span className="muted investment-span">{dates}</span>}
+                  </th>
+                  {[
+                    line.startValue,
+                    line.endValue,
+                    line.moneyIn,
+                    line.moneyOut,
+                    line.income,
+                    line.realized,
+                    line.totalReturn,
+                  ].map((amount, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: the columns are fixed.
+                    <td key={index} className="num">
+                      <Money amount={amount} commodity={currency} />
+                    </td>
+                  ))}
+                  <td className="num">
+                    <Returned t={t} whole={line.timeWeighted} perYear={line.timeWeightedPerYear} />
                   </td>
-                ))}
-                <td className="num">
-                  <Returned t={t} whole={line.timeWeighted} perYear={line.timeWeightedPerYear} />
-                </td>
-                <td className="num">
-                  <Returned t={t} whole={line.moneyWeighted} perYear={line.moneyWeightedPerYear} />
-                </td>
-              </tr>
-            ))}
+                  <td className="num">
+                    <Returned
+                      t={t}
+                      whole={line.moneyWeighted}
+                      perYear={line.moneyWeightedPerYear}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1392,6 +1403,16 @@ function PerformanceBody(props: {
       )}
     </>
   );
+}
+
+/** A heading's class: a figure's is right-aligned, and the one over the rows' names, the first
+ * unless `names` says otherwise, stays over them when the table scrolls sideways, as a
+ * statement's does. */
+function headClass(figure: boolean, index: number, names = 0): string | undefined {
+  if (figure) {
+    return "num";
+  }
+  return index === names ? "report-head report-account-head" : undefined;
 }
 
 /** A return over a period, and a year's worth of it beneath where the period is longer. */

@@ -127,6 +127,19 @@ impl Book {
             .unwrap()
             .map(|row| format!("{} {} {}", row.date, row.price, row.source.as_str()))
     }
+
+    fn price_from(
+        &self,
+        commodity: CommodityId,
+        currency: CommodityId,
+        on: Date,
+    ) -> Option<String> {
+        self.store
+            .read()
+            .price_from(commodity, currency, on)
+            .unwrap()
+            .map(|row| format!("{} {} {}", row.date, row.price, row.source.as_str()))
+    }
 }
 
 fn day(month: i8, day: i8) -> Date {
@@ -161,6 +174,34 @@ fn a_price_is_kept_exactly_and_found_on_or_before_a_date() {
         (3749, 20)
     );
     assert_eq!(book.store.verify().unwrap(), Vec::<Problem>::new());
+}
+
+#[test]
+fn the_first_price_on_or_after_a_date_is_found_the_strongest_source_first() {
+    let mut book = Book::new(Store::in_memory().unwrap());
+    let (nwt, usd) = (book.nwt, book.usd);
+    for (date, price, source) in [
+        (day(11, 2), "180", PriceSource::GnuCash),
+        (day(11, 2), "181", PriceSource::Typed),
+        (day(11, 9), "190.1", PriceSource::Typed),
+    ] {
+        let row = book.row(nwt, usd, date, price, source);
+        book.put(&row).unwrap();
+    }
+
+    assert_eq!(
+        book.price_from(nwt, usd, day(10, 1)).as_deref(),
+        Some("2026-11-02 181 typed")
+    );
+    assert_eq!(
+        book.price_from(nwt, usd, day(11, 2)).as_deref(),
+        Some("2026-11-02 181 typed")
+    );
+    assert_eq!(
+        book.price_from(nwt, usd, day(11, 3)).as_deref(),
+        Some("2026-11-09 190.1 typed")
+    );
+    assert_eq!(book.price_from(nwt, usd, day(11, 10)), None);
 }
 
 #[test]

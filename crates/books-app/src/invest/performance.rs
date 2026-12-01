@@ -232,9 +232,12 @@ impl History {
             // Money from outside, the worth of shares outside that came or went, and the worth
             // of the holdings' own shares that came or went.
             let mut money: i64 = 0;
+            // Of that money, what came from equity, and what from accounts that hold money.
+            let mut from_equity: i64 = 0;
+            let mut from_elsewhere: i64 = 0;
             let mut outside: i64 = 0;
             let mut in_kind = false;
-            let mut own: Vec<(&books_domain::Commodity, i64, i64)> = Vec::new();
+            let mut own: Vec<(AccountId, &books_domain::Commodity, i64, i64)> = Vec::new();
             let mut paid: i64 = 0;
             for (account, quantity, value) in &merged {
                 let (account, quantity, value) = (*account, *quantity, *value);
@@ -251,7 +254,7 @@ impl History {
                     });
                     if quantity != 0 {
                         position.changes.push((event.date, quantity));
-                        own.push((security, quantity, value));
+                        own.push((account, security, quantity, value));
                     }
                     if counted
                         && quantity != 0
@@ -278,6 +281,11 @@ impl History {
                         let holds = index.commodity(row.account.commodity)?;
                         if holds.kind == CommodityKind::Currency {
                             money = money.saturating_add(value);
+                            if row.account.kind == AccountKind::Equity {
+                                from_equity = from_equity.saturating_add(value);
+                            } else {
+                                from_elsewhere = from_elsewhere.saturating_add(value);
+                            }
                         } else {
                             in_kind = true;
                             outside = outside.saturating_add(worth(
@@ -294,11 +302,44 @@ impl History {
                     _ => {}
                 }
             }
+            // Shares held from before the book began come in set against equity alone. They
+            // count at their worth that day, as shares in kind do, and are worth that until the
+            // price list says otherwise: not what they cost long before, which would count all
+            // they made before the book as made in its first days.
+            let opening = !in_kind
+                && from_equity != 0
+                && from_elsewhere == 0
+                && !own.is_empty()
+                && own.iter().all(|(_, _, quantity, _)| *quantity > 0);
             // Bought or sold for money: what came from outside. In kind: shares that came in at
             // their worth, or for what went out, what came back for it.
-            let came_in = if in_kind {
+            let came_in = if opening {
                 let mut inside: i64 = 0;
-                for (security, quantity, value) in own {
+                for (account, security, quantity, value) in &own {
+                    let Some(price) = entry_price(read, security, currency, event.date)? else {
+                        inside = inside.saturating_add(*value);
+                        continue;
+                    };
+                    let worth = price
+                        .value_of(
+                            Amount::from_minor(*quantity),
+                            security.scale,
+                            currency_scale,
+                            Rounding::HalfAwayFromZero,
+                        )
+                        .map_or(*value, Amount::minor);
+                    inside = inside.saturating_add(worth);
+                    if let Some(position) = positions.get_mut(account) {
+                        match position.traded.last_mut() {
+                            Some(last) if last.0 == event.date => last.1 = price,
+                            _ => position.traded.push((event.date, price)),
+                        }
+                    }
+                }
+                inside
+            } else if in_kind {
+                let mut inside: i64 = 0;
+                for (_, security, quantity, value) in own {
                     inside = inside.saturating_add(worth(
                         read,
                         security,
@@ -463,6 +504,22 @@ impl History {
         periods.push((ReturnPeriod::All, first));
         periods
     }
+}
+
+/// What a share held from before the book began is taken to be worth when it comes in: the
+/// latest price on or before the day, or else the first after it.
+fn entry_price(
+    read: &Queries<'_>,
+    security: &books_domain::Commodity,
+    currency: CommodityId,
+    day: Date,
+) -> Result<Option<Price>, AppError> {
+    if let Some(found) = read.price_on(security.id, currency, day)? {
+        return Ok(Some(found.price));
+    }
+    Ok(read
+        .price_from(security.id, currency, day)?
+        .map(|found| found.price))
 }
 
 /// What shares of a security were worth on a day, in a currency: at the price on or before

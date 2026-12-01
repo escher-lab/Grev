@@ -314,6 +314,30 @@ impl Queries<'_> {
             .transpose()
     }
 
+    /// The first price of a commodity in a currency on or after a date, from the strongest
+    /// source that gave one that day. `None` if there is none so late.
+    pub fn price_from(
+        &self,
+        commodity: CommodityId,
+        currency: CommodityId,
+        on: Date,
+    ) -> Result<Option<PriceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {PRICE_COLUMNS} FROM price
+              WHERE commodity_id = ?1 AND currency_id = ?2 AND date >= ?3
+              ORDER BY date, {SOURCE_RANK}
+              LIMIT 1"
+        );
+        self.conn
+            .prepare_cached(&sql)?
+            .query_row(
+                params![commodity.to_string(), currency.to_string(), on.to_string()],
+                |row| Ok(read_price(row)),
+            )
+            .optional()?
+            .transpose()
+    }
+
     /// The latest price of a commodity in a currency, from the strongest source that gave one
     /// that day: a single step down the index.
     pub fn latest_price(

@@ -131,7 +131,7 @@ fn figure(value: Option<&str>, unit: Option<&str>) -> PrintedCell {
 fn percent(value: Option<&str>) -> PrintedCell {
     match value {
         Some(value) => PrintedCell {
-            text: format!("{}%", shown(value)),
+            text: percent_text(value),
             negative: value.starts_with('-'),
             amount: Some(books_app::api::PrintedAmount {
                 value: value.to_owned(),
@@ -141,6 +141,14 @@ fn percent(value: Option<&str>) -> PrintedCell {
             date: None,
         },
         None => text(""),
+    }
+}
+
+/// A percentage as the screen writes it: a fall in brackets with its sign, "(1.1%)".
+fn percent_text(value: &str) -> String {
+    match value.strip_prefix('-') {
+        Some(magnitude) => format!("({}%)", shown(magnitude)),
+        None => format!("{}%", shown(value)),
     }
 }
 
@@ -674,7 +682,7 @@ fn price_history(
             high.date
         );
         if let Some(change) = &report.change {
-            let _ = write!(summary, ", a change of {}%", shown(change));
+            let _ = write!(summary, ", a change of {}", percent_text(change));
         }
         lines.push(summary);
     }
@@ -946,4 +954,16 @@ pub(crate) fn render(report: &PrintedReport) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_text;
+
+    #[test]
+    fn a_fall_is_bracketed_with_its_sign_as_the_screen_writes_it() {
+        assert_eq!(percent_text("-1.1"), "(1.1%)");
+        assert_eq!(percent_text("81.3"), "81.3%");
+        assert_eq!(percent_text("1234.5"), "1,234.5%");
+    }
 }
