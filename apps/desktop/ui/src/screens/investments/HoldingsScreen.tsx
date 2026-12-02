@@ -5,7 +5,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon, type IconName } from "../../components/Icon";
@@ -30,9 +30,12 @@ export interface HoldingsSearch {
   sold?: 1;
 }
 
+/** A whole day as a date box gives it and the address keeps it: year, month and day. */
+const WHOLE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function readHoldingsSearch(search: Record<string, unknown>): HoldingsSearch {
   const read: HoldingsSearch = {};
-  if (typeof search.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(search.asOf)) {
+  if (typeof search.asOf === "string" && WHOLE_DAY.test(search.asOf)) {
     read.asOf = search.asOf;
   }
   if (search.sold === 1 || search.sold === "1") {
@@ -54,6 +57,10 @@ export function HoldingsScreen() {
   const navigate = route.useNavigate();
   const ids = { asOf: useId(), sold: useId() };
   const asOf = search.asOf ?? today();
+  // The day as it is being typed. The address follows it a moment later, and a date box
+  // given back its old day in between forgets the digits typed so far, so the box shows this.
+  const [typed, setTyped] = useState(asOf);
+  useEffect(() => setTyped(asOf), [asOf]);
   const sold = search.sold === 1;
   const shown = useQuery({
     queryKey: keys.investments(asOf, sold),
@@ -99,16 +106,24 @@ export function HoldingsScreen() {
                   id={ids.asOf}
                   type="date"
                   className="report-date"
-                  value={asOf}
+                  value={typed}
                   onChange={(event) => {
                     const day = event.target.value;
-                    if (day) {
+                    setTyped(day);
+                    if (WHOLE_DAY.test(day)) {
                       navigate({
                         search: (current) => ({
                           ...current,
                           asOf: day === today() ? undefined : day,
                         }),
                       });
+                    }
+                  }}
+                  onBlur={() => {
+                    // A day left part typed, or one no calendar has, goes back to the day
+                    // the figures are for.
+                    if (!WHOLE_DAY.test(typed)) {
+                      setTyped(asOf);
                     }
                   }}
                 />

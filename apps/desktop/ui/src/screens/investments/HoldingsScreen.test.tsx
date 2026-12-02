@@ -1,10 +1,11 @@
 // The holdings and a security's page as a person meets them, with a stand-in for the engine:
 // a made-up share bought twice, its latest price, its lots and its trades.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
+import { today } from "../../format/entry";
 import { fakeEngine } from "../../test/fakeEngine";
 import { SHARES } from "../../test/fakeTrades";
 
@@ -103,6 +104,30 @@ describe("holdings", () => {
     await user.click(sold);
     await waitFor(() => expect(window.location.hash).toContain("sold=1"));
     expect(screen.getByRole("checkbox", { name: "Show holdings sold" })).toBeChecked();
+  });
+
+  it("keep the day as it is typed until the address follows, and follow the address", async () => {
+    const { user } = await openHoldings();
+
+    const day = screen.getByLabelText("As of");
+    expect(day).toHaveValue(today());
+    // A date box given back its old day before the new address comes forgets the digits
+    // typed so far, so the day typed shows straight away.
+    fireEvent.change(day, { target: { value: "2025-06-30" } });
+    expect(day).toHaveValue("2025-06-30");
+    await waitFor(() => expect(window.location.hash).toContain("asOf=2025-06-30"));
+    expect(screen.getByLabelText("As of")).toHaveValue("2025-06-30");
+
+    // A day left part typed goes back to the day the figures are for.
+    fireEvent.change(day, { target: { value: "" } });
+    expect(day).toHaveValue("");
+    fireEvent.blur(day);
+    expect(day).toHaveValue("2025-06-30");
+
+    // The Holdings tab goes back to today, and the box goes with the address.
+    await user.click(screen.getByRole("link", { name: "Holdings" }));
+    await waitFor(() => expect(window.location.hash).not.toContain("asOf"));
+    expect(screen.getByLabelText("As of")).toHaveValue(today());
   });
 });
 
