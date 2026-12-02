@@ -14,6 +14,7 @@
 //!    change set can be undone, and the undo is itself a change set.
 
 mod budgets;
+mod business;
 mod changes;
 mod documents;
 mod error;
@@ -31,6 +32,9 @@ mod trades;
 mod verify;
 
 pub use budgets::{BudgetAmountRow, BudgetLineRow, BudgetRow};
+pub use business::{
+    Address, BusinessRow, PartyRow, SeriesRow, TaxCodeRow, TaxRateRow, TaxRateValueRow, TermsRow,
+};
 pub use changes::{
     ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
 };

@@ -20,6 +20,7 @@ mod plan;
 pub mod gnucash;
 pub mod prices;
 pub mod statement;
+pub mod tax_rates;
 
 pub use error::ImportError;
 pub use plan::{

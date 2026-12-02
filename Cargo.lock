@@ -531,6 +531,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
+ "books-business",
  "books-docs",
  "books-domain",
  "books-import",
@@ -547,6 +548,16 @@ dependencies = [
  "thiserror 2.0.21",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "books-business"
+version = "0.0.0"
+dependencies = [
+ "books-domain",
+ "jiff 1.0.0",
+ "proptest",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -158,6 +158,34 @@ typed_id!(
     /// Identifies how much of one lot a sale takes, where the lots were chosen.
     LotChoiceId
 );
+typed_id!(
+    /// Identifies a contact: a customer, a supplier, an employee, or more than one of them.
+    PartyId
+);
+typed_id!(
+    /// Identifies a way of saying when payment is due: so many days, or a day of next month.
+    TermsId
+);
+typed_id!(
+    /// Identifies a tax code: what a document's line is taxed under.
+    TaxCodeId
+);
+typed_id!(
+    /// Identifies one rate a tax code adds up: a state's, a city's, a VAT rate.
+    TaxRateId
+);
+typed_id!(
+    /// Identifies what a tax rate is from one date on.
+    TaxRateValueId
+);
+typed_id!(
+    /// Identifies the link between a tax code and one rate it adds up.
+    TaxCodePartId
+);
+typed_id!(
+    /// Identifies a series numbers are given from: invoices, credit notes, customers.
+    SeriesId
+);
 
 #[cfg(test)]
 mod tests {

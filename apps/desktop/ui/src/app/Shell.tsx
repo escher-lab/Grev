@@ -106,6 +106,7 @@ export function Shell() {
   const inOverview = path === "/";
   const inAccounts = path === "/accounts" || path.startsWith("/account/");
   const inInvestments = path === "/investments" || path.startsWith("/investments/");
+  const inBusiness = path === "/business" || path.startsWith("/business/");
   const inInbox = path === "/inbox" || path.startsWith("/inbox/");
   const inDocuments = path === "/documents" || path.startsWith("/documents/");
   const inReports = path === "/reports" || path.startsWith("/reports/");
@@ -139,6 +140,13 @@ export function Shell() {
             aria-current={inInvestments ? "page" : undefined}
           >
             {t("nav.investments")}
+          </Link>
+          <Link
+            to="/business"
+            className="topbar-section"
+            aria-current={inBusiness ? "page" : undefined}
+          >
+            {t("nav.business")}
           </Link>
           <Link to="/inbox" className="topbar-section" aria-current={inInbox ? "page" : undefined}>
             {t("nav.inbox")}

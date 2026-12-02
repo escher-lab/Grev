@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use books_domain::{Price, PriceSource};
+use books_domain::{Price, PriceSource, Rate};
 
 use crate::changes::{self, StoredChangeSet};
 use crate::error::StoreError;
@@ -94,6 +94,11 @@ pub enum Problem {
     PriceNotInCurrency {
         price: String,
     },
+    /// A rate (a tax rate's value, a discount) is not kept in its lowest terms.
+    RateNotReduced {
+        table: String,
+        row: String,
+    },
 }
 
 impl Problem {
@@ -118,6 +123,7 @@ impl Problem {
             Problem::PriceNotReduced { .. } => "verify.price_not_reduced",
             Problem::PriceSourceUnknown { .. } => "verify.price_source_unknown",
             Problem::PriceNotInCurrency { .. } => "verify.price_not_in_currency",
+            Problem::RateNotReduced { .. } => "verify.rate_not_reduced",
         }
     }
 }
@@ -198,6 +204,12 @@ impl fmt::Display for Problem {
             }
             Problem::PriceNotInCurrency { price } => {
                 write!(f, "price {price} is not in a currency")
+            }
+            Problem::RateNotReduced { table, row } => {
+                write!(
+                    f,
+                    "a rate in `{table}` ({row}) is not kept in its lowest terms"
+                )
             }
         }
     }
@@ -382,6 +394,28 @@ impl Store {
             }
             if kind.is_some_and(|kind| kind != "currency") {
                 problems.push(Problem::PriceNotInCurrency { price });
+            }
+        }
+
+        // Every tax rate's value, and every discount, is a fraction in its lowest terms.
+        let mut statement = conn.prepare(
+            "SELECT 'tax_rate_value', id, num, den FROM tax_rate_value
+             UNION ALL
+             SELECT 'terms', id, discount_num, discount_den FROM terms
+             UNION ALL
+             SELECT 'party', id, discount_num, discount_den FROM party
+              ORDER BY 1, 2",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let (num, den): (i64, i64) = (row.get(2)?, row.get(3)?);
+            let reduced = Rate::new(num, den)
+                .is_ok_and(|rate| rate.numerator() == num && rate.denominator() == den);
+            if !reduced {
+                problems.push(Problem::RateNotReduced {
+                    table: row.get(0)?,
+                    row: row.get(1)?,
+                });
             }
         }
 

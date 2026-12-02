@@ -38,6 +38,7 @@ import type {
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
 import { fakeBudgets } from "./fakeBudgets";
+import { fakeBusiness } from "./fakeBusiness";
 import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
@@ -495,6 +496,8 @@ export function fakeEngine(
     typedTrade?: boolean;
     /** Whether prices can be fetched from the internet, as in the desktop app. */
     fetching?: boolean;
+    /** Whether the business's details have been given. */
+    business?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -509,6 +512,7 @@ export function fakeEngine(
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
   const invest = fakeInvest(USD, EUR);
+  const business = fakeBusiness(USD, { setUp: options.business !== false });
   const investmentReports = fakeInvestmentReports(USD);
   const trading = fakeTrades(USD, { typed: options.typedTrade === true });
   const chart = (): AccountsView =>
@@ -851,6 +855,7 @@ export function fakeEngine(
             documents.dispatch(command) ??
             trading.dispatch(command) ??
             invest.dispatch(command) ??
+            business.dispatch(command) ??
             reports.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
@@ -940,6 +945,7 @@ export function fakeEngine(
             trading.query(query) ??
             invest.query(query) ??
             investmentReports.query(query) ??
+            business.query(query) ??
             reports.query(query);
           if (!answer) {
             throw new Error(`The stand-in engine does not answer ${query.type}.`);

@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "addFetchedPrices" } & AddFetchedPrices | { "type": "enterTrade" } & TradeInput | { "type": "markTrade" } & MarkTrade | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "undo" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "addFetchedPrices" } & AddFetchedPrices | { "type": "enterTrade" } & TradeInput | { "type": "markTrade" } & MarkTrade | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "setBusinessDetails" } & BusinessDetailsInput | { "type": "createContact" } & ContactInput | { "type": "editContact" } & EditContact | { "type": "deleteContact" } & ContactRef | { "type": "saveTerms" } & SaveTerms | { "type": "deleteTerms" } & TermsRef | { "type": "saveTaxRate" } & SaveTaxRate | { "type": "deleteTaxRate" } & TaxRef | { "type": "saveTaxCode" } & SaveTaxCode | { "type": "deleteTaxCode" } & TaxRef | { "type": "installTaxPack" } & InstallTaxPack | { "type": "importTaxRates" } & TaxRateFileInput | { "type": "saveSeries" } & SaveSeries | { "type": "undo" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -110,7 +110,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "pricesFetched" } & Counted | { "type": "tradeEntered" } & Created | { "type": "tradeMarked" } & Created | { "type": "tradeEdited" } & Created | { "type": "investmentSettingsSet" } & InvestmentSettingsInput | { "type": "accountInvestingSet" } & AccountInvestingInput | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "pricesFetched" } & Counted | { "type": "tradeEntered" } & Created | { "type": "tradeMarked" } & Created | { "type": "tradeEdited" } & Created | { "type": "investmentSettingsSet" } & InvestmentSettingsInput | { "type": "accountInvestingSet" } & AccountInvestingInput | { "type": "businessSet" } | { "type": "contactCreated" } & Created | { "type": "contactEdited" } & Created | { "type": "contactDeleted" } & Created | { "type": "termsSaved" } & Created | { "type": "termsDeleted" } & Created | { "type": "taxRateSaved" } & Created | { "type": "taxRateDeleted" } & Created | { "type": "taxCodeSaved" } & Created | { "type": "taxCodeDeleted" } & Created | { "type": "taxPackInstalled" } & TaxPackInstalled | { "type": "taxRatesImported" } & Counted | { "type": "seriesSaved" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -136,7 +136,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery | { "type": "investmentReport" } & InvestmentReportQuery;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery | { "type": "investmentReport" } & InvestmentReportQuery | { "type": "business" } | { "type": "contacts" } & ContactsQuery | { "type": "contact" } & ContactRef | { "type": "terms" } | { "type": "taxCodes" } & TaxCodesQuery | { "type": "taxPacks" } | { "type": "previewTaxRates" } & TaxRateFileInput | { "type": "series" };
 
 export type HistoryQuery = { 
 /**
@@ -195,7 +195,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView | { "type": "investmentReport" } & InvestmentReportView;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView | { "type": "investmentReport" } & InvestmentReportView | { "type": "business" } & BusinessView | { "type": "contacts" } & ContactsView | { "type": "contact" } & ContactView | { "type": "terms" } & TermsListView | { "type": "taxCodes" } & TaxCodesView | { "type": "taxPacks" } & TaxPacksView | { "type": "previewTaxRates" } & TaxRatePreview | { "type": "series" } & SeriesListView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -2822,6 +2822,589 @@ quoteCurrency?: string,
  * Whether its prices are fetched, once fetching is turned on.
  */
 fetch: boolean, };
+
+export type AddressInput = { 
+/**
+ * The street lines, one to a line.
+ */
+lines: string, postcode: string, city: string, 
+/**
+ * A state, county or province, such as `WA`.
+ */
+region: string, 
+/**
+ * An ISO 3166 country code, such as `US` or `DE`.
+ */
+country: string, };
+
+export type BusinessDetailsInput = { name: string, address: AddressInput, 
+/**
+ * The person to ask, as e-invoices name one.
+ */
+contact: string, email: string, phone: string, website: string, vatId: string, taxNumber: string, 
+/**
+ * A company registration, such as a commercial register's entry.
+ */
+registration: string, salesTaxPermit: string, 
+/**
+ * Whether the business charges no VAT under Germany's small-business exemption.
+ */
+smallBusiness: boolean, iban: string, bic: string, 
+/**
+ * How to pay, in words, for whoever does not pay by IBAN.
+ */
+paymentWords: string, 
+/**
+ * The picture set at the head of each invoice: a document's id, or empty for none.
+ */
+logo: string, 
+/**
+ * The language invoices are written in unless a contact says otherwise: `en` or `de`.
+ */
+language: string, 
+/**
+ * The terms contacts have unless they say otherwise: by id, or empty for none.
+ */
+terms: string, 
+/**
+ * The account what customers owe is kept in, in the book's currency: by id or path. A
+ * path no account has yet is made, as an asset under the account above it. Empty leaves
+ * the account that has the role as it is.
+ */
+receivable: string, 
+/**
+ * The account what is owed to suppliers is kept in, in the book's currency, as above but
+ * a liability.
+ */
+payable: string, };
+
+export type BusinessView = { 
+/**
+ * Whether the business's details have been given.
+ */
+setUp: boolean, 
+/**
+ * The details as given; `receivable` and `payable` are left empty here.
+ */
+details: BusinessDetailsInput, 
+/**
+ * The accounts that hold what customers owe, one for each currency.
+ */
+receivable: Array<AccountRef>, 
+/**
+ * The accounts that hold what is owed to suppliers, one for each currency.
+ */
+payable: Array<AccountRef>, customers: number, suppliers: number, employees: number, taxCodes: number, 
+/**
+ * The languages invoices can be written in, by code.
+ */
+languages: Array<string>, };
+
+export type ContactRole = "customer" | "supplier" | "employee";
+
+export type DocumentFormat = "pdf" | "factur_x" | "xrechnung";
+
+export type ContactInput = { name: string, customer: boolean, supplier: boolean, employee: boolean, 
+/**
+ * Their number as a customer. Empty gives them the next in the customers' series.
+ */
+customerNumber: string, supplierNumber: string, employeeNumber: string, 
+/**
+ * The person to ask.
+ */
+contact: string, email: string, phone: string, address: AddressInput, 
+/**
+ * Where goods go, where that differs.
+ */
+delivery: AddressInput, vatId: string, taxNumber: string, registration: string, 
+/**
+ * Where e-invoices reach them: a scheme, such as `EM` for an email address or `0204` for
+ * a German public body's Leitweg-ID.
+ */
+endpointScheme: string, endpointId: string, 
+/**
+ * The reference they ask for on every invoice, such as a Leitweg-ID.
+ */
+buyerReference: string, iban: string, bic: string, 
+/**
+ * The currency their documents are in, by code. Empty for the book's.
+ */
+currency: string, 
+/**
+ * Their terms, by id. Empty for the business's.
+ */
+terms: string, 
+/**
+ * The tax code their lines take unless a line says otherwise, by id or code. Empty for
+ * none.
+ */
+taxCode: string, 
+/**
+ * Why a customer is exempt from US sales tax: a reason's code, such as `resale`.
+ */
+exemptReason: string, exemptCertificate: string, 
+/**
+ * When the exemption certificate runs out, as `YYYY-MM-DD`, or empty.
+ */
+exemptUntil: string, 
+/**
+ * Where their lines are posted unless a line says otherwise: by id or path, or empty.
+ */
+incomeAccount: string, expenseAccount: string, 
+/**
+ * For an employee: the company card account their card payments are charged to.
+ */
+cardAccount: string, pricesIncludeTax: boolean, 
+/**
+ * A discount on every line, as a percentage such as `2.5`. Empty for none.
+ */
+discount: string, 
+/**
+ * The most they may owe, as an amount in their currency. Empty for no limit.
+ */
+creditLimit: string, 
+/**
+ * The language their documents are written in, `en` or `de`, or empty for the
+ * business's.
+ */
+language: string, documentFormat: DocumentFormat, notes: string, active: boolean, };
+
+export type EditContact = { id: string, 
+/**
+ * Every detail as it is to be.
+ */
+contact: ContactInput, };
+
+export type ContactRef = { id: string, };
+
+export type ContactsQuery = { 
+/**
+ * Only those with this role. Leave out for all.
+ */
+role?: ContactRole, 
+/**
+ * Words each listed contact's name, number, email or city holds.
+ */
+search: string, 
+/**
+ * Whether to list contacts no longer active too.
+ */
+inactive: boolean, };
+
+export type ContactSummary = { id: string, name: string, customer: boolean, supplier: boolean, employee: boolean, customerNumber: string, supplierNumber: string, employeeNumber: string, email: string, phone: string, city: string, country: string, active: boolean, };
+
+export type NextNumbers = { customer: string, supplier: string, employee: string, };
+
+export type ContactsView = { contacts: Array<ContactSummary>, 
+/**
+ * How many contacts there are of each role, active or not, and how many are inactive.
+ */
+customers: number, suppliers: number, employees: number, inactive: number, next: NextNumbers, };
+
+export type ContactView = { id: string, 
+/**
+ * The contact as stored: numbers given, references by id.
+ */
+contact: ContactInput, currency: CommodityView | null, terms: TermsRefView | null, taxCode: TaxCodeRefView | null, incomeAccount: AccountRef | null, expenseAccount: AccountRef | null, cardAccount: AccountRef | null, 
+/**
+ * Whether nothing names it, so it can be deleted rather than made inactive.
+ */
+deletable: boolean, };
+
+export type TermsKindView = "days" | "next_month";
+
+export type TermsInput = { name: string, kind: TermsKindView, 
+/**
+ * How many days after the date, or which day of the month.
+ */
+due: number, 
+/**
+ * For `next_month`: the last day of a month whose documents fall due the next month.
+ * Nought or less counts back from the month's end.
+ */
+cutoff: number, 
+/**
+ * How long an early-payment discount holds: days, or the day of the month. Nought for
+ * no discount.
+ */
+discountDays: number, 
+/**
+ * The early-payment discount, as a percentage such as `2`. Empty for none.
+ */
+discount: string, active: boolean, };
+
+export type SaveTerms = { 
+/**
+ * The terms to change; leave out for new ones.
+ */
+id?: string, terms: TermsInput, };
+
+export type TermsRef = { id: string, };
+
+export type TermsRefView = { id: string, name: string, };
+
+export type TermsView = { id: string, terms: TermsInput, 
+/**
+ * When a document dated `example_date` would fall due.
+ */
+exampleDate: string, exampleDue: string, 
+/**
+ * Until when paying it early would earn the discount, where there is one.
+ */
+exampleDiscount: string | null, 
+/**
+ * Whether the business or any contact has these terms.
+ */
+inUse: boolean, };
+
+export type TermsListView = { terms: Array<TermsView>, 
+/**
+ * The business's own terms, by id, where it has some.
+ */
+defaultTerms: string | null, };
+
+export type TaxRateValueInput = { 
+/**
+ * The value being kept or changed; leave out for a new one.
+ */
+id?: string, 
+/**
+ * The day it takes effect, as `YYYY-MM-DD`.
+ */
+from: string, 
+/**
+ * A percentage, such as `6.5`.
+ */
+rate: string, 
+/**
+ * Where it came from. Empty for typed.
+ */
+source: string, };
+
+export type TaxRateInput = { 
+/**
+ * A short code, such as `WA` or `DE-S`.
+ */
+code: string, name: string, 
+/**
+ * Where tax charged on sales at this rate is kept: an account by id or path. A path no
+ * account has yet is made, as a liability. Empty to choose later.
+ */
+salesAccount: string, 
+/**
+ * Where tax paid on purchases that is reclaimed is kept, made as an asset where new.
+ */
+purchasesAccount: string, active: boolean, 
+/**
+ * Its values, each from a date. At least one.
+ */
+values: Array<TaxRateValueInput>, };
+
+export type SaveTaxRate = { 
+/**
+ * The rate to change; leave out for a new one.
+ */
+id?: string, rate: TaxRateInput, };
+
+export type TaxRef = { id: string, };
+
+export type TaxCodeInput = { 
+/**
+ * A short code, such as `SEA` or `DE19`.
+ */
+code: string, name: string, 
+/**
+ * Whether it is offered on sales, and on purchases.
+ */
+sales: boolean, purchases: boolean, 
+/**
+ * Whether tax paid on purchases is reclaimed, as VAT is, rather than part of their cost,
+ * as US sales tax is.
+ */
+recoverable: boolean, 
+/**
+ * Whether the buyer works the tax out and owes it: reverse charge, use tax.
+ */
+selfAssessed: boolean, 
+/**
+ * Its category in an e-invoice: `S`, `Z`, `E`, `AE`, `K`, `G` or `O`. Empty where it
+ * is not VAT.
+ */
+category: string, 
+/**
+ * Why no tax is charged, where none is: a VATEX code, and in words.
+ */
+exemptionCode: string, exemptionReason: string, 
+/**
+ * Whether a discount taken for paying early lowers the tax, as it does under VAT.
+ */
+discountLowers: boolean, 
+/**
+ * What an invoice taxed under it must say, by language code.
+ */
+notes: { [key in string]: string }, active: boolean, 
+/**
+ * The rates it adds up, in order, each by id or code. None charges no tax.
+ */
+rates: Array<string>, };
+
+export type SaveTaxCode = { 
+/**
+ * The code to change; leave out for a new one.
+ */
+id?: string, code: TaxCodeInput, };
+
+export type TaxCodeRefView = { id: string, code: string, name: string, };
+
+export type TaxRateRefView = { id: string, code: string, name: string, };
+
+export type TaxCodeView = { id: string, 
+/**
+ * The code as stored, its rates by id.
+ */
+code: TaxCodeInput, rates: Array<TaxRateRefView>, 
+/**
+ * The pack it came from, such as `us`, or empty for one typed.
+ */
+pack: string, 
+/**
+ * What it charges on the day, as a percentage: its rates added up. `None` where one of
+ * them has no value yet on that day.
+ */
+rate: string | null, 
+/**
+ * Whether a contact or an account names it.
+ */
+inUse: boolean, };
+
+export type TaxRateView = { id: string, 
+/**
+ * The rate as stored, its values oldest first, its accounts by id.
+ */
+rate: TaxRateInput, pack: string, salesAccount: AccountRef | null, purchasesAccount: AccountRef | null, 
+/**
+ * What it is on the day, as a percentage; `None` before its first value.
+ */
+today: string | null, 
+/**
+ * The codes that add it up, by code.
+ */
+usedBy: Array<string>, };
+
+export type TaxCodesQuery = { 
+/**
+ * The day rates are given for. Leave out for today.
+ */
+on?: string, };
+
+export type TaxCodesView = { 
+/**
+ * The day rates are given for.
+ */
+on: string, codes: Array<TaxCodeView>, rates: Array<TaxRateView>, };
+
+export type InstallTaxPack = { 
+/**
+ * The pack, such as `us` or `de`.
+ */
+pack: string, 
+/**
+ * What to install from it: for `us`, states by code, such as `WA`; for `de`, its codes.
+ * Leave empty for everything it holds.
+ */
+choices: Array<string>, 
+/**
+ * Where tax charged on sales is kept: an account by id or path, made as a liability where
+ * new.
+ */
+salesAccount: string, 
+/**
+ * Where tax paid on purchases that is reclaimed is kept, made as an asset where new. Only
+ * a pack whose tax is reclaimed needs one.
+ */
+purchasesAccount: string, 
+/**
+ * Whether each rate keeps its tax in an account of its own, under the one given.
+ */
+accountPerRate: boolean, };
+
+export type TaxPackInstalled = { codes: number, rates: number, };
+
+export type TaxPackChoice = { 
+/**
+ * A state's code, such as `WA`, or a code such as `DE19`.
+ */
+code: string, name: string, 
+/**
+ * Its rate today, as a percentage, where it has one.
+ */
+rate: string | null, 
+/**
+ * Whether the book already has it.
+ */
+installed: boolean, 
+/**
+ * Where there is no such tax, as in a state without sales tax.
+ */
+none: boolean, };
+
+export type TaxPackView = { id: string, name: string, 
+/**
+ * When its rates were last checked against their sources, as `YYYY-MM-DD`.
+ */
+checked: string, 
+/**
+ * Whether tax paid on purchases is reclaimed, so the pack needs an account for it.
+ */
+reclaimed: boolean, choices: Array<TaxPackChoice>, 
+/**
+ * Reasons a customer can be exempt, by code, where the pack has them.
+ */
+exemptions: Array<TaxExemptionView>, };
+
+export type TaxExemptionView = { code: string, name: string, };
+
+export type TaxPacksView = { packs: Array<TaxPackView>, };
+
+export type RateWritten = "percent" | "fraction";
+
+export type TaxRateLayoutView = { 
+/**
+ * A text encoding's label, such as `windows-1252`, or empty to work it out.
+ */
+encoding: string, 
+/**
+ * What separates the columns: `,`, `;`, a tab or `|`.
+ */
+delimiter: string, 
+/**
+ * Lines before the first row.
+ */
+skip: number, 
+/**
+ * Whether the first row names the columns.
+ */
+header: boolean, 
+/**
+ * Where each rate's code is.
+ */
+code: number | null, 
+/**
+ * Where its name is, where the file gives one.
+ */
+name: number | null, rate: number | null, written: RateWritten, decimal: DecimalMark, 
+/**
+ * Where the date each rate takes effect is, where the file gives one.
+ */
+from: number | null, dateOrder: DateOrder, };
+
+export type TaxRateFileInput = { fileName: string, 
+/**
+ * The file's bytes, in base64.
+ */
+content: string, 
+/**
+ * How to read it. Leave out to have a layout proposed.
+ */
+layout?: TaxRateLayoutView, 
+/**
+ * The day the rates take effect, for a file that does not say: `YYYY-MM-DD`.
+ */
+from?: string, 
+/**
+ * The order the person writes dates in, for a file that leaves it open.
+ */
+usualDateOrder?: DateOrder, 
+/**
+ * Only these codes from the file, where some are chosen. Leave empty for every line.
+ */
+only: Array<string>, 
+/**
+ * Where the tax of new rates is kept: an account by id or path. Empty to choose later.
+ */
+salesAccount: string, };
+
+export type TaxRateChange = "new" | "value" | "same";
+
+export type TaxRatePreviewLine = { 
+/**
+ * The line of the file it is on, counting from 1.
+ */
+line: number, code: string, name: string, 
+/**
+ * The rate as a percentage.
+ */
+rate: string, from: string, change: TaxRateChange, };
+
+export type TaxRatePreview = { 
+/**
+ * The layout given, or the one proposed.
+ */
+layout: TaxRateLayoutView, 
+/**
+ * Whether the layout says where the codes and rates are, and when they take effect.
+ */
+complete: boolean, 
+/**
+ * The column names from the header row, or nothing when the file has none.
+ */
+header: Array<string>, 
+/**
+ * The first rows, as written.
+ */
+rows: Array<Array<string>>, 
+/**
+ * How many columns the widest row has.
+ */
+columns: number, 
+/**
+ * The first of the lines it would bring in.
+ */
+lines: Array<TaxRatePreviewLine>, 
+/**
+ * How many lines it would bring in.
+ */
+count: number, 
+/**
+ * Lines that would not come in, and why.
+ */
+problems: Array<PriceFileProblem>, };
+
+export type SeriesKind = "invoice" | "credit_note" | "quote" | "voucher" | "bill" | "customer" | "supplier" | "employee" | "job";
+
+export type SeriesInput = { kind: SeriesKind, name: string, 
+/**
+ * How a number is written, such as `INV-{year}-{number:4}`: `{number}` or `{number:4}`
+ * for the number, padded with noughts to so many digits, and `{year}` or `{yy}` for the
+ * year.
+ */
+pattern: string, 
+/**
+ * Whether numbering starts again each year.
+ */
+yearly: boolean, 
+/**
+ * The number to start from.
+ */
+first: number, 
+/**
+ * Whether new numbers of its kind come from it. One series of each kind is.
+ */
+active: boolean, };
+
+export type SaveSeries = { 
+/**
+ * The series to change; leave out for a new one.
+ */
+id?: string, series: SeriesInput, };
+
+export type SeriesView = { id: string, series: SeriesInput, 
+/**
+ * The next number it would give, as written.
+ */
+next: string, };
+
+export type SeriesListView = { series: Array<SeriesView>, };
 
 export type EditSecurity = { id: string, 
 /**

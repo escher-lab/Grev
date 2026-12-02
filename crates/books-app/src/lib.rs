@@ -14,6 +14,7 @@ mod actions;
 mod app;
 mod bindings;
 mod budgets;
+mod business;
 mod chart;
 mod convert;
 mod document_proposals;

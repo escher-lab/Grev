@@ -13,7 +13,11 @@ import type {
   BudgetQuery,
   BudgetsView,
   BudgetView,
+  BusinessView,
   Command,
+  ContactsQuery,
+  ContactsView,
+  ContactView,
   CurrencyChoice,
   DocumentHistoryView,
   DocumentOriginalView,
@@ -80,12 +84,19 @@ import type {
   SecuritiesView,
   SecurityPageQuery,
   SecurityPageView,
+  SeriesListView,
   Session,
   StatementPreview,
   StatementsView,
   SuggestionsView,
   SuggestQuery,
   SymbolFound,
+  TaxCodesQuery,
+  TaxCodesView,
+  TaxPacksView,
+  TaxRateFileInput,
+  TaxRatePreview,
+  TermsListView,
   TestRule,
   TradeDraftView,
   TradePreviewQuery,
@@ -399,6 +410,41 @@ export class Engine {
       await this.#transport.query({ type: "scheduleDates", ...request }),
       "scheduleDates",
     );
+  }
+
+  async business(): Promise<BusinessView> {
+    return answerOf(await this.#transport.query({ type: "business" }), "business");
+  }
+
+  async contacts(request: ContactsQuery): Promise<ContactsView> {
+    return answerOf(await this.#transport.query({ type: "contacts", ...request }), "contacts");
+  }
+
+  async contact(id: string): Promise<ContactView> {
+    return answerOf(await this.#transport.query({ type: "contact", id }), "contact");
+  }
+
+  async terms(): Promise<TermsListView> {
+    return answerOf(await this.#transport.query({ type: "terms" }), "terms");
+  }
+
+  async taxCodes(request: TaxCodesQuery): Promise<TaxCodesView> {
+    return answerOf(await this.#transport.query({ type: "taxCodes", ...request }), "taxCodes");
+  }
+
+  async taxPacks(): Promise<TaxPacksView> {
+    return answerOf(await this.#transport.query({ type: "taxPacks" }), "taxPacks");
+  }
+
+  async previewTaxRates(request: TaxRateFileInput): Promise<TaxRatePreview> {
+    return answerOf(
+      await this.#transport.query({ type: "previewTaxRates", ...request }),
+      "previewTaxRates",
+    );
+  }
+
+  async series(): Promise<SeriesListView> {
+    return answerOf(await this.#transport.query({ type: "series" }), "series");
   }
 
   async securities(): Promise<SecuritiesView> {

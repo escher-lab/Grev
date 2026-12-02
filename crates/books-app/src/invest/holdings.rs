@@ -429,13 +429,6 @@ impl App {
         if request.role == AccountRole::Gains && row.account.kind != AccountKind::Income {
             return Err(AppError::InvestmentsGainsAccount { account: path });
         }
-        let wanted = AccountInvesting {
-            cost_basis: request
-                .cost_basis
-                .map(|basis| Method::from(basis).as_str().to_owned()),
-            tax: request.tax.code().to_owned(),
-            role: request.role.code().to_owned(),
-        };
         let current = self
             .store
             .read()
@@ -446,6 +439,20 @@ impl App {
                 tax: AccountTax::Taxable.code().to_owned(),
                 role: String::new(),
             });
+        // What an account is for in the business, holding what customers or suppliers owe,
+        // is not the investment settings' to take away.
+        let kept_role = matches!(current.role.as_str(), "receivable" | "payable");
+        let wanted = AccountInvesting {
+            cost_basis: request
+                .cost_basis
+                .map(|basis| Method::from(basis).as_str().to_owned()),
+            tax: request.tax.code().to_owned(),
+            role: if kept_role && request.role == AccountRole::None {
+                current.role.clone()
+            } else {
+                request.role.code().to_owned()
+            },
+        };
         Ok((current != wanted).then_some((account, path, wanted)))
     }
 

@@ -13,6 +13,7 @@ pub mod error;
 pub mod id;
 pub mod period;
 pub mod price;
+pub mod rate;
 pub mod recurrence;
 pub mod transaction;
 
@@ -23,12 +24,14 @@ pub use commodity::{Commodity, CommodityError, CommodityKind, Listing};
 pub use error::ErrorCode;
 pub use id::{
     AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
-    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, LotChoiceId, PriceId, ReconciliationId,
-    RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId, ScheduleSplitId,
-    SplitId, StatementId, StatementLineId, TransactionId,
+    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, LotChoiceId, PartyId, PriceId,
+    ReconciliationId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId,
+    ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId, TaxCodePartId,
+    TaxRateId, TaxRateValueId, TermsId, TransactionId,
 };
 pub use period::{Compare, DateRange, PeriodError, Preset, Step, YearStart};
 pub use price::{Price, PriceError, PriceSource};
+pub use rate::{Rate, RateError};
 pub use recurrence::{MonthDay, Recurrence, RecurrenceError, Repeat, Weekend};
 pub use transaction::{
     AccountFacts, AccountLookup, ReconcileState, Split, Transaction, TransactionError,

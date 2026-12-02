@@ -25,6 +25,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (12, include_str!("migrations/0012_saved_reports.sql")),
     (13, include_str!("migrations/0013_securities.sql")),
     (14, include_str!("migrations/0014_trades.sql")),
+    (15, include_str!("migrations/0015_contacts.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -35,6 +36,7 @@ pub const SCHEMA_VERSION: i32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 pub const TRACKED_TABLES: &[&str] = &[
     "commodity",
     "book",
+    "tax_code",
     "account",
     "txn",
     "split",
@@ -57,6 +59,13 @@ pub const TRACKED_TABLES: &[&str] = &[
     "price",
     "trade",
     "lot_choice",
+    "tax_rate",
+    "tax_rate_value",
+    "tax_code_part",
+    "terms",
+    "series",
+    "party",
+    "business",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -210,6 +219,15 @@ fn subject_sql(table: &str, row: &str) -> String {
         // A trade's mark and the lots chosen for a sale are part of the transaction's history.
         "trade" => format!("'txn:' || {row}.id"),
         "lot_choice" => format!("'txn:' || {row}.txn_id"),
+        // The business's details, its contacts, terms and series, and its tax: each beside the
+        // ledger. A tax code's parts belong to the code, and a rate's values to the rate.
+        "business" => "'business'".to_owned(),
+        "party" => format!("'party:' || {row}.id"),
+        "terms" => format!("'terms:' || {row}.id"),
+        "series" => format!("'series:' || {row}.id"),
+        "tax_code" | "tax_rate" => format!("'tax:' || {row}.id"),
+        "tax_code_part" => format!("'tax:' || {row}.tax_code_id"),
+        "tax_rate_value" => format!("'tax:' || {row}.tax_rate_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -223,7 +241,9 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// and a link joins one document to one transaction for life. A keeping period is for one
 /// kind of document, and the record of an original removed says only what was removed. A saved
 /// report stays the kind of report it was saved as. A price is always of one commodity in one
-/// currency. A lot chosen for a sale is for that sale's split, from that lot, for life.
+/// currency. A lot chosen for a sale is for that sale's split, from that lot, for life. A tax
+/// rate's value is of that rate, and a code's part joins that code to that rate, for life; a
+/// series numbers one kind of thing.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -254,6 +274,10 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("lot_choice", "txn_id"),
     ("lot_choice", "split_id"),
     ("lot_choice", "lot_split_id"),
+    ("tax_rate_value", "tax_rate_id"),
+    ("tax_code_part", "tax_code_id"),
+    ("tax_code_part", "tax_rate_id"),
+    ("series", "kind"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

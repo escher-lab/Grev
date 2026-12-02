@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use books_business::{PatternError, TermsError};
 use books_domain::{
     AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError, PeriodError,
-    PriceError, RecurrenceError, TransactionError,
+    PriceError, RateError, RecurrenceError, TransactionError,
 };
 use books_store::StoreError;
 
@@ -30,6 +31,12 @@ pub enum AppError {
     Period(#[from] PeriodError),
     #[error(transparent)]
     Price(#[from] PriceError),
+    #[error(transparent)]
+    Rate(#[from] RateError),
+    #[error(transparent)]
+    Terms(#[from] TermsError),
+    #[error(transparent)]
+    Pattern(#[from] PatternError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -325,6 +332,83 @@ pub enum AppError {
     InvestmentsMethod { account: String },
     #[error("only an income account can receive realized gains, and `{account}` is not one")]
     InvestmentsGainsAccount { account: String },
+
+    #[error("what {role} accounts hold must be kept in {kind} account, and `{account}` is not one")]
+    BusinessAccountKind {
+        /// `receivable` or `payable`.
+        role: &'static str,
+        /// `an asset` or `a liability`, for the English message.
+        kind: &'static str,
+        account: String,
+    },
+    #[error("the business needs a name")]
+    BusinessNameRequired,
+    #[error(
+        "what {role} accounts hold must be kept in the book's own currency, and `{account}` is not"
+    )]
+    BusinessAccountCurrency {
+        /// `receivable` or `payable`.
+        role: &'static str,
+        account: String,
+    },
+    #[error("installing a tax pack needs an account for the tax charged on sales")]
+    TaxPackSalesAccount,
+    #[error("documents can be written in English (en) or German (de), not `{language}`")]
+    BusinessLanguage { language: String },
+    #[error("a contact needs a name")]
+    ContactNameRequired,
+    #[error("a contact must be a customer, a supplier or an employee")]
+    ContactRoleRequired,
+    #[error("another contact already has {role} number `{number}`")]
+    ContactNumberTaken {
+        /// `customer`, `supplier` or `employee`.
+        role: &'static str,
+        number: String,
+    },
+    #[error("`{name}` is named by {uses} records, so it can only be made inactive")]
+    ContactInUse { name: String, uses: u64 },
+    #[error("`{reference}` is not a contact in this book")]
+    ContactNotFound { reference: String },
+    #[error("terms need a name")]
+    TermsNameRequired,
+    #[error(
+        "`{name}` are named by {uses} contacts or the business, so they can only be made inactive"
+    )]
+    TermsInUse { name: String, uses: u64 },
+    #[error("`{reference}` are not terms in this book")]
+    TermsNotFound { reference: String },
+    #[error("a tax code or rate needs a code")]
+    TaxCodeRequired,
+    #[error("the book already has a tax code `{code}`")]
+    TaxCodeTaken { code: String },
+    #[error("the book already has a tax rate `{code}`")]
+    TaxRateCodeTaken { code: String },
+    #[error("tax rate `{code}` has two values from {date}")]
+    TaxValueDateTaken { code: String, date: String },
+    #[error("tax rate `{code}` needs a value from some date")]
+    TaxValueRequired { code: String },
+    #[error("`{category}` is not an e-invoice tax category (S, Z, E, AE, K, G, O, L or M)")]
+    TaxCategory { category: String },
+    #[error("`{code}` is named by {uses} records, so it can only be made inactive")]
+    TaxInUse { code: String, uses: u64 },
+    #[error("`{reference}` is not a tax code or rate in this book")]
+    TaxNotFound { reference: String },
+    #[error("Books has no tax pack `{pack}`")]
+    TaxPackUnknown { pack: String },
+    #[error("the {pack} tax pack has nothing called `{choice}`")]
+    TaxPackChoice { pack: String, choice: String },
+    #[error("a pack whose tax is reclaimed needs an account for the tax paid on purchases")]
+    TaxPackPurchasesAccount,
+    #[error(
+        "the file of tax rates cannot be read: the columns for codes and rates must be chosen, and a date for when they take effect"
+    )]
+    TaxRatesUnreadable,
+    #[error("a series that starts again each year must write the year, as {{year}} or {{yy}}")]
+    SeriesYearMissing,
+    #[error("a series needs a name")]
+    SeriesNameRequired,
+    #[error("`{reference}` is not a series in this book")]
+    SeriesNotFound { reference: String },
 }
 
 /// What a trade lacks, in words, for the English message.
@@ -488,6 +572,37 @@ impl ErrorCode for AppError {
             AppError::TradeMarkKept { .. } => "trade.mark_kept",
             AppError::InvestmentsMethod { .. } => "investments.method",
             AppError::InvestmentsGainsAccount { .. } => "investments.gains_account",
+            AppError::Rate(error) => error.code(),
+            AppError::Terms(error) => error.code(),
+            AppError::Pattern(error) => error.code(),
+            AppError::BusinessAccountKind { .. } => "business.account_kind",
+            AppError::BusinessLanguage { .. } => "business.language",
+            AppError::BusinessNameRequired => "business.name_required",
+            AppError::BusinessAccountCurrency { .. } => "business.account_currency",
+            AppError::TaxPackSalesAccount => "tax.pack_sales_account",
+            AppError::ContactNameRequired => "contact.name_required",
+            AppError::ContactRoleRequired => "contact.role_required",
+            AppError::ContactNumberTaken { .. } => "contact.number_taken",
+            AppError::ContactInUse { .. } => "contact.in_use",
+            AppError::ContactNotFound { .. } => "contact.not_found",
+            AppError::TermsNameRequired => "terms.name_required",
+            AppError::TermsInUse { .. } => "terms.in_use",
+            AppError::TermsNotFound { .. } => "terms.not_found",
+            AppError::TaxCodeRequired => "tax.code_required",
+            AppError::TaxCodeTaken { .. } => "tax.code_taken",
+            AppError::TaxRateCodeTaken { .. } => "tax.rate_code_taken",
+            AppError::TaxValueDateTaken { .. } => "tax.value_date_taken",
+            AppError::TaxValueRequired { .. } => "tax.value_required",
+            AppError::TaxCategory { .. } => "tax.category",
+            AppError::TaxInUse { .. } => "tax.in_use",
+            AppError::TaxNotFound { .. } => "tax.not_found",
+            AppError::TaxPackUnknown { .. } => "tax.pack_unknown",
+            AppError::TaxPackChoice { .. } => "tax.pack_choice",
+            AppError::TaxPackPurchasesAccount => "tax.pack_purchases_account",
+            AppError::TaxRatesUnreadable => "tax.rates_unreadable",
+            AppError::SeriesYearMissing => "series.year_missing",
+            AppError::SeriesNameRequired => "series.name_required",
+            AppError::SeriesNotFound { .. } => "series.not_found",
         }
     }
 }
@@ -680,6 +795,39 @@ impl AppError {
                 vec![("exchange", exchange.clone())]
             }
             AppError::PrintFailed { detail } => vec![("detail", detail.clone())],
+            AppError::BusinessAccountKind { role, account, .. } => {
+                vec![("role", (*role).to_owned()), ("account", account.clone())]
+            }
+            AppError::BusinessLanguage { language } => vec![("language", language.clone())],
+            AppError::BusinessAccountCurrency { role, account } => {
+                vec![("role", (*role).to_owned()), ("account", account.clone())]
+            }
+            AppError::ContactNumberTaken { role, number } => {
+                vec![("role", (*role).to_owned()), ("number", number.clone())]
+            }
+            AppError::ContactInUse { name, uses } | AppError::TermsInUse { name, uses } => {
+                vec![("name", name.clone()), ("uses", uses.to_string())]
+            }
+            AppError::ContactNotFound { reference }
+            | AppError::TermsNotFound { reference }
+            | AppError::TaxNotFound { reference }
+            | AppError::SeriesNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::TaxCodeTaken { code }
+            | AppError::TaxRateCodeTaken { code }
+            | AppError::TaxValueRequired { code } => vec![("code", code.clone())],
+            AppError::TaxValueDateTaken { code, date } => {
+                vec![("code", code.clone()), ("date", date.clone())]
+            }
+            AppError::TaxCategory { category } => vec![("category", category.clone())],
+            AppError::TaxInUse { code, uses } => {
+                vec![("code", code.clone()), ("uses", uses.to_string())]
+            }
+            AppError::TaxPackUnknown { pack } => vec![("pack", pack.clone())],
+            AppError::TaxPackChoice { pack, choice } => {
+                vec![("pack", pack.clone()), ("choice", choice.clone())]
+            }
+            AppError::Rate(RateError::Invalid { text }) => vec![("text", text.clone())],
+            AppError::Pattern(PatternError::Unknown { place }) => vec![("place", place.clone())],
             AppError::TooLongToPrint { rows, most } => {
                 vec![("rows", rows.to_string()), ("most", most.to_string())]
             }

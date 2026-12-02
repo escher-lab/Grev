@@ -13,6 +13,9 @@ import {
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
+import { ContactsScreen, readContactsSearch } from "../screens/business/ContactsScreen";
+import { SettingsScreen } from "../screens/business/SettingsScreen";
+import { readTaxSearch, TaxScreen } from "../screens/business/TaxScreen";
 import {
   AllDocuments,
   DocumentsToReview,
@@ -238,6 +241,27 @@ const savedReportRoute = createRoute({
   component: SavedReportScreen,
 });
 
+/** The business's contacts: customers, suppliers and employees, found by their words. */
+const businessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business",
+  validateSearch: readContactsSearch,
+  component: ContactsScreen,
+});
+/** Tax codes and the rates they add up, as they stand on a day. */
+const businessTaxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/tax",
+  validateSearch: readTaxSearch,
+  component: TaxScreen,
+});
+/** The business's details, terms of payment and numbering. */
+const businessSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/settings",
+  component: SettingsScreen,
+});
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
@@ -259,6 +283,9 @@ const routeTree = rootRoute.addChildren([
   securityRoute,
   pricesRoute,
   priceHistoryRoute,
+  businessRoute,
+  businessTaxRoute,
+  businessSettingsRoute,
   documentsRoute,
   allDocumentsRoute,
   keepingDocumentsRoute,

@@ -1,0 +1,258 @@
+// The business's own details: its name and address, how to reach it, its tax ids, how it is
+// paid, the language of its invoices, its terms, and the accounts that hold what customers owe
+// it and what it owes suppliers. The first time they are saved, its numbering series are made.
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useId, useState } from "react";
+import { keys, useEngine } from "../../app/context";
+import type { BusinessDetailsInput, BusinessView } from "../../engine";
+import { type MessageId, useT } from "../../i18n";
+import { AddressFields } from "./AddressFields";
+import { AccountField, DrawerHead, ProblemNote, SideDrawer } from "./parts";
+
+export function BusinessDrawer(props: {
+  view: BusinessView | null;
+  isOpen: boolean;
+  onClose: () => void;
+  onDone: (text: string) => void;
+}) {
+  return (
+    <SideDrawer isOpen={props.isOpen && props.view !== null} onClose={props.onClose}>
+      {props.view && <BusinessForm {...props} view={props.view} />}
+    </SideDrawer>
+  );
+}
+
+const RECEIVABLE = "Assets:Accounts receivable";
+const PAYABLE = "Liabilities:Accounts payable";
+
+function BusinessForm(props: {
+  view: BusinessView;
+  onClose: () => void;
+  onDone: (text: string) => void;
+}) {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const t = useT();
+  const formId = useId();
+  const terms = useQuery({ queryKey: keys.terms, queryFn: () => engine.terms() });
+  const [draft, setDraft] = useState<BusinessDetailsInput>({
+    ...props.view.details,
+    language: props.view.details.language || "en",
+    receivable: props.view.receivable[0]?.path ?? RECEIVABLE,
+    payable: props.view.payable[0]?.path ?? PAYABLE,
+  });
+  const [problem, setProblem] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const change = (patch: Partial<BusinessDetailsInput>) =>
+    setDraft((current) => ({ ...current, ...patch }));
+  const ids = {
+    name: useId(),
+    contact: useId(),
+    email: useId(),
+    phone: useId(),
+    website: useId(),
+    vatId: useId(),
+    taxNumber: useId(),
+    registration: useId(),
+    permit: useId(),
+    iban: useId(),
+    bic: useId(),
+    paymentWords: useId(),
+    language: useId(),
+    terms: useId(),
+  };
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setProblem(null);
+    setBusy(true);
+    try {
+      await engine.dispatch({ type: "setBusinessDetails", ...draft });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onDone(t("businessDetails.saved"));
+      props.onClose();
+    } catch (error) {
+      setProblem(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const text = (
+    id: string,
+    label: MessageId,
+    value: string,
+    onChange: (value: string) => void,
+    hint?: MessageId,
+    type: "text" | "email" | "tel" | "url" = "text",
+  ) => (
+    <div className="field">
+      <label htmlFor={id}>{t(label)}</label>
+      <input
+        id={id}
+        type={type}
+        autoComplete="off"
+        spellCheck={false}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {hint && (
+        <span id={`${id}-hint`} className="field-hint">
+          {t(hint)}
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <DrawerHead
+        title={props.view.setUp ? t("businessDetails.title.edit") : t("businessDetails.title.new")}
+        onClose={props.onClose}
+      />
+      <form id={formId} className="body" onSubmit={save}>
+        <h3>{t("businessDetails.section.business")}</h3>
+        <div className="field">
+          <label htmlFor={ids.name}>{t("businessDetails.name")}</label>
+          <input
+            id={ids.name}
+            type="text"
+            required
+            // biome-ignore lint/a11y/noAutofocus: the drawer was opened to write this.
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            value={draft.name}
+            onChange={(event) => change({ name: event.target.value })}
+          />
+        </div>
+        <AddressFields value={draft.address} onChange={(address) => change({ address })} />
+
+        <h3>{t("businessDetails.section.reach")}</h3>
+        {text(ids.contact, "businessDetails.contact", draft.contact, (contact) =>
+          change({ contact }),
+        )}
+        {text(
+          ids.email,
+          "businessDetails.email",
+          draft.email,
+          (email) => change({ email }),
+          undefined,
+          "email",
+        )}
+        {text(
+          ids.phone,
+          "businessDetails.phone",
+          draft.phone,
+          (phone) => change({ phone }),
+          undefined,
+          "tel",
+        )}
+        {text(ids.website, "businessDetails.website", draft.website, (website) =>
+          change({ website }),
+        )}
+
+        <h3>{t("businessDetails.section.tax")}</h3>
+        {text(ids.vatId, "businessDetails.vatId", draft.vatId, (vatId) => change({ vatId }))}
+        {text(ids.taxNumber, "businessDetails.taxNumber", draft.taxNumber, (taxNumber) =>
+          change({ taxNumber }),
+        )}
+        {text(
+          ids.registration,
+          "businessDetails.registration",
+          draft.registration,
+          (registration) => change({ registration }),
+        )}
+        {text(
+          ids.permit,
+          "businessDetails.salesTaxPermit",
+          draft.salesTaxPermit,
+          (salesTaxPermit) => change({ salesTaxPermit }),
+        )}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.smallBusiness}
+            onChange={(event) => change({ smallBusiness: event.target.checked })}
+          />
+          <span>{t("businessDetails.smallBusiness")}</span>
+        </label>
+
+        <h3>{t("businessDetails.section.paying")}</h3>
+        {text(ids.iban, "businessDetails.iban", draft.iban, (iban) => change({ iban }))}
+        {text(ids.bic, "businessDetails.bic", draft.bic, (bic) => change({ bic }))}
+        <div className="field">
+          <label htmlFor={ids.paymentWords}>{t("businessDetails.paymentWords")}</label>
+          <textarea
+            id={ids.paymentWords}
+            rows={3}
+            aria-describedby={`${ids.paymentWords}-hint`}
+            value={draft.paymentWords}
+            onChange={(event) => change({ paymentWords: event.target.value })}
+          />
+          <span id={`${ids.paymentWords}-hint`} className="field-hint">
+            {t("businessDetails.paymentWords.hint")}
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor={ids.language}>{t("businessDetails.language")}</label>
+          <select
+            id={ids.language}
+            value={draft.language}
+            onChange={(event) => change({ language: event.target.value })}
+          >
+            {props.view.languages.map((code) => (
+              <option key={code} value={code}>
+                {t(code === "de" ? "language.de" : "language.en")}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor={ids.terms}>{t("businessDetails.terms")}</label>
+          <select
+            id={ids.terms}
+            value={draft.terms}
+            onChange={(event) => change({ terms: event.target.value })}
+          >
+            <option value="">{t("businessDetails.terms.none")}</option>
+            {(terms.data?.terms ?? [])
+              .filter((one) => one.terms.active || one.id === draft.terms)
+              .map((one) => (
+                <option key={one.id} value={one.id}>
+                  {one.terms.name}
+                </option>
+              ))}
+          </select>
+        </div>
+
+        <h3>{t("businessDetails.section.accounts")}</h3>
+        <AccountField
+          label={t("businessDetails.receivable")}
+          value={draft.receivable}
+          onChange={(receivable) => change({ receivable })}
+          kinds={["asset"]}
+          example={RECEIVABLE}
+        />
+        <AccountField
+          label={t("businessDetails.payable")}
+          value={draft.payable}
+          onChange={(payable) => change({ payable })}
+          kinds={["liability"]}
+          example={PAYABLE}
+        />
+        <ProblemNote problem={problem} />
+      </form>
+      <footer>
+        <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>
+          {t("business.save")}
+        </button>
+        <button type="button" className="btn" onClick={props.onClose}>
+          {t("business.cancel")}
+        </button>
+      </footer>
+    </>
+  );
+}

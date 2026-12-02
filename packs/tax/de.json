@@ -1,0 +1,152 @@
+{
+  "format": 1,
+  "id": "de",
+  "name": "German VAT (small pack, for e-invoices)",
+  "checked": "2026-12-01",
+  "reclaimed": true,
+  "note": "VAT codes for invoices and e-invoices under the German Umsatzsteuergesetz (UStG): the standard and reduced rates with their values since 2007 and 1983, including the second half of 2020, and the codes for no VAT charged with the wording an invoice must carry. It sets out no return's boxes. The wording is drafted from the law and should be checked by someone who knows it before real use.",
+  "rates": [
+    {
+      "code": "DE-S",
+      "name": "German VAT, standard rate",
+      "values": [
+        {
+          "from": "2007-01-01",
+          "rate": "19",
+          "source": "§ 12 Abs. 1 UStG, https://www.gesetze-im-internet.de/ustg_1980/__12.html"
+        },
+        {
+          "from": "2020-07-01",
+          "rate": "16",
+          "source": "§ 28 Abs. 1 UStG as set by the Zweites Corona-Steuerhilfegesetz, 1 July to 31 December 2020, https://www.gesetze-im-internet.de/ustg_1980/__28.html"
+        },
+        {
+          "from": "2021-01-01",
+          "rate": "19",
+          "source": "§ 12 Abs. 1 UStG, https://www.gesetze-im-internet.de/ustg_1980/__12.html"
+        }
+      ]
+    },
+    {
+      "code": "DE-R",
+      "name": "German VAT, reduced rate",
+      "values": [
+        {
+          "from": "1983-07-01",
+          "rate": "7",
+          "source": "§ 12 Abs. 2 UStG, https://www.gesetze-im-internet.de/ustg_1980/__12.html"
+        },
+        {
+          "from": "2020-07-01",
+          "rate": "5",
+          "source": "§ 28 Abs. 2 UStG as set by the Zweites Corona-Steuerhilfegesetz, 1 July to 31 December 2020, https://www.gesetze-im-internet.de/ustg_1980/__28.html"
+        },
+        {
+          "from": "2021-01-01",
+          "rate": "7",
+          "source": "§ 12 Abs. 2 UStG, https://www.gesetze-im-internet.de/ustg_1980/__12.html"
+        }
+      ]
+    }
+  ],
+  "codes": [
+    {
+      "code": "DE19",
+      "name": "VAT at the standard rate",
+      "rates": ["DE-S"],
+      "recoverable": true,
+      "category": "S",
+      "discount_lowers": true
+    },
+    {
+      "code": "DE7",
+      "name": "VAT at the reduced rate",
+      "rates": ["DE-R"],
+      "recoverable": true,
+      "category": "S",
+      "discount_lowers": true
+    },
+    {
+      "code": "DE0",
+      "name": "VAT at nought percent",
+      "recoverable": true,
+      "category": "Z"
+    },
+    {
+      "code": "DE-EX",
+      "name": "Exempt from VAT",
+      "purchases": false,
+      "category": "E",
+      "exemption_reason": "Steuerfrei gemäß § 4 UStG",
+      "notes": {
+        "de": "Steuerfreie Leistung gemäß § 4 UStG.",
+        "en": "Exempt from VAT under section 4 of the German VAT Act (UStG)."
+      }
+    },
+    {
+      "code": "DE-RC",
+      "name": "Reverse charge: the buyer owes the VAT",
+      "purchases": false,
+      "category": "AE",
+      "exemption_code": "VATEX-EU-AE",
+      "exemption_reason": "Steuerschuldnerschaft des Leistungsempfängers",
+      "notes": {
+        "de": "Steuerschuldnerschaft des Leistungsempfängers (§ 13b UStG).",
+        "en": "Reverse charge: the recipient is liable for the VAT (section 13b UStG)."
+      }
+    },
+    {
+      "code": "DE-RC-IN",
+      "name": "Reverse charge received, at the standard rate",
+      "rates": ["DE-S"],
+      "sales": false,
+      "recoverable": true,
+      "self_assessed": true,
+      "category": "AE"
+    },
+    {
+      "code": "DE-EU",
+      "name": "Supply of goods to another EU country",
+      "purchases": false,
+      "category": "K",
+      "exemption_code": "VATEX-EU-IC",
+      "exemption_reason": "Steuerfreie innergemeinschaftliche Lieferung",
+      "notes": {
+        "de": "Steuerfreie innergemeinschaftliche Lieferung (§ 4 Nr. 1 Buchst. b UStG).",
+        "en": "VAT-exempt intra-Community supply (section 4 no. 1 (b) UStG)."
+      }
+    },
+    {
+      "code": "DE-EU-IN",
+      "name": "Goods acquired from another EU country, at the standard rate",
+      "rates": ["DE-S"],
+      "sales": false,
+      "recoverable": true,
+      "self_assessed": true,
+      "category": "K"
+    },
+    {
+      "code": "DE-EXPORT",
+      "name": "Export outside the EU",
+      "purchases": false,
+      "category": "G",
+      "exemption_code": "VATEX-EU-G",
+      "exemption_reason": "Steuerfreie Ausfuhrlieferung",
+      "notes": {
+        "de": "Steuerfreie Ausfuhrlieferung (§ 4 Nr. 1 Buchst. a UStG).",
+        "en": "VAT-exempt export (section 4 no. 1 (a) UStG)."
+      }
+    },
+    {
+      "code": "DE-KU",
+      "name": "Small business: no VAT charged",
+      "purchases": false,
+      "category": "E",
+      "exemption_reason": "Kleinunternehmer gemäß § 19 UStG",
+      "notes": {
+        "de": "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.",
+        "en": "No VAT is charged under the small-business rule (section 19 UStG)."
+      }
+    }
+  ]
+}

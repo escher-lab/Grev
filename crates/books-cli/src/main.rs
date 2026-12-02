@@ -34,6 +34,7 @@ use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+mod business;
 mod fetch;
 mod invest;
 mod invest_reports;
@@ -778,6 +779,266 @@ enum Commands {
         /// The day, as YYYY-MM-DD. Defaults to today.
         #[arg(long)]
         as_of: Option<String>,
+    },
+    /// Show the business's details, or set them: its name, address, contact details and tax
+    /// ids, and the accounts that hold what customers and suppliers owe. The first time, its
+    /// numbering series are made too.
+    Business {
+        dir: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        /// The street lines; a new line between them as \n.
+        #[arg(long)]
+        address: Option<String>,
+        #[arg(long)]
+        postcode: Option<String>,
+        #[arg(long)]
+        city: Option<String>,
+        #[arg(long)]
+        region: Option<String>,
+        /// An ISO 3166 country code, such as US or DE.
+        #[arg(long)]
+        country: Option<String>,
+        #[arg(long)]
+        email: Option<String>,
+        #[arg(long)]
+        phone: Option<String>,
+        #[arg(long)]
+        vat_id: Option<String>,
+        #[arg(long)]
+        tax_number: Option<String>,
+        #[arg(long)]
+        iban: Option<String>,
+        /// The language invoices are written in: en or de.
+        #[arg(long)]
+        language: Option<String>,
+        /// The account what customers owe is kept in, by path; made where it is not there yet.
+        #[arg(long)]
+        receivable: Option<String>,
+        /// The account what is owed to suppliers is kept in, by path; made where it is not
+        /// there yet.
+        #[arg(long)]
+        payable: Option<String>,
+    },
+    /// List contacts: customers, suppliers and employees.
+    Contacts {
+        dir: PathBuf,
+        /// Only customers, suppliers or employees.
+        #[arg(long)]
+        role: Option<String>,
+        /// Words a contact's name, number, email or city holds.
+        #[arg(long)]
+        search: Option<String>,
+        /// Contacts no longer active too.
+        #[arg(long)]
+        inactive: bool,
+    },
+    /// Add a contact, change one, show one, or delete one nothing names.
+    #[command(group(clap::ArgGroup::new("which").required(true).args(["add", "edit", "show", "delete"])))]
+    Contact {
+        dir: PathBuf,
+        /// Add a contact with this name.
+        #[arg(long)]
+        add: Option<String>,
+        /// Change the contact with this name or number.
+        #[arg(long)]
+        edit: Option<String>,
+        /// Show the contact with this name or number.
+        #[arg(long)]
+        show: Option<String>,
+        /// Delete the contact with this name or number.
+        #[arg(long)]
+        delete: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// What the contact is, separated by commas: customer, supplier, employee. A new
+        /// contact is a customer unless this says otherwise.
+        #[arg(long)]
+        roles: Option<String>,
+        /// Their number in their first role. Left out, a new contact takes the next in the
+        /// role's series.
+        #[arg(long)]
+        number: Option<String>,
+        #[arg(long)]
+        email: Option<String>,
+        #[arg(long)]
+        phone: Option<String>,
+        #[arg(long)]
+        address: Option<String>,
+        #[arg(long)]
+        postcode: Option<String>,
+        #[arg(long)]
+        city: Option<String>,
+        #[arg(long)]
+        region: Option<String>,
+        #[arg(long)]
+        country: Option<String>,
+        #[arg(long)]
+        vat_id: Option<String>,
+        /// The currency their documents are in, such as EUR.
+        #[arg(long)]
+        currency: Option<String>,
+        /// Their terms, by name.
+        #[arg(long)]
+        terms: Option<String>,
+        /// The tax code their lines take, such as EXEMPT.
+        #[arg(long)]
+        tax_code: Option<String>,
+        /// Why a customer is exempt from sales tax, such as resale.
+        #[arg(long)]
+        exempt: Option<String>,
+        /// The exemption certificate's number.
+        #[arg(long)]
+        certificate: Option<String>,
+        /// The language their documents are written in: en or de.
+        #[arg(long)]
+        language: Option<String>,
+        /// What their documents are sent as: pdf, factur-x or xrechnung.
+        #[arg(long)]
+        format: Option<String>,
+        /// Whether they are still active: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        active: Option<bool>,
+    },
+    /// List terms of payment, or add, change or delete some.
+    Terms {
+        dir: PathBuf,
+        /// Add terms with this name, such as "Net 30".
+        #[arg(long)]
+        add: Option<String>,
+        /// Change the terms with this name.
+        #[arg(long)]
+        edit: Option<String>,
+        /// Delete the terms with this name.
+        #[arg(long)]
+        delete: Option<String>,
+        /// Due so many days after the document's date.
+        #[arg(long)]
+        days: Option<i32>,
+        /// Due on this day of the next month.
+        #[arg(long)]
+        day_of_next_month: Option<i32>,
+        /// With --day-of-next-month: documents dated after this day of their month are due a
+        /// month later. Nought or less counts back from the month's end.
+        #[arg(long, allow_hyphen_values = true)]
+        cutoff: Option<i32>,
+        /// An early-payment discount, as a percentage such as 2.
+        #[arg(long)]
+        discount: Option<String>,
+        /// How many days the discount holds.
+        #[arg(long)]
+        discount_days: Option<i32>,
+    },
+    /// List the tax codes and rates, with what each charges on a day.
+    TaxCodes {
+        dir: PathBuf,
+        /// The day, as YYYY-MM-DD. Today if left out.
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Add or change a tax code: the rates it adds up, and how its tax behaves.
+    TaxCode {
+        dir: PathBuf,
+        /// The code, such as SEA.
+        code: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// The rates it adds up, by their codes, separated by commas, such as WA,WA-SEA.
+        #[arg(long)]
+        rates: Option<String>,
+        /// Its e-invoice category: S, Z, E, AE, K, G or O.
+        #[arg(long)]
+        category: Option<String>,
+        /// Why no tax is charged, in words.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Whether tax paid on purchases under it is reclaimed: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        recoverable: Option<bool>,
+        /// Delete it instead.
+        #[arg(long)]
+        delete: bool,
+    },
+    /// Add or change a tax rate, or give it a value from a day.
+    TaxRate {
+        dir: PathBuf,
+        /// The rate's code, such as WA-SEA.
+        code: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Its value, as a percentage such as 3.85, from the day --from gives.
+        #[arg(long)]
+        rate: Option<String>,
+        /// The day the value takes effect, as YYYY-MM-DD.
+        #[arg(long)]
+        from: Option<String>,
+        /// Where tax charged at this rate is kept, by path; made where it is not there yet.
+        #[arg(long)]
+        sales_account: Option<String>,
+        /// Delete it instead.
+        #[arg(long)]
+        delete: bool,
+    },
+    /// List the tax packs Books comes with, or install tax codes and rates from one.
+    TaxPack {
+        dir: PathBuf,
+        /// The pack: us or de. Left out, the packs are listed.
+        pack: Option<String>,
+        /// What to install, separated by commas: states such as WA,OR for us, codes for de.
+        /// Left out, everything in the pack.
+        #[arg(long, value_delimiter = ',')]
+        states: Vec<String>,
+        /// Where tax charged on sales is kept, by path; made where it is not there yet.
+        #[arg(long)]
+        sales_account: Option<String>,
+        /// Where tax paid on purchases that is reclaimed is kept, by path.
+        #[arg(long)]
+        purchases_account: Option<String>,
+        /// Keep each rate's tax in an account of its own, under the one given.
+        #[arg(long)]
+        per_rate: bool,
+    },
+    /// Bring in tax rates from a file, such as a state's published table of local rates.
+    ImportTaxRates {
+        dir: PathBuf,
+        file: PathBuf,
+        /// The day the rates take effect, where the file does not say, as YYYY-MM-DD.
+        #[arg(long)]
+        from: Option<String>,
+        /// Only these codes from the file, separated by commas.
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// Where tax charged at new rates is kept, by path.
+        #[arg(long)]
+        sales_account: Option<String>,
+        /// Only show what the file would bring in.
+        #[arg(long)]
+        preview: bool,
+    },
+    /// List the series numbers come from, or add or change one.
+    Series {
+        dir: PathBuf,
+        /// Add a series of this kind: invoice, credit-note, quote, voucher, bill, customer,
+        /// supplier, employee or job.
+        #[arg(long)]
+        add: Option<String>,
+        /// Change the series with this name.
+        #[arg(long)]
+        edit: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// How a number is written, such as INV-{year}-{number:4}.
+        #[arg(long)]
+        pattern: Option<String>,
+        /// Whether numbering starts again each year: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        yearly: Option<bool>,
+        /// The number to start from.
+        #[arg(long)]
+        first: Option<u32>,
+        /// Whether new numbers of its kind come from it: yes or no.
+        #[arg(long, value_parser = invest::yes)]
+        active: Option<bool>,
     },
     /// Show or change how cost is worked out, the tax rules, and what accounts are for.
     Investing {
@@ -2117,6 +2378,223 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 role: role.as_deref(),
             },
         )?,
+        Commands::Business {
+            dir,
+            name,
+            address,
+            postcode,
+            city,
+            region,
+            country,
+            email,
+            phone,
+            vat_id,
+            tax_number,
+            iban,
+            language,
+            receivable,
+            payable,
+        } => business::business(
+            dir,
+            json,
+            &business::BusinessArguments {
+                name: name.as_deref(),
+                address: address.as_deref(),
+                postcode: postcode.as_deref(),
+                city: city.as_deref(),
+                region: region.as_deref(),
+                country: country.as_deref(),
+                email: email.as_deref(),
+                phone: phone.as_deref(),
+                vat_id: vat_id.as_deref(),
+                tax_number: tax_number.as_deref(),
+                iban: iban.as_deref(),
+                language: language.as_deref(),
+                receivable: receivable.as_deref(),
+                payable: payable.as_deref(),
+            },
+        )?,
+        Commands::Contacts {
+            dir,
+            role,
+            search,
+            inactive,
+        } => business::contacts(dir, json, role.as_deref(), search.as_deref(), *inactive)?,
+        Commands::Contact {
+            dir,
+            add,
+            edit,
+            show,
+            delete,
+            name,
+            roles,
+            number,
+            email,
+            phone,
+            address,
+            postcode,
+            city,
+            region,
+            country,
+            vat_id,
+            currency,
+            terms,
+            tax_code,
+            exempt,
+            certificate,
+            language,
+            format,
+            active,
+        } => business::contact(
+            dir,
+            json,
+            &business::ContactArguments {
+                add: add.as_deref(),
+                edit: edit.as_deref(),
+                show: show.as_deref(),
+                delete: delete.as_deref(),
+                name: name.as_deref(),
+                roles: roles.as_deref(),
+                number: number.as_deref(),
+                email: email.as_deref(),
+                phone: phone.as_deref(),
+                address: address.as_deref(),
+                postcode: postcode.as_deref(),
+                city: city.as_deref(),
+                region: region.as_deref(),
+                country: country.as_deref(),
+                vat_id: vat_id.as_deref(),
+                currency: currency.as_deref(),
+                terms: terms.as_deref(),
+                tax_code: tax_code.as_deref(),
+                exempt: exempt.as_deref(),
+                certificate: certificate.as_deref(),
+                language: language.as_deref(),
+                format: format.as_deref(),
+                active: *active,
+            },
+        )?,
+        Commands::Terms {
+            dir,
+            add,
+            edit,
+            delete,
+            days,
+            day_of_next_month,
+            cutoff,
+            discount,
+            discount_days,
+        } => business::terms(
+            dir,
+            json,
+            &business::TermsArguments {
+                add: add.as_deref(),
+                edit: edit.as_deref(),
+                delete: delete.as_deref(),
+                days: *days,
+                day_of_next_month: *day_of_next_month,
+                cutoff: *cutoff,
+                discount: discount.as_deref(),
+                discount_days: *discount_days,
+            },
+        )?,
+        Commands::TaxCodes { dir, on } => business::tax_codes(dir, json, on.as_deref())?,
+        Commands::TaxCode {
+            dir,
+            code,
+            name,
+            rates,
+            category,
+            reason,
+            recoverable,
+            delete,
+        } => business::tax_code(
+            dir,
+            json,
+            &business::TaxCodeArguments {
+                code,
+                name: name.as_deref(),
+                rates: rates.as_deref(),
+                category: category.as_deref(),
+                reason: reason.as_deref(),
+                recoverable: *recoverable,
+                delete: *delete,
+            },
+        )?,
+        Commands::TaxRate {
+            dir,
+            code,
+            name,
+            rate,
+            from,
+            sales_account,
+            delete,
+        } => business::tax_rate(
+            dir,
+            json,
+            &business::TaxRateArguments {
+                code,
+                name: name.as_deref(),
+                rate: rate.as_deref(),
+                from: from.as_deref(),
+                sales_account: sales_account.as_deref(),
+                delete: *delete,
+            },
+        )?,
+        Commands::TaxPack {
+            dir,
+            pack,
+            states,
+            sales_account,
+            purchases_account,
+            per_rate,
+        } => business::tax_pack(
+            dir,
+            json,
+            pack.as_deref(),
+            states,
+            sales_account.as_deref(),
+            purchases_account.as_deref(),
+            *per_rate,
+        )?,
+        Commands::ImportTaxRates {
+            dir,
+            file,
+            from,
+            only,
+            sales_account,
+            preview,
+        } => business::import_tax_rates(
+            dir,
+            json,
+            file,
+            from.as_deref(),
+            only,
+            sales_account.as_deref(),
+            *preview,
+        )?,
+        Commands::Series {
+            dir,
+            add,
+            edit,
+            name,
+            pattern,
+            yearly,
+            first,
+            active,
+        } => business::series(
+            dir,
+            json,
+            &business::SeriesArguments {
+                add: add.as_deref(),
+                edit: edit.as_deref(),
+                name: name.as_deref(),
+                pattern: pattern.as_deref(),
+                yearly: *yearly,
+                first: *first,
+                active: *active,
+            },
+        )?,
         Commands::Reports { dir } => {
             let app = open(dir)?;
             let view = app.reports_view()?;
@@ -3109,6 +3587,19 @@ fn describe(command: &str) -> &str {
         "trade.mark" => "Mark the kind of trade of",
         "investments.settings" => "Work out cost by",
         "investments.account" => "Change how cost is worked out in",
+        "business.edit" => "Set the business's details:",
+        "contact.create" => "Add contact",
+        "contact.edit" => "Change contact",
+        "contact.delete" => "Delete contact",
+        "terms.save" => "Save terms",
+        "terms.delete" => "Delete terms",
+        "tax.rate_save" => "Save tax rate",
+        "tax.rate_delete" => "Delete tax rate",
+        "tax.code_save" => "Save tax code",
+        "tax.code_delete" => "Delete tax code",
+        "tax.install_pack" => "Install the tax pack",
+        "tax.import_rates" => "Bring in tax rates from",
+        "series.save" => "Save series",
         other => other,
     }
 }
@@ -3455,8 +3946,54 @@ fn render_outcome(outcome: &Outcome) -> String {
                 action.detail
             )
         }
+        CommandResult::BusinessSet => unchanged_or(
+            outcome,
+            format!("Set the business's details for `{detail}`.\n"),
+        ),
+        CommandResult::ContactCreated(_) => format!("Added the contact `{detail}`.\n"),
+        CommandResult::ContactEdited(_) => {
+            unchanged_or(outcome, format!("Changed the contact `{detail}`.\n"))
+        }
+        CommandResult::ContactDeleted(_) => format!("Deleted the contact `{detail}`.\n"),
+        CommandResult::TermsSaved(_) => {
+            unchanged_or(outcome, format!("Saved the terms `{detail}`.\n"))
+        }
+        CommandResult::TermsDeleted(_) => format!("Deleted the terms `{detail}`.\n"),
+        CommandResult::TaxRateSaved(_) => {
+            unchanged_or(outcome, format!("Saved the tax rate `{detail}`.\n"))
+        }
+        CommandResult::TaxRateDeleted(_) => format!("Deleted the tax rate `{detail}`.\n"),
+        CommandResult::TaxCodeSaved(_) => {
+            unchanged_or(outcome, format!("Saved the tax code `{detail}`.\n"))
+        }
+        CommandResult::TaxCodeDeleted(_) => format!("Deleted the tax code `{detail}`.\n"),
+        CommandResult::TaxPackInstalled(installed) => match &outcome.change_set {
+            Some(_) => format!(
+                "Installed {} tax code(s) and {} rate(s) from {detail}.\n",
+                installed.codes, installed.rates
+            ),
+            None => "The book already has everything chosen from the pack.\n".to_owned(),
+        },
+        CommandResult::TaxRatesImported(counted) => match &outcome.change_set {
+            Some(_) => format!(
+                "Brought in {} tax rate value(s) from `{detail}`.\n",
+                counted.count
+            ),
+            None => "The book already has every rate in the file.\n".to_owned(),
+        },
+        CommandResult::SeriesSaved(_) => {
+            unchanged_or(outcome, format!("Saved the series `{detail}`.\n"))
+        }
         CommandResult::NothingToUndo => "There is nothing to undo.\n".to_owned(),
         CommandResult::NothingToRedo => "There is nothing to redo.\n".to_owned(),
+    }
+}
+
+/// What a command that may have changed nothing did, in words.
+fn unchanged_or(outcome: &Outcome, done: String) -> String {
+    match &outcome.change_set {
+        Some(_) => done,
+        None => "Nothing to change.\n".to_owned(),
     }
 }
 
@@ -3766,6 +4303,13 @@ mod tests {
     #[test]
     fn the_command_line_definition_is_consistent() {
         use clap::CommandFactory;
-        Cli::command().debug_assert();
+        // On the stack the program itself runs on: a test's own thread has too little room for
+        // the unoptimised parser of this many commands.
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(|| Cli::command().debug_assert())
+            .expect("a thread for the check")
+            .join()
+            .expect("the command line definition is consistent");
     }
 }

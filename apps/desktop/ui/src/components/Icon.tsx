@@ -35,6 +35,7 @@ const PATHS = {
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   restore: "M4 10h11a5 5 0 0 1 0 10h-3M8 6l-4 4 4 4",
   pause: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 9v6M14 9v6",
+  none: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8",
   repeat: "M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4",
   skip: "M5 5l8 7-8 7zM17 5v14",
   paperclip:
@@ -56,6 +57,10 @@ const PATHS = {
   refresh: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.8 4.2v4.3h-4.3",
   /** Searching: a magnifying glass. */
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
+  /** Someone the business deals with: a head and shoulders. */
+  contact: "M12 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM5 20a7 7 0 0 1 14 0",
+  /** A tax rate: a percent sign. */
+  percent: "M19 5L5 19M7 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

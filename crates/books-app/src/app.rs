@@ -131,6 +131,26 @@ pub mod commands {
     /// How one account works out cost, whether it is taxed, and what it is for; the detail
     /// is the account's path.
     pub const INVESTMENTS_ACCOUNT: &str = "investments.account";
+    /// The business's details set; the detail is its name.
+    pub const BUSINESS_EDIT: &str = "business.edit";
+    /// The detail of each is the contact's name.
+    pub const CONTACT_CREATE: &str = "contact.create";
+    pub const CONTACT_EDIT: &str = "contact.edit";
+    pub const CONTACT_DELETE: &str = "contact.delete";
+    /// The detail of each is the terms' name.
+    pub const TERMS_SAVE: &str = "terms.save";
+    pub const TERMS_DELETE: &str = "terms.delete";
+    /// The detail of each is the rate's or the code's own code.
+    pub const TAX_RATE_SAVE: &str = "tax.rate_save";
+    pub const TAX_RATE_DELETE: &str = "tax.rate_delete";
+    pub const TAX_CODE_SAVE: &str = "tax.code_save";
+    pub const TAX_CODE_DELETE: &str = "tax.code_delete";
+    /// Tax codes and rates installed from a pack; the detail is the pack's name.
+    pub const TAX_INSTALL_PACK: &str = "tax.install_pack";
+    /// Tax rates brought in from a file; the detail is the file's name.
+    pub const TAX_IMPORT_RATES: &str = "tax.import_rates";
+    /// The detail is the series' name.
+    pub const SERIES_SAVE: &str = "series.save";
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -171,6 +191,11 @@ impl Subject<'_> {
             "original:",
             "report:",
             "price:",
+            "business",
+            "party:",
+            "terms:",
+            "tax:",
+            "series:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -436,6 +461,19 @@ impl App {
             Command::MarkTrade(request) => self.mark_trade(request)?,
             Command::SetInvestmentSettings(request) => self.set_investment_settings(request)?,
             Command::SetAccountInvesting(request) => self.set_account_investing(request)?,
+            Command::SetBusinessDetails(request) => self.set_business_details(request)?,
+            Command::CreateContact(request) => self.create_contact(request)?,
+            Command::EditContact(request) => self.edit_contact(request)?,
+            Command::DeleteContact(request) => self.delete_contact(&request)?,
+            Command::SaveTerms(request) => self.save_terms(request)?,
+            Command::DeleteTerms(request) => self.delete_terms(&request)?,
+            Command::SaveTaxRate(request) => self.save_tax_rate(request)?,
+            Command::DeleteTaxRate(request) => self.delete_tax_rate(&request)?,
+            Command::SaveTaxCode(request) => self.save_tax_code(request)?,
+            Command::DeleteTaxCode(request) => self.delete_tax_code(&request)?,
+            Command::InstallTaxPack(request) => self.install_tax_pack(request)?,
+            Command::ImportTaxRates(request) => self.import_tax_rates(&request)?,
+            Command::SaveSeries(request) => self.save_series(request)?,
             Command::Undo => self.undo()?,
             Command::Redo => self.redo()?,
         };
@@ -539,6 +577,16 @@ impl App {
             Query::InvestmentReport(request) => {
                 Answer::InvestmentReport(Box::new(self.investment_report_view(&request)?))
             }
+            Query::Business => Answer::Business(Box::new(self.business_view()?)),
+            Query::Contacts(request) => Answer::Contacts(self.contacts_view(&request)?),
+            Query::Contact(request) => Answer::Contact(Box::new(self.contact_view(&request.id)?)),
+            Query::Terms => Answer::Terms(self.terms_view()?),
+            Query::TaxCodes(request) => Answer::TaxCodes(self.tax_codes_view(&request)?),
+            Query::TaxPacks => Answer::TaxPacks(self.tax_packs_view()?),
+            Query::PreviewTaxRates(request) => {
+                Answer::PreviewTaxRates(Box::new(self.preview_tax_rates(&request)?))
+            }
+            Query::Series => Answer::Series(self.series_view()?),
         })
     }
 

@@ -64,6 +64,21 @@ export const keys = {
   /** The first dates a way of repeating gives. */
   scheduleDates: (pattern: string) => ["scheduleDates", pattern] as const,
   budgets: ["book", "budgets"],
+  /** The business's details, and what it has set up. */
+  business: ["book", "business"],
+  /** Contacts of one role or all, holding some words, active or all. */
+  contacts: (role: string, search: string, inactive: boolean) =>
+    ["book", "contacts", role, search, inactive] as const,
+  /** One contact, with everything it names. */
+  contact: (id: string) => ["book", "contact", id] as const,
+  /** Every way of saying when payment is due. */
+  terms: ["book", "terms"],
+  /** Every tax code and rate, with what each is on a day. */
+  taxCodes: (on: string) => ["book", "taxCodes", on] as const,
+  /** The tax packs Books comes with. */
+  taxPacks: ["book", "taxPacks"],
+  /** Every series numbers are given from. */
+  series: ["book", "series"],
   /** Every security, with what holds it and its latest price. */
   securities: ["book", "securities"],
   /** Every security and currency besides the book's own, with its latest price. */

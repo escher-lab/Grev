@@ -136,6 +136,33 @@ pub enum Command {
     SetInvestmentSettings(InvestmentSettingsInput),
     /// Set how one account works out cost, whether it is taxed, and what it is for.
     SetAccountInvesting(AccountInvestingInput),
+    /// Set the business's own details, and the accounts that hold what is owed to it and by it.
+    /// The first time, its numbering series are made too.
+    SetBusinessDetails(BusinessDetailsInput),
+    /// Add a contact: a customer, a supplier, an employee, or more than one of them.
+    CreateContact(ContactInput),
+    /// Change a contact's details.
+    EditContact(EditContact),
+    /// Remove a contact nothing names.
+    DeleteContact(ContactRef),
+    /// Add or change a way of saying when payment is due.
+    SaveTerms(SaveTerms),
+    /// Remove terms nothing names.
+    DeleteTerms(TermsRef),
+    /// Add or change a tax rate and its values.
+    SaveTaxRate(SaveTaxRate),
+    /// Remove a tax rate no code adds up.
+    DeleteTaxRate(TaxRef),
+    /// Add or change a tax code and the rates it adds up.
+    SaveTaxCode(SaveTaxCode),
+    /// Remove a tax code nothing names.
+    DeleteTaxCode(TaxRef),
+    /// Install tax codes and rates from a pack Books comes with.
+    InstallTaxPack(InstallTaxPack),
+    /// Bring in tax rates from a file, such as a state's published rates.
+    ImportTaxRates(TaxRateFileInput),
+    /// Add or change a series numbers are given from.
+    SaveSeries(SaveSeries),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest undo.
@@ -366,6 +393,20 @@ pub enum CommandResult {
     TradeEdited(Created),
     InvestmentSettingsSet(InvestmentSettingsInput),
     AccountInvestingSet(AccountInvestingInput),
+    BusinessSet,
+    ContactCreated(Created),
+    ContactEdited(Created),
+    ContactDeleted(Created),
+    TermsSaved(Created),
+    TermsDeleted(Created),
+    TaxRateSaved(Created),
+    TaxRateDeleted(Created),
+    TaxCodeSaved(Created),
+    TaxCodeDeleted(Created),
+    TaxPackInstalled(TaxPackInstalled),
+    /// How many rates and values the file brought in.
+    TaxRatesImported(Counted),
+    SeriesSaved(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -513,6 +554,22 @@ pub enum Query {
     Performance(PerformanceQuery),
     /// One of the investment reports.
     InvestmentReport(InvestmentReportQuery),
+    /// The business's details, and what it has set up.
+    Business,
+    /// Contacts, by name.
+    Contacts(ContactsQuery),
+    /// One contact.
+    Contact(ContactRef),
+    /// Every way of saying when payment is due.
+    Terms,
+    /// Every tax code and rate, with what each is on a day.
+    TaxCodes(TaxCodesQuery),
+    /// The tax packs Books comes with, and what each can install.
+    TaxPacks,
+    /// What a file of tax rates holds, and what importing it would bring in.
+    PreviewTaxRates(TaxRateFileInput),
+    /// Every series numbers are given from.
+    Series,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -627,6 +684,14 @@ pub enum Answer {
     SecurityPage(Box<SecurityPageView>),
     Performance(PerformanceView),
     InvestmentReport(Box<InvestmentReportView>),
+    Business(Box<BusinessView>),
+    Contacts(ContactsView),
+    Contact(Box<ContactView>),
+    Terms(TermsListView),
+    TaxCodes(TaxCodesView),
+    TaxPacks(TaxPacksView),
+    PreviewTaxRates(Box<TaxRatePreview>),
+    Series(SeriesListView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -6462,4 +6527,805 @@ pub struct SymbolFound {
     /// The currency EODHD gives its prices in, such as `USD` or `GBX`.
     pub currency: String,
     pub isin: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// Business: the business's details, contacts, terms, tax codes and rates, and series
+// ---------------------------------------------------------------------------------------
+
+/// A postal address, as typed. Every part may be empty.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressInput {
+    /// The street lines, one to a line.
+    #[serde(default)]
+    pub lines: String,
+    #[serde(default)]
+    pub postcode: String,
+    #[serde(default)]
+    pub city: String,
+    /// A state, county or province, such as `WA`.
+    #[serde(default)]
+    pub region: String,
+    /// An ISO 3166 country code, such as `US` or `DE`.
+    #[serde(default)]
+    pub country: String,
+}
+
+/// The business's own details, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessDetailsInput {
+    pub name: String,
+    #[serde(default)]
+    pub address: AddressInput,
+    /// The person to ask, as e-invoices name one.
+    #[serde(default)]
+    pub contact: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub website: String,
+    #[serde(default)]
+    pub vat_id: String,
+    #[serde(default)]
+    pub tax_number: String,
+    /// A company registration, such as a commercial register's entry.
+    #[serde(default)]
+    pub registration: String,
+    #[serde(default)]
+    pub sales_tax_permit: String,
+    /// Whether the business charges no VAT under Germany's small-business exemption.
+    #[serde(default)]
+    pub small_business: bool,
+    #[serde(default)]
+    pub iban: String,
+    #[serde(default)]
+    pub bic: String,
+    /// How to pay, in words, for whoever does not pay by IBAN.
+    #[serde(default)]
+    pub payment_words: String,
+    /// The picture set at the head of each invoice: a document's id, or empty for none.
+    #[serde(default)]
+    pub logo: String,
+    /// The language invoices are written in unless a contact says otherwise: `en` or `de`.
+    #[serde(default)]
+    pub language: String,
+    /// The terms contacts have unless they say otherwise: by id, or empty for none.
+    #[serde(default)]
+    pub terms: String,
+    /// The account what customers owe is kept in, in the book's currency: by id or path. A
+    /// path no account has yet is made, as an asset under the account above it. Empty leaves
+    /// the account that has the role as it is.
+    #[serde(default)]
+    pub receivable: String,
+    /// The account what is owed to suppliers is kept in, in the book's currency, as above but
+    /// a liability.
+    #[serde(default)]
+    pub payable: String,
+}
+
+/// The business's details, and what it has set up.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessView {
+    /// Whether the business's details have been given.
+    pub set_up: bool,
+    /// The details as given; `receivable` and `payable` are left empty here.
+    pub details: BusinessDetailsInput,
+    /// The accounts that hold what customers owe, one for each currency.
+    pub receivable: Vec<AccountRef>,
+    /// The accounts that hold what is owed to suppliers, one for each currency.
+    pub payable: Vec<AccountRef>,
+    pub customers: u32,
+    pub suppliers: u32,
+    pub employees: u32,
+    pub tax_codes: u32,
+    /// The languages invoices can be written in, by code.
+    pub languages: Vec<String>,
+}
+
+/// What a contact is to the business.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactRole {
+    Customer,
+    Supplier,
+    Employee,
+}
+
+/// What a contact's documents are sent as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentFormat {
+    /// An ordinary PDF.
+    #[default]
+    Pdf,
+    /// A PDF with the invoice's data inside it: Factur-X, also called ZUGFeRD.
+    FacturX,
+    /// The invoice's data alone, as XRechnung, for German public bodies.
+    Xrechnung,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A contact as typed: anyone the business deals with.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactInput {
+    pub name: String,
+    #[serde(default)]
+    pub customer: bool,
+    #[serde(default)]
+    pub supplier: bool,
+    #[serde(default)]
+    pub employee: bool,
+    /// Their number as a customer. Empty gives them the next in the customers' series.
+    #[serde(default)]
+    pub customer_number: String,
+    #[serde(default)]
+    pub supplier_number: String,
+    #[serde(default)]
+    pub employee_number: String,
+    /// The person to ask.
+    #[serde(default)]
+    pub contact: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub address: AddressInput,
+    /// Where goods go, where that differs.
+    #[serde(default)]
+    pub delivery: AddressInput,
+    #[serde(default)]
+    pub vat_id: String,
+    #[serde(default)]
+    pub tax_number: String,
+    #[serde(default)]
+    pub registration: String,
+    /// Where e-invoices reach them: a scheme, such as `EM` for an email address or `0204` for
+    /// a German public body's Leitweg-ID.
+    #[serde(default)]
+    pub endpoint_scheme: String,
+    #[serde(default)]
+    pub endpoint_id: String,
+    /// The reference they ask for on every invoice, such as a Leitweg-ID.
+    #[serde(default)]
+    pub buyer_reference: String,
+    #[serde(default)]
+    pub iban: String,
+    #[serde(default)]
+    pub bic: String,
+    /// The currency their documents are in, by code. Empty for the book's.
+    #[serde(default)]
+    pub currency: String,
+    /// Their terms, by id. Empty for the business's.
+    #[serde(default)]
+    pub terms: String,
+    /// The tax code their lines take unless a line says otherwise, by id or code. Empty for
+    /// none.
+    #[serde(default)]
+    pub tax_code: String,
+    /// Why a customer is exempt from US sales tax: a reason's code, such as `resale`.
+    #[serde(default)]
+    pub exempt_reason: String,
+    #[serde(default)]
+    pub exempt_certificate: String,
+    /// When the exemption certificate runs out, as `YYYY-MM-DD`, or empty.
+    #[serde(default)]
+    pub exempt_until: String,
+    /// Where their lines are posted unless a line says otherwise: by id or path, or empty.
+    #[serde(default)]
+    pub income_account: String,
+    #[serde(default)]
+    pub expense_account: String,
+    /// For an employee: the company card account their card payments are charged to.
+    #[serde(default)]
+    pub card_account: String,
+    #[serde(default)]
+    pub prices_include_tax: bool,
+    /// A discount on every line, as a percentage such as `2.5`. Empty for none.
+    #[serde(default)]
+    pub discount: String,
+    /// The most they may owe, as an amount in their currency. Empty for no limit.
+    #[serde(default)]
+    pub credit_limit: String,
+    /// The language their documents are written in, `en` or `de`, or empty for the
+    /// business's.
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub document_format: DocumentFormat,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditContact {
+    pub id: String,
+    /// Every detail as it is to be.
+    pub contact: ContactInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactRef {
+    pub id: String,
+}
+
+/// Which contacts to list.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsQuery {
+    /// Only those with this role. Leave out for all.
+    #[serde(default)]
+    #[ts(optional)]
+    pub role: Option<ContactRole>,
+    /// Words each listed contact's name, number, email or city holds.
+    #[serde(default)]
+    pub search: String,
+    /// Whether to list contacts no longer active too.
+    #[serde(default)]
+    pub inactive: bool,
+}
+
+/// One contact in a list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactSummary {
+    pub id: String,
+    pub name: String,
+    pub customer: bool,
+    pub supplier: bool,
+    pub employee: bool,
+    pub customer_number: String,
+    pub supplier_number: String,
+    pub employee_number: String,
+    pub email: String,
+    pub phone: String,
+    pub city: String,
+    pub country: String,
+    pub active: bool,
+}
+
+/// The numbers the next new contact of each role would be given, where a series gives them.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NextNumbers {
+    pub customer: String,
+    pub supplier: String,
+    pub employee: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsView {
+    pub contacts: Vec<ContactSummary>,
+    /// How many contacts there are of each role, active or not, and how many are inactive.
+    pub customers: u32,
+    pub suppliers: u32,
+    pub employees: u32,
+    pub inactive: u32,
+    pub next: NextNumbers,
+}
+
+/// One contact, with everything it names spelled out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactView {
+    pub id: String,
+    /// The contact as stored: numbers given, references by id.
+    pub contact: ContactInput,
+    pub currency: Option<CommodityView>,
+    pub terms: Option<TermsRefView>,
+    pub tax_code: Option<TaxCodeRefView>,
+    pub income_account: Option<AccountRef>,
+    pub expense_account: Option<AccountRef>,
+    pub card_account: Option<AccountRef>,
+    /// Whether nothing names it, so it can be deleted rather than made inactive.
+    pub deletable: bool,
+}
+
+/// The two ways of saying when payment is due.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TermsKindView {
+    /// So many days after the document's date.
+    Days,
+    /// A day of the next month, or of the month after for a date past the cutoff.
+    NextMonth,
+}
+
+/// When payment is due, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TermsInput {
+    pub name: String,
+    pub kind: TermsKindView,
+    /// How many days after the date, or which day of the month.
+    pub due: i32,
+    /// For `next_month`: the last day of a month whose documents fall due the next month.
+    /// Nought or less counts back from the month's end.
+    #[serde(default)]
+    pub cutoff: i32,
+    /// How long an early-payment discount holds: days, or the day of the month. Nought for
+    /// no discount.
+    #[serde(default)]
+    pub discount_days: i32,
+    /// The early-payment discount, as a percentage such as `2`. Empty for none.
+    #[serde(default)]
+    pub discount: String,
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveTerms {
+    /// The terms to change; leave out for new ones.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub terms: TermsInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TermsRef {
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TermsRefView {
+    pub id: String,
+    pub name: String,
+}
+
+/// A set of terms, with an example of what it means.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TermsView {
+    pub id: String,
+    pub terms: TermsInput,
+    /// When a document dated `example_date` would fall due.
+    pub example_date: String,
+    pub example_due: String,
+    /// Until when paying it early would earn the discount, where there is one.
+    pub example_discount: Option<String>,
+    /// Whether the business or any contact has these terms.
+    pub in_use: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TermsListView {
+    pub terms: Vec<TermsView>,
+    /// The business's own terms, by id, where it has some.
+    pub default_terms: Option<String>,
+}
+
+/// What a rate was from one date on, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateValueInput {
+    /// The value being kept or changed; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    /// The day it takes effect, as `YYYY-MM-DD`.
+    pub from: String,
+    /// A percentage, such as `6.5`.
+    pub rate: String,
+    /// Where it came from. Empty for typed.
+    #[serde(default)]
+    pub source: String,
+}
+
+/// One rate an authority charges, as typed: a state's, a city's, a VAT rate.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateInput {
+    /// A short code, such as `WA` or `DE-S`.
+    pub code: String,
+    pub name: String,
+    /// Where tax charged on sales at this rate is kept: an account by id or path. A path no
+    /// account has yet is made, as a liability. Empty to choose later.
+    #[serde(default)]
+    pub sales_account: String,
+    /// Where tax paid on purchases that is reclaimed is kept, made as an asset where new.
+    #[serde(default)]
+    pub purchases_account: String,
+    #[serde(default = "yes")]
+    pub active: bool,
+    /// Its values, each from a date. At least one.
+    pub values: Vec<TaxRateValueInput>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveTaxRate {
+    /// The rate to change; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub rate: TaxRateInput,
+}
+
+/// A tax code or a tax rate, by id.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRef {
+    pub id: String,
+}
+
+/// What a document's line is taxed under, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxCodeInput {
+    /// A short code, such as `SEA` or `DE19`.
+    pub code: String,
+    pub name: String,
+    /// Whether it is offered on sales, and on purchases.
+    #[serde(default = "yes")]
+    pub sales: bool,
+    #[serde(default = "yes")]
+    pub purchases: bool,
+    /// Whether tax paid on purchases is reclaimed, as VAT is, rather than part of their cost,
+    /// as US sales tax is.
+    #[serde(default)]
+    pub recoverable: bool,
+    /// Whether the buyer works the tax out and owes it: reverse charge, use tax.
+    #[serde(default)]
+    pub self_assessed: bool,
+    /// Its category in an e-invoice: `S`, `Z`, `E`, `AE`, `K`, `G` or `O`. Empty where it
+    /// is not VAT.
+    #[serde(default)]
+    pub category: String,
+    /// Why no tax is charged, where none is: a VATEX code, and in words.
+    #[serde(default)]
+    pub exemption_code: String,
+    #[serde(default)]
+    pub exemption_reason: String,
+    /// Whether a discount taken for paying early lowers the tax, as it does under VAT.
+    #[serde(default)]
+    pub discount_lowers: bool,
+    /// What an invoice taxed under it must say, by language code.
+    #[serde(default)]
+    pub notes: BTreeMap<String, String>,
+    #[serde(default = "yes")]
+    pub active: bool,
+    /// The rates it adds up, in order, each by id or code. None charges no tax.
+    #[serde(default)]
+    pub rates: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveTaxCode {
+    /// The code to change; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub code: TaxCodeInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxCodeRefView {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateRefView {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+}
+
+/// A tax code, with what it adds up to on the day asked about.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxCodeView {
+    pub id: String,
+    /// The code as stored, its rates by id.
+    pub code: TaxCodeInput,
+    pub rates: Vec<TaxRateRefView>,
+    /// The pack it came from, such as `us`, or empty for one typed.
+    pub pack: String,
+    /// What it charges on the day, as a percentage: its rates added up. `None` where one of
+    /// them has no value yet on that day.
+    pub rate: Option<String>,
+    /// Whether a contact or an account names it.
+    pub in_use: bool,
+}
+
+/// A tax rate, with its values and what it is on the day asked about.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateView {
+    pub id: String,
+    /// The rate as stored, its values oldest first, its accounts by id.
+    pub rate: TaxRateInput,
+    pub pack: String,
+    pub sales_account: Option<AccountRef>,
+    pub purchases_account: Option<AccountRef>,
+    /// What it is on the day, as a percentage; `None` before its first value.
+    pub today: Option<String>,
+    /// The codes that add it up, by code.
+    pub used_by: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxCodesQuery {
+    /// The day rates are given for. Leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxCodesView {
+    /// The day rates are given for.
+    pub on: String,
+    pub codes: Vec<TaxCodeView>,
+    pub rates: Vec<TaxRateView>,
+}
+
+/// Tax codes and rates to install from a pack.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallTaxPack {
+    /// The pack, such as `us` or `de`.
+    pub pack: String,
+    /// What to install from it: for `us`, states by code, such as `WA`; for `de`, its codes.
+    /// Leave empty for everything it holds.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// Where tax charged on sales is kept: an account by id or path, made as a liability where
+    /// new.
+    pub sales_account: String,
+    /// Where tax paid on purchases that is reclaimed is kept, made as an asset where new. Only
+    /// a pack whose tax is reclaimed needs one.
+    #[serde(default)]
+    pub purchases_account: String,
+    /// Whether each rate keeps its tax in an account of its own, under the one given.
+    #[serde(default)]
+    pub account_per_rate: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxPackInstalled {
+    pub codes: u32,
+    pub rates: u32,
+}
+
+/// Something a pack can install.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxPackChoice {
+    /// A state's code, such as `WA`, or a code such as `DE19`.
+    pub code: String,
+    pub name: String,
+    /// Its rate today, as a percentage, where it has one.
+    pub rate: Option<String>,
+    /// Whether the book already has it.
+    pub installed: bool,
+    /// Where there is no such tax, as in a state without sales tax.
+    pub none: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxPackView {
+    pub id: String,
+    pub name: String,
+    /// When its rates were last checked against their sources, as `YYYY-MM-DD`.
+    pub checked: String,
+    /// Whether tax paid on purchases is reclaimed, so the pack needs an account for it.
+    pub reclaimed: bool,
+    pub choices: Vec<TaxPackChoice>,
+    /// Reasons a customer can be exempt, by code, where the pack has them.
+    pub exemptions: Vec<TaxExemptionView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxExemptionView {
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxPacksView {
+    pub packs: Vec<TaxPackView>,
+}
+
+/// How a file of tax rates gives each rate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RateWritten {
+    /// As a percentage: `10.35` is 10.35%.
+    Percent,
+    /// As a fraction of one: `0.1035` is 10.35%.
+    Fraction,
+}
+
+/// How to read a file of tax rates. Columns count from 0.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateLayoutView {
+    /// A text encoding's label, such as `windows-1252`, or empty to work it out.
+    pub encoding: String,
+    /// What separates the columns: `,`, `;`, a tab or `|`.
+    pub delimiter: String,
+    /// Lines before the first row.
+    pub skip: u32,
+    /// Whether the first row names the columns.
+    pub header: bool,
+    /// Where each rate's code is.
+    pub code: Option<u32>,
+    /// Where its name is, where the file gives one.
+    pub name: Option<u32>,
+    pub rate: Option<u32>,
+    pub written: RateWritten,
+    pub decimal: DecimalMark,
+    /// Where the date each rate takes effect is, where the file gives one.
+    pub from: Option<u32>,
+    pub date_order: DateOrder,
+}
+
+/// A file of tax rates, as the interface read it from the person's disk, and how to read it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRateFileInput {
+    pub file_name: String,
+    /// The file's bytes, in base64.
+    pub content: String,
+    /// How to read it. Leave out to have a layout proposed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub layout: Option<TaxRateLayoutView>,
+    /// The day the rates take effect, for a file that does not say: `YYYY-MM-DD`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    /// The order the person writes dates in, for a file that leaves it open.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usual_date_order: Option<DateOrder>,
+    /// Only these codes from the file, where some are chosen. Leave empty for every line.
+    #[serde(default)]
+    pub only: Vec<String>,
+    /// Where the tax of new rates is kept: an account by id or path. Empty to choose later.
+    #[serde(default)]
+    pub sales_account: String,
+}
+
+/// What a line of a file of tax rates would do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TaxRateChange {
+    /// A rate the book does not have yet.
+    New,
+    /// A new value for a rate the book has.
+    Value,
+    /// The same value the book already has from that day.
+    Same,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRatePreviewLine {
+    /// The line of the file it is on, counting from 1.
+    pub line: u32,
+    pub code: String,
+    pub name: String,
+    /// The rate as a percentage.
+    pub rate: String,
+    pub from: String,
+    pub change: TaxRateChange,
+}
+
+/// What a file of tax rates holds, and what importing it would bring in.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxRatePreview {
+    /// The layout given, or the one proposed.
+    pub layout: TaxRateLayoutView,
+    /// Whether the layout says where the codes and rates are, and when they take effect.
+    pub complete: bool,
+    /// The column names from the header row, or nothing when the file has none.
+    pub header: Vec<String>,
+    /// The first rows, as written.
+    pub rows: Vec<Vec<String>>,
+    /// How many columns the widest row has.
+    pub columns: u32,
+    /// The first of the lines it would bring in.
+    pub lines: Vec<TaxRatePreviewLine>,
+    /// How many lines it would bring in.
+    pub count: u32,
+    /// Lines that would not come in, and why.
+    pub problems: Vec<PriceFileProblem>,
+}
+
+/// What a series numbers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesKind {
+    Invoice,
+    CreditNote,
+    Quote,
+    Voucher,
+    Bill,
+    Customer,
+    Supplier,
+    Employee,
+    Job,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// A series numbers are given from, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesInput {
+    pub kind: SeriesKind,
+    pub name: String,
+    /// How a number is written, such as `INV-{year}-{number:4}`: `{number}` or `{number:4}`
+    /// for the number, padded with noughts to so many digits, and `{year}` or `{yy}` for the
+    /// year.
+    pub pattern: String,
+    /// Whether numbering starts again each year.
+    #[serde(default)]
+    pub yearly: bool,
+    /// The number to start from.
+    #[serde(default = "one")]
+    pub first: u32,
+    /// Whether new numbers of its kind come from it. One series of each kind is.
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSeries {
+    /// The series to change; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub series: SeriesInput,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesView {
+    pub id: String,
+    pub series: SeriesInput,
+    /// The next number it would give, as written.
+    pub next: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesListView {
+    pub series: Vec<SeriesView>,
 }

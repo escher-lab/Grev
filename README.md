@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 5, investments, done.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes and numbering are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -34,7 +34,9 @@ close from EODHD, with a key of your own kept in the system's keychain, and the 
 Central Bank's euro rates. What would be sent, and to whom, is shown before anything is. The
 Reports screen gains six investment reports: a portfolio, the lots, a tax year's realized
 gains as Form 8949 sets them out, a price history, a holding's cost basis trade by trade, and
-performance over every period and year.
+performance over every period and year. As for business, a book can now be set up for one: its
+contacts, its tax codes and the rates they add up, from packs for US sales tax and German VAT or
+typed or read from a file, its terms of payment, and the series its numbers come from.
 
 ## How it is built
 
@@ -48,6 +50,7 @@ performance over every period and year.
 | Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly, and the cache of it all. No native code              |
 | Reading             | `crates/books-reader`    | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
 | Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
+| Business            | `crates/books-business`  | When documents fall due and how their numbers are written, worked out from what it is given. No files, no database   |
 | Domain              | `crates/books-domain`    | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
 
 Three ideas carry the design:
@@ -639,6 +642,58 @@ CSV file as the screen shows it. A period by name, such as this year, ends today
 A security opens its page, and a sale, a trade or a step of a cost basis history opens its day in
 the account's register.
 
+## Business
+
+A book can keep a business as well as a household. The Business screen sets the business up
+first: its name and address, how to reach it, its tax ids, how it is paid, the language of its
+invoices, and the accounts that hold what customers owe it and what it owes suppliers, made where
+the book does not have them yet. Its numbering series are made at the same time: invoices, credit
+notes, quotes, expense vouchers and bills, each written such as `INV-2027-0001` and starting again
+each year, and customers, suppliers, employees and jobs, such as `C-0001`. A series' pattern
+writes the number as `{number}` or `{number:4}`, padded with noughts, and the year as `{year}` or
+`{yy}`; one series of each kind gives new numbers, and another can take its place.
+
+**Contacts.** A contact is anyone the business deals with: a customer, a supplier, an employee,
+or more than one at once, each role with its own number, the next in its series unless one is
+typed. A contact keeps its address and where goods go, its tax ids, the address e-invoices reach
+it at and the reference it asks for, its currency, terms, language and the format its documents
+are sent in, the tax code its lines take, and, for a customer exempt from US sales tax, why and
+its certificate. A contact nothing names can be deleted; any other can be made inactive. The
+Contacts tab finds contacts by their words and role, and keeps both in its address.
+
+**Tax codes and rates.** A rate is what one authority charges, such as Washington's state sales
+tax, Seattle's, or Germany's standard VAT rate, with the values it has had from date to date,
+where each came from, and the accounts its tax is kept in. A tax code is what a document's line is
+taxed under: the rates it adds up, so that Seattle is Washington's rate and the city's, and how
+its tax behaves: offered on sales or purchases, reclaimed on purchases as VAT is or part of their
+cost as US sales tax is, worked out by the buyer under reverse charge, its category in an
+e-invoice, and what an invoice under it must say. A rate that changes is changed once, for every
+code that adds it up, and a code says what it charges on any day.
+
+Two packs come with Books, in `packs/tax/`:
+
+- **United States sales tax:** each state's own rate, as Tax Foundation's table of 1 July 2026
+  gives it, California, Utah and Virginia with their statewide local taxes as that table counts
+  them, from 1 January 2020, with the changes since then that were found and their own sources:
+  Louisiana's in 2025, New Mexico's in 2022 and 2023, South Dakota's in 2023, and the District of
+  Columbia's rise to 7% on 1 October 2027. South Dakota's 2023 cut is set to end in June 2027, and
+  is to be checked before then. Codes for exempt and untaxed sales come with any state.
+- **German VAT,** a small pack for e-invoices: the standard and reduced rates with their values
+  since 2007 and 1983, 16% and 5% in the second half of 2020 among them, and the codes for nought
+  percent, exempt sales, reverse charge given and received, sales to and purchases from other EU
+  countries, exports and the small-business rule, each with the wording an invoice must carry,
+  drafted from the law. It sets out no return's boxes.
+
+Installing a pack asks what to install and where its tax is kept: in one account, or in one for
+each rate. County, city and district rates are typed, or read from a state's published file, whose
+columns are proposed and can be changed; the preview says which lines are new rates, new values or
+no change, and a file read again changes only what changed. Books never looks a rate up.
+
+**Terms.** Terms say when payment is due: so many days after a document's date, or a day of the
+next month, a month later for a document dated after the cutoff, as GnuCash's do, with an
+early-payment discount where there is one. The Settings tab shows what each means for a document
+dated today, beside the business's details and its numbering.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -1098,6 +1153,36 @@ an IRA holding two funds at their average cost, and a share listed in euros, wit
 every working day; with six securities or more, the brokerage's first company splits two for
 one and spins off another, and its second splits one for five, with cash for the fractions,
 and later merges into the first.
+
+The business from a terminal:
+
+```
+cargo run -p books-cli -- business ./my-book --name "Harbor Lane Studio" --city Seattle --region WA --country US --receivable "Assets:Accounts receivable" --payable "Liabilities:Accounts payable"
+cargo run -p books-cli -- business ./my-book
+cargo run -p books-cli -- terms ./my-book --add "Net 30, 2% in 10" --days 30 --discount 2 --discount-days 10
+cargo run -p books-cli -- terms ./my-book --add "10th of next month" --day-of-next-month 10 --cutoff 25
+cargo run -p books-cli -- contact ./my-book --add "Harbor Lane Bakery" --email orders@example.com --terms "Net 30, 2% in 10"
+cargo run -p books-cli -- contact ./my-book --add "Northmill Paper" --roles supplier
+cargo run -p books-cli -- contact ./my-book --edit C-0001 --tax-code SEA
+cargo run -p books-cli -- contacts ./my-book --role customer --search bakery
+cargo run -p books-cli -- tax-pack ./my-book
+cargo run -p books-cli -- tax-pack ./my-book us --states WA,OR --sales-account "Liabilities:Sales tax payable" --per-rate
+cargo run -p books-cli -- tax-pack ./my-book de --sales-account "Liabilities:VAT payable" --purchases-account "Assets:Input VAT"
+cargo run -p books-cli -- tax-rate ./my-book WA-SEA --name Seattle --rate 3.85 --from 2027-01-01 --sales-account "Liabilities:Sales tax payable:WA"
+cargo run -p books-cli -- tax-code ./my-book SEA --name Seattle --rates WA,WA-SEA
+cargo run -p books-cli -- tax-codes ./my-book --on 2027-01-01
+cargo run -p books-cli -- import-tax-rates ./my-book ./local-rates.csv --preview
+cargo run -p books-cli -- series ./my-book
+cargo run -p books-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
+```
+
+`contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
+of its numbers, with `--roles` (customer, supplier, employee, separated by commas), `--number`,
+the address and contact details, `--currency`, `--terms` by name, `--tax-code`, `--exempt` and
+`--certificate` for a customer exempt from sales tax, `--language` and `--format` (pdf, factur-x
+or xrechnung). `tax-pack` with no pack lists what each holds; `--states` names what to install
+from it. `import-tax-rates` takes `--from` for a file that does not say when its rates take effect,
+`--only` to bring in some codes, and `--sales-account` for the new rates' tax.
 
 ### Notes
 

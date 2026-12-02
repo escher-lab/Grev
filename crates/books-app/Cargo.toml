@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 base64 = "0.23"
 blake3 = { workspace = true }
+books-business = { workspace = true }
 books-docs = { workspace = true }
 books-domain = { workspace = true }
 books-import = { workspace = true }

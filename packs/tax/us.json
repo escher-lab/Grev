@@ -1,0 +1,834 @@
+{
+  "format": 1,
+  "id": "us",
+  "name": "United States sales tax",
+  "checked": "2026-12-01",
+  "reclaimed": false,
+  "note": "Each state's own sales tax rate, as Tax Foundation's table of 1 July 2026 gives it, with California, Utah and Virginia including their statewide local taxes, as that table does. Values run from 1 January 2020; the changes since then that were found are given with their own sources: Louisiana in 2025, New Mexico in 2022 and 2023, South Dakota in 2023, and the District of Columbia's rise to 7% scheduled for 1 October 2027. South Dakota's 2023 cut is set to end in June 2027: check it before then. County, city and district rates are not here: they are typed, or read from a state's published file. Books never looks a rate up.",
+  "exemptions": [
+    {
+      "code": "resale",
+      "name": "Resale"
+    },
+    {
+      "code": "government",
+      "name": "Government"
+    },
+    {
+      "code": "nonprofit",
+      "name": "Non-profit organization"
+    },
+    {
+      "code": "manufacturing",
+      "name": "Manufacturing"
+    },
+    {
+      "code": "agriculture",
+      "name": "Agriculture"
+    },
+    {
+      "code": "other",
+      "name": "Other"
+    }
+  ],
+  "none": [
+    {
+      "code": "AK",
+      "name": "Alaska (no state sales tax; local taxes are typed)"
+    },
+    {
+      "code": "DE",
+      "name": "Delaware"
+    },
+    {
+      "code": "MT",
+      "name": "Montana"
+    },
+    {
+      "code": "NH",
+      "name": "New Hampshire"
+    },
+    {
+      "code": "OR",
+      "name": "Oregon"
+    }
+  ],
+  "rates": [
+    {
+      "code": "AL",
+      "name": "Alabama",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "AZ",
+      "name": "Arizona (transaction privilege tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "AR",
+      "name": "Arkansas",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "CA",
+      "name": "California (with the statewide local tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "7.25",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "CO",
+      "name": "Colorado",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "2.9",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "CT",
+      "name": "Connecticut",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.35",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "DC",
+      "name": "District of Columbia",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "DC Office of Tax and Revenue, Notice of Oct. 1, 2026, Tax Changes, https://otr.cfo.dc.gov/release/notice-oct-1-2026-tax-changes"
+        },
+        {
+          "from": "2027-10-01",
+          "rate": "7",
+          "source": "DC Office of Tax and Revenue, Notice of Oct. 1, 2026, Tax Changes, https://otr.cfo.dc.gov/release/notice-oct-1-2026-tax-changes"
+        }
+      ]
+    },
+    {
+      "code": "FL",
+      "name": "Florida",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "GA",
+      "name": "Georgia",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "HI",
+      "name": "Hawaii (general excise tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "ID",
+      "name": "Idaho",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "IL",
+      "name": "Illinois",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.25",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "IN",
+      "name": "Indiana",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "7",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "IA",
+      "name": "Iowa",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "KS",
+      "name": "Kansas",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "KY",
+      "name": "Kentucky",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "LA",
+      "name": "Louisiana",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4.45",
+          "source": "Tax Foundation, State and Local Sales Tax Rates, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates/"
+        },
+        {
+          "from": "2025-01-01",
+          "rate": "5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "ME",
+      "name": "Maine",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MD",
+      "name": "Maryland",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MA",
+      "name": "Massachusetts",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.25",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MI",
+      "name": "Michigan",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MN",
+      "name": "Minnesota",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.875",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MS",
+      "name": "Mississippi",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "7",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "MO",
+      "name": "Missouri",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4.225",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NE",
+      "name": "Nebraska",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NV",
+      "name": "Nevada",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.85",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NJ",
+      "name": "New Jersey",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.625",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NM",
+      "name": "New Mexico (gross receipts tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.125",
+          "source": "New Mexico Taxation and Revenue Department, Tax laws take effect (2022), https://www.tax.newmexico.gov/wp-content/uploads/2022/07/Tax-laws-take-effect.pdf"
+        },
+        {
+          "from": "2022-07-01",
+          "rate": "5",
+          "source": "New Mexico Taxation and Revenue Department, Tax laws take effect (2022), https://www.tax.newmexico.gov/wp-content/uploads/2022/07/Tax-laws-take-effect.pdf"
+        },
+        {
+          "from": "2023-07-01",
+          "rate": "4.875",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NY",
+      "name": "New York",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "NC",
+      "name": "North Carolina",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4.75",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "ND",
+      "name": "North Dakota",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "OH",
+      "name": "Ohio",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.75",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "OK",
+      "name": "Oklahoma",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "PA",
+      "name": "Pennsylvania",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "RI",
+      "name": "Rhode Island",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "7",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "SC",
+      "name": "South Carolina",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "SD",
+      "name": "South Dakota",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        },
+        {
+          "from": "2023-07-01",
+          "rate": "4.2",
+          "source": "South Dakota Department of Revenue, https://dor.sd.gov/individuals/taxes/sales-use-tax/"
+        }
+      ]
+    },
+    {
+      "code": "TN",
+      "name": "Tennessee",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "7",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "TX",
+      "name": "Texas",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.25",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "UT",
+      "name": "Utah (with the statewide local tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.1",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "VT",
+      "name": "Vermont",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "VA",
+      "name": "Virginia (with the statewide local tax)",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5.3",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "WA",
+      "name": "Washington",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6.5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "WV",
+      "name": "West Virginia",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "6",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "WI",
+      "name": "Wisconsin",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "5",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    },
+    {
+      "code": "WY",
+      "name": "Wyoming",
+      "values": [
+        {
+          "from": "2020-01-01",
+          "rate": "4",
+          "source": "Tax Foundation, State and Local Sales Tax Rates as of July 1, 2026, https://taxfoundation.org/data/all/state/2026-sales-tax-rates-midyear/"
+        }
+      ]
+    }
+  ],
+  "codes": [
+    {
+      "code": "AL",
+      "name": "Alabama",
+      "rates": ["AL"]
+    },
+    {
+      "code": "AZ",
+      "name": "Arizona",
+      "rates": ["AZ"]
+    },
+    {
+      "code": "AR",
+      "name": "Arkansas",
+      "rates": ["AR"]
+    },
+    {
+      "code": "CA",
+      "name": "California",
+      "rates": ["CA"]
+    },
+    {
+      "code": "CO",
+      "name": "Colorado",
+      "rates": ["CO"]
+    },
+    {
+      "code": "CT",
+      "name": "Connecticut",
+      "rates": ["CT"]
+    },
+    {
+      "code": "DC",
+      "name": "District of Columbia",
+      "rates": ["DC"]
+    },
+    {
+      "code": "FL",
+      "name": "Florida",
+      "rates": ["FL"]
+    },
+    {
+      "code": "GA",
+      "name": "Georgia",
+      "rates": ["GA"]
+    },
+    {
+      "code": "HI",
+      "name": "Hawaii",
+      "rates": ["HI"]
+    },
+    {
+      "code": "ID",
+      "name": "Idaho",
+      "rates": ["ID"]
+    },
+    {
+      "code": "IL",
+      "name": "Illinois",
+      "rates": ["IL"]
+    },
+    {
+      "code": "IN",
+      "name": "Indiana",
+      "rates": ["IN"]
+    },
+    {
+      "code": "IA",
+      "name": "Iowa",
+      "rates": ["IA"]
+    },
+    {
+      "code": "KS",
+      "name": "Kansas",
+      "rates": ["KS"]
+    },
+    {
+      "code": "KY",
+      "name": "Kentucky",
+      "rates": ["KY"]
+    },
+    {
+      "code": "LA",
+      "name": "Louisiana",
+      "rates": ["LA"]
+    },
+    {
+      "code": "ME",
+      "name": "Maine",
+      "rates": ["ME"]
+    },
+    {
+      "code": "MD",
+      "name": "Maryland",
+      "rates": ["MD"]
+    },
+    {
+      "code": "MA",
+      "name": "Massachusetts",
+      "rates": ["MA"]
+    },
+    {
+      "code": "MI",
+      "name": "Michigan",
+      "rates": ["MI"]
+    },
+    {
+      "code": "MN",
+      "name": "Minnesota",
+      "rates": ["MN"]
+    },
+    {
+      "code": "MS",
+      "name": "Mississippi",
+      "rates": ["MS"]
+    },
+    {
+      "code": "MO",
+      "name": "Missouri",
+      "rates": ["MO"]
+    },
+    {
+      "code": "NE",
+      "name": "Nebraska",
+      "rates": ["NE"]
+    },
+    {
+      "code": "NV",
+      "name": "Nevada",
+      "rates": ["NV"]
+    },
+    {
+      "code": "NJ",
+      "name": "New Jersey",
+      "rates": ["NJ"]
+    },
+    {
+      "code": "NM",
+      "name": "New Mexico",
+      "rates": ["NM"]
+    },
+    {
+      "code": "NY",
+      "name": "New York",
+      "rates": ["NY"]
+    },
+    {
+      "code": "NC",
+      "name": "North Carolina",
+      "rates": ["NC"]
+    },
+    {
+      "code": "ND",
+      "name": "North Dakota",
+      "rates": ["ND"]
+    },
+    {
+      "code": "OH",
+      "name": "Ohio",
+      "rates": ["OH"]
+    },
+    {
+      "code": "OK",
+      "name": "Oklahoma",
+      "rates": ["OK"]
+    },
+    {
+      "code": "PA",
+      "name": "Pennsylvania",
+      "rates": ["PA"]
+    },
+    {
+      "code": "RI",
+      "name": "Rhode Island",
+      "rates": ["RI"]
+    },
+    {
+      "code": "SC",
+      "name": "South Carolina",
+      "rates": ["SC"]
+    },
+    {
+      "code": "SD",
+      "name": "South Dakota",
+      "rates": ["SD"]
+    },
+    {
+      "code": "TN",
+      "name": "Tennessee",
+      "rates": ["TN"]
+    },
+    {
+      "code": "TX",
+      "name": "Texas",
+      "rates": ["TX"]
+    },
+    {
+      "code": "UT",
+      "name": "Utah",
+      "rates": ["UT"]
+    },
+    {
+      "code": "VT",
+      "name": "Vermont",
+      "rates": ["VT"]
+    },
+    {
+      "code": "VA",
+      "name": "Virginia",
+      "rates": ["VA"]
+    },
+    {
+      "code": "WA",
+      "name": "Washington",
+      "rates": ["WA"]
+    },
+    {
+      "code": "WV",
+      "name": "West Virginia",
+      "rates": ["WV"]
+    },
+    {
+      "code": "WI",
+      "name": "Wisconsin",
+      "rates": ["WI"]
+    },
+    {
+      "code": "WY",
+      "name": "Wyoming",
+      "rates": ["WY"]
+    },
+    {
+      "code": "EXEMPT",
+      "name": "Exempt sale",
+      "always": true,
+      "purchases": false,
+      "exemption_reason": "Exempt sale"
+    },
+    {
+      "code": "NT",
+      "name": "Not taxable",
+      "always": true,
+      "exemption_reason": "Not taxable"
+    }
+  ]
+}
