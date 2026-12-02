@@ -4,7 +4,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { TaxCodeView, TaxRateView } from "../../engine";
@@ -24,10 +24,11 @@ export interface TaxSearch {
   on?: string;
 }
 
+/** A whole day as a date box gives it and the address keeps it: year, month and day. */
+const WHOLE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function readTaxSearch(search: Record<string, unknown>): TaxSearch {
-  return typeof search.on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(search.on)
-    ? { on: search.on }
-    : {};
+  return typeof search.on === "string" && WHOLE_DAY.test(search.on) ? { on: search.on } : {};
 }
 
 const route = getRouteApi("/business/tax");
@@ -50,10 +51,12 @@ export function TaxScreen() {
   const navigate = route.useNavigate();
   const business = useBusiness();
   const on = search.on ?? "";
-  // The day as it is being typed. The address follows it a moment later, and a date box
-  // given back its old day in between forgets the digits typed so far, so the box shows this.
-  const [typed, setTyped] = useState(on);
-  useEffect(() => setTyped(on), [on]);
+  // The day as it is being typed, whole, part typed or with a part cleared, kept with the day
+  // the address held as it was typed. The address follows a whole day a moment later, and a
+  // date box given back its old day in between forgets the digits typed so far, so the box
+  // shows what is typed until the address moves on.
+  const [typing, setTyping] = useState<{ from: string; day: string } | null>(null);
+  const typed = typing !== null && typing.from === on ? typing.day : null;
   const tax = useQuery({
     queryKey: keys.taxCodes(on),
     queryFn: () => engine.taxCodes(on === "" ? {} : { on }),
@@ -96,12 +99,19 @@ export function TaxScreen() {
                 <input
                   id="tax-on"
                   type="date"
-                  value={typed === "" ? view.on : typed}
+                  value={typed ?? (on === "" ? view.on : on)}
                   onChange={(event) => {
                     const day = event.target.value;
-                    setTyped(day);
-                    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+                    setTyping({ from: on, day });
+                    if (WHOLE_DAY.test(day)) {
                       navigate({ search: { on: day } });
+                    }
+                  }}
+                  onBlur={() => {
+                    // A day left part typed, or one no calendar has, goes back to the day the
+                    // rates are shown on.
+                    if (typed !== null && !WHOLE_DAY.test(typed)) {
+                      setTyping(null);
                     }
                   }}
                 />

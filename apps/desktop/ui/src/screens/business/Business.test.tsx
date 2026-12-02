@@ -2,7 +2,7 @@
 // business up, its contacts, its tax codes and rates, and its terms and numbering. Every
 // name and figure is made up.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
@@ -252,6 +252,33 @@ describe("tax codes", () => {
     await user.click(drawer.getByRole("button", { name: "Import" }));
     expect(await screen.findByText("Brought in 2 rate values.")).toBeVisible();
     expect(lastOf(dispatched, "importTaxRates")).toMatchObject({ fileName: "local-rates.csv" });
+  });
+
+  it("keep the day the rates are shown on as it is typed, and follow the address", async () => {
+    const { user } = await openBusiness();
+    await user.click(screen.getByRole("link", { name: "Tax codes" }));
+    const day = await screen.findByLabelText("Rates on");
+    const engineDay = (day as HTMLInputElement).value;
+    expect(engineDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // A date box given back its old day before the new address comes forgets the digits
+    // typed so far, so the day typed shows straight away.
+    fireEvent.change(day, { target: { value: "2025-06-30" } });
+    expect(day).toHaveValue("2025-06-30");
+    await waitFor(() => expect(window.location.hash).toContain("on=2025-06-30"));
+    expect(screen.getByLabelText("Rates on")).toHaveValue("2025-06-30");
+
+    // A part cleared stays cleared while the day is typed again, and the day the rates are
+    // shown on comes back when the box is left.
+    fireEvent.change(day, { target: { value: "" } });
+    expect(day).toHaveValue("");
+    fireEvent.blur(day);
+    expect(day).toHaveValue("2025-06-30");
+
+    // The Tax codes tab goes back to the engine's day, and the box goes with the address.
+    await user.click(screen.getByRole("link", { name: "Tax codes" }));
+    await waitFor(() => expect(window.location.hash).not.toContain("on="));
+    expect(screen.getByLabelText("Rates on")).toHaveValue(engineDay);
   });
 });
 
