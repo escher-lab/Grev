@@ -37,7 +37,7 @@ export function readContactsSearch(search: Record<string, unknown>): ContactsSea
   return read;
 }
 
-const route = getRouteApi("/business");
+const route = getRouteApi("/business/contacts");
 
 export function ContactsScreen() {
   const engine = useEngine();

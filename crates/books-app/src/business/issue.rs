@@ -1,0 +1,973 @@
+//! Issuing an invoice or credit note, entering a bill, supplier's credit or expense voucher,
+//! cancelling an invoice, taking a bill back to a draft, and marking a document as sent.
+//!
+//! Issuing is one change set. It writes the transaction and its splits, the tax kept and the
+//! snapshot of both sides first, and the document's own row after them, so that undo, which
+//! replays a change set backwards, frees the transaction before deleting it. A number is one
+//! more than the highest given in its series and year, so undoing an issue gives its number
+//! back, and the next issue takes it again: no gap can arise.
+
+use books_business::{Pattern, share_out};
+use books_domain::{
+    AccountId, AllocationId, Amount, CommodityId, InvoiceId, InvoiceLineId, InvoiceSentId,
+    InvoiceSnapshotId, InvoiceTaxId, Price, ReconcileState, Rounding, Split, SplitId, Transaction,
+    TransactionId,
+};
+use books_store::{
+    AllocationRow, BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
+    InvoiceTaxRow, PartyRow, StoreError, Writer,
+};
+use jiff::Timestamp;
+use serde::Serialize;
+
+use super::invoices::{has_role, kind_of, money, state_of};
+use crate::accounts::AccountIndex;
+use crate::actions::{parse_date, validate};
+use crate::api::{
+    AccountRef, CancelInvoice, CommandResult, CommodityView, Created, ErrorReport, InvoiceKind,
+    InvoiceLink, InvoiceRef, InvoiceSide, InvoiceState, IssueInvoice, IssuePreview, IssuedInvoice,
+    MarkSent, PostingLine,
+};
+use crate::app::{App, Done, commands};
+use crate::error::AppError;
+
+/// Everything issuing a document will write, worked out before anything is.
+pub(crate) struct IssuePlan {
+    /// The document as it will be once issued.
+    pub(crate) invoice: InvoiceRow,
+    pub(crate) transaction: Transaction,
+    pub(crate) taxes: Vec<InvoiceTaxRow>,
+    pub(crate) snapshot: InvoiceSnapshotRow,
+    /// A credit's allocation against what it credits.
+    pub(crate) allocation: Option<AllocationRow>,
+    /// The latest of its series and year, where that is dated after it.
+    pub(crate) dated_before: Option<InvoiceRow>,
+    /// The rate it is posted at, where one is needed.
+    pub(crate) rate: Option<Price>,
+    /// The link to the document a bill was entered from.
+    pub(crate) link: Option<books_domain::DocumentLinkId>,
+}
+
+/// Who one side of a document was, as it is kept with the document.
+#[derive(Serialize)]
+struct SideSnapshot {
+    name: String,
+    lines: String,
+    postcode: String,
+    city: String,
+    region: String,
+    country: String,
+    contact: String,
+    email: String,
+    phone: String,
+    vat_id: String,
+    tax_number: String,
+    registration: String,
+    endpoint_scheme: String,
+    endpoint_id: String,
+    iban: String,
+    bic: String,
+    number: String,
+}
+
+impl SideSnapshot {
+    fn of_business(business: &BusinessRow) -> Self {
+        SideSnapshot {
+            name: business.name.clone(),
+            lines: business.address.lines.clone(),
+            postcode: business.address.postcode.clone(),
+            city: business.address.city.clone(),
+            region: business.address.region.clone(),
+            country: business.address.country.clone(),
+            contact: business.contact.clone(),
+            email: business.email.clone(),
+            phone: business.phone.clone(),
+            vat_id: business.vat_id.clone(),
+            tax_number: business.tax_number.clone(),
+            registration: business.registration.clone(),
+            endpoint_scheme: String::new(),
+            endpoint_id: String::new(),
+            iban: business.iban.clone(),
+            bic: business.bic.clone(),
+            number: String::new(),
+        }
+    }
+
+    fn of_party(party: &PartyRow, role: &str) -> Self {
+        let number = match role {
+            "customer" => party.customer_number.clone(),
+            "supplier" => party.supplier_number.clone(),
+            _ => party.employee_number.clone(),
+        };
+        SideSnapshot {
+            name: party.name.clone(),
+            lines: party.address.lines.clone(),
+            postcode: party.address.postcode.clone(),
+            city: party.address.city.clone(),
+            region: party.address.region.clone(),
+            country: party.address.country.clone(),
+            contact: party.contact.clone(),
+            email: party.email.clone(),
+            phone: party.phone.clone(),
+            vat_id: party.vat_id.clone(),
+            tax_number: party.tax_number.clone(),
+            registration: party.registration.clone(),
+            endpoint_scheme: party.endpoint_scheme.clone(),
+            endpoint_id: party.endpoint_id.clone(),
+            iban: party.iban.clone(),
+            bic: party.bic.clone(),
+            number: number.unwrap_or_default(),
+        }
+    }
+}
+
+/// One part of the transaction being put together: an account, the value in the document's
+/// currency, and a memo.
+struct Posting {
+    account: AccountId,
+    value: i128,
+    memo: String,
+}
+
+/// Adds `value` to the posting to `account`, or a new posting after the others.
+fn post(postings: &mut Vec<Posting>, account: AccountId, value: i128, memo: &str) {
+    match postings
+        .iter_mut()
+        .find(|posting| posting.account == account)
+    {
+        Some(posting) => {
+            posting.value += value;
+            if posting.memo != memo {
+                posting.memo.clear();
+            }
+        }
+        None => postings.push(Posting {
+            account,
+            value,
+            memo: memo.to_owned(),
+        }),
+    }
+}
+
+/// Writes what a plan says, in the order undo needs.
+pub(crate) fn write_issue(
+    writer: &Writer<'_>,
+    plan: &IssuePlan,
+    entered_at: Timestamp,
+) -> Result<(), StoreError> {
+    writer.insert_transaction_with(&plan.transaction, entered_at, plan.invoice.party)?;
+    if let (Some(document), Some(link)) = (plan.invoice.document, plan.link) {
+        writer.link_document(link, document, plan.transaction.id)?;
+    }
+    for tax in &plan.taxes {
+        writer.insert_invoice_tax(plan.invoice.id, tax)?;
+    }
+    writer.insert_invoice_snapshot(&plan.snapshot)?;
+    writer.update_invoice(&plan.invoice)?;
+    if let Some(allocation) = &plan.allocation {
+        writer.insert_allocation(allocation)?;
+    }
+    Ok(())
+}
+
+impl App {
+    /// Works out everything issuing or entering a draft would write, refusing it while
+    /// anything it needs is missing, so that no number goes to a document that cannot be
+    /// posted.
+    pub(crate) fn plan_issue(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        typed_rate: Option<&str>,
+        now: Timestamp,
+    ) -> Result<IssuePlan, AppError> {
+        self.plan_issue_with(invoice, lines, typed_rate, now, None)
+    }
+
+    /// As [`App::plan_issue`], for a contact given rather than read: one made in the same
+    /// change set, not yet written.
+    pub(crate) fn plan_issue_with(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        typed_rate: Option<&str>,
+        now: Timestamp,
+        given: Option<&PartyRow>,
+    ) -> Result<IssuePlan, AppError> {
+        let kind = kind_of(invoice)?;
+        let read = self.store.read();
+        let business = read.business()?.ok_or(AppError::BusinessNotSetUp)?;
+        if lines.is_empty() {
+            return Err(AppError::InvoiceNoLines);
+        }
+        let party = match given {
+            Some(party) => party.clone(),
+            None => read
+                .party(invoice.party)?
+                .ok_or_else(|| AppError::ContactNotFound {
+                    reference: invoice.party.to_string(),
+                })?,
+        };
+        if !has_role(&party, kind.role()) {
+            return Err(AppError::InvoiceContact {
+                name: party.name.clone(),
+                role: kind.role(),
+            });
+        }
+        let index = AccountIndex::load(read)?;
+        let currency = index.commodity(invoice.currency)?.clone();
+        for (place, line) in lines.iter().enumerate() {
+            if line.account.is_none() {
+                return Err(AppError::InvoiceLine {
+                    line: line_number(place),
+                    why: "account",
+                });
+            }
+        }
+        let worked = self.work_out_document(invoice, lines)?;
+        if let Some((code, date)) = worked.missing {
+            return Err(AppError::TaxNoRate {
+                code,
+                date: date.to_string(),
+            });
+        }
+        for (place, code) in worked.line_codes.iter().enumerate() {
+            let Some(code) = code else { continue };
+            let code = &worked.taxed.codes[*code];
+            let offered = match kind.side() {
+                InvoiceSide::Sales => code.sales,
+                InvoiceSide::Purchases => code.purchases,
+            };
+            if !offered {
+                return Err(AppError::InvoiceLine {
+                    line: line_number(place),
+                    why: "tax_side",
+                });
+            }
+        }
+
+        // What it credits, and the account its total goes to: a credit's is what it credits'.
+        let credited = match invoice.credits {
+            Some(id) => {
+                let credited = read.invoice(id)?.ok_or(AppError::InvoiceCredits)?;
+                if kind.credits() != Some(kind_of(&credited)?)
+                    || state_of(&credited)? != InvoiceState::Issued
+                    || credited.party != invoice.party
+                {
+                    return Err(AppError::InvoiceCredits);
+                }
+                Some(credited)
+            }
+            None => None,
+        };
+        let role = kind.account_role();
+        let owed = match credited.as_ref().and_then(|credited| credited.account) {
+            Some(account) => account,
+            None => read
+                .accounts_with_role(role)?
+                .into_iter()
+                .find(|id| {
+                    index
+                        .get(*id)
+                        .is_some_and(|row| row.account.commodity == invoice.currency)
+                })
+                .ok_or_else(|| AppError::InvoiceAccount {
+                    role,
+                    currency: currency.code.clone(),
+                })?,
+        };
+
+        // Its number: kept, for a bill taken back to a draft and entered again; otherwise one
+        // more than the highest its series has given this year, or the series' first.
+        let series_kind = kind.series();
+        let (series, year, seq, number, dated_before) =
+            match (invoice.series, invoice.year, invoice.seq) {
+                (Some(series), Some(year), Some(seq)) => {
+                    (series, year, seq, invoice.number.clone(), None)
+                }
+                _ => {
+                    let series = read.active_series(series_kind)?.ok_or_else(|| {
+                        AppError::SeriesNotFound {
+                            reference: series_kind.to_owned(),
+                        }
+                    })?;
+                    let pattern = Pattern::parse(&series.pattern)?;
+                    let year = if series.yearly {
+                        i32::from(invoice.date.year())
+                    } else {
+                        0
+                    };
+                    let latest = read.latest_in_series(series.id, year)?;
+                    let first = series.first.max(1);
+                    let seq = latest
+                        .as_ref()
+                        .and_then(|latest| latest.seq)
+                        .map_or(first, |highest| (highest + 1).max(first));
+                    let number =
+                        pattern.format(invoice.date.year(), u64::try_from(seq).unwrap_or(u64::MAX));
+                    let dated_before = latest.filter(|latest| latest.date > invoice.date);
+                    (series.id, year, seq, number, dated_before)
+                }
+            };
+        let due = self.due_of(invoice)?;
+
+        // The postings, in the document's currency, before any is converted.
+        let figures = &worked.figures;
+        let sign = i128::from(kind.owed_sign());
+        let scale = currency.scale;
+        let mut postings: Vec<Posting> = Vec::new();
+        let mut taxes: Vec<InvoiceTaxRow> = Vec::new();
+        // Tax that is part of a purchase's cost goes to its lines, shared by their nets.
+        let mut extra_cost: Vec<i64> = vec![0; lines.len()];
+        let mut line_tax: Vec<i64> = vec![0; lines.len()];
+        for part in &figures.taxes {
+            let code = &worked.taxed.codes[part.code];
+            if code.self_assessed {
+                continue;
+            }
+            let (rate, _) = &worked.taxed.parts[part.code][part.part];
+            let members: Vec<usize> = (0..lines.len())
+                .filter(|place| worked.line_codes[*place] == Some(part.code))
+                .collect();
+            let weights: Vec<i64> = members.iter().map(|place| figures.nets[*place]).collect();
+            let shares = share_out(part.amount, &weights).unwrap_or_default();
+            for (place, share) in members.iter().zip(&shares) {
+                line_tax[*place] += share;
+            }
+            let account = match kind.side() {
+                InvoiceSide::Sales => {
+                    Some(
+                        rate.sales_account
+                            .ok_or_else(|| AppError::TaxAccountRequired {
+                                code: rate.code.clone(),
+                                side: "sales",
+                            })?,
+                    )
+                }
+                InvoiceSide::Purchases if code.recoverable => Some(
+                    rate.purchases_account
+                        .ok_or_else(|| AppError::TaxAccountRequired {
+                            code: rate.code.clone(),
+                            side: "purchases",
+                        })?,
+                ),
+                InvoiceSide::Purchases => {
+                    for (place, share) in members.iter().zip(&shares) {
+                        extra_cost[*place] += share;
+                    }
+                    None
+                }
+            };
+            if let Some(account) = account
+                && part.amount != 0
+            {
+                post(
+                    &mut postings,
+                    account,
+                    -sign * i128::from(part.amount),
+                    &format!("{} {}", rate.code, rate.name),
+                );
+            }
+            taxes.push(InvoiceTaxRow {
+                id: InvoiceTaxId::from_uuid(self.environment.new_uuid()),
+                position: i64::try_from(taxes.len()).unwrap_or(i64::MAX),
+                tax_code: code.id,
+                tax_rate: rate.id,
+                rate: (part.rate.numerator(), part.rate.denominator()),
+                base: part.base,
+                amount: part.amount,
+                account,
+            });
+        }
+        // Tax the buyer works out is owed and reclaimed at once: on both sides.
+        for part in &worked.assessed {
+            let code = &worked.taxed.codes[part.code];
+            let (rate, _) = &worked.taxed.parts[part.code][part.part];
+            let reclaimed = rate
+                .purchases_account
+                .ok_or_else(|| AppError::TaxAccountRequired {
+                    code: rate.code.clone(),
+                    side: "purchases",
+                })?;
+            let owed_tax = rate
+                .sales_account
+                .ok_or_else(|| AppError::TaxAccountRequired {
+                    code: rate.code.clone(),
+                    side: "sales",
+                })?;
+            if part.amount != 0 {
+                let memo = format!("{} {}", rate.code, rate.name);
+                post(
+                    &mut postings,
+                    reclaimed,
+                    -sign * i128::from(part.amount),
+                    &memo,
+                );
+                post(
+                    &mut postings,
+                    owed_tax,
+                    sign * i128::from(part.amount),
+                    &memo,
+                );
+            }
+            taxes.push(InvoiceTaxRow {
+                id: InvoiceTaxId::from_uuid(self.environment.new_uuid()),
+                position: i64::try_from(taxes.len()).unwrap_or(i64::MAX),
+                tax_code: code.id,
+                tax_rate: rate.id,
+                rate: (part.rate.numerator(), part.rate.denominator()),
+                base: part.base,
+                amount: part.amount,
+                account: Some(reclaimed),
+            });
+        }
+        // Each line's net, and its share of tax that is part of its cost, to its account.
+        let mut line_postings: Vec<Posting> = Vec::new();
+        for (place, line) in lines.iter().enumerate() {
+            let account = line.account.expect("checked above");
+            let value = -sign * i128::from(figures.nets[place] + extra_cost[place]);
+            post(&mut line_postings, account, value, &line.description);
+        }
+        // Lines paid by company card are owed to the card, not to the employee.
+        let mut card_total = 0_i128;
+        if kind == InvoiceKind::Voucher {
+            for (place, line) in lines.iter().enumerate() {
+                if line.card {
+                    card_total += i128::from(figures.nets[place] + line_tax[place]);
+                }
+            }
+        }
+        // Rounding goes to the business's rounding account, or else to the largest line.
+        if figures.rounding != 0 {
+            let largest = line_postings
+                .iter()
+                .max_by_key(|posting| posting.value.unsigned_abs())
+                .map(|posting| posting.account);
+            let account = business.rounding_account.or(largest);
+            if let Some(account) = account {
+                post(
+                    &mut line_postings,
+                    account,
+                    -sign * i128::from(figures.rounding),
+                    "",
+                );
+            }
+        }
+        let total = i128::from(figures.total);
+        let mut all: Vec<Posting> = Vec::new();
+        post(&mut all, owed, sign * (total - card_total), "");
+        if card_total != 0 {
+            let card = party.card_account.ok_or_else(|| {
+                let place = lines.iter().position(|line| line.card).unwrap_or(0);
+                AppError::InvoiceLine {
+                    line: line_number(place),
+                    why: "card",
+                }
+            })?;
+            post(&mut all, card, sign * card_total, "");
+        }
+        all.extend(line_postings);
+        all.extend(postings);
+
+        // Each posting in its account's own currency: at one rate, for one other currency.
+        let others: Vec<CommodityId> = {
+            let mut others = Vec::new();
+            for posting in &all {
+                let commodity = index.commodity_of(posting.account)?.id;
+                if commodity != currency.id && !others.contains(&commodity) {
+                    others.push(commodity);
+                }
+            }
+            others
+        };
+        let rate = match others.as_slice() {
+            [] => None,
+            [other] => {
+                let other = index.commodity(*other)?.clone();
+                match typed_rate {
+                    Some(text) if !text.trim().is_empty() => {
+                        Some(Price::parse_decimal(text.trim())?)
+                    }
+                    _ => match invoice.rate {
+                        Some((num, den)) => Some(Price::new(num, den)?),
+                        None => {
+                            let rates = self.rates(&index, &other)?;
+                            Some(
+                                rates
+                                    .rate(currency.id, invoice.date)
+                                    .map(|rate| rate.price)
+                                    .ok_or_else(|| AppError::InvoiceRate {
+                                        from: currency.code.clone(),
+                                        to: other.code.clone(),
+                                        date: invoice.date.to_string(),
+                                    })?,
+                            )
+                        }
+                    },
+                }
+            }
+            [first, second, ..] => {
+                return Err(AppError::InvoiceRate {
+                    from: index.commodity(*first)?.code.clone(),
+                    to: index.commodity(*second)?.code.clone(),
+                    date: invoice.date.to_string(),
+                });
+            }
+        };
+        let mut splits = Vec::with_capacity(all.len());
+        for (place, posting) in all.iter().enumerate() {
+            // The total's part is kept even at nought, so the transaction always has a split.
+            if posting.value == 0 && place > 0 {
+                continue;
+            }
+            let value = Amount::from_minor(
+                i64::try_from(posting.value).map_err(|_| books_business::FiguresError::TooLarge)?,
+            );
+            let commodity = index.commodity_of(posting.account)?;
+            let quantity = if commodity.id == currency.id {
+                value
+            } else {
+                let price = rate.expect("a rate for each other currency");
+                price.value_of(value, scale, commodity.scale, Rounding::HalfAwayFromZero)?
+            };
+            splits.push(Split {
+                id: SplitId::from_uuid(self.environment.new_uuid()),
+                account: posting.account,
+                value,
+                quantity,
+                memo: posting.memo.clone(),
+                action: String::new(),
+                reconcile: ReconcileState::Unreconciled,
+            });
+        }
+        let transaction = Transaction {
+            id: TransactionId::from_uuid(self.environment.new_uuid()),
+            post_date: invoice.date,
+            currency: currency.id,
+            description: party.name.clone(),
+            number: Some(number.clone()),
+            notes: String::new(),
+            splits,
+        };
+        validate(&transaction, &index, &currency)?;
+
+        // A credit is allocated against what it credits, and may not be more than is open.
+        let allocation = match &credited {
+            Some(credited) if figures.total != 0 => {
+                let open = self.open_on(credited)?;
+                let credit = figures.total.abs();
+                if credit > open {
+                    let scale = index.commodity(credited.currency)?.scale;
+                    return Err(AppError::InvoiceCreditExceeds {
+                        number: credited.number.clone(),
+                        credit: money(credit, scale),
+                        open: money(open, scale),
+                    });
+                }
+                let credited_txn = credited.txn.ok_or(AppError::InvoiceCredits)?;
+                let (debit, credit_txn) = if kind.owed_sign() < 0 {
+                    (credited_txn, transaction.id)
+                } else {
+                    (transaction.id, credited_txn)
+                };
+                Some(AllocationRow {
+                    id: AllocationId::from_uuid(self.environment.new_uuid()),
+                    party: invoice.party,
+                    account: owed,
+                    debit,
+                    credit: credit_txn,
+                    amount: credit,
+                    date: invoice.date.max(credited.date),
+                })
+            }
+            _ => None,
+        };
+
+        let (seller, buyer) = match kind.side() {
+            InvoiceSide::Sales => (
+                SideSnapshot::of_business(&business),
+                SideSnapshot::of_party(&party, kind.role()),
+            ),
+            InvoiceSide::Purchases => (
+                SideSnapshot::of_party(&party, kind.role()),
+                SideSnapshot::of_business(&business),
+            ),
+        };
+        let json = |side: &SideSnapshot| {
+            serde_json::to_string(side).map_err(|error| {
+                AppError::Store(StoreError::Corrupt {
+                    what: format!("a document's snapshot could not be written: {error}"),
+                })
+            })
+        };
+        let snapshot = InvoiceSnapshotRow {
+            id: InvoiceSnapshotId::from_uuid(self.environment.new_uuid()),
+            invoice: invoice.id,
+            seller: json(&seller)?,
+            buyer: json(&buyer)?,
+        };
+        let issued = InvoiceRow {
+            state: InvoiceState::Issued.code().to_owned(),
+            account: Some(owed),
+            txn: Some(transaction.id),
+            series: Some(series),
+            year: Some(year),
+            seq: Some(seq),
+            number,
+            due_date: Some(due),
+            net: figures.net,
+            tax: figures.tax,
+            rounding: figures.rounding,
+            total: figures.total,
+            rate: rate.map(|price| (price.numerator(), price.denominator())),
+            issued_at: Some(now),
+            ..invoice.clone()
+        };
+        let link = invoice
+            .document
+            .map(|_| books_domain::DocumentLinkId::from_uuid(self.environment.new_uuid()));
+        Ok(IssuePlan {
+            invoice: issued,
+            transaction,
+            taxes,
+            snapshot,
+            allocation,
+            dated_before,
+            rate,
+            link,
+        })
+    }
+
+    /// Issues an invoice or credit note.
+    pub(crate) fn issue_invoice(&mut self, request: IssueInvoice) -> Result<Done, AppError> {
+        self.post_document(&request, true)
+    }
+
+    /// Enters a bill, a supplier's credit or an expense voucher.
+    pub(crate) fn post_bill(&mut self, request: IssueInvoice) -> Result<Done, AppError> {
+        self.post_document(&request, false)
+    }
+
+    fn post_document(&mut self, request: &IssueInvoice, sales: bool) -> Result<Done, AppError> {
+        let invoice = self.find_invoice(&request.id)?;
+        let kind = kind_of(&invoice)?;
+        if (kind.side() == InvoiceSide::Sales) != sales {
+            return Err(if sales {
+                AppError::InvoiceKindWrong {
+                    wanted: "an invoice or credit note",
+                    kind: "sales",
+                }
+            } else {
+                AppError::InvoiceKindWrong {
+                    wanted: "a bill, a supplier's credit or a voucher",
+                    kind: "purchases",
+                }
+            });
+        }
+        if state_of(&invoice)? != InvoiceState::Draft {
+            return Err(AppError::InvoiceNotDraft {
+                number: invoice.number.clone(),
+            });
+        }
+        let lines = self.store.read().invoice_lines(invoice.id)?;
+        let now = self.environment.now();
+        let plan = self.plan_issue(&invoice, &lines, request.rate.as_deref(), now)?;
+        let detail = self.document_detail(&plan.invoice)?;
+        let command = if sales {
+            commands::INVOICE_ISSUE
+        } else {
+            commands::BILL_POST
+        };
+        let new = self.change(command, &detail);
+        let entered_at = new.stamp.at;
+        let committed = self
+            .store
+            .write(&new, |writer| write_issue(writer, &plan, entered_at))?;
+        let issued = IssuedInvoice {
+            id: plan.invoice.id.to_string(),
+            number: plan.invoice.number.clone(),
+            transaction: plan.transaction.id.to_string(),
+        };
+        let result = if sales {
+            CommandResult::InvoiceIssued(issued)
+        } else {
+            CommandResult::BillPosted(issued)
+        };
+        Ok((result, committed.change_set, committed.tables))
+    }
+
+    /// Cancels an issued invoice: issues a credit note for all of it, allocated against it,
+    /// and marks it cancelled, in one change set.
+    pub(crate) fn cancel_invoice(&mut self, request: CancelInvoice) -> Result<Done, AppError> {
+        let invoice = self.find_invoice(&request.id)?;
+        if kind_of(&invoice)? != InvoiceKind::Invoice {
+            return Err(AppError::InvoiceKindWrong {
+                wanted: "an invoice",
+                kind: "invoice",
+            });
+        }
+        if state_of(&invoice)? != InvoiceState::Issued {
+            return Err(match state_of(&invoice)? {
+                InvoiceState::Draft => AppError::InvoiceNotIssued,
+                _ => AppError::InvoiceCreditExceeds {
+                    number: invoice.number.clone(),
+                    credit: money(invoice.total, self.scale_of(invoice.currency)?),
+                    open: money(0, self.scale_of(invoice.currency)?),
+                },
+            });
+        }
+        let date = match &request.date {
+            Some(text) if !text.trim().is_empty() => parse_date(text)?,
+            _ => self.local_today(),
+        };
+        let read = self.store.read();
+        let lines: Vec<InvoiceLineRow> = read
+            .invoice_lines(invoice.id)?
+            .into_iter()
+            .map(|line| InvoiceLineRow {
+                id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                ..line
+            })
+            .collect();
+        let now = self.environment.now();
+        // Taxed as the invoice was, on its tax point, so that it is undone exactly.
+        let credit = InvoiceRow {
+            id: InvoiceId::from_uuid(self.environment.new_uuid()),
+            kind: InvoiceKind::CreditNote.code().to_owned(),
+            state: InvoiceState::Draft.code().to_owned(),
+            date,
+            supply_date: Some(invoice.supply_date.unwrap_or(invoice.date)),
+            due_date: None,
+            account: None,
+            txn: None,
+            series: None,
+            year: None,
+            seq: None,
+            number: String::new(),
+            their_number: String::new(),
+            notes: String::new(),
+            memo: String::new(),
+            credits: Some(invoice.id),
+            document: None,
+            created_at: now,
+            issued_at: None,
+            ..invoice.clone()
+        };
+        let plan = self.plan_issue(&credit, &lines, None, now)?;
+        let cancelled = InvoiceRow {
+            state: InvoiceState::Cancelled.code().to_owned(),
+            ..invoice.clone()
+        };
+        let detail = self.document_detail(&invoice)?;
+        let new = self.change(commands::INVOICE_CANCEL, &detail);
+        let entered_at = new.stamp.at;
+        let committed = self.store.write(&new, |writer| {
+            writer.insert_invoice(&credit)?;
+            writer.put_invoice_lines(credit.id, &lines)?;
+            write_issue(writer, &plan, entered_at)?;
+            writer.update_invoice(&cancelled)
+        })?;
+        Ok((
+            CommandResult::InvoiceCancelled(IssuedInvoice {
+                id: plan.invoice.id.to_string(),
+                number: plan.invoice.number.clone(),
+                transaction: plan.transaction.id.to_string(),
+            }),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+
+    /// Takes an entered bill, supplier's credit or voucher back to a draft, while nothing is
+    /// allocated to it. It keeps its number, and takes it again when entered.
+    pub(crate) fn reopen_bill(&mut self, request: &InvoiceRef) -> Result<Done, AppError> {
+        let invoice = self.find_invoice(&request.id)?;
+        if kind_of(&invoice)?.side() != InvoiceSide::Purchases {
+            return Err(AppError::InvoiceKindWrong {
+                wanted: "a bill, a supplier's credit or a voucher",
+                kind: "purchases",
+            });
+        }
+        if state_of(&invoice)? != InvoiceState::Issued {
+            return Err(AppError::InvoiceNotIssued);
+        }
+        let (Some(txn), Some(account)) = (invoice.txn, invoice.account) else {
+            return Err(AppError::InvoiceNotIssued);
+        };
+        if self.store.read().allocated_to(txn, account)? != 0 {
+            return Err(AppError::BillAllocated {
+                number: invoice.number.clone(),
+            });
+        }
+        // Entering kept the due date its terms gave; a draft lets its terms say again, and keeps
+        // only a date typed otherwise.
+        let by_terms = self.due_of(&InvoiceRow {
+            due_date: None,
+            ..invoice.clone()
+        })?;
+        let draft = InvoiceRow {
+            state: InvoiceState::Draft.code().to_owned(),
+            account: None,
+            txn: None,
+            rate: None,
+            issued_at: None,
+            due_date: invoice.due_date.filter(|due| *due != by_terms),
+            ..invoice.clone()
+        };
+        let detail = self.document_detail(&invoice)?;
+        let new = self.change(commands::BILL_REOPEN, &detail);
+        // The document lets go of its transaction first, so that it can be deleted; undo puts
+        // the transaction back before the document takes hold of it again.
+        let committed = self.store.write(&new, |writer| {
+            writer.update_invoice(&draft)?;
+            writer.delete_invoice_taxes(invoice.id)?;
+            writer.delete_invoice_snapshot(invoice.id)?;
+            writer.delete_transaction(txn)
+        })?;
+        Ok((
+            CommandResult::BillReopened(Created {
+                id: invoice.id.to_string(),
+            }),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+
+    /// Records that an issued invoice or credit note went out some other way.
+    pub(crate) fn mark_sent(&mut self, request: &MarkSent) -> Result<Done, AppError> {
+        let invoice = self.find_invoice(&request.id)?;
+        if kind_of(&invoice)?.side() != InvoiceSide::Sales {
+            return Err(AppError::InvoiceKindWrong {
+                wanted: "an invoice or credit note",
+                kind: "sales",
+            });
+        }
+        if state_of(&invoice)? == InvoiceState::Draft {
+            return Err(AppError::InvoiceNotIssued);
+        }
+        let row = InvoiceSentRow {
+            id: InvoiceSentId::from_uuid(self.environment.new_uuid()),
+            invoice: invoice.id,
+            sent_at: self.environment.now(),
+            how: "marked".to_owned(),
+            format: String::new(),
+            document: None,
+            note: request.note.trim().to_owned(),
+        };
+        let detail = self.document_detail(&invoice)?;
+        let new = self.change(commands::INVOICE_MARK_SENT, &detail);
+        let committed = self
+            .store
+            .write(&new, |writer| writer.insert_invoice_sent(&row))?;
+        Ok((
+            CommandResult::InvoiceMarkedSent(Created {
+                id: invoice.id.to_string(),
+            }),
+            committed.change_set,
+            committed.tables,
+        ))
+    }
+
+    /// What issuing or entering a draft would do: the number it would take and the transaction
+    /// it would post, or what stops it.
+    pub fn invoice_preview(&self, request: &IssueInvoice) -> Result<IssuePreview, AppError> {
+        let invoice = self.find_invoice(&request.id)?;
+        let kind = kind_of(&invoice)?;
+        let read = self.store.read();
+        let index = AccountIndex::load(read)?;
+        let currency = index.commodity(invoice.currency)?.clone();
+        let lines = read.invoice_lines(invoice.id)?;
+        let now = self.environment.now();
+        let blank = |problem: Option<ErrorReport>| IssuePreview {
+            id: invoice.id.to_string(),
+            kind,
+            number: invoice.number.clone(),
+            date: invoice.date.to_string(),
+            due_date: invoice
+                .due_date
+                .filter(|_| kind.credits().is_none())
+                .map(|due| due.to_string()),
+            total: money(invoice.total, currency.scale),
+            currency: CommodityView::from(&currency),
+            posting: Vec::new(),
+            dated_before: None,
+            rate: None,
+            problem,
+        };
+        if state_of(&invoice)? != InvoiceState::Draft {
+            let error = AppError::InvoiceNotDraft {
+                number: invoice.number.clone(),
+            };
+            return Ok(blank(Some(error.report())));
+        }
+        let plan = match self.plan_issue(&invoice, &lines, request.rate.as_deref(), now) {
+            Ok(plan) => plan,
+            Err(error) => return Ok(blank(Some(error.report()))),
+        };
+        let mut posting = Vec::with_capacity(plan.transaction.splits.len());
+        for split in &plan.transaction.splits {
+            let account: AccountRef = index.account_ref(split.account)?;
+            let commodity = index.commodity_of(split.account)?;
+            posting.push(PostingLine {
+                quantity: (commodity.id != currency.id)
+                    .then(|| split.quantity.to_decimal(commodity.scale)),
+                account,
+                value: split.value.to_decimal(currency.scale),
+                memo: split.memo.clone(),
+            });
+        }
+        let dated_before = match &plan.dated_before {
+            Some(latest) => Some(InvoiceLink {
+                id: latest.id.to_string(),
+                kind: kind_of(latest)?,
+                state: state_of(latest)?,
+                number: latest.number.clone(),
+                date: latest.date.to_string(),
+                total: money(latest.total, index.commodity(latest.currency)?.scale),
+            }),
+            None => None,
+        };
+        Ok(IssuePreview {
+            id: invoice.id.to_string(),
+            kind,
+            number: plan.invoice.number.clone(),
+            date: plan.invoice.date.to_string(),
+            due_date: plan
+                .invoice
+                .due_date
+                .filter(|_| kind.credits().is_none())
+                .map(|due| due.to_string()),
+            total: money(plan.invoice.total, currency.scale),
+            currency: CommodityView::from(&currency),
+            posting,
+            dated_before,
+            rate: plan.rate.map(|price| price.to_decimal(0, 10)),
+            problem: None,
+        })
+    }
+
+    /// What a change set says a document was: its number, or for a draft none, and its contact.
+    fn document_detail(&self, invoice: &InvoiceRow) -> Result<String, AppError> {
+        let name = self
+            .store
+            .read()
+            .party(invoice.party)?
+            .map(|party| party.name)
+            .unwrap_or_default();
+        Ok(if invoice.number.is_empty() {
+            name
+        } else {
+            format!("{}, {name}", invoice.number)
+        })
+    }
+
+    fn scale_of(&self, commodity: CommodityId) -> Result<books_domain::Scale, AppError> {
+        Ok(AccountIndex::load(self.store.read())?
+            .commodity(commodity)?
+            .scale)
+    }
+}
+
+fn line_number(place: usize) -> u32 {
+    u32::try_from(place + 1).unwrap_or(u32::MAX)
+}

@@ -163,8 +163,25 @@ pub enum Command {
     ImportTaxRates(TaxRateFileInput),
     /// Add or change a series numbers are given from.
     SaveSeries(SaveSeries),
+    /// Make a draft document, or change one.
+    SaveInvoice(Box<SaveInvoice>),
+    /// Remove a draft. A document once issued is never deleted.
+    DeleteInvoice(InvoiceRef),
+    /// Issue an invoice or credit note: give it its number and post it.
+    IssueInvoice(IssueInvoice),
+    /// Cancel an issued invoice, by issuing a credit note for all of it.
+    CancelInvoice(CancelInvoice),
+    /// Enter a bill, a supplier's credit or an expense voucher: number it and post it.
+    PostBill(IssueInvoice),
+    /// Take an entered bill back to a draft, while nothing is allocated to it.
+    ReopenBill(InvoiceRef),
+    /// Record that an issued document went out some other way.
+    MarkSent(MarkSent),
     /// Reverse the latest action still in effect.
     Undo,
+    /// Reverse the latest action even where it recorded something going out, which plain
+    /// [`Command::Undo`] refuses with `undo.sent` so that the person can be asked first.
+    UndoConfirmed,
     /// Reverse the latest undo.
     Redo,
 }
@@ -407,6 +424,14 @@ pub enum CommandResult {
     /// How many rates and values the file brought in.
     TaxRatesImported(Counted),
     SeriesSaved(Created),
+    InvoiceSaved(Created),
+    InvoiceDeleted(Created),
+    InvoiceIssued(IssuedInvoice),
+    /// The credit note that cancelled the invoice.
+    InvoiceCancelled(IssuedInvoice),
+    BillPosted(IssuedInvoice),
+    BillReopened(Created),
+    InvoiceMarkedSent(Created),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -435,6 +460,9 @@ pub struct Reversible {
     pub command: String,
     /// What the action was about, in the user's own words: a description, an account name.
     pub detail: String,
+    /// Whether undoing it would take back something that has gone out, such as a document
+    /// marked as sent, so that the person is asked first.
+    pub asks: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -570,6 +598,10 @@ pub enum Query {
     PreviewTaxRates(TaxRateFileInput),
     /// Every series numbers are given from.
     Series,
+    Invoices(InvoicesQuery),
+    Invoice(InvoiceRef),
+    /// What issuing or entering a draft would do.
+    InvoicePreview(IssueInvoice),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -692,6 +724,9 @@ pub enum Answer {
     TaxPacks(TaxPacksView),
     PreviewTaxRates(Box<TaxRatePreview>),
     Series(SeriesListView),
+    Invoices(InvoicesView),
+    Invoice(Box<InvoicePage>),
+    InvoicePreview(Box<IssuePreview>),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -791,6 +826,8 @@ pub struct RegisterRow {
     /// converted on its own date, debits positive. `None` where there was no rate, or nothing
     /// was asked.
     pub converted: Option<String>,
+    /// The posted document that holds the transaction, which then changes only through it.
+    pub held: Option<HeldBy>,
 }
 
 /// Where the money in a register row came from or went.
@@ -847,6 +884,8 @@ pub struct TransactionView {
     /// Whether it was marked as that trade after being typed or brought in: only then can
     /// marking change what it was.
     pub marked: bool,
+    /// The posted document that holds it, which it then changes only through.
+    pub held: Option<HeldBy>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3642,6 +3681,7 @@ impl From<&books_store::ChangeSetRecord> for Reversible {
         Reversible {
             command: set.command.clone(),
             detail: set.detail.clone(),
+            asks: crate::app::commands::ASK_BEFORE_UNDO.contains(&set.command.as_str()),
         }
     }
 }
@@ -5700,6 +5740,9 @@ pub struct DocumentView {
     pub original_present: bool,
     /// The first day it may be deleted, while a keeping period holds it.
     pub kept_until: Option<String>,
+    /// The bill entered from it. The document then stays with the bill: it cannot be sent back
+    /// to review, replaced or deleted.
+    pub bill: Option<InvoiceLink>,
     /// What reading it found.
     pub reading: DocumentReadingView,
 }
@@ -5895,6 +5938,26 @@ pub enum ConfirmAction {
     Enter(EnterDraft),
     /// File it with no transaction.
     File,
+    /// Enter it as a supplier's bill, or a supplier's credit for a credit note, posted at
+    /// once, with the document linked to it and to the supplier.
+    Bill(BillDraft),
+}
+
+/// A document entered as a bill: one line of its total less its tax, taxed under the code
+/// chosen, to the account chosen.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BillDraft {
+    /// The supplier: a contact's id, one of its numbers, or its name. Leave empty to take the
+    /// contact the document names, or to make one by that name.
+    #[serde(default)]
+    pub supplier: String,
+    /// The expense account, by id or path.
+    pub account: String,
+    /// The tax code its tax is under, by id or code. Leave empty where its whole total is the
+    /// cost, as US sales tax paid on a purchase is.
+    #[serde(default)]
+    pub tax_code: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -7328,4 +7391,442 @@ pub struct SeriesView {
 #[serde(rename_all = "camelCase")]
 pub struct SeriesListView {
     pub series: Vec<SeriesView>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Business documents: invoices and credit notes issued, and bills, supplier credits and
+// expense vouchers entered
+// ---------------------------------------------------------------------------------------
+
+/// What a business document is. The business issues invoices and credit notes, and enters
+/// the bills and credits its suppliers send and the expense vouchers its employees hand in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceKind {
+    Invoice,
+    CreditNote,
+    Bill,
+    SupplierCredit,
+    Voucher,
+}
+
+/// Where a document is in its life.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceState {
+    /// Being written: changed freely, numbered and posted only when issued.
+    Draft,
+    /// Issued, or for a bill entered: numbered, posted, and its figures fixed.
+    Issued,
+    /// An invoice credited in full by a credit note.
+    Cancelled,
+}
+
+/// Which documents: those the business issues, or those it enters.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceSide {
+    Sales,
+    Purchases,
+}
+
+/// One line of a document, as typed.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceLineInput {
+    /// In a change, the line this one is. Leave out for a new line.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    /// How many, as decimal text such as `10` or `0.25`; empty for one.
+    #[serde(default)]
+    pub quantity: String,
+    /// The price of one in the document's currency, as decimal text such as `85.50`.
+    #[serde(default)]
+    pub price: String,
+    /// What is counted, such as hour or day; empty for nothing in particular.
+    #[serde(default)]
+    pub unit: String,
+    /// A percentage off before tax, such as `10`; empty for none.
+    #[serde(default)]
+    pub discount: String,
+    /// The income or expense account, by id or path; empty for the contact's own, or the one
+    /// the business's documents usually post to.
+    #[serde(default)]
+    pub account: String,
+    /// The tax code, by id or code; empty for none.
+    #[serde(default)]
+    pub tax_code: String,
+    /// The period of service, as `YYYY-MM-DD`, where the line is for one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub period_from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub period_to: Option<String>,
+    /// A voucher's line paid with the employee's company card.
+    #[serde(default)]
+    pub card: bool,
+}
+
+/// A draft, new or changed. A change replaces the draft's details and lines; lines are matched
+/// by id, so one left out is removed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveInvoice {
+    /// The draft to change; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub kind: InvoiceKind,
+    /// Who it is with: a contact's id, one of its numbers, or its name.
+    pub contact: String,
+    /// The document's date, as `YYYY-MM-DD`; leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub date: Option<String>,
+    /// The date of supply, the tax point, where it is not the document's date.
+    #[serde(default)]
+    #[ts(optional)]
+    pub supply_date: Option<String>,
+    /// When payment is due, where it is not what the terms say.
+    #[serde(default)]
+    #[ts(optional)]
+    pub due_date: Option<String>,
+    /// The currency's code; leave out for the contact's, or the book's.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// Whether prices include tax; leave out for what the contact says.
+    #[serde(default)]
+    #[ts(optional)]
+    pub prices_include_tax: Option<bool>,
+    /// Terms of payment by id or name; leave out for the contact's, or the business's.
+    #[serde(default)]
+    #[ts(optional)]
+    pub terms: Option<String>,
+    /// A bill's number as the supplier wrote it.
+    #[serde(default)]
+    pub their_number: String,
+    /// The buyer's order.
+    #[serde(default)]
+    pub order_ref: String,
+    /// The reference the buyer asks for; leave empty for the contact's.
+    #[serde(default)]
+    pub buyer_ref: String,
+    /// Words printed on the document.
+    #[serde(default)]
+    pub notes: String,
+    /// Words kept beside it, never printed.
+    #[serde(default)]
+    pub memo: String,
+    /// For a credit note, the invoice it credits; for a supplier credit, the bill. By id or
+    /// number. A new one given no lines takes that document's lines. Left out when a draft is
+    /// saved again, it keeps what it credited; empty, it lets go of it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub credits: Option<String>,
+    #[serde(default)]
+    pub lines: Vec<InvoiceLineInput>,
+}
+
+/// A document, by id or by its number.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceRef {
+    pub id: String,
+}
+
+/// Issues an invoice or credit note, or enters a bill, supplier credit or voucher.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueInvoice {
+    pub id: String,
+    /// For a document in another currency than an account it posts to: so much of the
+    /// account's currency for one of the document's, as decimal text. Leave out for the price
+    /// list's rate on its date.
+    #[serde(default)]
+    #[ts(optional)]
+    pub rate: Option<String>,
+}
+
+/// Cancels an issued invoice by issuing a credit note for all of it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelInvoice {
+    pub id: String,
+    /// The credit note's date, as `YYYY-MM-DD`; leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub date: Option<String>,
+}
+
+/// Records that an issued document went out some other way.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkSent {
+    pub id: String,
+    /// How it went, in the person's own words, such as by post.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// A document issued or entered: its number and the transaction it posted.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedInvoice {
+    pub id: String,
+    pub number: String,
+    pub transaction: String,
+}
+
+/// Which documents to list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicesQuery {
+    pub side: InvoiceSide,
+    /// One kind only; leave out for every kind on the side.
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<InvoiceKind>,
+    /// One state only; leave out for every state.
+    #[serde(default)]
+    #[ts(optional)]
+    pub state: Option<InvoiceState>,
+    /// Only those with one contact, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// Words to find in the number, the contact's name or the notes.
+    #[serde(default)]
+    pub search: String,
+}
+
+/// A document in a list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceSummary {
+    pub id: String,
+    pub kind: InvoiceKind,
+    pub state: InvoiceState,
+    /// Its number; empty for a draft, which has none yet.
+    pub number: String,
+    pub their_number: String,
+    pub date: String,
+    /// When payment is due, once issued; never for a credit, which is not owed.
+    pub due_date: Option<String>,
+    pub contact: String,
+    pub contact_name: String,
+    pub currency: CommodityView,
+    /// What it comes to, as decimal text.
+    pub total: String,
+    /// What is still to be paid or credited on it, as decimal text.
+    pub open: String,
+    /// Due before today, and something still open.
+    pub overdue: bool,
+    /// Whether it has gone out.
+    pub sent: bool,
+}
+
+/// The figures a list of documents leads with, in the book's currency. Documents in another
+/// currency are listed but not counted here.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceTiles {
+    /// Still open on everything issued or entered: owed to the business, or owed by it.
+    pub open: String,
+    /// Of that, what is past due, and on how many documents.
+    pub overdue: String,
+    pub overdue_count: u32,
+    /// What was issued or entered this month.
+    pub this_month: String,
+    /// Drafts waiting.
+    pub drafts: u32,
+    /// For purchases: what falls due within seven days.
+    pub due_soon: String,
+    /// For purchases: what is owed to employees for their vouchers.
+    pub to_reimburse: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicesView {
+    pub side: InvoiceSide,
+    pub currency: CommodityView,
+    pub tiles: InvoiceTiles,
+    pub invoices: Vec<InvoiceSummary>,
+}
+
+/// One line of a document, with its amount.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicePageLine {
+    pub id: String,
+    pub description: String,
+    pub quantity: String,
+    pub price: String,
+    pub unit: String,
+    /// The percentage off, as decimal text; empty for none.
+    pub discount: String,
+    pub account: Option<AccountRef>,
+    pub tax_code: Option<InvoiceTaxCodeView>,
+    pub period_from: Option<String>,
+    pub period_to: Option<String>,
+    /// Its amount as typed: with tax where the document's prices include it.
+    pub amount: String,
+    /// Its amount without tax.
+    pub net: String,
+    pub card: bool,
+}
+
+/// A tax code as a document's line names it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceTaxCodeView {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+}
+
+/// The tax one part of a code charges on a document.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicePageTax {
+    pub code: String,
+    pub code_name: String,
+    pub rate_code: String,
+    pub rate_name: String,
+    /// The rate, as a percentage in decimal text.
+    pub rate: String,
+    pub base: String,
+    pub amount: String,
+}
+
+/// Another document this one is tied to: the invoice a credit note credits, or a credit note
+/// of an invoice.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceLink {
+    pub id: String,
+    pub kind: InvoiceKind,
+    pub state: InvoiceState,
+    pub number: String,
+    pub date: String,
+    pub total: String,
+}
+
+/// One time a document went out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceSentView {
+    pub at: String,
+    /// marked or saved.
+    pub how: String,
+    pub format: String,
+    pub note: String,
+}
+
+/// A document, whole.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicePage {
+    pub id: String,
+    pub kind: InvoiceKind,
+    pub state: InvoiceState,
+    /// Its number; empty for a draft not yet given one.
+    pub number: String,
+    pub their_number: String,
+    pub contact: ContactSummary,
+    pub date: String,
+    pub supply_date: Option<String>,
+    /// When payment is due: as kept once issued, or as the terms would make it today. A credit
+    /// has none, since it is not owed.
+    pub due_date: Option<String>,
+    /// The due date typed on the document itself, or `None` where its terms say when. A draft's
+    /// editor shows this, so that saving it never fixes the date its terms worked out.
+    pub due_typed: Option<String>,
+    pub currency: CommodityView,
+    pub prices_include_tax: bool,
+    /// The terms, by id, and their name.
+    pub terms: Option<String>,
+    pub terms_name: String,
+    pub order_ref: String,
+    pub buyer_ref: String,
+    pub notes: String,
+    pub memo: String,
+    pub lines: Vec<InvoicePageLine>,
+    /// For a draft, the tax as it would be worked out now; once issued, as it was then.
+    pub taxes: Vec<InvoicePageTax>,
+    pub net: String,
+    pub tax: String,
+    pub rounding: String,
+    pub total: String,
+    /// What is still open on it, once issued.
+    pub open: String,
+    /// The invoice or bill this credits.
+    pub credits: Option<InvoiceLink>,
+    /// The credit notes or supplier credits of this one.
+    pub credited_by: Vec<InvoiceLink>,
+    /// The transaction it posted, once issued.
+    pub transaction: Option<String>,
+    /// The receivable or payable account it posted to.
+    pub account: Option<AccountRef>,
+    /// The document a bill was entered from.
+    pub document: Option<DocumentSummary>,
+    pub sends: Vec<InvoiceSentView>,
+    pub created_at: String,
+    pub issued_at: Option<String>,
+    /// For a draft: whatever would stop it being issued now, such as a line with no price or
+    /// a rate with no value on its tax point. Empty when it can be.
+    pub problems: Vec<ErrorReport>,
+}
+
+/// One part of the transaction issuing a document would post.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PostingLine {
+    pub account: AccountRef,
+    /// In the document's currency, as decimal text; positive is a debit.
+    pub value: String,
+    /// In the account's own currency, where that differs.
+    pub quantity: Option<String>,
+    pub memo: String,
+}
+
+/// What issuing a draft would do, before it is done.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuePreview {
+    pub id: String,
+    pub kind: InvoiceKind,
+    /// The number it would take.
+    pub number: String,
+    pub date: String,
+    /// When payment will be due; none for a credit.
+    pub due_date: Option<String>,
+    pub total: String,
+    pub currency: CommodityView,
+    /// The transaction it would post.
+    pub posting: Vec<PostingLine>,
+    /// The latest document of its series and year, where that one is dated after this one:
+    /// numbers then run out of date order, which is said, not refused.
+    pub dated_before: Option<InvoiceLink>,
+    /// The rate it would be posted at, for a document in another currency than an account it
+    /// posts to, as decimal text.
+    pub rate: Option<String>,
+    /// What stops it being issued, if anything.
+    pub problem: Option<ErrorReport>,
+}
+
+/// The posted document that holds a transaction: an invoice or credit note issued, or a bill,
+/// supplier's credit or voucher entered. The transaction then changes only through it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldBy {
+    /// The document, by id.
+    pub invoice: String,
+    pub kind: InvoiceKind,
+    pub number: String,
 }

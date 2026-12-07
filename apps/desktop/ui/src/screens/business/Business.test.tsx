@@ -17,11 +17,19 @@ async function openBusiness(options: { business?: boolean } = {}) {
   return { ...fake, user };
 }
 
+/** The Business screen, on its Contacts tab. */
+async function openContacts() {
+  const opened = await openBusiness();
+  await opened.user.click(await screen.findByRole("link", { name: "Contacts" }));
+  expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+  return opened;
+}
+
 const lastOf = (dispatched: { type: string }[], type: string) =>
   [...dispatched].reverse().find((command) => command.type === type);
 
 describe("the business", () => {
-  it("is set up first, with its accounts, before its contacts are shown", async () => {
+  it("is set up first, with its accounts, before its documents are shown", async () => {
     const { user, dispatched } = await openBusiness({ business: false });
 
     expect(await screen.findByRole("heading", { name: "Set up the business" })).toBeVisible();
@@ -46,13 +54,13 @@ describe("the business", () => {
       payable: "Liabilities:Accounts payable",
       language: "en",
     });
-    // Its contacts follow, empty, with what to do next.
-    expect(await screen.findByRole("heading", { name: "No contacts yet" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Add a contact" })).toBeVisible();
+    // Its sales follow, empty, with what to do next.
+    expect(await screen.findByRole("heading", { name: "No invoices yet" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New invoice" })).toBeVisible();
   });
 
   it("lists contacts with their numbers and roles, and finds them by words and role", async () => {
-    const { user } = await openBusiness();
+    const { user } = await openContacts();
 
     const table = within(await screen.findByRole("table", { name: "Contacts" }));
     const bakery = within(table.getByRole("row", { name: /Harbor Lane Bakery/ }));
@@ -93,7 +101,7 @@ describe("the business", () => {
   });
 
   it("adds a contact, offering the next number, and opens one to change it", async () => {
-    const { user, dispatched } = await openBusiness();
+    const { user, dispatched } = await openContacts();
 
     await user.click(await screen.findByRole("button", { name: "Add a contact" }));
     const drawer = within(await screen.findByRole("dialog", { name: "Add a contact" }));
@@ -135,7 +143,7 @@ describe("the business", () => {
   });
 
   it("refuses a contact with no name, and says why in words", async () => {
-    const { user } = await openBusiness();
+    const { user } = await openContacts();
     await user.click(await screen.findByRole("button", { name: "Add a contact" }));
     const drawer = within(await screen.findByRole("dialog", { name: "Add a contact" }));
     await user.type(drawer.getByLabelText("Name"), " ");

@@ -18,6 +18,7 @@ mod business;
 mod changes;
 mod documents;
 mod error;
+mod invoices;
 mod keeping;
 mod originals;
 mod prices;
@@ -43,6 +44,10 @@ pub use documents::{
     WindowEntry,
 };
 pub use error::StoreError;
+pub use invoices::{
+    AllocationRow, Holder, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
+    InvoiceTaxRow,
+};
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
 pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
 pub use prices::{LatestPrice, PriceRow};

@@ -2,16 +2,19 @@
 //
 // Both are ordinary commands to the engine. Every action is recorded as a change set
 // that holds what each row was before and after, so anything can be reversed, and the
-// reversal is itself recorded.
+// reversal is itself recorded. Undoing an action that recorded something going out, such as
+// a document marked as sent, asks first: its number has been seen.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Icon } from "../components/Icon";
-import type { UndoState } from "../engine";
+import { toEngineError, type UndoState } from "../engine";
 import { describeAction, useT } from "../i18n";
 import { keys, useEngine, useProblems } from "./context";
 
 type Direction = "undo" | "redo";
+type Reversal = Direction | "undoConfirmed";
 
 export function UndoRedo({ state }: { state: UndoState | null }) {
   const engine = useEngine();
@@ -19,11 +22,12 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
   const problems = useProblems();
   const t = useT();
   const [announcement, setAnnouncement] = useState("");
+  const [asking, setAsking] = useState(false);
   const undoHint = useId();
   const redoHint = useId();
 
   const run = useMutation({
-    mutationFn: (direction: Direction) => engine.dispatch({ type: direction }),
+    mutationFn: (direction: Reversal) => engine.dispatch({ type: direction }),
     onSuccess: (outcome) => {
       if (outcome.result.type === "undone") {
         setAnnouncement(t("undo.done", { action: describeAction(t, outcome.result) }));
@@ -34,16 +38,32 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
       // well means this window never waits on that announcement.
       void queryClient.invalidateQueries({ queryKey: keys.book });
     },
-    onError: problems.report,
+    onError: (error) => {
+      // The engine asks too, should this window not yet know that the action went out.
+      if (toEngineError(error).code === "undo.sent") {
+        setAsking(true);
+        void queryClient.invalidateQueries({ queryKey: keys.book });
+        return;
+      }
+      problems.report(error);
+    },
   });
 
   const undo = state?.undo ?? null;
   const redo = state?.redo ?? null;
   const busy = run.isPending;
+  /** Reverses, or for an action that went out, asks first. */
+  const request = (direction: Direction) => {
+    if (direction === "undo" && undo?.asks) {
+      setAsking(true);
+    } else {
+      run.mutate(direction);
+    }
+  };
 
   // The keyboard handler is attached once and reads the latest state through this.
-  const latest = useRef({ undo, redo, busy, mutate: run.mutate });
-  latest.current = { undo, redo, busy, mutate: run.mutate };
+  const latest = useRef({ undo, redo, busy, request });
+  latest.current = { undo, redo, busy, request };
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -60,7 +80,7 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
       event.preventDefault();
       const now = latest.current;
       if (!now.busy && now[direction] !== null) {
-        now.mutate(direction);
+        now.request(direction);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -74,7 +94,7 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
         className="bar-button"
         disabled={undo === null || busy}
         aria-describedby={undoHint}
-        onClick={() => run.mutate("undo")}
+        onClick={() => request("undo")}
       >
         <Icon name="undo" />
         {t("undo.label")}
@@ -84,7 +104,7 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
         className="bar-button"
         disabled={redo === null || busy}
         aria-describedby={redoHint}
-        onClick={() => run.mutate("redo")}
+        onClick={() => request("redo")}
       >
         <Icon name="redo" />
         {t("redo.label")}
@@ -100,6 +120,18 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
       <span className="sr-only" role="status">
         {announcement}
       </span>
+      <ConfirmDialog
+        isOpen={asking}
+        title={t("undo.ask.title", { action: undo ? describeAction(t, undo) : "" })}
+        body={t("undo.ask.body")}
+        confirmLabel={t("undo.ask.confirm")}
+        cancelLabel={t("undo.ask.cancel")}
+        onConfirm={() => {
+          setAsking(false);
+          run.mutate("undoConfirmed");
+        }}
+        onCancel={() => setAsking(false)}
+      />
     </div>
   );
 }

@@ -166,6 +166,7 @@ impl App {
         request: &SupersedeDocument,
     ) -> Result<Done, AppError> {
         let old = self.document_row(&request.id)?;
+        self.refuse_kept(old.id)?;
         if old.state == Stored::Superseded {
             return Err(AppError::DocumentSuperseded {
                 title: display_title(&old),

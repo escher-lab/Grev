@@ -99,6 +99,18 @@ pub enum Problem {
         table: String,
         row: String,
     },
+    /// An issued document whose kept figures do not add up, or whose transaction does not
+    /// agree with them.
+    DocumentFiguresDiffer {
+        number: String,
+    },
+    /// A number missing between the first and the last a series gave in a year.
+    NumberMissing {
+        number: String,
+        series: String,
+        year: i32,
+        seq: i64,
+    },
 }
 
 impl Problem {
@@ -124,6 +136,8 @@ impl Problem {
             Problem::PriceSourceUnknown { .. } => "verify.price_source_unknown",
             Problem::PriceNotInCurrency { .. } => "verify.price_not_in_currency",
             Problem::RateNotReduced { .. } => "verify.rate_not_reduced",
+            Problem::DocumentFiguresDiffer { .. } => "verify.document_figures",
+            Problem::NumberMissing { .. } => "verify.number_missing",
         }
     }
 }
@@ -209,6 +223,23 @@ impl fmt::Display for Problem {
                 write!(
                     f,
                     "a rate in `{table}` ({row}) is not kept in its lowest terms"
+                )
+            }
+            Problem::DocumentFiguresDiffer { number } => {
+                write!(
+                    f,
+                    "{number}'s figures do not add up, or its transaction does not agree with them"
+                )
+            }
+            Problem::NumberMissing {
+                number,
+                series,
+                year,
+                seq,
+            } => {
+                write!(
+                    f,
+                    "series {series} gave {number} in {year} but not number {seq} before it"
                 )
             }
         }
@@ -416,6 +447,56 @@ impl Store {
                     table: row.get(0)?,
                     row: row.get(1)?,
                 });
+            }
+        }
+
+        // Every issued document's kept figures add up, and the transaction it posted holds its
+        // total in the account it posted to: a debit for an invoice and a supplier's credit, a
+        // credit for the rest. A voucher's company card takes part of its total elsewhere, so
+        // only its figures are checked.
+        let mut statement = conn.prepare(
+            "SELECT i.number, i.kind, i.net + i.tax + i.rounding = i.total, i.total,
+                    i.txn_id IS NOT NULL AND EXISTS (SELECT 1 FROM txn x WHERE x.id = i.txn_id),
+                    (SELECT COALESCE(SUM(s.quantity), 0) FROM split s
+                      WHERE s.txn_id = i.txn_id AND s.account_id = i.account_id)
+               FROM invoice i
+              WHERE i.state <> 'draft'
+              ORDER BY i.number, i.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let number: String = row.get(0)?;
+            let kind: String = row.get(1)?;
+            let adds_up: bool = row.get(2)?;
+            let total: i64 = row.get(3)?;
+            let posted: bool = row.get(4)?;
+            let held: i64 = row.get(5)?;
+            let sign = if kind == "invoice" || kind == "supplier_credit" {
+                1
+            } else {
+                -1
+            };
+            if !adds_up || !posted || (kind != "voucher" && held != sign * total) {
+                problems.push(Problem::DocumentFiguresDiffer { number });
+            }
+        }
+
+        // No number is missing between the first and the last each series gave in a year.
+        for (series, year, seqs) in self.read().numbers_given()? {
+            for pair in seqs.windows(2) {
+                for missing in pair[0] + 1..pair[1] {
+                    let number: String = conn.query_row(
+                        "SELECT number FROM invoice WHERE series_id = ?1 AND year = ?2 AND seq = ?3",
+                        rusqlite::params![series.to_string(), year, pair[1]],
+                        |row| row.get(0),
+                    )?;
+                    problems.push(Problem::NumberMissing {
+                        number,
+                        series: series.to_string(),
+                        year,
+                        seq: missing,
+                    });
+                }
             }
         }
 

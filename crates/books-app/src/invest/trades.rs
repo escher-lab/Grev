@@ -226,6 +226,7 @@ impl App {
 
     pub(crate) fn edit_trade(&mut self, request: EditTrade) -> Result<Done, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
+        self.refuse_held(id)?;
         let existing = self.stored_transaction(id)?;
         // Only a trade entered as one is entered again; one marked keeps the splits typed.
         entered_mark(self.store.read().trade(id)?, id)?;
@@ -1198,6 +1199,7 @@ impl App {
     /// spin-off or a move. Its splits are left as they are.
     pub(crate) fn mark_trade(&mut self, request: MarkTrade) -> Result<Done, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
+        self.refuse_held(id)?;
         let existing = self.stored_transaction(id)?;
         // A trade entered as one, or a gain joined to its sale, keeps its mark.
         if let Some(mark) = self.store.read().trade(id)?

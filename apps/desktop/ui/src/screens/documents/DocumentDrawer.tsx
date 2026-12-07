@@ -245,6 +245,9 @@ function DocumentForm(props: {
   }
 
   const id = (name: string) => `${ids}-${name}`;
+  // A keeping period, or a bill entered from it, holds the document where it is.
+  const held = view.keptUntil !== null || view.bill !== null;
+  const heldBy = view.bill !== null ? id("bill") : view.keptUntil !== null ? id("kept") : undefined;
   return (
     <>
       <form className="body" id={id("form")} onSubmit={save}>
@@ -283,7 +286,8 @@ function DocumentForm(props: {
                 <button
                   type="button"
                   className="btn"
-                  disabled={busy}
+                  disabled={busy || view.bill !== null}
+                  aria-describedby={view.bill !== null ? id("bill") : undefined}
                   onClick={() => replaceRef.current?.click()}
                 >
                   <Icon name="upload" />
@@ -312,6 +316,21 @@ function DocumentForm(props: {
           <p className="status document-kept" id={id("kept")}>
             <Icon name="history" size={18} />
             {t("document.keptUntil", { date: formatDate(view.keptUntil, locale) })}
+          </p>
+        )}
+        {view.bill !== null && (
+          <p className="status document-kept" id={id("bill")}>
+            <Icon name="document" size={18} />
+            <span>
+              {t("document.bill", { number: view.bill.number })}{" "}
+              <Link
+                to="/business/invoice/$id"
+                params={{ id: view.bill.id }}
+                onClick={props.onClose}
+              >
+                {t("document.bill.open", { number: view.bill.number })}
+              </Link>
+            </span>
           </p>
         )}
 
@@ -460,8 +479,8 @@ function DocumentForm(props: {
           <button
             type="button"
             className="btn"
-            disabled={busy || view.keptUntil !== null}
-            aria-describedby={view.keptUntil !== null ? id("kept") : undefined}
+            disabled={busy || held}
+            aria-describedby={heldBy}
             onClick={() =>
               void run(
                 { type: "returnDocuments", ids: [view.id] },
@@ -477,8 +496,8 @@ function DocumentForm(props: {
         <button
           type="button"
           className="btn"
-          disabled={busy || view.keptUntil !== null}
-          aria-describedby={view.keptUntil !== null ? id("kept") : undefined}
+          disabled={busy || held}
+          aria-describedby={heldBy}
           onClick={() => setDeleting(true)}
         >
           <Icon name="trash" />

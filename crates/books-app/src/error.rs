@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use books_business::{PatternError, TermsError};
+use books_business::{ExactError, FiguresError, PatternError, TermsError};
 use books_domain::{
     AccountError, AmountError, BudgetError, CommodityError, ErrorCode, IdParseError, PeriodError,
     PriceError, RateError, RecurrenceError, TransactionError,
@@ -37,6 +37,10 @@ pub enum AppError {
     Terms(#[from] TermsError),
     #[error(transparent)]
     Pattern(#[from] PatternError),
+    #[error(transparent)]
+    Exact(#[from] ExactError),
+    #[error(transparent)]
+    Figures(#[from] FiguresError),
 
     #[error("a book needs a name")]
     BookNameRequired,
@@ -409,6 +413,90 @@ pub enum AppError {
     SeriesNameRequired,
     #[error("`{reference}` is not a series in this book")]
     SeriesNotFound { reference: String },
+
+    #[error("the business must be set up before it can issue or enter documents")]
+    BusinessNotSetUp,
+    #[error("`{reference}` is not a document in this book")]
+    InvoiceNotFound { reference: String },
+    #[error("{number} has been issued or entered, so it can no longer be changed")]
+    InvoiceNotDraft { number: String },
+    #[error("{number} keeps its number, so it cannot be deleted; enter it again")]
+    InvoiceNumbered { number: String },
+    #[error("this document is still a draft")]
+    InvoiceNotIssued,
+    #[error("a document needs a line before it can be issued or entered")]
+    InvoiceNoLines,
+    #[error("`{name}` is not a {role}, so this document cannot be with them")]
+    InvoiceContact {
+        name: String,
+        /// `customer`, `supplier` or `employee`.
+        role: &'static str,
+    },
+    #[error("there is no {role} account in {currency} for this document to post to")]
+    InvoiceAccount {
+        /// `receivable` or `payable`.
+        role: &'static str,
+        currency: String,
+    },
+    #[error("line {line} cannot be: {}", line_words(why))]
+    InvoiceLine {
+        line: u32,
+        /// What is wrong with it, as a code: price, quantity, discount, account, account_kind,
+        /// tax_side, period, card or figure.
+        why: &'static str,
+    },
+    #[error("only {wanted} can be dealt with that way")]
+    InvoiceKindWrong {
+        /// `an invoice`, `a draft credit note`, `a bill, credit or voucher`, for the message;
+        /// the code is in `kind`.
+        wanted: &'static str,
+        kind: &'static str,
+    },
+    #[error("a credit must be of an issued document of the same kind and contact")]
+    InvoiceCredits,
+    #[error("the credit of {credit} is more than the {open} still open on {number}")]
+    InvoiceCreditExceeds {
+        number: String,
+        credit: String,
+        open: String,
+    },
+    #[error("there is no rate from {from} to {to} on {date}, so one must be typed")]
+    InvoiceRate {
+        from: String,
+        to: String,
+        date: String,
+    },
+    #[error("tax code `{code}` has no rate on {date}")]
+    TaxNoRate { code: String, date: String },
+    #[error("tax rate `{code}` has no account for the tax on {side}")]
+    TaxAccountRequired {
+        code: String,
+        /// `sales` or `purchases`.
+        side: &'static str,
+    },
+    #[error("something is allocated to {number}, so it can no longer be reopened")]
+    BillAllocated { number: String },
+    #[error("{number} holds this transaction, so it can only change through the document")]
+    TransactionLocked { kind: String, number: String },
+    #[error("bill {number} was entered from this document, so it stays with it")]
+    InvoiceDocumentKept { number: String },
+    #[error("undoing this takes back {detail}, which has gone out; it must be confirmed")]
+    UndoSent { detail: String },
+}
+
+/// What is wrong with a document's line, in words, for the English message.
+fn line_words(why: &str) -> &'static str {
+    match why {
+        "price" => "it needs a price, nought or more",
+        "quantity" => "its quantity cannot be read",
+        "discount" => "its discount must be between nought and a hundred percent",
+        "account" => "it needs an account to post to",
+        "account_kind" => "its account must be an income or expense account",
+        "tax_side" => "its tax code is not offered on this side",
+        "period" => "its period of service must end after it starts",
+        "card" => "it was paid by company card, and the employee has no card account",
+        _ => "it has a figure out of range",
+    }
 }
 
 /// What a trade lacks, in words, for the English message.
@@ -575,6 +663,27 @@ impl ErrorCode for AppError {
             AppError::Rate(error) => error.code(),
             AppError::Terms(error) => error.code(),
             AppError::Pattern(error) => error.code(),
+            AppError::Exact(error) => error.code(),
+            AppError::Figures(_) => "invoice.too_large",
+            AppError::BusinessNotSetUp => "business.not_set_up",
+            AppError::InvoiceNotFound { .. } => "invoice.not_found",
+            AppError::InvoiceNotDraft { .. } => "invoice.not_draft",
+            AppError::InvoiceNumbered { .. } => "invoice.numbered",
+            AppError::InvoiceNotIssued => "invoice.not_issued",
+            AppError::InvoiceNoLines => "invoice.no_lines",
+            AppError::InvoiceContact { .. } => "invoice.contact",
+            AppError::InvoiceAccount { .. } => "invoice.account",
+            AppError::InvoiceLine { .. } => "invoice.line",
+            AppError::InvoiceKindWrong { .. } => "invoice.kind",
+            AppError::InvoiceCredits => "invoice.credits",
+            AppError::InvoiceCreditExceeds { .. } => "invoice.credit_exceeds",
+            AppError::InvoiceRate { .. } => "invoice.rate",
+            AppError::TaxNoRate { .. } => "tax.no_rate",
+            AppError::TaxAccountRequired { .. } => "tax.account_required",
+            AppError::BillAllocated { .. } => "bill.allocated",
+            AppError::TransactionLocked { .. } => "transaction.locked",
+            AppError::InvoiceDocumentKept { .. } => "invoice.document_kept",
+            AppError::UndoSent { .. } => "undo.sent",
             AppError::BusinessAccountKind { .. } => "business.account_kind",
             AppError::BusinessLanguage { .. } => "business.language",
             AppError::BusinessNameRequired => "business.name_required",
@@ -823,6 +932,47 @@ impl AppError {
                 vec![("code", code.clone()), ("uses", uses.to_string())]
             }
             AppError::TaxPackUnknown { pack } => vec![("pack", pack.clone())],
+            AppError::InvoiceNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::InvoiceNotDraft { number }
+            | AppError::InvoiceNumbered { number }
+            | AppError::BillAllocated { number }
+            | AppError::InvoiceDocumentKept { number } => {
+                vec![("number", number.clone())]
+            }
+            AppError::InvoiceContact { name, role } => {
+                vec![("name", name.clone()), ("role", (*role).to_owned())]
+            }
+            AppError::InvoiceAccount { role, currency } => {
+                vec![("role", (*role).to_owned()), ("currency", currency.clone())]
+            }
+            AppError::InvoiceLine { line, why } => {
+                vec![("line", line.to_string()), ("why", (*why).to_owned())]
+            }
+            AppError::InvoiceKindWrong { kind, .. } => vec![("kind", (*kind).to_owned())],
+            AppError::InvoiceCreditExceeds {
+                number,
+                credit,
+                open,
+            } => vec![
+                ("number", number.clone()),
+                ("credit", credit.clone()),
+                ("open", open.clone()),
+            ],
+            AppError::InvoiceRate { from, to, date } => vec![
+                ("from", from.clone()),
+                ("to", to.clone()),
+                ("date", date.clone()),
+            ],
+            AppError::TaxNoRate { code, date } => {
+                vec![("code", code.clone()), ("date", date.clone())]
+            }
+            AppError::TaxAccountRequired { code, side } => {
+                vec![("code", code.clone()), ("side", (*side).to_owned())]
+            }
+            AppError::TransactionLocked { kind, number } => {
+                vec![("kind", kind.clone()), ("number", number.clone())]
+            }
+            AppError::UndoSent { detail } => vec![("detail", detail.clone())],
             AppError::TaxPackChoice { pack, choice } => {
                 vec![("pack", pack.clone()), ("choice", choice.clone())]
             }

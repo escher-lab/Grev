@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes and numbering are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices and bills are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -36,7 +36,11 @@ Reports screen gains six investment reports: a portfolio, the lots, a tax year's
 gains as Form 8949 sets them out, a price history, a holding's cost basis trade by trade, and
 performance over every period and year. As for business, a book can now be set up for one: its
 contacts, its tax codes and the rates they add up, from packs for US sales tax and German VAT or
-typed or read from a file, its terms of payment, and the series its numbers come from.
+typed or read from a file, its terms of payment, and the series its numbers come from. Invoices
+and credit notes are written line by line and issued with the next number, which posts their
+transaction and keeps it as it was issued; an invoice can be credited, or cancelled. Suppliers'
+bills and credits and employees' expense vouchers are entered the same way, and a supplier's
+invoice waiting in Documents can be entered as a bill.
 
 ## How it is built
 
@@ -50,7 +54,7 @@ typed or read from a file, its terms of payment, and the series its numbers come
 | Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly, and the cache of it all. No native code              |
 | Reading             | `crates/books-reader`    | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
 | Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
-| Business            | `crates/books-business`  | When documents fall due and how their numbers are written, worked out from what it is given. No files, no database   |
+| Business            | `crates/books-business`  | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
 | Domain              | `crates/books-domain`    | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
 
 Three ideas carry the design:
@@ -694,6 +698,51 @@ next month, a month later for a document dated after the cutoff, as GnuCash's do
 early-payment discount where there is one. The Settings tab shows what each means for a document
 dated today, beside the business's details and its numbering.
 
+**Invoices and credit notes.** The Sales tab lists them, the latest first, each with its status
+and what is still owed on it, under tiles for what customers owe, what is overdue, what was issued
+this month and the drafts. A new invoice is a draft, written on its own page line by line as the
+register is: a description, a quantity, a price, a discount, the account and the tax code, with
+Enter for the next line. A line's amount is its quantity times its price, less its discount,
+rounded to the cent once, half away from nought. Tax is worked out for each tax code and each rate
+it adds up, on the sum of the lines it covers, and rounded once, as the European standard for
+e-invoices sets out, so that an e-invoice will say exactly what the paper says. Prices can include
+tax; then each code's tax is taken out of its lines, and a cent left over is the document's
+rounding.
+
+Issuing gives a draft the next number in its series and year, and posts one transaction: the
+total the customer owes, each account's share, and each rate's tax. The drawer says beforehand
+which number it will take and what it will post. The customer's and the business's details are
+kept as they were that day, and neither the document nor its transaction can change again: the
+register shows the transaction read only, with a link to its document, though it can still be
+cleared, matched to a statement and reconciled. Numbers are given only on issue, so drafts leave
+no gaps, and undoing an issue gives its number back. An invoice in another of the book's
+currencies posts to a receivable account in that currency, at the price list's rate on its date or
+one typed.
+
+"Credit" writes a draft credit note with the invoice's lines, to change, and "Cancel" issues one
+for all of it and marks the invoice cancelled. Either is set against the invoice when issued, and
+never credits more than is still owed on it. "Mark as sent" records that a document went out some
+other way; undoing that asks first, since its number has left the building.
+
+**Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
+what you owe, what falls due within seven days, what was entered this month and what is to be paid
+back to employees. They are written as invoices are, a bill with the supplier's own number, and
+entered rather than issued. Each line's account takes its amount, with any tax that is not
+reclaimed, as US sales tax is not, added to it; tax that is reclaimed goes to its account, and tax
+the buyer works out, under reverse charge, goes to both sides. A voucher's lines paid with the
+company card are taken from the card's account rather than owed to the employee. An entered bill
+can be taken back to a draft and changed while nothing is set against it. It keeps its number, so
+it is entered again rather than deleted.
+
+A supplier's invoice waiting in Documents can be entered as a bill from its review: the supplier is
+found by name, or made, and the bill is one line of the document's total, with its tax when a tax
+code is chosen. The document then stays with the bill, a draft taken back included: it cannot be
+sent back to review, unlinked, replaced or deleted, its page names the bill, and the bill's page
+links back to it.
+
+`verify` checks that each issued document's figures add up and agree with its transaction, and that
+no number is missing from a series.
+
 ## Speed, measured
 
 On a made-up book of 100,000 transactions, all in one account, on Windows (the optimized
@@ -1164,6 +1213,7 @@ cargo run -p books-cli -- terms ./my-book --add "10th of next month" --day-of-ne
 cargo run -p books-cli -- contact ./my-book --add "Harbor Lane Bakery" --email orders@example.com --terms "Net 30, 2% in 10"
 cargo run -p books-cli -- contact ./my-book --add "Northmill Paper" --roles supplier
 cargo run -p books-cli -- contact ./my-book --edit C-0001 --tax-code SEA
+cargo run -p books-cli -- contact ./my-book --add "Robin Vale" --roles employee --card-account "Liabilities:Company card"
 cargo run -p books-cli -- contacts ./my-book --role customer --search bakery
 cargo run -p books-cli -- tax-pack ./my-book
 cargo run -p books-cli -- tax-pack ./my-book us --states WA,OR --sales-account "Liabilities:Sales tax payable" --per-rate
@@ -1174,15 +1224,38 @@ cargo run -p books-cli -- tax-codes ./my-book --on 2027-01-01
 cargo run -p books-cli -- import-tax-rates ./my-book ./local-rates.csv --preview
 cargo run -p books-cli -- series ./my-book
 cargo run -p books-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
+cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --date 2027-01-15 --line "Design work;10;85;Income:Services;SEA" --issue
+cargo run -p books-cli -- invoice ./my-book --show INV-2027-0001
+cargo run -p books-cli -- invoice ./my-book --mark-sent INV-2027-0001 --note "By email"
+cargo run -p books-cli -- invoices ./my-book --state issued --search bakery
+cargo run -p books-cli -- credit ./my-book INV-2027-0001 --date 2027-01-20
+cargo run -p books-cli -- cancel ./my-book INV-2027-0001
+cargo run -p books-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4471 --date 2027-01-12 --line "Paper stock;10;20;Expenses:Office supplies;" --enter
+cargo run -p books-cli -- bill ./my-book --reopen BILL-2027-0001
+cargo run -p books-cli -- voucher ./my-book --new --for E-001 --date 2027-01-14 --line "Train;1;40;Expenses:Travel;;card" --enter
+cargo run -p books-cli -- invoices ./my-book --purchases
+cargo run -p books-cli -- undo ./my-book --confirm
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
 of its numbers, with `--roles` (customer, supplier, employee, separated by commas), `--number`,
 the address and contact details, `--currency`, `--terms` by name, `--tax-code`, `--exempt` and
-`--certificate` for a customer exempt from sales tax, `--language` and `--format` (pdf, factur-x
-or xrechnung). `tax-pack` with no pack lists what each holds; `--states` names what to install
-from it. `import-tax-rates` takes `--from` for a file that does not say when its rates take effect,
-`--only` to bring in some codes, and `--sales-account` for the new rates' tax.
+`--certificate` for a customer exempt from sales tax, `--language`, `--format` (pdf, factur-x
+or xrechnung), and `--card-account` for an employee's company card. `tax-pack` with no pack lists
+what each holds; `--states` names what to install from it. `import-tax-rates` takes `--from` for a
+file that does not say when its rates take effect, `--only` to bring in some codes, and
+`--sales-account` for the new rates' tax.
+
+`invoice`, `bill` and `voucher` write a draft with `--new`, from `--to`, `--from` or `--for` (a
+contact's name or number) and a `--line` for each line: its description, quantity, price,
+account and tax code, separated by semicolons, with `;card` at the end of a voucher's line paid
+with the company card. `--issue` or `--enter` posts the new draft at once, or the draft whose id it is
+given; `--preview` says what posting a draft would do, `--show` shows a document by its number or
+id, and `--delete` deletes a draft. `--credit-note` writes a credit note, and `bill --credit` a
+supplier's credit. `--prices-include-tax` takes prices as including tax, and `--rate` gives the
+rate for a document in another currency. `credit` writes a credit note of an invoice, or a credit
+of a bill, with its lines, issued at once with `--issue`; `cancel` issues one for all of an
+invoice. `undo` refuses to take back a document marked as sent until it is given `--confirm`.
 
 ### Notes
 

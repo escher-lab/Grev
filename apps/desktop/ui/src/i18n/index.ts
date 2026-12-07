@@ -40,7 +40,10 @@ export function translateOr(
 }
 
 /** Words for a recorded action, such as: Post transaction “Weekly shop”. */
-export function describeAction(t: Translate, action: Reversible): string {
+export function describeAction(
+  t: Translate,
+  action: Pick<Reversible, "command" | "detail">,
+): string {
   const id = `action.${action.command}`;
   // A keeping period's detail is the kind of document, as its code.
   const kind = `keeping.kindsLower.${action.detail}`;

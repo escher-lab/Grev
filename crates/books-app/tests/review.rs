@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AddDocuments, Command, CommandResult, ConfirmAction, ConfirmDocument, ConfirmedFields,
-    DocumentFile, DocumentIds, DocumentKind, DocumentLink, DocumentOrigin, DocumentReviewQuery,
-    DocumentReviewView, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView,
-    EnterDraft, FieldName, FieldSource, LinkSureMatches, NewSplit, PostTransaction, ReviewStatus,
-    TargetId,
+    AddDocuments, BillDraft, BusinessDetailsInput, Command, CommandResult, ConfirmAction,
+    ConfirmDocument, ConfirmedFields, DocumentFile, DocumentIds, DocumentKind, DocumentLink,
+    DocumentOrigin, DocumentReviewQuery, DocumentReviewView, DocumentState, DocumentTargetRef,
+    DocumentsQuery, DocumentsView, EnterDraft, FieldName, FieldSource, LinkSureMatches, NewSplit,
+    PostTransaction, ReviewStatus, TargetId,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_docs::helper::{ReadFiles, Refusal, Request};
@@ -508,6 +508,115 @@ fn an_invoice_is_looked_for_until_after_it_falls_due() {
     let draft = view.draft.unwrap();
     assert_eq!(draft.other.unwrap().path, "Expenses:Utilities");
     assert_eq!(draft.paid_from.unwrap().path, "Assets:Checking");
+}
+
+#[test]
+fn a_suppliers_invoice_is_entered_as_a_bill_that_keeps_it() {
+    let mut app = book();
+    app.dispatch(Command::SetBusinessDetails(BusinessDetailsInput {
+        name: "Harbor Lane Studio (made up)".into(),
+        receivable: "Assets:Accounts receivable".into(),
+        payable: "Liabilities:Accounts payable".into(),
+        ..BusinessDetailsInput::default()
+    }))
+    .unwrap();
+    let invoice = add_pdf(&mut app, "invoice.pdf", INVOICE);
+    let view = review(&app, &invoice);
+    let supplier = value(&view, FieldName::Supplier).unwrap();
+
+    let result = round_trip(
+        &mut app,
+        Command::ConfirmDocument(ConfirmDocument {
+            id: invoice.clone(),
+            fields: as_shown(&view),
+            action: ConfirmAction::Bill(BillDraft {
+                supplier: String::new(),
+                account: "Expenses:Utilities".into(),
+                tax_code: String::new(),
+            }),
+        }),
+    );
+    let CommandResult::DocumentConfirmed(confirmed) = result else {
+        panic!("expected the document confirmed, got {result:?}");
+    };
+    let transaction = confirmed.transaction.unwrap();
+    let entered = app.transaction_view(&transaction).unwrap();
+    // A bill to the supplier the document names, made as a contact, posted at its date.
+    assert_eq!(entered.description, supplier);
+    assert_eq!(entered.date, "2026-10-01");
+    let held = entered.held.unwrap();
+    assert_eq!(held.number, "BILL-2026-0001");
+    let moved: Vec<(&str, &str)> = entered
+        .splits
+        .iter()
+        .map(|split| (split.account_path.as_str(), split.value.as_str()))
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            ("Liabilities:Accounts payable", "-96.40"),
+            ("Expenses:Utilities", "96.40")
+        ]
+    );
+    assert_eq!(entered.documents.len(), 1);
+    let bill = app
+        .invoice_view(&books_app::api::InvoiceRef {
+            id: held.invoice.clone(),
+        })
+        .unwrap();
+    assert_eq!(bill.their_number, "INV-2026-1107");
+    assert_eq!(bill.due_date.as_deref(), Some("2026-10-31"));
+    assert_eq!(
+        bill.document.as_ref().map(|document| document.id.as_str()),
+        Some(invoice.as_str())
+    );
+    // Its one line says who it is from and their number for it.
+    assert_eq!(
+        bill.lines[0].description,
+        format!("{supplier} INV-2026-1107")
+    );
+    assert!(bill.contact.supplier);
+
+    // The document stays with the bill: it cannot be taken off it, or deleted.
+    let unlinked = app.dispatch(Command::UnlinkDocument(DocumentLink {
+        document: invoice.clone(),
+        target: DocumentTargetRef::Transaction(TargetId {
+            id: transaction.clone(),
+        }),
+    }));
+    assert_eq!(unlinked.unwrap_err().code(), "invoice.document_kept");
+    // Nor sent back to review, where it could be entered again.
+    let returned = app.dispatch(Command::ReturnDocuments(DocumentIds {
+        ids: vec![invoice.clone()],
+    }));
+    assert_eq!(returned.unwrap_err().code(), "invoice.document_kept");
+    let deleted = app.dispatch(Command::DeleteDocuments(DocumentIds {
+        ids: vec![invoice.clone()],
+    }));
+    assert_eq!(deleted.unwrap_err().code(), "invoice.document_kept");
+    // The document says which bill keeps it.
+    let kept = app.document_view(&invoice).unwrap().bill.unwrap();
+    assert_eq!(kept.number, "BILL-2026-0001");
+
+    // Taken back to a draft, the bill keeps the document still, filed, so it is not entered
+    // twice; entered again, the bill links it to its new transaction.
+    app.dispatch(Command::ReopenBill(books_app::api::InvoiceRef {
+        id: held.invoice.clone(),
+    }))
+    .unwrap();
+    let reopened = app.document_view(&invoice).unwrap();
+    assert_eq!(reopened.state, DocumentState::Filed);
+    assert!(reopened.bill.is_some());
+    let returned = app.dispatch(Command::ReturnDocuments(DocumentIds {
+        ids: vec![invoice.clone()],
+    }));
+    assert_eq!(returned.unwrap_err().code(), "invoice.document_kept");
+    app.dispatch(Command::PostBill(books_app::api::IssueInvoice {
+        id: held.invoice.clone(),
+        rate: None,
+    }))
+    .unwrap();
+    assert_eq!(app.document_view(&invoice).unwrap().links.len(), 1);
 }
 
 #[test]

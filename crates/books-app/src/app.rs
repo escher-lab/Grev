@@ -151,6 +151,19 @@ pub mod commands {
     pub const TAX_IMPORT_RATES: &str = "tax.import_rates";
     /// The detail is the series' name.
     pub const SERIES_SAVE: &str = "series.save";
+    /// A draft document made or changed, or deleted; the detail is its contact's name.
+    pub const INVOICE_SAVE: &str = "invoice.save";
+    pub const INVOICE_DELETE: &str = "invoice.delete";
+    /// The detail of each is the document's number and its contact's name.
+    pub const INVOICE_ISSUE: &str = "invoice.issue";
+    pub const INVOICE_CANCEL: &str = "invoice.cancel";
+    pub const BILL_POST: &str = "bill.post";
+    pub const BILL_REOPEN: &str = "bill.reopen";
+    pub const INVOICE_MARK_SENT: &str = "invoice.mark_sent";
+
+    /// The actions that record something going out of the building. Undoing one asks first,
+    /// since the number has been seen.
+    pub(crate) const ASK_BEFORE_UNDO: &[&str] = &[INVOICE_MARK_SENT];
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -196,6 +209,7 @@ impl Subject<'_> {
             "terms:",
             "tax:",
             "series:",
+            "invoice:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -474,7 +488,15 @@ impl App {
             Command::InstallTaxPack(request) => self.install_tax_pack(request)?,
             Command::ImportTaxRates(request) => self.import_tax_rates(&request)?,
             Command::SaveSeries(request) => self.save_series(request)?,
+            Command::SaveInvoice(request) => self.save_invoice(*request)?,
+            Command::DeleteInvoice(request) => self.delete_invoice(&request)?,
+            Command::IssueInvoice(request) => self.issue_invoice(request)?,
+            Command::CancelInvoice(request) => self.cancel_invoice(request)?,
+            Command::PostBill(request) => self.post_bill(request)?,
+            Command::ReopenBill(request) => self.reopen_bill(&request)?,
+            Command::MarkSent(request) => self.mark_sent(&request)?,
             Command::Undo => self.undo()?,
+            Command::UndoConfirmed => self.undo_confirmed()?,
             Command::Redo => self.redo()?,
         };
         Ok(Outcome {
@@ -587,6 +609,11 @@ impl App {
                 Answer::PreviewTaxRates(Box::new(self.preview_tax_rates(&request)?))
             }
             Query::Series => Answer::Series(self.series_view()?),
+            Query::Invoices(request) => Answer::Invoices(self.invoices_view(&request)?),
+            Query::Invoice(request) => Answer::Invoice(Box::new(self.invoice_view(&request)?)),
+            Query::InvoicePreview(request) => {
+                Answer::InvoicePreview(Box::new(self.invoice_preview(&request)?))
+            }
         })
     }
 

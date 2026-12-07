@@ -186,6 +186,32 @@ typed_id!(
     /// Identifies a series numbers are given from: invoices, credit notes, customers.
     SeriesId
 );
+typed_id!(
+    /// Identifies a business document: an invoice, a credit note, a bill, a supplier's credit
+    /// or an expense voucher.
+    InvoiceId
+);
+typed_id!(
+    /// Identifies one line of a business document.
+    InvoiceLineId
+);
+typed_id!(
+    /// Identifies the tax one part of a code charged on an issued document.
+    InvoiceTaxId
+);
+typed_id!(
+    /// Identifies the record of who the two sides of a document were when it was issued.
+    InvoiceSnapshotId
+);
+typed_id!(
+    /// Identifies one time a document went out.
+    InvoiceSentId
+);
+typed_id!(
+    /// Identifies two of a contact's items paired for an amount: a credit note and its
+    /// invoice, a payment and what it pays.
+    AllocationId
+);
 
 #[cfg(test)]
 mod tests {

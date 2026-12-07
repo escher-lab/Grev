@@ -259,7 +259,8 @@ fn posting_reports_what_it_did_and_what_a_screen_should_refresh() {
         outcome.undo.undo,
         Some(Reversible {
             command: "transaction.post".into(),
-            detail: "November pay".into()
+            detail: "November pay".into(),
+            asks: false,
         })
     );
     assert_eq!(outcome.undo.redo, None);
@@ -362,10 +363,12 @@ fn undo_and_redo_reverse_the_latest_action_and_say_which() {
     let shop = Reversible {
         command: "transaction.post".into(),
         detail: "Weekly shop".into(),
+        asks: false,
     };
     let pay = Reversible {
         command: "transaction.post".into(),
         detail: "November pay".into(),
+        asks: false,
     };
 
     let undone = app.dispatch(Command::Undo).unwrap();

@@ -1,0 +1,370 @@
+// What the business issues, and what it enters. Sales lists invoices and credit notes, and
+// Purchases bills, suppliers' credits and expense vouchers. Figures first, as tiles: what is
+// owed and overdue, and what came this month. One control strip finds documents by their
+// words, kind and state; the table lists them, and each opens on its own page.
+
+import { useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { useState } from "react";
+import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { Figure } from "../../components/Figure";
+import { Icon } from "../../components/Icon";
+import type {
+  CommodityView,
+  InvoiceKind,
+  InvoiceSide,
+  InvoiceState,
+  InvoiceSummary,
+  InvoicesView,
+} from "../../engine";
+import { readerLocale } from "../../format/amount";
+import { formatDate } from "../../format/entry";
+import { describeError, type MessageId, useT } from "../../i18n";
+import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
+import { BusinessDrawer } from "./BusinessDrawer";
+import { BusinessHead, useBusiness } from "./BusinessHead";
+import { InvoiceStatus, KIND_WORDS, statusOf } from "./InvoiceStatus";
+import { NewInvoiceDrawer } from "./NewInvoiceDrawer";
+import { SetUpCard } from "./parts";
+
+export interface InvoicesSearch {
+  q?: string;
+  kind?: InvoiceKind;
+  state?: InvoiceState;
+}
+
+const KINDS: InvoiceKind[] = ["invoice", "credit_note", "bill", "supplier_credit", "voucher"];
+const STATES: InvoiceState[] = ["draft", "issued", "cancelled"];
+
+export function readInvoicesSearch(search: Record<string, unknown>): InvoicesSearch {
+  const read: InvoicesSearch = {};
+  if (typeof search.q === "string" && search.q.trim() !== "") {
+    read.q = search.q;
+  }
+  if (typeof search.kind === "string" && (KINDS as string[]).includes(search.kind)) {
+    read.kind = search.kind as InvoiceKind;
+  }
+  if (typeof search.state === "string" && (STATES as string[]).includes(search.state)) {
+    read.state = search.state as InvoiceState;
+  }
+  return read;
+}
+
+const salesRoute = getRouteApi("/business");
+const purchasesRoute = getRouteApi("/business/purchases");
+
+export function SalesScreen() {
+  const search = salesRoute.useSearch();
+  const navigate = salesRoute.useNavigate();
+  return (
+    <InvoiceList
+      side="sales"
+      search={search}
+      onSearch={(change) =>
+        navigate({ search: (current) => ({ ...current, ...change }), replace: true })
+      }
+    />
+  );
+}
+
+export function PurchasesScreen() {
+  const search = purchasesRoute.useSearch();
+  const navigate = purchasesRoute.useNavigate();
+  return (
+    <InvoiceList
+      side="purchases"
+      search={search}
+      onSearch={(change) =>
+        navigate({ search: (current) => ({ ...current, ...change }), replace: true })
+      }
+    />
+  );
+}
+
+const SIDE_KINDS: Record<InvoiceSide, InvoiceKind[]> = {
+  sales: ["invoice", "credit_note"],
+  purchases: ["bill", "supplier_credit", "voucher"],
+};
+
+const PLURAL_KINDS: Record<InvoiceKind, MessageId> = {
+  invoice: "invoices.kind.invoice",
+  credit_note: "invoices.kind.credit_note",
+  bill: "invoices.kind.bill",
+  supplier_credit: "invoices.kind.supplier_credit",
+  voucher: "invoices.kind.voucher",
+};
+
+function InvoiceList(props: {
+  side: InvoiceSide;
+  search: InvoicesSearch;
+  onSearch: (change: Partial<InvoicesSearch>) => void;
+}) {
+  const engine = useEngine();
+  const t = useT();
+  const business = useBusiness();
+  const { side, search } = props;
+  const query = {
+    side,
+    kind: search.kind,
+    state: search.state,
+    search: search.q ?? "",
+  };
+  const list = useQuery({
+    queryKey: keys.invoices(side, search.kind ?? "", search.state ?? "", query.search),
+    queryFn: () => engine.invoices(query),
+    // The list stays while another search's answer comes, so the search box is never taken
+    // away from under the person typing in it.
+    placeholderData: (previous) => previous,
+  });
+  const [announcement, announce] = useAnnouncement();
+  const [making, setMaking] = useState<InvoiceKind | null>(null);
+  const [settingUp, setSettingUp] = useState(false);
+  const view = list.data;
+  const setUp = business.data?.setUp;
+  const sales = side === "sales";
+  const newKinds: InvoiceKind[] = sales ? ["invoice"] : ["bill", "voucher"];
+  return (
+    <main className="main">
+      <div className="page business-page">
+        <ProblemBanner />
+        <BusinessHead
+          actions={
+            setUp
+              ? newKinds.map((kind, index) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={index === 0 ? "btn btn-primary" : "btn"}
+                    onClick={() => setMaking(kind)}
+                  >
+                    <Icon name="plus" />
+                    {t(`invoices.new.${kind}` as MessageId)}
+                  </button>
+                ))
+              : undefined
+          }
+        />
+        <p className="register-note" role="status">
+          {announcement}
+        </p>
+        {setUp === false ? (
+          <SetUpCard onSetUp={() => setSettingUp(true)} />
+        ) : list.isError ? (
+          <div className="banner banner-negative" role="alert">
+            <Icon name="error" />
+            <span>{describeError(t, list.error)}</span>
+          </div>
+        ) : !view ? (
+          <p className="sr-only" role="status">
+            {t("app.loading")}
+          </p>
+        ) : (
+          <>
+            <Tiles view={view} />
+            <div className="control-strip">
+              <div className="field invoices-search">
+                <label htmlFor="invoices-search">{t("invoices.search")}</label>
+                <input
+                  id="invoices-search"
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={search.q ?? ""}
+                  onChange={(event) =>
+                    props.onSearch({
+                      q: event.target.value === "" ? undefined : event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <fieldset className="segmented">
+                <legend className="sr-only">{t("invoices.show")}</legend>
+                <button
+                  type="button"
+                  aria-pressed={search.kind === undefined}
+                  onClick={() => props.onSearch({ kind: undefined })}
+                >
+                  {t("invoices.kind.all")}
+                </button>
+                {SIDE_KINDS[side].map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={search.kind === kind}
+                    onClick={() => props.onSearch({ kind })}
+                  >
+                    {t(PLURAL_KINDS[kind])}
+                  </button>
+                ))}
+              </fieldset>
+              <div className="field">
+                <label htmlFor="invoices-state">{t("invoices.state")}</label>
+                <select
+                  id="invoices-state"
+                  value={search.state ?? ""}
+                  onChange={(event) =>
+                    props.onSearch({
+                      state:
+                        event.target.value === ""
+                          ? undefined
+                          : (event.target.value as InvoiceState),
+                    })
+                  }
+                >
+                  <option value="">{t("invoices.state.all")}</option>
+                  <option value="draft">{t("invoices.state.draft")}</option>
+                  <option value="issued">
+                    {t(sales ? "invoices.state.issued" : "invoices.state.entered")}
+                  </option>
+                  {sales && <option value="cancelled">{t("invoices.state.cancelled")}</option>}
+                </select>
+              </div>
+            </div>
+            {view.invoices.length === 0 ? (
+              search.q || search.kind || search.state ? (
+                <p>{t("invoices.none")}</p>
+              ) : (
+                <div className="card pattern-blocks">
+                  <div className="empty">
+                    <h3>{t(sales ? "invoices.empty.sales" : "invoices.empty.purchases")}</h3>
+                    <p>
+                      {t(sales ? "invoices.empty.sales.body" : "invoices.empty.purchases.body")}
+                    </p>
+                  </div>
+                </div>
+              )
+            ) : (
+              <InvoiceTable invoices={view.invoices} side={side} />
+            )}
+          </>
+        )}
+      </div>
+      <NewInvoiceDrawer kind={making} onClose={() => setMaking(null)} onDone={announce} />
+      <BusinessDrawer
+        view={business.data ?? null}
+        isOpen={settingUp}
+        onClose={() => setSettingUp(false)}
+        onDone={announce}
+      />
+    </main>
+  );
+}
+
+function MoneyTile(props: {
+  label: string;
+  amount: string;
+  currency: CommodityView;
+  note?: string;
+}) {
+  return (
+    <div className="tile">
+      <span className="label">{props.label}</span>
+      <span className="value">
+        <Figure amount={props.amount} commodity={props.currency} withSymbol />
+      </span>
+      {props.note && <span className="sub">{props.note}</span>}
+    </div>
+  );
+}
+
+function Tiles(props: { view: InvoicesView }) {
+  const t = useT();
+  const { tiles, currency } = props.view;
+  if (props.view.side === "sales") {
+    return (
+      <div className="tiles tiles-fit">
+        <MoneyTile label={t("invoices.tile.owed")} amount={tiles.open} currency={currency} />
+        <MoneyTile
+          label={t("invoices.tile.overdue")}
+          amount={tiles.overdue}
+          currency={currency}
+          note={t("invoices.tile.overdue.count", { count: tiles.overdueCount })}
+        />
+        <MoneyTile label={t("invoices.tile.issued")} amount={tiles.thisMonth} currency={currency} />
+        <CountTile
+          label={t("invoices.tile.drafts")}
+          count={tiles.drafts}
+          note={t("invoices.tile.drafts.note")}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="tiles tiles-fit">
+      <MoneyTile label={t("invoices.tile.owe")} amount={tiles.open} currency={currency} />
+      <MoneyTile label={t("invoices.tile.dueSoon")} amount={tiles.dueSoon} currency={currency} />
+      <MoneyTile label={t("invoices.tile.entered")} amount={tiles.thisMonth} currency={currency} />
+      <MoneyTile
+        label={t("invoices.tile.reimburse")}
+        amount={tiles.toReimburse}
+        currency={currency}
+      />
+    </div>
+  );
+}
+
+function InvoiceTable(props: { invoices: InvoiceSummary[]; side: InvoiceSide }) {
+  const t = useT();
+  const locale = readerLocale();
+  return (
+    <div className="table-scroll">
+      <table className="table invoices-table">
+        <caption className="sr-only">
+          {t(props.side === "sales" ? "invoices.caption.sales" : "invoices.caption.purchases")}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("invoices.column.number")}</th>
+            <th scope="col">{t("invoices.column.date")}</th>
+            <th scope="col">{t("invoices.column.contact")}</th>
+            <th scope="col">{t("invoices.column.due")}</th>
+            <th scope="col" className="num">
+              {t("invoices.column.total")}
+            </th>
+            <th scope="col" className="num">
+              {t("invoices.column.open")}
+            </th>
+            <th scope="col">{t("invoices.column.status")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.invoices.map((invoice) => (
+            <tr key={invoice.id} className="table-row-h">
+              <td>
+                <Link
+                  to="/business/invoice/$id"
+                  params={{ id: invoice.id }}
+                  className="invoice-number"
+                >
+                  {invoice.number === ""
+                    ? t("invoices.unnumbered", { kind: t(KIND_WORDS[invoice.kind]) })
+                    : invoice.number}
+                </Link>
+                {invoice.kind !== "invoice" && invoice.kind !== "bill" && invoice.number !== "" && (
+                  <span className="invoice-kind">{t(KIND_WORDS[invoice.kind])}</span>
+                )}
+              </td>
+              <td className="invoice-date">{formatDate(invoice.date, locale)}</td>
+              <td className="invoice-contact">{invoice.contactName}</td>
+              <td className="invoice-date">
+                {invoice.dueDate ? formatDate(invoice.dueDate, locale) : ""}
+              </td>
+              <td className="num">
+                <Figure amount={invoice.total} commodity={invoice.currency} />
+              </td>
+              <td className="num">
+                {/* A draft is owed nothing until it is issued. */}
+                {invoice.state !== "draft" && (
+                  <Figure amount={invoice.open} commodity={invoice.currency} />
+                )}
+              </td>
+              <td>
+                <InvoiceStatus status={statusOf(invoice)} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -11,6 +11,9 @@ export function ConfirmDialog(props: {
   cancelLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** How the confirming button looks: red for what destroys or undoes, plain for a step that
+   * only commits, such as saying a document went out. Red unless said. */
+  tone?: "danger" | "commit";
 }) {
   return (
     <ModalOverlay
@@ -29,7 +32,11 @@ export function ConfirmDialog(props: {
           </Heading>
           <p>{props.body}</p>
           <div className="dialog-actions">
-            <button type="button" className="btn btn-danger" onClick={props.onConfirm}>
+            <button
+              type="button"
+              className={props.tone === "commit" ? "btn btn-primary" : "btn btn-danger"}
+              onClick={props.onConfirm}
+            >
               {props.confirmLabel}
             </button>
             {/* The person asked for this dialog; within it, the safe choice takes focus, as

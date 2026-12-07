@@ -1,0 +1,872 @@
+//! Business documents: invoices and credit notes issued, and bills, supplier credits and
+//! expense vouchers entered; their lines, the tax kept when each was issued, who the two sides
+//! were that day, each time one went out; and the allocations that pair a contact's items.
+//!
+//! A document's rows share its subject, `invoice:`, beside the ledger. The transaction it posts
+//! keeps its own subject, since it is the ledger. An allocation belongs to its contact.
+
+use books_domain::{
+    AccountId, AllocationId, CommodityId, Date, DocumentId, InvoiceId, InvoiceLineId,
+    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, PartyId, SeriesId, TaxCodeId, TaxRateId,
+    TermsId, TransactionId,
+};
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Row, params, params_from_iter};
+
+use crate::error::StoreError;
+use crate::queries::{Queries, parse};
+use crate::store::Writer;
+
+/// A business document, as kept.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InvoiceRow {
+    pub id: InvoiceId,
+    /// invoice, credit_note, bill, supplier_credit or voucher.
+    pub kind: String,
+    /// draft, issued or cancelled.
+    pub state: String,
+    pub party: PartyId,
+    pub date: Date,
+    pub supply_date: Option<Date>,
+    pub due_date: Option<Date>,
+    pub currency: CommodityId,
+    pub prices_include_tax: bool,
+    pub terms: Option<TermsId>,
+    /// The receivable or payable account its total was posted to.
+    pub account: Option<AccountId>,
+    pub txn: Option<TransactionId>,
+    pub series: Option<SeriesId>,
+    pub year: Option<i32>,
+    pub seq: Option<i64>,
+    pub number: String,
+    pub their_number: String,
+    pub order_ref: String,
+    pub buyer_ref: String,
+    pub notes: String,
+    pub memo: String,
+    pub credits: Option<InvoiceId>,
+    pub document: Option<DocumentId>,
+    pub net: i64,
+    pub tax: i64,
+    pub rounding: i64,
+    pub total: i64,
+    /// The rate it was posted at, as a fraction, where one was needed.
+    pub rate: Option<(i64, i64)>,
+    pub created_at: Timestamp,
+    pub issued_at: Option<Timestamp>,
+}
+
+/// One line of a document.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InvoiceLineRow {
+    pub id: InvoiceLineId,
+    pub position: i64,
+    pub description: String,
+    /// How many, as a fraction.
+    pub quantity: (i64, i64),
+    /// The price of one, as a fraction of the currency's unit.
+    pub price: (i64, i64),
+    pub unit: String,
+    /// The part off, as a fraction of one.
+    pub discount: (i64, i64),
+    pub account: Option<AccountId>,
+    pub tax_code: Option<TaxCodeId>,
+    pub period_from: Option<Date>,
+    pub period_to: Option<Date>,
+    /// In the currency's smallest units.
+    pub amount: i64,
+    pub card: bool,
+    pub receipt: Option<DocumentId>,
+}
+
+/// The tax one part of a code charged on an issued document.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InvoiceTaxRow {
+    pub id: InvoiceTaxId,
+    pub position: i64,
+    pub tax_code: TaxCodeId,
+    pub tax_rate: TaxRateId,
+    pub rate: (i64, i64),
+    pub base: i64,
+    pub amount: i64,
+    /// Where it was posted; `None` where it became part of a purchase's cost.
+    pub account: Option<AccountId>,
+}
+
+/// Who the two sides of a document were when it was issued, as JSON.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InvoiceSnapshotRow {
+    pub id: InvoiceSnapshotId,
+    pub invoice: InvoiceId,
+    pub seller: String,
+    pub buyer: String,
+}
+
+/// One time a document went out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InvoiceSentRow {
+    pub id: InvoiceSentId,
+    pub invoice: InvoiceId,
+    pub sent_at: Timestamp,
+    /// marked or saved.
+    pub how: String,
+    pub format: String,
+    pub document: Option<DocumentId>,
+    pub note: String,
+}
+
+/// Two of a contact's items in an account, paired for an amount.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AllocationRow {
+    pub id: AllocationId,
+    pub party: PartyId,
+    pub account: AccountId,
+    /// The item that is a debit in the account.
+    pub debit: TransactionId,
+    /// The item that is a credit in it.
+    pub credit: TransactionId,
+    pub amount: i64,
+    pub date: Date,
+}
+
+/// What a document holding a transaction says about it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Holder {
+    pub invoice: InvoiceId,
+    pub kind: String,
+    pub number: String,
+}
+
+const INVOICE_COLUMNS: &str = "id, kind, state, party_id, date, supply_date, due_date, currency_id,
+     prices_include_tax, terms_id, account_id, txn_id, series_id, year, seq, number,
+     their_number, order_ref, buyer_ref, notes, memo, credits_id, document_id, net, tax,
+     rounding, total, rate_num, rate_den, created_at, issued_at";
+
+fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
+    let id: String = row.get(0)?;
+    let party: String = row.get(3)?;
+    let date: String = row.get(4)?;
+    let currency: String = row.get(7)?;
+    let created_at: String = row.get(29)?;
+    let rate_num: Option<i64> = row.get(27)?;
+    let rate_den: Option<i64> = row.get(28)?;
+    Ok(InvoiceRow {
+        id: parse(&id, "document id")?,
+        kind: row.get(1)?,
+        state: row.get(2)?,
+        party: parse(&party, "contact id")?,
+        date: parse(&date, "date")?,
+        supply_date: opt(row.get(5)?, "date")?,
+        due_date: opt(row.get(6)?, "date")?,
+        currency: parse(&currency, "commodity id")?,
+        prices_include_tax: row.get(8)?,
+        terms: opt(row.get(9)?, "terms id")?,
+        account: opt(row.get(10)?, "account id")?,
+        txn: opt(row.get(11)?, "transaction id")?,
+        series: opt(row.get(12)?, "series id")?,
+        year: row.get(13)?,
+        seq: row.get(14)?,
+        number: row.get(15)?,
+        their_number: row.get(16)?,
+        order_ref: row.get(17)?,
+        buyer_ref: row.get(18)?,
+        notes: row.get(19)?,
+        memo: row.get(20)?,
+        credits: opt(row.get(21)?, "document id")?,
+        document: opt(row.get(22)?, "document id")?,
+        net: row.get(23)?,
+        tax: row.get(24)?,
+        rounding: row.get(25)?,
+        total: row.get(26)?,
+        rate: rate_num.zip(rate_den),
+        created_at: parse(&created_at, "time")?,
+        issued_at: opt(row.get(30)?, "time")?,
+    })
+}
+
+const LINE_COLUMNS: &str = "id, position, description, quantity_num, quantity_den, price_num,
+     price_den, unit, discount_num, discount_den, account_id, tax_code_id, period_from,
+     period_to, amount, card, receipt_id";
+
+fn read_line(row: &Row<'_>) -> Result<InvoiceLineRow, StoreError> {
+    let id: String = row.get(0)?;
+    Ok(InvoiceLineRow {
+        id: parse(&id, "line id")?,
+        position: row.get(1)?,
+        description: row.get(2)?,
+        quantity: (row.get(3)?, row.get(4)?),
+        price: (row.get(5)?, row.get(6)?),
+        unit: row.get(7)?,
+        discount: (row.get(8)?, row.get(9)?),
+        account: opt(row.get(10)?, "account id")?,
+        tax_code: opt(row.get(11)?, "tax code id")?,
+        period_from: opt(row.get(12)?, "date")?,
+        period_to: opt(row.get(13)?, "date")?,
+        amount: row.get(14)?,
+        card: row.get(15)?,
+        receipt: opt(row.get(16)?, "document id")?,
+    })
+}
+
+const TAX_COLUMNS: &str =
+    "id, position, tax_code_id, tax_rate_id, rate_num, rate_den, base, amount, account_id";
+
+fn read_tax(row: &Row<'_>) -> Result<InvoiceTaxRow, StoreError> {
+    let id: String = row.get(0)?;
+    let code: String = row.get(2)?;
+    let rate: String = row.get(3)?;
+    Ok(InvoiceTaxRow {
+        id: parse(&id, "tax id")?,
+        position: row.get(1)?,
+        tax_code: parse(&code, "tax code id")?,
+        tax_rate: parse(&rate, "tax rate id")?,
+        rate: (row.get(4)?, row.get(5)?),
+        base: row.get(6)?,
+        amount: row.get(7)?,
+        account: opt(row.get(8)?, "account id")?,
+    })
+}
+
+const SENT_COLUMNS: &str = "id, invoice_id, sent_at, how, format, document_id, note";
+
+fn read_sent(row: &Row<'_>) -> Result<InvoiceSentRow, StoreError> {
+    let id: String = row.get(0)?;
+    let invoice: String = row.get(1)?;
+    let sent_at: String = row.get(2)?;
+    Ok(InvoiceSentRow {
+        id: parse(&id, "send id")?,
+        invoice: parse(&invoice, "document id")?,
+        sent_at: parse(&sent_at, "time")?,
+        how: row.get(3)?,
+        format: row.get(4)?,
+        document: opt(row.get(5)?, "document id")?,
+        note: row.get(6)?,
+    })
+}
+
+const ALLOCATION_COLUMNS: &str =
+    "id, party_id, account_id, debit_txn_id, credit_txn_id, amount, date";
+
+fn read_allocation(row: &Row<'_>) -> Result<AllocationRow, StoreError> {
+    let id: String = row.get(0)?;
+    let party: String = row.get(1)?;
+    let account: String = row.get(2)?;
+    let debit: String = row.get(3)?;
+    let credit: String = row.get(4)?;
+    let date: String = row.get(6)?;
+    Ok(AllocationRow {
+        id: parse(&id, "allocation id")?,
+        party: parse(&party, "contact id")?,
+        account: parse(&account, "account id")?,
+        debit: parse(&debit, "transaction id")?,
+        credit: parse(&credit, "transaction id")?,
+        amount: row.get(5)?,
+        date: parse(&date, "date")?,
+    })
+}
+
+fn opt<T: std::str::FromStr>(text: Option<String>, what: &str) -> Result<Option<T>, StoreError> {
+    text.map(|text| parse(&text, what)).transpose()
+}
+
+fn text_of<T: ToString>(value: Option<T>) -> Option<String> {
+    value.map(|value| value.to_string())
+}
+
+fn not_found(what: &'static str, id: impl ToString) -> StoreError {
+    StoreError::NotFound {
+        what,
+        id: id.to_string(),
+    }
+}
+
+impl Writer<'_> {
+    /// Writes a new document. Its lines follow with [`Writer::put_invoice_lines`].
+    pub fn insert_invoice(&self, row: &InvoiceRow) -> Result<(), StoreError> {
+        let sql = format!(
+            "INSERT INTO invoice ({INVOICE_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)"
+        );
+        self.conn
+            .prepare_cached(&sql)?
+            .execute(params_from_iter(invoice_params(row)))?;
+        Ok(())
+    }
+
+    /// Writes a document's details in place of what was there. Its kind never changes.
+    pub fn update_invoice(&self, row: &InvoiceRow) -> Result<(), StoreError> {
+        let assignments: Vec<String> = INVOICE_COLUMNS
+            .split(',')
+            .map(str::trim)
+            .enumerate()
+            .skip(1)
+            .map(|(index, column)| format!("{column} = ?{}", index + 1))
+            .collect();
+        let sql = format!(
+            "UPDATE invoice SET {} WHERE id = ?1",
+            assignments.join(", ")
+        );
+        let updated = self
+            .conn
+            .prepare_cached(&sql)?
+            .execute(params_from_iter(invoice_params(row)))?;
+        if updated != 1 {
+            return Err(not_found("document", row.id));
+        }
+        Ok(())
+    }
+
+    /// Removes a draft and its lines. An issued document's lines refuse to go.
+    pub fn delete_invoice(&self, id: InvoiceId) -> Result<(), StoreError> {
+        let id = id.to_string();
+        self.conn
+            .prepare_cached("DELETE FROM invoice_line WHERE invoice_id = ?1")?
+            .execute([&id])?;
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM invoice WHERE id = ?1")?
+            .execute([&id])?;
+        if deleted != 1 {
+            return Err(not_found("document", id));
+        }
+        Ok(())
+    }
+
+    /// Makes a draft's lines those given, matched by id: a line that keeps its id is changed in
+    /// place, one that is gone is removed, and one with a new id is added.
+    pub fn put_invoice_lines(
+        &self,
+        invoice: InvoiceId,
+        lines: &[InvoiceLineRow],
+    ) -> Result<(), StoreError> {
+        let invoice_id = invoice.to_string();
+        let existing: Vec<String> = self
+            .conn
+            .prepare_cached("SELECT id FROM invoice_line WHERE invoice_id = ?1")?
+            .query_map([&invoice_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let kept: Vec<String> = lines.iter().map(|line| line.id.to_string()).collect();
+        for gone in existing.iter().filter(|id| !kept.contains(id)) {
+            self.conn
+                .prepare_cached("DELETE FROM invoice_line WHERE id = ?1")?
+                .execute([gone])?;
+        }
+        for line in lines {
+            let values = line_params(&invoice_id, line);
+            if existing.contains(&line.id.to_string()) {
+                self.conn
+                    .prepare_cached(
+                        "UPDATE invoice_line
+                            SET position = ?3, description = ?4, quantity_num = ?5,
+                                quantity_den = ?6, price_num = ?7, price_den = ?8, unit = ?9,
+                                discount_num = ?10, discount_den = ?11, account_id = ?12,
+                                tax_code_id = ?13, period_from = ?14, period_to = ?15,
+                                amount = ?16, card = ?17, receipt_id = ?18
+                          WHERE id = ?1 AND invoice_id = ?2",
+                    )?
+                    .execute(params_from_iter(values))?;
+            } else {
+                self.conn
+                    .prepare_cached(&format!(
+                        "INSERT INTO invoice_line (id, invoice_id, {})
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                                 ?15, ?16, ?17, ?18)",
+                        LINE_COLUMNS.trim_start_matches("id, ")
+                    ))?
+                    .execute(params_from_iter(values))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn insert_invoice_tax(
+        &self,
+        invoice: InvoiceId,
+        tax: &InvoiceTaxRow,
+    ) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached(&format!(
+                "INSERT INTO invoice_tax (invoice_id, {TAX_COLUMNS})
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+            ))?
+            .execute(params![
+                invoice.to_string(),
+                tax.id.to_string(),
+                tax.position,
+                tax.tax_code.to_string(),
+                tax.tax_rate.to_string(),
+                tax.rate.0,
+                tax.rate.1,
+                tax.base,
+                tax.amount,
+                text_of(tax.account),
+            ])?;
+        Ok(())
+    }
+
+    /// Removes the tax kept for a document, as when a bill goes back to being a draft.
+    pub fn delete_invoice_taxes(&self, invoice: InvoiceId) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached("DELETE FROM invoice_tax WHERE invoice_id = ?1")?
+            .execute([invoice.to_string()])?;
+        Ok(())
+    }
+
+    pub fn insert_invoice_snapshot(&self, row: &InvoiceSnapshotRow) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO invoice_snapshot (id, invoice_id, seller, buyer)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                row.id.to_string(),
+                row.invoice.to_string(),
+                row.seller,
+                row.buyer
+            ])?;
+        Ok(())
+    }
+
+    pub fn delete_invoice_snapshot(&self, invoice: InvoiceId) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached("DELETE FROM invoice_snapshot WHERE invoice_id = ?1")?
+            .execute([invoice.to_string()])?;
+        Ok(())
+    }
+
+    pub fn insert_invoice_sent(&self, row: &InvoiceSentRow) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached(&format!(
+                "INSERT INTO invoice_sent ({SENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+            ))?
+            .execute(params![
+                row.id.to_string(),
+                row.invoice.to_string(),
+                row.sent_at.to_string(),
+                row.how,
+                row.format,
+                text_of(row.document),
+                row.note,
+            ])?;
+        Ok(())
+    }
+
+    pub fn insert_allocation(&self, row: &AllocationRow) -> Result<(), StoreError> {
+        self.conn
+            .prepare_cached(&format!(
+                "INSERT INTO allocation ({ALLOCATION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+            ))?
+            .execute(params![
+                row.id.to_string(),
+                row.party.to_string(),
+                row.account.to_string(),
+                row.debit.to_string(),
+                row.credit.to_string(),
+                row.amount,
+                row.date.to_string(),
+            ])?;
+        Ok(())
+    }
+
+    pub fn delete_allocation(&self, id: AllocationId) -> Result<(), StoreError> {
+        let deleted = self
+            .conn
+            .prepare_cached("DELETE FROM allocation WHERE id = ?1")?
+            .execute([id.to_string()])?;
+        if deleted != 1 {
+            return Err(not_found("allocation", id));
+        }
+        Ok(())
+    }
+
+    /// Says which supplier a document came from.
+    pub fn set_document_party(
+        &self,
+        document: DocumentId,
+        party: Option<PartyId>,
+    ) -> Result<(), StoreError> {
+        let updated = self
+            .conn
+            .prepare_cached("UPDATE document SET party_id = ?2 WHERE id = ?1")?
+            .execute(params![document.to_string(), text_of(party)])?;
+        if updated != 1 {
+            return Err(not_found("document", document));
+        }
+        Ok(())
+    }
+}
+
+fn invoice_params(row: &InvoiceRow) -> Vec<rusqlite::types::Value> {
+    use rusqlite::types::Value;
+    let text = |value: String| Value::Text(value);
+    let optional = |value: Option<String>| value.map_or(Value::Null, Value::Text);
+    vec![
+        text(row.id.to_string()),
+        text(row.kind.clone()),
+        text(row.state.clone()),
+        text(row.party.to_string()),
+        text(row.date.to_string()),
+        optional(text_of(row.supply_date)),
+        optional(text_of(row.due_date)),
+        text(row.currency.to_string()),
+        Value::Integer(i64::from(row.prices_include_tax)),
+        optional(text_of(row.terms)),
+        optional(text_of(row.account)),
+        optional(text_of(row.txn)),
+        optional(text_of(row.series)),
+        row.year
+            .map_or(Value::Null, |year| Value::Integer(i64::from(year))),
+        row.seq.map_or(Value::Null, Value::Integer),
+        text(row.number.clone()),
+        text(row.their_number.clone()),
+        text(row.order_ref.clone()),
+        text(row.buyer_ref.clone()),
+        text(row.notes.clone()),
+        text(row.memo.clone()),
+        optional(text_of(row.credits)),
+        optional(text_of(row.document)),
+        Value::Integer(row.net),
+        Value::Integer(row.tax),
+        Value::Integer(row.rounding),
+        Value::Integer(row.total),
+        row.rate.map_or(Value::Null, |(num, _)| Value::Integer(num)),
+        row.rate.map_or(Value::Null, |(_, den)| Value::Integer(den)),
+        text(row.created_at.to_string()),
+        optional(text_of(row.issued_at)),
+    ]
+}
+
+fn line_params(invoice: &str, line: &InvoiceLineRow) -> Vec<rusqlite::types::Value> {
+    use rusqlite::types::Value;
+    let optional = |value: Option<String>| value.map_or(Value::Null, Value::Text);
+    vec![
+        Value::Text(line.id.to_string()),
+        Value::Text(invoice.to_owned()),
+        Value::Integer(line.position),
+        Value::Text(line.description.clone()),
+        Value::Integer(line.quantity.0),
+        Value::Integer(line.quantity.1),
+        Value::Integer(line.price.0),
+        Value::Integer(line.price.1),
+        Value::Text(line.unit.clone()),
+        Value::Integer(line.discount.0),
+        Value::Integer(line.discount.1),
+        optional(text_of(line.account)),
+        optional(text_of(line.tax_code)),
+        optional(text_of(line.period_from)),
+        optional(text_of(line.period_to)),
+        Value::Integer(line.amount),
+        Value::Integer(i64::from(line.card)),
+        optional(text_of(line.receipt)),
+    ]
+}
+
+impl Queries<'_> {
+    pub fn invoice(&self, id: InvoiceId) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!("SELECT {INVOICE_COLUMNS} FROM invoice WHERE id = ?1");
+        self.conn
+            .prepare_cached(&sql)?
+            .query_row([id.to_string()], |row| Ok(read_invoice(row)))
+            .optional()?
+            .transpose()
+    }
+
+    /// The documents carrying a number, as written, of any kind.
+    pub fn invoices_numbered(&self, number: &str) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE number = ?1 COLLATE NOCASE OR their_number = ?1 COLLATE NOCASE
+              ORDER BY date, id"
+        );
+        self.collect_invoices(&sql, params![number.trim()])
+    }
+
+    /// Every document of the kinds given, newest first. All kinds when none are given.
+    pub fn invoices(&self, kinds: &[&str]) -> Result<Vec<InvoiceRow>, StoreError> {
+        if kinds.is_empty() {
+            let sql = format!(
+                "SELECT {INVOICE_COLUMNS} FROM invoice ORDER BY date DESC, number DESC, id"
+            );
+            return self.collect_invoices(&sql, params![]);
+        }
+        let marks: Vec<String> = (1..=kinds.len()).map(|n| format!("?{n}")).collect();
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice WHERE kind IN ({})
+              ORDER BY date DESC, number DESC, id",
+            marks.join(", ")
+        );
+        self.collect_invoices(&sql, params_from_iter(kinds.iter()))
+    }
+
+    /// The credit notes of an invoice, or the credits of a bill, oldest first.
+    pub fn invoices_crediting(&self, id: InvoiceId) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice WHERE credits_id = ?1 ORDER BY date, id"
+        );
+        self.collect_invoices(&sql, params![id.to_string()])
+    }
+
+    fn collect_invoices(
+        &self,
+        sql: &str,
+        values: impl rusqlite::Params,
+    ) -> Result<Vec<InvoiceRow>, StoreError> {
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let mut rows = statement.query(values)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_invoice(row)?);
+        }
+        Ok(found)
+    }
+
+    pub fn invoice_lines(&self, id: InvoiceId) -> Result<Vec<InvoiceLineRow>, StoreError> {
+        let sql = format!(
+            "SELECT {LINE_COLUMNS} FROM invoice_line WHERE invoice_id = ?1 ORDER BY position, id"
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query([id.to_string()])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_line(row)?);
+        }
+        Ok(found)
+    }
+
+    pub fn invoice_taxes(&self, id: InvoiceId) -> Result<Vec<InvoiceTaxRow>, StoreError> {
+        let sql = format!(
+            "SELECT {TAX_COLUMNS} FROM invoice_tax WHERE invoice_id = ?1 ORDER BY position, id"
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query([id.to_string()])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_tax(row)?);
+        }
+        Ok(found)
+    }
+
+    pub fn invoice_snapshot(
+        &self,
+        id: InvoiceId,
+    ) -> Result<Option<InvoiceSnapshotRow>, StoreError> {
+        self.conn
+            .prepare_cached(
+                "SELECT id, invoice_id, seller, buyer FROM invoice_snapshot WHERE invoice_id = ?1",
+            )?
+            .query_row([id.to_string()], |row| {
+                let id: String = row.get(0)?;
+                let invoice: String = row.get(1)?;
+                Ok((id, invoice, row.get(2)?, row.get(3)?))
+            })
+            .optional()?
+            .map(|(id, invoice, seller, buyer)| {
+                Ok(InvoiceSnapshotRow {
+                    id: parse(&id, "snapshot id")?,
+                    invoice: parse(&invoice, "document id")?,
+                    seller,
+                    buyer,
+                })
+            })
+            .transpose()
+    }
+
+    /// Each time a document went out, oldest first.
+    pub fn invoice_sends(&self, id: InvoiceId) -> Result<Vec<InvoiceSentRow>, StoreError> {
+        let sql = format!(
+            "SELECT {SENT_COLUMNS} FROM invoice_sent WHERE invoice_id = ?1 ORDER BY sent_at, id"
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query([id.to_string()])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_sent(row)?);
+        }
+        Ok(found)
+    }
+
+    /// The document with the highest number given in a series and year.
+    pub fn latest_in_series(
+        &self,
+        series: SeriesId,
+        year: i32,
+    ) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE series_id = ?1 AND year = ?2 AND seq IS NOT NULL
+              ORDER BY seq DESC LIMIT 1"
+        );
+        Ok(self
+            .collect_invoices(&sql, params![series.to_string(), year])?
+            .pop())
+    }
+
+    /// Every number given in each series and year: the series, the year and the numbers, in
+    /// order.
+    pub fn numbers_given(&self) -> Result<Vec<(SeriesId, i32, Vec<i64>)>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT series_id, year, seq FROM invoice
+              WHERE seq IS NOT NULL AND series_id IS NOT NULL
+              ORDER BY series_id, year, seq",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found: Vec<(SeriesId, i32, Vec<i64>)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let series: String = row.get(0)?;
+            let series: SeriesId = parse(&series, "series id")?;
+            let year: i32 = row.get(1)?;
+            let seq: i64 = row.get(2)?;
+            match found.last_mut() {
+                Some((last, last_year, seqs)) if *last == series && *last_year == year => {
+                    seqs.push(seq);
+                }
+                _ => found.push((series, year, vec![seq])),
+            }
+        }
+        Ok(found)
+    }
+
+    /// How much is allocated to each transaction that has allocations, both sides together.
+    pub fn allocated_by_txn(
+        &self,
+    ) -> Result<std::collections::HashMap<TransactionId, i64>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT txn, SUM(amount) FROM (
+                 SELECT debit_txn_id AS txn, amount FROM allocation
+                 UNION ALL
+                 SELECT credit_txn_id AS txn, amount FROM allocation
+             ) GROUP BY txn",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let txn: String = row.get(0)?;
+            found.insert(parse(&txn, "transaction id")?, row.get(1)?);
+        }
+        Ok(found)
+    }
+
+    /// The documents that have gone out at least once.
+    pub fn sent_invoices(&self) -> Result<std::collections::HashSet<InvoiceId>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT DISTINCT invoice_id FROM invoice_sent")?;
+        let mut rows = statement.query([])?;
+        let mut found = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            found.insert(parse(&id, "document id")?);
+        }
+        Ok(found)
+    }
+
+    /// The document that holds a transaction: issued, entered or cancelled, not a draft.
+    pub fn holder_of(&self, txn: TransactionId) -> Result<Option<Holder>, StoreError> {
+        let found: Option<(String, String, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT id, kind, number FROM invoice WHERE txn_id = ?1 AND state <> 'draft'",
+            )?
+            .query_row([txn.to_string()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()?;
+        found
+            .map(|(id, kind, number)| {
+                Ok(Holder {
+                    invoice: parse(&id, "document id")?,
+                    kind,
+                    number,
+                })
+            })
+            .transpose()
+    }
+
+    /// The bill entered from a document, whether entered still or taken back to a draft: a bill
+    /// keeps what it came from.
+    pub fn invoice_from_document(
+        &self,
+        document: DocumentId,
+    ) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE document_id = ?1 ORDER BY date, id LIMIT 1"
+        );
+        Ok(self
+            .collect_invoices(&sql, params![document.to_string()])?
+            .pop())
+    }
+
+    /// The allocations of a transaction, on either side.
+    pub fn allocations_of(&self, txn: TransactionId) -> Result<Vec<AllocationRow>, StoreError> {
+        let sql = format!(
+            "SELECT {ALLOCATION_COLUMNS} FROM allocation WHERE debit_txn_id = ?1
+             UNION ALL
+             SELECT {ALLOCATION_COLUMNS} FROM allocation WHERE credit_txn_id = ?1
+             ORDER BY date, id"
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query([txn.to_string()])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_allocation(row)?);
+        }
+        Ok(found)
+    }
+
+    /// How much is allocated to a transaction's part in an account, on either side.
+    pub fn allocated_to(&self, txn: TransactionId, account: AccountId) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT (SELECT COALESCE(SUM(amount), 0) FROM allocation
+                      WHERE debit_txn_id = ?1 AND account_id = ?2)
+                  + (SELECT COALESCE(SUM(amount), 0) FROM allocation
+                      WHERE credit_txn_id = ?1 AND account_id = ?2)",
+            )?
+            .query_row([txn.to_string(), account.to_string()], |row| row.get(0))?)
+    }
+
+    /// What a transaction holds in one account, in the account's own commodity: what a posted
+    /// document left owing, which for a voucher with lines paid by card is less than its total.
+    pub fn held_in(&self, txn: TransactionId, account: AccountId) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT COALESCE(SUM(quantity), 0) FROM split
+                  WHERE txn_id = ?1 AND account_id = ?2",
+            )?
+            .query_row([txn.to_string(), account.to_string()], |row| row.get(0))?)
+    }
+
+    /// What each posted document's transaction holds in the document's own account.
+    pub fn held_by_invoice(&self) -> Result<std::collections::HashMap<InvoiceId, i64>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT i.id, COALESCE(SUM(s.quantity), 0)
+               FROM invoice i
+               JOIN split s ON s.txn_id = i.txn_id AND s.account_id = i.account_id
+              WHERE i.state <> 'draft'
+              GROUP BY i.id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            found.insert(parse(&id, "document id")?, row.get(1)?);
+        }
+        Ok(found)
+    }
+
+    /// The documents a contact names, and the transactions and documents with them.
+    pub fn invoice_uses_of_party(&self, party: PartyId) -> Result<u64, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM invoice WHERE party_id = ?1)
+                  + (SELECT COUNT(*) FROM txn WHERE party_id = ?1)
+                  + (SELECT COUNT(*) FROM document WHERE party_id = ?1)",
+            [party.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(count.unsigned_abs())
+    }
+}

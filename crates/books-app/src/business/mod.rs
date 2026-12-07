@@ -4,8 +4,11 @@
 //! Everything here is kept beside the ledger. Nothing changes a transaction or a balance, so
 //! these changes leave the register, the lots and the exchange rates as they were.
 
+mod bills;
 mod contacts;
 mod details;
+mod invoices;
+mod issue;
 mod packs;
 mod rate_files;
 mod series;
@@ -18,6 +21,7 @@ use crate::accounts::AccountIndex;
 use crate::app::App;
 use crate::error::AppError;
 
+pub(crate) use invoices::link_of;
 pub(crate) use series::DEFAULT_SERIES;
 
 /// Text as typed, its ends tidied.

@@ -1,0 +1,954 @@
+//! Business documents driven the way the interface drives them: drafts written, issued and
+//! cancelled, credited, bills and vouchers entered and reopened, documents marked as sent, and
+//! what undo makes of each. Every name and figure here is made up.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use books_app::api::{
+    BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput, CreateAccount,
+    DeleteTransaction, DocumentFormat, EditTransaction, InvoiceKind, InvoiceLineInput, InvoicePage,
+    InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, IssueInvoice, MarkSent, NewSplit,
+    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, TaxCodeInput, TaxRateInput,
+    TaxRateValueInput, TermsInput, TermsKindView,
+};
+use books_app::{App, AppError, Environment, Identity, NewBook};
+use books_domain::ErrorCode;
+use jiff::Timestamp;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct TestEnvironment {
+    ticks: AtomicU64,
+}
+
+impl Environment for TestEnvironment {
+    fn now(&self) -> Timestamp {
+        let tick = self.ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        // 2027-01-15, give or take the ticks.
+        Timestamp::from_second(1_800_000_000 + tick as i64).unwrap()
+    }
+
+    fn new_uuid(&self) -> Uuid {
+        Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+}
+
+fn dispatch(app: &mut App, command: Command) -> Result<CommandResult, AppError> {
+    Ok(app.dispatch(command)?.result)
+}
+
+fn code_of(result: Result<CommandResult, AppError>) -> String {
+    match result {
+        Ok(result) => panic!("expected a refusal, got {result:?}"),
+        Err(error) => error.code().to_owned(),
+    }
+}
+
+fn contact(name: &str, customer: bool, supplier: bool, employee: bool) -> ContactInput {
+    ContactInput {
+        name: name.into(),
+        customer,
+        supplier,
+        employee,
+        customer_number: String::new(),
+        supplier_number: String::new(),
+        employee_number: String::new(),
+        contact: String::new(),
+        email: String::new(),
+        phone: String::new(),
+        address: Default::default(),
+        delivery: Default::default(),
+        vat_id: String::new(),
+        tax_number: String::new(),
+        registration: String::new(),
+        endpoint_scheme: String::new(),
+        endpoint_id: String::new(),
+        buyer_reference: String::new(),
+        iban: String::new(),
+        bic: String::new(),
+        currency: String::new(),
+        terms: String::new(),
+        tax_code: String::new(),
+        exempt_reason: String::new(),
+        exempt_certificate: String::new(),
+        exempt_until: String::new(),
+        income_account: String::new(),
+        expense_account: String::new(),
+        card_account: String::new(),
+        prices_include_tax: false,
+        discount: String::new(),
+        credit_limit: String::new(),
+        language: String::new(),
+        document_format: DocumentFormat::Pdf,
+        notes: String::new(),
+        active: true,
+    }
+}
+
+fn account(app: &mut App, name: &str, parent: &str) {
+    dispatch(
+        app,
+        Command::CreateAccount(CreateAccount {
+            name: name.into(),
+            parent: Some(parent.into()),
+            kind: None,
+            commodity: None,
+            code: None,
+            placeholder: false,
+        }),
+    )
+    .unwrap();
+}
+
+fn rate(app: &mut App, code: &str, percent: &str, sales: &str, purchases: &str) {
+    dispatch(
+        app,
+        Command::SaveTaxRate(SaveTaxRate {
+            id: None,
+            rate: TaxRateInput {
+                code: code.into(),
+                name: format!("{code} (made up)"),
+                sales_account: sales.into(),
+                purchases_account: purchases.into(),
+                active: true,
+                values: vec![TaxRateValueInput {
+                    id: None,
+                    from: "2020-01-01".into(),
+                    rate: percent.into(),
+                    source: String::new(),
+                }],
+            },
+        }),
+    )
+    .unwrap();
+}
+
+fn tax_code(app: &mut App, code: &str, rates: &[&str], recoverable: bool, self_assessed: bool) {
+    dispatch(
+        app,
+        Command::SaveTaxCode(SaveTaxCode {
+            id: None,
+            code: TaxCodeInput {
+                code: code.into(),
+                name: format!("{code} (made up)"),
+                sales: true,
+                purchases: true,
+                recoverable,
+                self_assessed,
+                category: String::new(),
+                exemption_code: String::new(),
+                exemption_reason: String::new(),
+                discount_lowers: false,
+                notes: Default::default(),
+                active: true,
+                rates: rates.iter().map(|rate| (*rate).to_owned()).collect(),
+            },
+        }),
+    )
+    .unwrap();
+}
+
+/// A made-up studio: a customer, a supplier and an employee, Washington's rate and a made-up
+/// city's adding up to SEA, and VAT-like rates for purchases.
+fn studio() -> App {
+    let new = NewBook {
+        name: "Studio".into(),
+        currency: "USD".into(),
+        starter_accounts: true,
+    };
+    let identity = Identity {
+        device_id: "device-a".into(),
+        actor: "tester".into(),
+    };
+    let mut app = App::in_memory(&new, identity, Box::<TestEnvironment>::default()).unwrap();
+    dispatch(
+        &mut app,
+        Command::SetBusinessDetails(BusinessDetailsInput {
+            name: "Harbor Lane Studio (made up)".into(),
+            receivable: "Assets:Accounts receivable".into(),
+            payable: "Liabilities:Accounts payable".into(),
+            ..BusinessDetailsInput::default()
+        }),
+    )
+    .unwrap();
+    account(&mut app, "Sales tax payable", "Liabilities");
+    account(&mut app, "Input tax", "Assets");
+    rate(&mut app, "WA", "6.5", "Liabilities:Sales tax payable", "");
+    rate(
+        &mut app,
+        "ZZ-TOWN",
+        "3.85",
+        "Liabilities:Sales tax payable",
+        "",
+    );
+    rate(
+        &mut app,
+        "VAT",
+        "19",
+        "Liabilities:Sales tax payable",
+        "Assets:Input tax",
+    );
+    tax_code(&mut app, "SEA", &["WA", "ZZ-TOWN"], false, false);
+    tax_code(&mut app, "VAT19", &["VAT"], true, false);
+    tax_code(&mut app, "RC19", &["VAT"], true, true);
+    for (name, customer, supplier, employee) in [
+        ("Harbor Lane Bakery (made up)", true, false, false),
+        ("Northmill Paper (made up)", false, true, false),
+        ("Robin Vale (made up)", false, false, true),
+    ] {
+        let mut input = contact(name, customer, supplier, employee);
+        if employee {
+            input.card_account = "Liabilities:Credit card".into();
+        }
+        dispatch(&mut app, Command::CreateContact(input)).unwrap();
+    }
+    app
+}
+
+fn line(
+    description: &str,
+    quantity: &str,
+    price: &str,
+    account: &str,
+    code: &str,
+) -> InvoiceLineInput {
+    InvoiceLineInput {
+        description: description.into(),
+        quantity: quantity.into(),
+        price: price.into(),
+        account: account.into(),
+        tax_code: code.into(),
+        ..InvoiceLineInput::default()
+    }
+}
+
+fn draft(
+    kind: InvoiceKind,
+    contact: &str,
+    date: &str,
+    lines: Vec<InvoiceLineInput>,
+) -> SaveInvoice {
+    SaveInvoice {
+        id: None,
+        kind,
+        contact: contact.into(),
+        date: Some(date.into()),
+        supply_date: None,
+        due_date: None,
+        currency: None,
+        prices_include_tax: None,
+        terms: None,
+        their_number: String::new(),
+        order_ref: String::new(),
+        buyer_ref: String::new(),
+        notes: String::new(),
+        memo: String::new(),
+        credits: None,
+        lines,
+    }
+}
+
+fn save(app: &mut App, request: SaveInvoice) -> String {
+    match dispatch(app, Command::SaveInvoice(Box::new(request))).unwrap() {
+        CommandResult::InvoiceSaved(made) => made.id,
+        other => panic!("expected a draft, got {other:?}"),
+    }
+}
+
+fn issue(app: &mut App, id: &str) -> (String, String) {
+    match dispatch(
+        app,
+        Command::IssueInvoice(IssueInvoice {
+            id: id.into(),
+            rate: None,
+        }),
+    )
+    .unwrap()
+    {
+        CommandResult::InvoiceIssued(issued) => (issued.number, issued.transaction),
+        other => panic!("expected an issue, got {other:?}"),
+    }
+}
+
+fn enter(app: &mut App, id: &str) -> (String, String) {
+    match dispatch(
+        app,
+        Command::PostBill(IssueInvoice {
+            id: id.into(),
+            rate: None,
+        }),
+    )
+    .unwrap()
+    {
+        CommandResult::BillPosted(entered) => (entered.number, entered.transaction),
+        other => panic!("expected a bill entered, got {other:?}"),
+    }
+}
+
+fn page(app: &App, id: &str) -> InvoicePage {
+    app.invoice_view(&InvoiceRef { id: id.into() }).unwrap()
+}
+
+/// A transaction's splits as (account path, value), in order.
+fn splits(app: &App, id: &str) -> Vec<(String, String)> {
+    app.transaction_view(id)
+        .unwrap()
+        .splits
+        .iter()
+        .map(|split| (split.account_path.clone(), split.value.clone()))
+        .collect()
+}
+
+fn bakery_invoice(app: &mut App, date: &str) -> String {
+    save(
+        app,
+        draft(
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            date,
+            vec![
+                line("Design work", "10", "85", "Income:Other income", "SEA"),
+                line("Printing", "3", "19.99", "Income:Other income", "SEA"),
+                line("Delivery", "", "5", "Income:Other income", ""),
+            ],
+        ),
+    )
+}
+
+#[test]
+fn an_invoice_is_issued_with_its_number_and_posts_one_transaction() {
+    let mut app = studio();
+    let id = bakery_invoice(&mut app, "2027-01-15");
+
+    // A draft has no number yet, and its figures are worked out as it is saved.
+    let draft = page(&app, &id);
+    assert_eq!(draft.state, InvoiceState::Draft);
+    assert_eq!(draft.number, "");
+    assert_eq!(
+        (draft.net.as_str(), draft.tax.as_str()),
+        ("914.97", "94.18")
+    );
+    assert!(draft.problems.is_empty(), "{:?}", draft.problems);
+
+    let (number, txn) = issue(&mut app, &id);
+    assert_eq!(number, "INV-2027-0001");
+    let issued = page(&app, &id);
+    assert_eq!(issued.state, InvoiceState::Issued);
+    // 909.97 taxed under SEA: 6.5% is 59.14805, 3.85% is 35.033845; 5.00 untaxed.
+    assert_eq!(issued.net, "914.97");
+    assert_eq!(issued.tax, "94.18");
+    assert_eq!(issued.total, "1009.15");
+    assert_eq!(issued.open, "1009.15");
+    assert_eq!(issued.taxes.len(), 2);
+    assert_eq!(issued.due_date.as_deref(), Some("2027-01-15"));
+    // What customers owe, the income, and each rate's tax.
+    assert_eq!(
+        splits(&app, &txn),
+        [
+            (
+                "Assets:Accounts receivable".to_owned(),
+                "1009.15".to_owned()
+            ),
+            ("Income:Other income".to_owned(), "-914.97".to_owned()),
+            (
+                "Liabilities:Sales tax payable".to_owned(),
+                "-94.18".to_owned()
+            ),
+        ]
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn numbers_come_without_gaps_whatever_undo_and_redo_do() {
+    let mut app = studio();
+    let first = bakery_invoice(&mut app, "2027-01-15");
+    let second = bakery_invoice(&mut app, "2027-01-16");
+    let third = bakery_invoice(&mut app, "2027-01-17");
+    assert_eq!(issue(&mut app, &first).0, "INV-2027-0001");
+    let before = app.content_digest().unwrap();
+    assert_eq!(issue(&mut app, &second).0, "INV-2027-0002");
+
+    // Undoing the issue gives its number back and frees its transaction; the book is as it was.
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), before);
+    assert_eq!(page(&app, &second).state, InvoiceState::Draft);
+    // The next issue takes the number again.
+    assert_eq!(issue(&mut app, &third).0, "INV-2027-0002");
+    assert_eq!(issue(&mut app, &second).0, "INV-2027-0003");
+
+    // Redo after undo gives back the same number.
+    app.dispatch(Command::Undo).unwrap();
+    let redone = app.dispatch(Command::Redo).unwrap();
+    assert!(matches!(redone.result, CommandResult::Redone(_)));
+    assert_eq!(page(&app, &second).number, "INV-2027-0003");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_posted_documents_transaction_changes_only_through_the_document() {
+    let mut app = studio();
+    let id = bakery_invoice(&mut app, "2027-01-15");
+    let (_, txn) = issue(&mut app, &id);
+
+    let edit = Command::EditTransaction(EditTransaction {
+        id: txn.clone(),
+        date: "2027-01-15".into(),
+        description: "Changed".into(),
+        number: None,
+        notes: None,
+        currency: None,
+        splits: vec![
+            NewSplit {
+                id: None,
+                account: "Assets:Accounts receivable".into(),
+                quantity: "1".into(),
+                value: None,
+                memo: None,
+                action: None,
+            },
+            NewSplit {
+                id: None,
+                account: "Income:Other income".into(),
+                quantity: "-1".into(),
+                value: None,
+                memo: None,
+                action: None,
+            },
+        ],
+        confirm_reconciled: true,
+    });
+    assert_eq!(code_of(dispatch(&mut app, edit)), "transaction.locked");
+    let delete = Command::DeleteTransaction(DeleteTransaction {
+        id: txn.clone(),
+        confirm_reconciled: true,
+    });
+    assert_eq!(code_of(dispatch(&mut app, delete)), "transaction.locked");
+    // A draft cannot be deleted once issued, nor changed.
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::DeleteInvoice(InvoiceRef { id: id.clone() })
+        )),
+        "invoice.not_draft"
+    );
+    let mut changed = draft(
+        InvoiceKind::Invoice,
+        "Harbor Lane Bakery (made up)",
+        "2027-01-15",
+        vec![line("Other", "1", "1", "Income:Other income", "")],
+    );
+    changed.id = Some(id);
+    assert_eq!(
+        code_of(dispatch(&mut app, Command::SaveInvoice(Box::new(changed)))),
+        "invoice.not_draft"
+    );
+}
+
+#[test]
+fn a_credit_note_is_allocated_against_its_invoice_and_never_more_than_is_open() {
+    let mut app = studio();
+    let id = bakery_invoice(&mut app, "2027-01-15");
+    let (number, _) = issue(&mut app, &id);
+
+    // A credit note for part of it, by the invoice's number.
+    let mut credit = draft(
+        InvoiceKind::CreditNote,
+        "Harbor Lane Bakery (made up)",
+        "2027-01-20",
+        vec![line(
+            "Printing returned",
+            "3",
+            "19.99",
+            "Income:Other income",
+            "SEA",
+        )],
+    );
+    credit.credits = Some(number.clone());
+    let saved = save(&mut app, credit.clone());
+    // Saved again without saying what it credits, as the editor saves a draft, it still
+    // credits the invoice.
+    let credit = save(
+        &mut app,
+        SaveInvoice {
+            id: Some(saved),
+            credits: None,
+            ..credit
+        },
+    );
+    assert_eq!(
+        page(&app, &credit).credits.map(|link| link.number),
+        Some(number.clone())
+    );
+    let (credit_number, credit_txn) = issue(&mut app, &credit);
+    assert_eq!(credit_number, "CN-2027-0001");
+    // 59.97 and its tax at 10.35% (3.898 and 2.309): 66.18 credited.
+    assert_eq!(page(&app, &credit).total, "66.18");
+    // A credit is never due.
+    assert_eq!(page(&app, &credit).due_date, None);
+    assert_eq!(page(&app, &id).open, "942.97");
+    assert_eq!(page(&app, &id).credited_by.len(), 1);
+    assert_eq!(
+        splits(&app, &credit_txn)[0],
+        ("Assets:Accounts receivable".to_owned(), "-66.18".to_owned())
+    );
+
+    // Taking the rest, and more, is refused.
+    let mut too_much = draft(
+        InvoiceKind::CreditNote,
+        "Harbor Lane Bakery (made up)",
+        "2027-01-21",
+        vec![line("Everything", "1", "1000", "Income:Other income", "")],
+    );
+    too_much.credits = Some(number);
+    let too_much = save(&mut app, too_much);
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::IssueInvoice(IssueInvoice {
+                id: too_much,
+                rate: None
+            })
+        )),
+        "invoice.credit_exceeds"
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn cancelling_issues_a_credit_note_for_all_of_it_and_undo_takes_both_back() {
+    let mut app = studio();
+    let id = bakery_invoice(&mut app, "2027-01-15");
+    issue(&mut app, &id);
+    let before = app.content_digest().unwrap();
+
+    let cancelled = dispatch(
+        &mut app,
+        Command::CancelInvoice(CancelInvoice {
+            id: id.clone(),
+            date: Some("2027-01-18".into()),
+        }),
+    )
+    .unwrap();
+    let CommandResult::InvoiceCancelled(credit) = cancelled else {
+        panic!("expected a cancellation, got {cancelled:?}");
+    };
+    assert_eq!(credit.number, "CN-2027-0001");
+    let invoice = page(&app, &id);
+    assert_eq!(invoice.state, InvoiceState::Cancelled);
+    assert_eq!(invoice.open, "0.00");
+    assert_eq!(page(&app, &credit.id).total, invoice.total);
+    // Cancelled once is enough.
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::CancelInvoice(CancelInvoice {
+                id: id.clone(),
+                date: None
+            })
+        )),
+        "invoice.credit_exceeds"
+    );
+
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), before);
+    assert_eq!(page(&app, &id).state, InvoiceState::Issued);
+}
+
+#[test]
+fn a_bill_is_entered_with_its_tax_reclaimed_or_part_of_its_cost_and_reopened() {
+    let mut app = studio();
+    // Reclaimed VAT goes to its own account; US sales tax is part of the cost.
+    let mut bill = draft(
+        InvoiceKind::Bill,
+        "Northmill Paper (made up)",
+        "2027-01-12",
+        vec![
+            line("Paper", "10", "20", "Expenses:Other expenses", "VAT19"),
+            line("Ink", "1", "100", "Expenses:Other expenses", "SEA"),
+        ],
+    );
+    bill.their_number = "NP-4471".into();
+    let bill = save(&mut app, bill);
+    let (number, txn) = enter(&mut app, &bill);
+    assert_eq!(number, "BILL-2027-0001");
+    // 200 at 19% is 38; 100 at 10.35% is 10.35 (6.50 and 3.85), part of the ink's cost.
+    assert_eq!(page(&app, &bill).total, "348.35");
+    assert_eq!(page(&app, &bill).their_number, "NP-4471");
+    assert_eq!(
+        splits(&app, &txn),
+        [
+            (
+                "Liabilities:Accounts payable".to_owned(),
+                "-348.35".to_owned()
+            ),
+            ("Expenses:Other expenses".to_owned(), "310.35".to_owned()),
+            ("Assets:Input tax".to_owned(), "38.00".to_owned()),
+        ]
+    );
+
+    // Entering kept the due date its terms gave.
+    let entered = page(&app, &bill);
+    assert_eq!(entered.due_typed, entered.due_date);
+    assert!(entered.due_typed.is_some());
+
+    // Back to a draft it keeps its number, and takes it again when entered. Its terms say again
+    // when it is due, since no date was typed.
+    let reopened = dispatch(
+        &mut app,
+        Command::ReopenBill(InvoiceRef { id: bill.clone() }),
+    );
+    assert!(matches!(reopened, Ok(CommandResult::BillReopened(_))));
+    let draft = page(&app, &bill);
+    assert_eq!(draft.state, InvoiceState::Draft);
+    assert_eq!(draft.transaction, None);
+    assert_eq!(draft.due_typed, None);
+    assert_eq!(draft.due_date, entered.due_date);
+    assert_eq!(draft.number, "BILL-2027-0001");
+    // Its number stays given, so the draft cannot be deleted.
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::DeleteInvoice(InvoiceRef { id: bill.clone() })
+        )),
+        "invoice.numbered"
+    );
+    assert_eq!(enter(&mut app, &bill).0, "BILL-2027-0001");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn tax_the_buyer_works_out_is_owed_and_reclaimed_at_once() {
+    let mut app = studio();
+    let bill = save(
+        &mut app,
+        draft(
+            InvoiceKind::Bill,
+            "Northmill Paper (made up)",
+            "2027-01-12",
+            vec![line(
+                "Consulting",
+                "1",
+                "1000",
+                "Expenses:Other expenses",
+                "RC19",
+            )],
+        ),
+    );
+    let (_, txn) = enter(&mut app, &bill);
+    // Nothing is owed to the supplier but the net; the 190 sits on both sides.
+    assert_eq!(page(&app, &bill).total, "1000.00");
+    assert_eq!(page(&app, &bill).tax, "0.00");
+    assert_eq!(
+        splits(&app, &txn),
+        [
+            (
+                "Liabilities:Accounts payable".to_owned(),
+                "-1000.00".to_owned()
+            ),
+            ("Expenses:Other expenses".to_owned(), "1000.00".to_owned()),
+            ("Assets:Input tax".to_owned(), "190.00".to_owned()),
+            (
+                "Liabilities:Sales tax payable".to_owned(),
+                "-190.00".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_voucher_owes_the_employee_all_but_what_went_on_the_company_card() {
+    let mut app = studio();
+    let mut card = line("Train", "1", "40", "Expenses:Transport", "");
+    card.card = true;
+    let voucher = save(
+        &mut app,
+        draft(
+            InvoiceKind::Voucher,
+            "Robin Vale (made up)",
+            "2027-01-14",
+            vec![
+                line(
+                    "Lunch with a client",
+                    "1",
+                    "25.50",
+                    "Expenses:Dining out",
+                    "",
+                ),
+                card,
+            ],
+        ),
+    );
+    let (number, txn) = enter(&mut app, &voucher);
+    assert_eq!(number, "EXP-2027-0001");
+    assert_eq!(
+        splits(&app, &txn),
+        [
+            (
+                "Liabilities:Accounts payable".to_owned(),
+                "-25.50".to_owned()
+            ),
+            ("Liabilities:Credit card".to_owned(), "-40.00".to_owned()),
+            ("Expenses:Dining out".to_owned(), "25.50".to_owned()),
+            ("Expenses:Transport".to_owned(), "40.00".to_owned()),
+        ]
+    );
+    // What is still owed is what the employee paid, not the voucher's total.
+    let entered = page(&app, &voucher);
+    assert_eq!(
+        (entered.total.as_str(), entered.open.as_str()),
+        ("65.50", "25.50")
+    );
+    let purchases = app
+        .invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Purchases,
+            kind: None,
+            state: None,
+            contact: None,
+            search: String::new(),
+        })
+        .unwrap();
+    assert_eq!(purchases.invoices[0].open, "25.50");
+    assert_eq!(purchases.tiles.to_reimburse, "25.50");
+}
+
+#[test]
+fn undoing_what_went_out_asks_first() {
+    let mut app = studio();
+    let id = bakery_invoice(&mut app, "2027-01-15");
+    issue(&mut app, &id);
+    let marked = app
+        .dispatch(Command::MarkSent(MarkSent {
+            id: id.clone(),
+            note: "By post".into(),
+        }))
+        .unwrap();
+    assert!(marked.undo.undo.as_ref().is_some_and(|undo| undo.asks));
+    assert_eq!(page(&app, &id).sends.len(), 1);
+
+    assert_eq!(code_of(dispatch(&mut app, Command::Undo)), "undo.sent");
+    assert_eq!(page(&app, &id).sends.len(), 1);
+    let undone = app.dispatch(Command::UndoConfirmed).unwrap();
+    assert!(matches!(undone.result, CommandResult::Undone(_)));
+    assert!(page(&app, &id).sends.is_empty());
+    // The issue itself, undone after it, needs nothing more.
+    assert!(!undone.undo.undo.unwrap().asks);
+    assert!(matches!(
+        app.dispatch(Command::Undo).unwrap().result,
+        CommandResult::Undone(_)
+    ));
+    assert_eq!(page(&app, &id).state, InvoiceState::Draft);
+}
+
+#[test]
+fn prices_that_include_tax_post_their_net_and_tax() {
+    let mut app = studio();
+    let mut request = draft(
+        InvoiceKind::Invoice,
+        "Harbor Lane Bakery (made up)",
+        "2027-01-15",
+        vec![
+            line("Workshop", "1", "119", "Income:Other income", "VAT19"),
+            line("Workbook", "1", "0.03", "Income:Other income", "VAT19"),
+        ],
+    );
+    request.prices_include_tax = Some(true);
+    let id = save(&mut app, request);
+    let (_, txn) = issue(&mut app, &id);
+    let issued = page(&app, &id);
+    // 119.03 with 19% in it: 100.03 net (100.0252), and 19.01 tax (19.0057): 119.04, so a cent
+    // comes off as rounding, to the largest line's account.
+    assert_eq!(
+        (
+            issued.net.as_str(),
+            issued.tax.as_str(),
+            issued.rounding.as_str(),
+            issued.total.as_str()
+        ),
+        ("100.03", "19.01", "-0.01", "119.03")
+    );
+    assert_eq!(
+        splits(&app, &txn),
+        [
+            ("Assets:Accounts receivable".to_owned(), "119.03".to_owned()),
+            ("Income:Other income".to_owned(), "-100.02".to_owned()),
+            (
+                "Liabilities:Sales tax payable".to_owned(),
+                "-19.01".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn what_stops_an_issue_is_said_before_any_number_is_given() {
+    let mut app = studio();
+    // Nothing to issue.
+    let empty = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            "2027-01-15",
+            vec![],
+        ),
+    );
+    assert_eq!(page(&app, &empty).problems[0].code, "invoice.no_lines");
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::IssueInvoice(IssueInvoice {
+                id: empty,
+                rate: None
+            })
+        )),
+        "invoice.no_lines"
+    );
+    // A rate with no value on the tax point.
+    let early = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            "2019-06-30",
+            vec![line("Old work", "1", "10", "Income:Other income", "SEA")],
+        ),
+    );
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::IssueInvoice(IssueInvoice {
+                id: early.clone(),
+                rate: None
+            })
+        )),
+        "tax.no_rate"
+    );
+    // The preview says so too, and gives no number.
+    let preview = app
+        .invoice_preview(&IssueInvoice {
+            id: early,
+            rate: None,
+        })
+        .unwrap();
+    assert_eq!(preview.problem.unwrap().code, "tax.no_rate");
+    // An invoice is for a customer.
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::SaveInvoice(Box::new(draft(
+                InvoiceKind::Invoice,
+                "Northmill Paper (made up)",
+                "2027-01-15",
+                vec![]
+            )))
+        )),
+        "invoice.contact"
+    );
+    // A line needs a price.
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::SaveInvoice(Box::new(draft(
+                InvoiceKind::Invoice,
+                "Harbor Lane Bakery (made up)",
+                "2027-01-15",
+                vec![line("Nothing", "1", "", "Income:Other income", "")]
+            )))
+        )),
+        "invoice.line"
+    );
+    // No number was given to anything.
+    let numbers: Vec<String> = app
+        .invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Sales,
+            kind: None,
+            state: None,
+            contact: None,
+            search: String::new(),
+        })
+        .unwrap()
+        .invoices
+        .into_iter()
+        .map(|invoice| invoice.number)
+        .filter(|number| !number.is_empty())
+        .collect();
+    assert!(numbers.is_empty(), "{numbers:?}");
+}
+
+#[test]
+fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
+    let mut app = studio();
+    dispatch(
+        &mut app,
+        Command::SaveTerms(SaveTerms {
+            id: None,
+            terms: TermsInput {
+                name: "Net 30".into(),
+                kind: TermsKindView::Days,
+                due: 30,
+                cutoff: 0,
+                discount: String::new(),
+                discount_days: 0,
+                active: true,
+            },
+        }),
+    )
+    .unwrap();
+    let mut late = draft(
+        InvoiceKind::Invoice,
+        "Harbor Lane Bakery (made up)",
+        "2026-11-01",
+        vec![line("Old job", "1", "100", "Income:Other income", "")],
+    );
+    late.terms = Some("Net 30".into());
+    let late = save(&mut app, late);
+    issue(&mut app, &late);
+    assert_eq!(page(&app, &late).due_date.as_deref(), Some("2026-12-01"));
+    let current = bakery_invoice(&mut app, "2027-01-15");
+    issue(&mut app, &current);
+    save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            "2027-01-15",
+            vec![],
+        ),
+    );
+
+    let sales = app
+        .invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Sales,
+            kind: None,
+            state: None,
+            contact: None,
+            search: String::new(),
+        })
+        .unwrap();
+    assert_eq!(sales.invoices.len(), 3);
+    assert_eq!(sales.tiles.open, "1109.15");
+    assert_eq!(
+        (sales.tiles.overdue.as_str(), sales.tiles.overdue_count),
+        ("100.00", 1)
+    );
+    assert_eq!(sales.tiles.drafts, 1);
+    let overdue: Vec<&str> = sales
+        .invoices
+        .iter()
+        .filter(|invoice| invoice.overdue)
+        .map(|invoice| invoice.number.as_str())
+        .collect();
+    assert_eq!(overdue, ["INV-2026-0001"]);
+    // Found by its number.
+    let found = app
+        .invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Sales,
+            kind: None,
+            state: None,
+            contact: None,
+            search: "2026-0001".into(),
+        })
+        .unwrap();
+    assert_eq!(found.invoices.len(), 1);
+}

@@ -1,0 +1,181 @@
+// Business documents as a person meets them, with a stand-in for the engine: the Sales and
+// Purchases lists, a draft written line by line from the keyboard and issued, a new invoice
+// started, and Undo asking before it takes back a document that went out. Every name and
+// figure is made up.
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { App } from "../../app/App";
+import { fakeEngine } from "../../test/fakeEngine";
+
+async function openSales() {
+  const fake = fakeEngine();
+  const user = userEvent.setup();
+  render(<App engine={fake.engine} />);
+  await user.click(await screen.findByRole("link", { name: "Business" }));
+  expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+  return { ...fake, user };
+}
+
+const lastOf = (dispatched: { type: string }[], type: string) =>
+  [...dispatched].reverse().find((command) => command.type === type);
+
+/** A tile's value, by its label. */
+function tile(label: string): HTMLElement {
+  const found = screen.getByText(label, { selector: ".label" }).closest(".tile");
+  if (!(found instanceof HTMLElement)) {
+    throw new Error(`no tile ${label}`);
+  }
+  return found;
+}
+
+describe("sales", () => {
+  it("lead with what is owed and overdue, and list each document with its status", async () => {
+    await openSales();
+    const table = within(await screen.findByRole("table", { name: "Invoices and credit notes" }));
+    expect(within(tile("Owed to you")).getByText("$950.00")).toBeVisible();
+    expect(within(tile("Overdue")).getByText("$100.00")).toBeVisible();
+    expect(within(tile("Overdue")).getByText("On 1 invoice")).toBeVisible();
+    expect(within(tile("Drafts")).getByText("1")).toBeVisible();
+
+    // Each status is an icon and a word, never colour alone.
+    const late = within(table.getByRole("row", { name: /INV-2026-0007/ }));
+    expect(late.getByText("Overdue")).toBeVisible();
+    // Its total, and all of it still open.
+    expect(late.getAllByText("100.00")).toHaveLength(2);
+    const current = within(table.getByRole("row", { name: /INV-2027-0001/ }));
+    expect(current.getByText("Issued")).toBeVisible();
+    const draft = within(table.getByRole("row", { name: /not yet numbered/ }));
+    expect(draft.getByText("Draft")).toBeVisible();
+    // A draft is owed nothing until it is issued: its total, and nothing still open.
+    expect(draft.getAllByText("59.97")).toHaveLength(1);
+  });
+
+  it("write a draft line by line from the keyboard, and issue it with its number", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
+
+    // No due date was typed, so the field is empty and says what the terms make it.
+    expect(screen.getByLabelText("Due")).toHaveValue("");
+    expect(screen.getByText("Left empty, the terms make it 01/15/2027.")).toBeVisible();
+
+    // The first line as saved, then a second written from the keyboard.
+    expect(screen.getByLabelText("Line 1: Description")).toHaveValue("Printing");
+    await user.click(screen.getByRole("button", { name: "Add a line" }));
+    const description = screen.getByLabelText("Line 2: Description");
+    await waitFor(() => expect(description).toHaveFocus());
+    await user.type(description, "Binding");
+    await user.tab();
+    expect(screen.getByLabelText("Line 2: Quantity")).toHaveFocus();
+    await user.keyboard("2");
+    await user.tab();
+    await user.tab();
+    expect(screen.getByLabelText("Line 2: Price")).toHaveFocus();
+    await user.keyboard("12.50{Enter}");
+
+    // Enter saved the draft, with both lines, and left its terms to say when it is due.
+    await waitFor(() =>
+      expect(lastOf(dispatched, "saveInvoice")).toMatchObject({
+        id: "doc-draft",
+        kind: "invoice",
+        lines: [
+          { description: "Printing", quantity: "3", price: "19.99" },
+          { description: "Binding", quantity: "2", price: "12.5" },
+        ],
+      }),
+    );
+    expect(lastOf(dispatched, "saveInvoice")).not.toHaveProperty("dueDate", expect.any(String));
+    expect(await screen.findByText("Saved the draft.")).toBeVisible();
+    // Enter on the last line started the next, with the cursor in it.
+    await waitFor(() => expect(screen.getByLabelText("Line 3: Description")).toHaveFocus());
+
+    // Issuing says first what it will do.
+    await user.click(screen.getByRole("button", { name: "Issue" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Issue this document" }));
+    expect(await drawer.findByText("It will be INV-2027-0002.")).toBeVisible();
+    expect(drawer.getByText("Assets:Accounts receivable")).toBeVisible();
+    await user.click(drawer.getByRole("button", { name: "Issue INV-2027-0002" }));
+    expect(lastOf(dispatched, "issueInvoice")).toMatchObject({ id: "doc-draft" });
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0002", level: 1 }),
+    ).toBeVisible();
+    expect(screen.getByText("Issued INV-2027-0002.")).toBeVisible();
+  });
+
+  it("start a new invoice from its customer and date, and open it to write its lines", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("button", { name: "New invoice" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "New invoice" }));
+    // Only customers are offered.
+    expect(drawer.getByLabelText("Customer")).toHaveDisplayValue("Harbor Lane Bakery (made up)");
+    expect(
+      within(drawer.getByLabelText("Customer")).queryByRole("option", { name: /Northmill/ }),
+    ).toBeNull();
+    await user.click(drawer.getByRole("button", { name: "Start the draft" }));
+    expect(lastOf(dispatched, "saveInvoice")).toMatchObject({
+      kind: "invoice",
+      contact: "contact-bakery",
+      lines: [],
+    });
+    expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
+    expect(screen.getByLabelText("Line 1: Description")).toHaveValue("");
+  });
+
+  it("ask before Undo takes back a document marked as sent", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0001", level: 1 }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Mark as sent" }));
+    const ask = within(await screen.findByRole("alertdialog", { name: /Mark INV-2027-0001/ }));
+    await user.click(ask.getByRole("button", { name: "Mark as sent" }));
+    expect(await screen.findByText("Marked INV-2027-0001 as sent.")).toBeVisible();
+    expect(lastOf(dispatched, "markSent")).toMatchObject({ id: "doc-january" });
+
+    // Undo asks first, and goes ahead only when told.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const question = within(await screen.findByRole("alertdialog", { name: /Undo: Mark/ }));
+    expect(question.getByText(/whoever has it may already rely on it/)).toBeVisible();
+    await user.click(question.getByRole("button", { name: "Undo it" }));
+    await waitFor(() => expect(lastOf(dispatched, "undoConfirmed")).toBeDefined());
+    expect(dispatched.filter((command) => command.type === "undo")).toHaveLength(0);
+  });
+});
+
+describe("purchases", () => {
+  it("lead with what is owed and falls due within seven days, and list bills", async () => {
+    const { user } = await openSales();
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    const table = within(
+      await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" }),
+    );
+    expect(within(tile("You owe")).getByText("$200.00")).toBeVisible();
+    expect(within(tile("Due within seven days")).getByText("$200.00")).toBeVisible();
+    const bill = within(table.getByRole("row", { name: /BILL-2027-0001/ }));
+    expect(bill.getByText("Entered")).toBeVisible();
+    expect(bill.getByText("Northmill Paper (made up)")).toBeVisible();
+    expect(screen.getByRole("button", { name: "New bill" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New expense voucher" })).toBeVisible();
+  });
+
+  it("take a bill back to a draft that keeps its number, and so cannot be deleted", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    await user.click(await screen.findByRole("link", { name: "BILL-2027-0001" }));
+    await user.click(await screen.findByRole("button", { name: "Back to a draft" }));
+    const ask = within(
+      await screen.findByRole("alertdialog", { name: "Take BILL-2027-0001 back to a draft?" }),
+    );
+    await user.click(ask.getByRole("button", { name: "Back to a draft" }));
+    expect(
+      await screen.findByRole("heading", { name: "Draft bill BILL-2027-0001", level: 1 }),
+    ).toBeVisible();
+    expect(lastOf(dispatched, "reopenBill")).toMatchObject({ id: expect.any(String) });
+    expect(screen.getByText("It keeps BILL-2027-0001, so it cannot be deleted.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Delete the draft" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Enter" })).toBeVisible();
+  });
+});

@@ -14,6 +14,12 @@ import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
 import { ContactsScreen, readContactsSearch } from "../screens/business/ContactsScreen";
+import { InvoiceScreen } from "../screens/business/InvoiceScreen";
+import {
+  PurchasesScreen,
+  readInvoicesSearch,
+  SalesScreen,
+} from "../screens/business/InvoicesScreen";
 import { SettingsScreen } from "../screens/business/SettingsScreen";
 import { readTaxSearch, TaxScreen } from "../screens/business/TaxScreen";
 import {
@@ -241,12 +247,32 @@ const savedReportRoute = createRoute({
   component: SavedReportScreen,
 });
 
-/** The business's contacts: customers, suppliers and employees, found by their words. */
+/** What the business has issued: invoices and credit notes, with what is owed. */
 const businessRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/business",
+  validateSearch: readInvoicesSearch,
+  component: SalesScreen,
+});
+/** What the business has entered: bills, supplier credits and expense vouchers. */
+const businessPurchasesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/purchases",
+  validateSearch: readInvoicesSearch,
+  component: PurchasesScreen,
+});
+/** The business's contacts: customers, suppliers and employees, found by their words. */
+const businessContactsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/contacts",
   validateSearch: readContactsSearch,
   component: ContactsScreen,
+});
+/** One business document: a draft written line by line, or one issued, as it stands. */
+const businessInvoiceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/invoice/$id",
+  component: InvoiceScreen,
 });
 /** Tax codes and the rates they add up, as they stand on a day. */
 const businessTaxRoute = createRoute({
@@ -284,6 +310,9 @@ const routeTree = rootRoute.addChildren([
   pricesRoute,
   priceHistoryRoute,
   businessRoute,
+  businessPurchasesRoute,
+  businessContactsRoute,
+  businessInvoiceRoute,
   businessTaxRoute,
   businessSettingsRoute,
   documentsRoute,

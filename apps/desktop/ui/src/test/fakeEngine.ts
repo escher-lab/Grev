@@ -103,7 +103,7 @@ export const ACCOUNTS: AccountsView = {
   ],
 };
 
-const SHOP = { command: "transaction.post", detail: "Weekly shop" };
+const SHOP = { command: "transaction.post", detail: "Weekly shop", asks: false };
 
 export const BOOK: BookView = {
   id: "book",
@@ -278,6 +278,7 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
         trade: null,
         marked: false,
         converted: null,
+        held: null,
       });
     }
   }
@@ -427,6 +428,7 @@ function viewOf(transaction: FakeTransaction): TransactionView {
     documents: [],
     trade: null,
     marked: false,
+    held: null,
   };
 }
 
@@ -704,8 +706,20 @@ export function fakeEngine(
       dispatched.push(command);
       switch (command.type) {
         case "undo":
+          // Taking back something that went out is asked about first.
+          if (undo.undo?.asks) {
+            throw report("undo.sent", "it has gone out", { detail: undo.undo.detail });
+          }
           undo = { undo: null, redo: SHOP };
           return done({ type: "undone", ...SHOP });
+        case "undoConfirmed": {
+          const undone = undo.undo ?? SHOP;
+          if (undone.command === "invoice.mark_sent") {
+            business.undoSend();
+          }
+          undo = { undo: SHOP, redo: undone };
+          return done({ type: "undone", ...undone });
+        }
         case "redo":
           undo = { undo: SHOP, redo: null };
           return done({ type: "redone", ...SHOP });
@@ -843,7 +857,10 @@ export function fakeEngine(
           const count = dueOnOpen;
           dueOnOpen = 0;
           if (count > 0) {
-            undo = { undo: { command: "schedule.enter_due", detail: String(count) }, redo: null };
+            undo = {
+              undo: { command: "schedule.enter_due", detail: String(count), asks: false },
+              redo: null,
+            };
           }
           return done({ type: "dueSchedulesEntered", count });
         }
@@ -859,6 +876,10 @@ export function fakeEngine(
             reports.dispatch(command);
           if (!result) {
             throw new Error(`The stand-in engine does not do ${command.type}.`);
+          }
+          const action = business.takeAction();
+          if (action) {
+            undo = { undo: action, redo: null };
           }
           return done(result);
         }

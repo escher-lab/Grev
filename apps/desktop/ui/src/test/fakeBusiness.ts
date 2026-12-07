@@ -13,6 +13,7 @@ import type {
   ErrorReport,
   Outcome,
   Query,
+  Reversible,
   SeriesView,
   TaxCodeInput,
   TaxCodeView,
@@ -22,10 +23,15 @@ import type {
   TermsInput,
   TermsView,
 } from "../engine";
+import { fakeInvoices } from "./fakeInvoices";
 
 export interface FakeBusiness {
   dispatch: (command: Command) => Outcome["result"] | null;
   query: (query: Query) => Answer | null;
+  /** What the latest command did, for Undo to say, once. */
+  takeAction: () => Reversible | null;
+  /** Takes back the latest document marked as sent. */
+  undoSend: () => void;
 }
 
 /** The day the stand-in counts from. */
@@ -347,7 +353,16 @@ export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): F
     return filled;
   };
 
+  const invoices = fakeInvoices(
+    usd,
+    () => contacts.map(summary),
+    (role) => (role === "receivable" ? (receivable[0] ?? null) : (payable[0] ?? null)),
+    { seeded: setUp },
+  );
+
   return {
+    takeAction: invoices.takeAction,
+    undoSend: invoices.undoSend,
     dispatch: (command) => {
       switch (command.type) {
         case "setBusinessDetails": {
@@ -502,7 +517,7 @@ export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): F
           return { type: "seriesSaved", id: seriesId };
         }
         default:
-          return null;
+          return invoices.dispatch(command);
       }
     },
     query: (query) => {
@@ -605,7 +620,7 @@ export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): F
         case "series":
           return { type: "series", series };
         default:
-          return null;
+          return invoices.query(query);
       }
     },
   };

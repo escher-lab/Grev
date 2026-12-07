@@ -631,6 +631,8 @@ impl App {
 
     pub(crate) fn confirm_document(&mut self, request: ConfirmDocument) -> Result<Done, AppError> {
         let mut row = self.document_row(&request.id)?;
+        // A document a bill was entered from has been dealt with, once and for all.
+        self.refuse_kept(row.id)?;
         let fields = request.fields;
         self.set_details(
             &mut row,
@@ -648,6 +650,9 @@ impl App {
         if row.state == Stored::Waiting {
             row.state = Stored::Filed;
         }
+        if let ConfirmAction::Bill(draft) = &request.action {
+            return self.confirm_as_bill(row, draft);
+        }
         let index = AccountIndex::load(self.store.read())?;
         let (linked, entered) = match &request.action {
             ConfirmAction::Link { transaction } => {
@@ -663,7 +668,7 @@ impl App {
                 let transaction = self.drafted(&row, draft, &index)?;
                 (Some(transaction.id), Some(transaction))
             }
-            ConfirmAction::File => (None, None),
+            ConfirmAction::File | ConfirmAction::Bill(_) => (None, None),
         };
 
         let detail = if row.supplier.is_empty() {

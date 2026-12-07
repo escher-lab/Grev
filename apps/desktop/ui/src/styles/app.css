@@ -2949,3 +2949,140 @@ a.ranked-row:hover .ranked-name {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* --- business documents ------------------------------------------------------------- */
+
+/* The way back from a document to its list, a full-size target. */
+.invoice-page .back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--target-min);
+  margin-block-end: var(--space-3);
+}
+
+.invoices-search {
+  min-inline-size: 16rem;
+}
+
+/* A document's number, and under it its kind where that is not the side's usual one. */
+.invoice-kind {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* A number, a date and a status are each kept whole: a number broken at its hyphens reads as
+ * three. Names have room for a few words a line, and a list too wide for the window scrolls
+ * within its region. */
+.invoices-table .invoice-number,
+.invoices-table .invoice-date,
+.invoices-table .status {
+  white-space: nowrap;
+}
+.invoices-table .invoice-contact {
+  min-inline-size: 11rem;
+}
+
+/* A draft's details: as many fields to a row as fit, each wide enough for a date. */
+.invoice-form {
+  display: grid;
+  gap: var(--space-5);
+}
+.invoice-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-4);
+  /* A field with a long hint beside it must not stretch the others' boxes. */
+  align-items: start;
+}
+
+/* A draft's lines: each field a cell, the description and the account widest. */
+.invoice-lines {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.invoice-lines .table-scroll {
+  inline-size: 100%;
+}
+.invoice-page .invoice-lines .invoice-lines-table td {
+  padding: var(--space-2);
+}
+.invoice-lines-table input[type="text"],
+.invoice-lines-table select {
+  inline-size: 100%;
+}
+.invoice-description,
+.invoice-account {
+  min-inline-size: 14rem;
+}
+.invoice-figure {
+  min-inline-size: 6rem;
+}
+.invoice-unit,
+.invoice-percent {
+  min-inline-size: 5rem;
+}
+.invoice-card {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  accent-color: var(--accent);
+}
+
+/* The figures at a document's foot stand to the right, as on paper. */
+.invoice-totals {
+  display: grid;
+  gap: var(--space-2);
+  inline-size: fit-content;
+  min-inline-size: min(28rem, 100%);
+  margin-inline-start: auto;
+}
+/* Each figure's name reads as plainly as the figure, with no lines between them; the total
+ * stands in bold over a thin ink line. */
+.invoice-page .invoice-totals .invoice-totals-table :is(th, td) {
+  border-top: 0;
+  border-bottom: 0;
+}
+.invoice-page .invoice-totals .invoice-totals-table th {
+  position: static;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-normal);
+  text-align: start;
+  white-space: normal;
+}
+.invoice-page .invoice-totals .invoice-totals-table tr.total :is(th, td) {
+  border-top: var(--border-width) solid var(--ink);
+  font-weight: var(--weight-strong);
+}
+.invoice-page .invoice-totals .invoice-totals-table tbody tr:hover td {
+  background: none;
+}
+
+.invoice-words {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--space-4);
+}
+.invoice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.invoice-actions .grow {
+  flex: 1;
+}
+.invoice-facts {
+  margin-block: var(--space-4);
+}
+.invoice-notes {
+  max-inline-size: 60ch;
+  white-space: pre-line;
+}
+.issue-number {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}

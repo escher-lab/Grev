@@ -323,6 +323,7 @@ impl App {
 
     pub(crate) fn unlink_document(&mut self, request: &DocumentLink) -> Result<Done, AppError> {
         let row = self.document_row(&request.document)?;
+        self.refuse_kept(row.id)?;
         let target = self.resolve_target(&request.target)?;
         let keeps = match target {
             Target::Reconciliation(id) => self
@@ -393,12 +394,16 @@ impl App {
     }
 
     pub(crate) fn return_documents(&mut self, request: &DocumentIds) -> Result<Done, AppError> {
-        // Back in review, a document could be deleted: one a keeping period holds stays filed.
+        // Back in review, a document could be deleted or entered again: one a keeping period
+        // holds, or that a bill was entered from, stays filed.
         let filed: Vec<DocumentRow> = self
             .document_rows(&request.ids)?
             .into_iter()
             .filter(|row| row.state == Stored::Filed)
             .collect();
+        for row in &filed {
+            self.refuse_kept(row.id)?;
+        }
         self.check_retention(&filed, true)?;
         let codes = (commands::DOCUMENT_RETURN, commands::DOCUMENT_RETURN_MANY);
         Ok(self
@@ -408,6 +413,9 @@ impl App {
 
     pub(crate) fn delete_documents(&mut self, request: &DocumentIds) -> Result<Done, AppError> {
         let rows = self.document_rows(&request.ids)?;
+        for row in &rows {
+            self.refuse_kept(row.id)?;
+        }
         self.check_retention(&rows, false)?;
         let new = match rows.as_slice() {
             [only] => self.change(commands::DOCUMENT_DELETE, &display_title(only)),
@@ -676,6 +684,10 @@ impl App {
                 == Found::Present;
         let reading = self.document_reading(&row);
         let kept_until = self.kept_until(&row)?.map(|date| date.to_string());
+        let bill = read
+            .invoice_from_document(row.id)?
+            .map(|bill| crate::business::link_of(&index, &bill))
+            .transpose()?;
 
         Ok(DocumentView {
             id: row.id.to_string(),
@@ -702,6 +714,7 @@ impl App {
             links,
             original_present,
             kept_until,
+            bill,
             reading,
         })
     }

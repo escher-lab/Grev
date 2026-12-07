@@ -389,6 +389,7 @@ export function fakeDocuments(currency: CommodityView) {
     })),
     originalPresent: true,
     keptUntil: keptUntil(document),
+    bill: null,
     reading: {
       status: document.reading,
       code: document.code,

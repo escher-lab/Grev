@@ -26,18 +26,26 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (13, include_str!("migrations/0013_securities.sql")),
     (14, include_str!("migrations/0014_trades.sql")),
     (15, include_str!("migrations/0015_contacts.sql")),
+    (16, include_str!("migrations/0016_documents.sql")),
 ];
 
 /// The schema version this build reads and writes.
 pub const SCHEMA_VERSION: i32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
 /// The tables whose rows make up the book, parents before children. Every write to one of
-/// them is recorded in the change history.
+/// them is recorded in the change history. A transaction names the contact it is with, so the
+/// contacts, and what they name, come before the ledger.
 pub const TRACKED_TABLES: &[&str] = &[
     "commodity",
     "book",
     "tax_code",
     "account",
+    "tax_rate",
+    "tax_rate_value",
+    "tax_code_part",
+    "terms",
+    "series",
+    "party",
     "txn",
     "split",
     "csv_layout",
@@ -59,13 +67,13 @@ pub const TRACKED_TABLES: &[&str] = &[
     "price",
     "trade",
     "lot_choice",
-    "tax_rate",
-    "tax_rate_value",
-    "tax_code_part",
-    "terms",
-    "series",
-    "party",
     "business",
+    "invoice",
+    "invoice_line",
+    "invoice_tax",
+    "invoice_snapshot",
+    "invoice_sent",
+    "allocation",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -228,6 +236,13 @@ fn subject_sql(table: &str, row: &str) -> String {
         "tax_code" | "tax_rate" => format!("'tax:' || {row}.id"),
         "tax_code_part" => format!("'tax:' || {row}.tax_code_id"),
         "tax_rate_value" => format!("'tax:' || {row}.tax_rate_id"),
+        // A document's lines, tax, snapshot and sends are its own; the transaction it posts
+        // keeps its own subject. An allocation belongs to its contact.
+        "invoice" => format!("'invoice:' || {row}.id"),
+        "invoice_line" | "invoice_tax" | "invoice_snapshot" | "invoice_sent" => {
+            format!("'invoice:' || {row}.invoice_id")
+        }
+        "allocation" => format!("'party:' || {row}.party_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -243,7 +258,9 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// report stays the kind of report it was saved as. A price is always of one commodity in one
 /// currency. A lot chosen for a sale is for that sale's split, from that lot, for life. A tax
 /// rate's value is of that rate, and a code's part joins that code to that rate, for life; a
-/// series numbers one kind of thing.
+/// series numbers one kind of thing. A document stays the kind it was made as, and its lines,
+/// tax, snapshot and sends are its own for life; a snapshot never changes. An allocation pairs
+/// the same two items of one contact in one account for life.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -278,6 +295,17 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("tax_code_part", "tax_code_id"),
     ("tax_code_part", "tax_rate_id"),
     ("series", "kind"),
+    ("invoice", "kind"),
+    ("invoice_line", "invoice_id"),
+    ("invoice_tax", "invoice_id"),
+    ("invoice_snapshot", "invoice_id"),
+    ("invoice_snapshot", "seller"),
+    ("invoice_snapshot", "buyer"),
+    ("invoice_sent", "invoice_id"),
+    ("allocation", "party_id"),
+    ("allocation", "account_id"),
+    ("allocation", "debit_txn_id"),
+    ("allocation", "credit_txn_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

@@ -79,6 +79,13 @@ export const keys = {
   taxPacks: ["book", "taxPacks"],
   /** Every series numbers are given from. */
   series: ["book", "series"],
+  /** The documents of one side, of a kind and a state, holding some words. */
+  invoices: (side: string, kind: string, state: string, search: string) =>
+    ["book", "invoices", side, kind, state, search] as const,
+  /** One business document, whole. */
+  invoice: (id: string) => ["book", "invoice", id] as const,
+  /** What issuing or entering a draft would do. */
+  invoicePreview: (id: string, rate: string) => ["book", "invoicePreview", id, rate] as const,
   /** Every security, with what holds it and its latest price. */
   securities: ["book", "securities"],
   /** Every security and currency besides the book's own, with its latest price. */

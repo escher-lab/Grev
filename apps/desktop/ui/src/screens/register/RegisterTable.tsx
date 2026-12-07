@@ -290,8 +290,9 @@ export function RegisterTable(props: {
       }
       return;
     }
-    if (!row.simple || fixed) {
-      // Money moving between currencies is shown, not edited, until investments arrive.
+    if (!row.simple || fixed || row.held !== null) {
+      // Money moving between currencies is shown, not edited, until investments arrive; and a
+      // transaction a posted document holds changes only through the document.
       props.onShowTransaction(row.transactionId);
       return;
     }

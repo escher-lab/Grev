@@ -35,6 +35,10 @@ pub enum StoreError {
     UnknownTable { table: String },
     #[error("there is no {what} {id}")]
     NotFound { what: &'static str, id: String },
+    #[error("allocation {allocation} must pair a debit and a credit of one contact in one account")]
+    AllocationMismatch { allocation: String },
+    #[error("more is allocated to transaction {txn} than it holds in the account")]
+    AllocationExceeds { txn: String },
 }
 
 impl StoreError {
@@ -59,6 +63,8 @@ impl ErrorCode for StoreError {
             StoreError::BadSplit { .. } => "transaction.bad_split",
             StoreError::UnknownTable { .. } => "store.unknown_table",
             StoreError::NotFound { .. } => "store.not_found",
+            StoreError::AllocationMismatch { .. } => "allocation.contact_mismatch",
+            StoreError::AllocationExceeds { .. } => "allocation.exceeds",
         }
     }
 }

@@ -554,6 +554,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
       documents: [],
       trade: typedMark === "none" ? null : typedMark,
       marked: typedMark !== "none",
+      held: null,
     };
   }
 
@@ -590,6 +591,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
           trade: trade.input.kind,
           marked: false,
           converted: null,
+          held: null,
         };
       });
     const held = canonical(balance, 3);
@@ -681,6 +683,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
         trade: entry.trade,
         marked: entry.marked,
         converted: null,
+        held: null,
       };
     });
     return {

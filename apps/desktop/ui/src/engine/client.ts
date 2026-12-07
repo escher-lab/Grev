@@ -45,6 +45,11 @@ import type {
   InvestmentSettingsView,
   InvestmentsQuery,
   InvestmentsView,
+  InvoicePage,
+  InvoicesQuery,
+  InvoicesView,
+  IssueInvoice,
+  IssuePreview,
   KeepingView,
   LooseOriginalsView,
   LotsQuery,
@@ -445,6 +450,21 @@ export class Engine {
 
   async series(): Promise<SeriesListView> {
     return answerOf(await this.#transport.query({ type: "series" }), "series");
+  }
+
+  async invoices(request: InvoicesQuery): Promise<InvoicesView> {
+    return answerOf(await this.#transport.query({ type: "invoices", ...request }), "invoices");
+  }
+
+  async invoice(id: string): Promise<InvoicePage> {
+    return answerOf(await this.#transport.query({ type: "invoice", id }), "invoice");
+  }
+
+  async invoicePreview(request: IssueInvoice): Promise<IssuePreview> {
+    return answerOf(
+      await this.#transport.query({ type: "invoicePreview", ...request }),
+      "invoicePreview",
+    );
   }
 
   async securities(): Promise<SecuritiesView> {

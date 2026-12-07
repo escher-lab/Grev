@@ -23,8 +23,9 @@ pub use budget::{BudgetError, BudgetPeriod, Periods};
 pub use commodity::{Commodity, CommodityError, CommodityKind, Listing};
 pub use error::ErrorCode;
 pub use id::{
-    AccountId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId, CommodityId,
-    CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, LotChoiceId, PartyId, PriceId,
+    AccountId, AllocationId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId,
+    CommodityId, CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, InvoiceId, InvoiceLineId,
+    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, LotChoiceId, PartyId, PriceId,
     ReconciliationId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId,
     ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId, TaxCodePartId,
     TaxRateId, TaxRateValueId, TermsId, TransactionId,

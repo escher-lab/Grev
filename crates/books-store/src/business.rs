@@ -934,9 +934,10 @@ impl Queries<'_> {
         Ok(numbers)
     }
 
-    /// How many records name a contact. Until documents arrive, nothing does.
-    pub fn party_uses(&self, _id: PartyId) -> Result<u64, StoreError> {
-        Ok(0)
+    /// How many records name a contact: its documents, and the transactions and files that
+    /// say they are with it.
+    pub fn party_uses(&self, id: PartyId) -> Result<u64, StoreError> {
+        self.invoice_uses_of_party(id)
     }
 
     /// Every way of saying when payment is due, by name.
@@ -963,7 +964,8 @@ impl Queries<'_> {
     pub fn terms_uses(&self, id: TermsId) -> Result<u64, StoreError> {
         let count: i64 = self.conn.query_row(
             "SELECT (SELECT COUNT(*) FROM party WHERE terms_id = ?1)
-                  + (SELECT COUNT(*) FROM business WHERE terms_id = ?1)",
+                  + (SELECT COUNT(*) FROM business WHERE terms_id = ?1)
+                  + (SELECT COUNT(*) FROM invoice WHERE terms_id = ?1)",
             [id.to_string()],
             |row| row.get(0),
         )?;
@@ -1080,7 +1082,9 @@ impl Queries<'_> {
     pub fn tax_code_uses(&self, id: TaxCodeId) -> Result<u64, StoreError> {
         let count: i64 = self.conn.query_row(
             "SELECT (SELECT COUNT(*) FROM party WHERE tax_code_id = ?1)
-                  + (SELECT COUNT(*) FROM account WHERE tax_code_id = ?1)",
+                  + (SELECT COUNT(*) FROM account WHERE tax_code_id = ?1)
+                  + (SELECT COUNT(*) FROM invoice_line WHERE tax_code_id = ?1)
+                  + (SELECT COUNT(*) FROM invoice_tax WHERE tax_code_id = ?1)",
             [id.to_string()],
             |row| row.get(0),
         )?;
@@ -1090,7 +1094,8 @@ impl Queries<'_> {
     /// How many tax codes add a rate up.
     pub fn tax_rate_uses(&self, id: TaxRateId) -> Result<u64, StoreError> {
         let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM tax_code_part WHERE tax_rate_id = ?1",
+            "SELECT (SELECT COUNT(*) FROM tax_code_part WHERE tax_rate_id = ?1)
+                  + (SELECT COUNT(*) FROM invoice_tax WHERE tax_rate_id = ?1)",
             [id.to_string()],
             |row| row.get(0),
         )?;

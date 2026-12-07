@@ -1,10 +1,13 @@
 // What a document under review says, and what to do with it. Each field shows what reading
 // found, what an e-invoice's own data says, or what the person gave, and where that came from;
 // focusing one lights its box on the page. Below come the transactions it may be, the likeliest
-// first, and a new one to enter between two accounts. Nothing is entered or linked until the
-// person says so.
+// first, a new one to enter between two accounts, and, for a supplier's invoice once the
+// business is set up, a bill to enter for it. Nothing is entered or linked until the person
+// says so.
 
+import { useQuery } from "@tanstack/react-query";
 import { type MutableRefObject, useEffect, useId, useState } from "react";
+import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type {
   AccountView,
@@ -21,6 +24,7 @@ import type {
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
+import { useBusiness } from "../business/BusinessHead";
 import { Combobox } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { KINDS } from "./data";
@@ -33,10 +37,12 @@ export interface ProposalHandle {
 }
 
 /** What the person is about to do with the document. */
-export type Choice = "link" | "enter" | "file";
+export type Choice = "link" | "enter" | "file" | "bill";
 
 /** The choice of a new transaction rather than one in the book. */
 const NEW = "new";
+/** The choice of a supplier's bill entered for the document. */
+const BILL = "bill";
 
 interface Picked {
   text: string;
@@ -53,11 +59,13 @@ interface Form {
   tax: string;
   /** The ISO code of the currency, or empty while one the book keeps is still to be chosen. */
   currency: string;
-  /** The transaction chosen, or NEW to enter one. */
+  /** The transaction chosen, NEW to enter one, or BILL to enter a bill. */
   choice: string;
   paidFrom: Picked;
   other: Picked;
   incoming: boolean;
+  /** A bill's tax code, by its code; empty for none. */
+  taxCode: string;
 }
 
 function fieldValue(review: DocumentReviewView, name: FieldName): string {
@@ -83,6 +91,7 @@ function initial(review: DocumentReviewView, locale: string): Form {
     paidFrom: { text: draft?.paidFrom?.path ?? "", id: draft?.paidFrom?.id ?? null },
     other: { text: draft?.other?.path ?? "", id: draft?.other?.id ?? null },
     incoming: draft?.incoming ?? review.kind === "credit_note",
+    taxCode: "",
   };
 }
 
@@ -115,10 +124,17 @@ export function ReviewProposal(props: {
   onDelete(): void;
 }) {
   const t = useT();
+  const engine = useEngine();
   const locale = readerLocale();
   const ids = useId();
   const id = (name: string) => `${ids}-${name}`;
   const { review } = props;
+  const business = useBusiness();
+  const codes = useQuery({
+    queryKey: keys.taxCodes(""),
+    queryFn: () => engine.taxCodes({}),
+    enabled: business.data?.setUp === true,
+  });
   const [form, setForm] = useState(() => initial(review, locale));
   const [touched, setTouched] = useState(false);
   // Until the person changes something, the form follows the review as it is worked out again:
@@ -160,7 +176,11 @@ export function ReviewProposal(props: {
     total,
     tax,
   };
-  const linking = form.choice !== NEW;
+  // A supplier's invoice or credit note can be entered as a bill, once the business is set up.
+  const billable =
+    business.data?.setUp === true && (form.kind === "invoice" || form.kind === "credit_note");
+  const billing = billable && form.choice === BILL;
+  const linking = form.choice !== NEW && form.choice !== BILL;
   const magnitude = total?.replace(/^-/, "") ?? null;
   const accountsChosen =
     form.paidFrom.id !== null && form.other.id !== null && form.paidFrom.id !== form.other.id;
@@ -174,12 +194,28 @@ export function ReviewProposal(props: {
     Number(magnitude) !== 0 &&
     accountsChosen;
   const canFile = currencyChosen && !amountsInvalid;
+  const canBill =
+    billing &&
+    currencyChosen &&
+    !amountsInvalid &&
+    magnitude !== null &&
+    Number(magnitude) !== 0 &&
+    form.other.id !== null &&
+    form.supplier.trim() !== "";
 
   function confirm() {
     if (props.busy) {
       return;
     }
-    if (linking && canLink) {
+    if (billing) {
+      if (canBill && form.other.id) {
+        props.onConfirm(
+          fields,
+          { type: "bill", supplier: "", account: form.other.id, taxCode: form.taxCode },
+          "bill",
+        );
+      }
+    } else if (linking && canLink) {
       props.onConfirm(fields, { type: "link", transaction: form.choice }, "link");
     } else if (!linking && canEnter && magnitude && form.paidFrom.id && form.other.id) {
       props.onConfirm(
@@ -342,9 +378,52 @@ export function ReviewProposal(props: {
               </span>
             </span>
           </label>
+          {billable && (
+            <label className="review-choice">
+              <input
+                type="radio"
+                name={id("match")}
+                checked={form.choice === BILL}
+                onChange={() => change({ choice: BILL })}
+              />
+              <span className="review-choice-text">
+                <span className="review-choice-name">{t("review.match.bill")}</span>
+              </span>
+            </label>
+          )}
         </fieldset>
 
-        {!linking && (
+        {billing && (
+          <div className="review-draft">
+            <p className="field-hint">{t("review.bill.hint")}</p>
+            <AccountField
+              label={t("review.bill.account")}
+              listLabel={t("review.draft.accountList")}
+              picked={form.other}
+              accounts={props.accounts}
+              onPick={(other) => change({ other })}
+            />
+            <div className="field">
+              <label htmlFor={id("taxCode")}>{t("review.bill.taxCode")}</label>
+              <select
+                id={id("taxCode")}
+                value={form.taxCode}
+                onChange={(event) => change({ taxCode: event.target.value })}
+              >
+                <option value="">{t("review.bill.noTax")}</option>
+                {(codes.data?.codes ?? [])
+                  .filter((code) => code.code.active && code.code.purchases)
+                  .map((code) => (
+                    <option key={code.id} value={code.code.code}>
+                      {code.code.code} · {code.code.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {!linking && !billing && (
           <div className="review-draft">
             <p className={review.draft?.examples ? "muted" : "status"}>
               {review.draft?.examples ? (
@@ -389,10 +468,10 @@ export function ReviewProposal(props: {
         <button
           type="submit"
           className="btn btn-primary"
-          disabled={props.busy || !(linking ? canLink : canEnter)}
+          disabled={props.busy || !(billing ? canBill : linking ? canLink : canEnter)}
         >
           <Icon name={linking ? "link" : "plus"} />
-          {linking ? t("review.link") : t("review.enter")}
+          {billing ? t("review.enterBill") : linking ? t("review.link") : t("review.enter")}
         </button>
         <button type="button" className="btn" disabled={props.busy || !canFile} onClick={file}>
           <Icon name="check" />

@@ -255,6 +255,7 @@ pub(crate) struct ContactArguments<'a> {
     pub certificate: Option<&'a str>,
     pub language: Option<&'a str>,
     pub format: Option<&'a str>,
+    pub card_account: Option<&'a str>,
     pub active: Option<bool>,
 }
 
@@ -393,6 +394,7 @@ pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments<'_>) -> R
     set(&mut input.exempt_reason, given.exempt);
     set(&mut input.exempt_certificate, given.certificate);
     set(&mut input.language, given.language);
+    set(&mut input.card_account, given.card_account);
     if let Some(terms) = given.terms {
         input.terms = find_terms(&app, terms)?;
     }

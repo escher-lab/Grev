@@ -554,6 +554,7 @@ impl App {
                         .map(|part| Amount::from_minor(part).to_decimal(into.scale)),
                     _ => None,
                 },
+                held: held_by(&self.store.read(), stored.transaction)?,
             });
         }
         let converted = match (&into, &cache.converted) {
@@ -757,6 +758,7 @@ pub(crate) fn view_of(
     Ok(TransactionView {
         trade,
         marked: mark.as_ref().is_some_and(crate::invest::is_marked),
+        held: held_by(&read, transaction.id)?,
         id: transaction.id.to_string(),
         date: transaction.post_date.to_string(),
         number: transaction.number.clone(),
@@ -771,6 +773,25 @@ pub(crate) fn view_of(
             .iter()
             .map(crate::documents::summary)
             .collect(),
+    })
+}
+
+/// The posted document that holds a transaction, if one does.
+pub(crate) fn held_by(
+    read: &books_store::Queries<'_>,
+    transaction: books_domain::TransactionId,
+) -> Result<Option<crate::api::HeldBy>, AppError> {
+    Ok(match read.holder_of(transaction)? {
+        Some(holder) => Some(crate::api::HeldBy {
+            invoice: holder.invoice.to_string(),
+            kind: crate::api::InvoiceKind::from_code(&holder.kind).ok_or_else(|| {
+                AppError::Store(books_store::StoreError::Corrupt {
+                    what: format!("document {} has kind `{}`", holder.invoice, holder.kind),
+                })
+            })?,
+            number: holder.number,
+        }),
+        None => None,
     })
 }
 

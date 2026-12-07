@@ -165,6 +165,7 @@ export function ReviewWorkspace(props: {
         link: "review.linked",
         enter: "review.entered",
         file: "review.filedOne",
+        bill: "review.billed",
       } as const;
       props.announce(t(words[choice], { title }));
       // The document leaves the queue, and the one after it takes its place.

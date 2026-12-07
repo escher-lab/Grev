@@ -73,7 +73,22 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
         </button>
       </header>
       <div className="body">
-        {transaction.data && !transaction.data.simple && (
+        {transaction.data?.held && (
+          <div className="banner banner-warning" role="status">
+            <Icon name="document" />
+            <span>
+              {t("register.held", { number: transaction.data.held.number })}{" "}
+              <Link
+                to="/business/invoice/$id"
+                params={{ id: transaction.data.held.invoice }}
+                onClick={onClose}
+              >
+                {t("register.held.open", { number: transaction.data.held.number })}
+              </Link>
+            </span>
+          </div>
+        )}
+        {transaction.data && !transaction.data.held && !transaction.data.simple && (
           <div className="banner banner-warning">
             <Icon name="warning" />
             <span>{t("editor.readOnly")}</span>
@@ -115,7 +130,8 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
           )}
         </section>
       </div>
-      {transaction.data && (
+      {/* A document's posting repeats only as the document does, never as copies of it. */}
+      {transaction.data && !transaction.data.held && (
         <footer>
           <Link to="/schedules" search={{ from: id }} className="btn" onClick={onClose}>
             <Icon name="repeat" />

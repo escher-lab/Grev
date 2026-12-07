@@ -398,10 +398,12 @@ impl Writer<'_> {
     }
 }
 
-/// Whether the document `?1` is linked to anything.
+/// Whether the document `?1` is linked to anything, or kept by a bill entered from it: a bill
+/// taken back to a draft lets go of its transaction, but not of its document.
 const LINKED: &str = "EXISTS (SELECT 1 FROM txn_document l WHERE l.document_id = ?1)
          OR EXISTS (SELECT 1 FROM statement s WHERE s.document_id = ?1)
-         OR EXISTS (SELECT 1 FROM reconciliation r WHERE r.document_id = ?1)";
+         OR EXISTS (SELECT 1 FROM reconciliation r WHERE r.document_id = ?1)
+         OR EXISTS (SELECT 1 FROM invoice i WHERE i.document_id = ?1)";
 
 fn expect_document(changed: usize, id: DocumentId) -> Result<(), StoreError> {
     if changed == 1 {

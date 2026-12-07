@@ -39,6 +39,7 @@ mod fetch;
 mod invest;
 mod invest_reports;
 mod investments;
+mod invoices;
 mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
@@ -120,7 +121,13 @@ enum Commands {
         splits: Vec<NewSplit>,
     },
     /// Reverse the latest action.
-    Undo { dir: PathBuf },
+    Undo {
+        dir: PathBuf,
+        /// Go ahead even where it takes back something that went out, such as a document
+        /// marked as sent, which is otherwise refused so that you are asked first.
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Reverse the latest undo.
     Redo { dir: PathBuf },
     /// List what has been done to the book, newest first.
@@ -896,6 +903,9 @@ enum Commands {
         /// What their documents are sent as: pdf, factur-x or xrechnung.
         #[arg(long)]
         format: Option<String>,
+        /// For an employee: the company card account their card payments are charged to.
+        #[arg(long)]
+        card_account: Option<String>,
         /// Whether they are still active: yes or no.
         #[arg(long, value_parser = invest::yes)]
         active: Option<bool>,
@@ -1039,6 +1049,195 @@ enum Commands {
         /// Whether new numbers of its kind come from it: yes or no.
         #[arg(long, value_parser = invest::yes)]
         active: Option<bool>,
+    },
+    /// Write an invoice or credit note, issue one, show one, mark one sent, or delete a draft.
+    Invoice {
+        dir: PathBuf,
+        /// Write a new draft, from --to, --line and the rest.
+        #[arg(long)]
+        new: bool,
+        /// A credit note rather than an invoice.
+        #[arg(long)]
+        credit_note: bool,
+        /// The customer: a name or a number.
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        date: Option<String>,
+        /// When payment is due, where it is not what the terms say.
+        #[arg(long)]
+        due: Option<String>,
+        /// Terms of payment, by name.
+        #[arg(long)]
+        terms: Option<String>,
+        /// The currency's code, where it is not the contact's or the book's.
+        #[arg(long)]
+        currency: Option<String>,
+        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        #[arg(long = "line")]
+        lines: Vec<String>,
+        /// Words printed on it.
+        #[arg(long)]
+        notes: Option<String>,
+        /// Show the document with this number or id.
+        #[arg(long)]
+        show: Option<String>,
+        /// Say what posting the draft with this id would do.
+        #[arg(long)]
+        preview: Option<String>,
+        /// Delete the draft with this id.
+        #[arg(long)]
+        delete: Option<String>,
+        /// For a document in another currency than its accounts: so much of theirs for one of
+        /// its own.
+        #[arg(long)]
+        rate: Option<String>,
+        /// Prices include tax.
+        #[arg(long)]
+        prices_include_tax: bool,
+        /// Issue it: with --new, the new draft at once; or else the draft with this id.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        issue: Option<String>,
+        /// Record that the document with this number went out some other way.
+        #[arg(long)]
+        mark_sent: Option<String>,
+        /// How it went out, for --mark-sent.
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// List invoices and credit notes; with --purchases, bills, supplier credits and vouchers.
+    Invoices {
+        dir: PathBuf,
+        #[arg(long)]
+        purchases: bool,
+        /// Only draft, issued (or entered) or cancelled documents.
+        #[arg(long)]
+        state: Option<String>,
+        /// Only those with one contact, by id.
+        #[arg(long)]
+        contact: Option<String>,
+        /// Words to find in the number, the contact's name or the notes.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// Write a supplier's bill or credit, enter one, show one, reopen one, or delete a draft.
+    Bill {
+        dir: PathBuf,
+        /// Write a new draft, from --from, --line and the rest.
+        #[arg(long)]
+        new: bool,
+        /// A supplier's credit rather than a bill.
+        #[arg(long)]
+        credit: bool,
+        /// The supplier: a name or a number.
+        #[arg(long)]
+        from: Option<String>,
+        /// The supplier's own number for it.
+        #[arg(long)]
+        number: Option<String>,
+        #[arg(long)]
+        date: Option<String>,
+        /// When payment is due, where it is not what the terms say.
+        #[arg(long)]
+        due: Option<String>,
+        /// Terms of payment, by name.
+        #[arg(long)]
+        terms: Option<String>,
+        /// The currency's code, where it is not the contact's or the book's.
+        #[arg(long)]
+        currency: Option<String>,
+        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        #[arg(long = "line")]
+        lines: Vec<String>,
+        /// Words printed on it.
+        #[arg(long)]
+        notes: Option<String>,
+        /// Show the document with this number or id.
+        #[arg(long)]
+        show: Option<String>,
+        /// Say what posting the draft with this id would do.
+        #[arg(long)]
+        preview: Option<String>,
+        /// Delete the draft with this id.
+        #[arg(long)]
+        delete: Option<String>,
+        /// For a document in another currency than its accounts: so much of theirs for one of
+        /// its own.
+        #[arg(long)]
+        rate: Option<String>,
+        /// Enter it: with --new, the new draft at once; or else the draft with this id.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        enter: Option<String>,
+        /// Take the bill with this number back to a draft, while nothing is allocated to it.
+        #[arg(long)]
+        reopen: Option<String>,
+    },
+    /// Write an expense voucher, enter one, show one, reopen one, or delete a draft. A line
+    /// ending `;card` was paid with the company card.
+    Voucher {
+        dir: PathBuf,
+        /// Write a new draft, from --for, --line and the rest.
+        #[arg(long)]
+        new: bool,
+        /// The employee: a name or a number.
+        #[arg(long = "for")]
+        employee: Option<String>,
+        #[arg(long)]
+        date: Option<String>,
+        /// When payment is due, where it is not what the terms say.
+        #[arg(long)]
+        due: Option<String>,
+        /// Terms of payment, by name.
+        #[arg(long)]
+        terms: Option<String>,
+        /// The currency's code, where it is not the contact's or the book's.
+        #[arg(long)]
+        currency: Option<String>,
+        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        #[arg(long = "line")]
+        lines: Vec<String>,
+        /// Words printed on it.
+        #[arg(long)]
+        notes: Option<String>,
+        /// Show the document with this number or id.
+        #[arg(long)]
+        show: Option<String>,
+        /// Say what posting the draft with this id would do.
+        #[arg(long)]
+        preview: Option<String>,
+        /// Delete the draft with this id.
+        #[arg(long)]
+        delete: Option<String>,
+        /// For a document in another currency than its accounts: so much of theirs for one of
+        /// its own.
+        #[arg(long)]
+        rate: Option<String>,
+        /// Enter it: with --new, the new draft at once; or else the draft with this id.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        enter: Option<String>,
+        /// Take the voucher with this number back to a draft.
+        #[arg(long)]
+        reopen: Option<String>,
+    },
+    /// Write a credit note of an issued invoice, or a credit of an entered bill, with its lines.
+    Credit {
+        dir: PathBuf,
+        /// The invoice's or bill's number, or its id.
+        invoice: String,
+        #[arg(long)]
+        date: Option<String>,
+        /// Issue or enter it at once.
+        #[arg(long)]
+        issue: bool,
+    },
+    /// Cancel an issued invoice with a credit note for all of it.
+    Cancel {
+        dir: PathBuf,
+        /// The invoice's number, or its id.
+        invoice: String,
+        /// The credit note's date; today when left out.
+        #[arg(long)]
+        date: Option<String>,
     },
     /// Show or change how cost is worked out, the tax rules, and what accounts are for.
     Investing {
@@ -1485,8 +1684,12 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let outcome = open(dir)?.dispatch(command)?;
             print(json, &outcome, || render_outcome(&outcome));
         }
-        Commands::Undo { dir } => {
-            let outcome = open(dir)?.dispatch(Command::Undo)?;
+        Commands::Undo { dir, confirm } => {
+            let outcome = open(dir)?.dispatch(if *confirm {
+                Command::UndoConfirmed
+            } else {
+                Command::Undo
+            })?;
             print(json, &outcome, || render_outcome(&outcome));
         }
         Commands::Redo { dir } => {
@@ -2444,6 +2647,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             certificate,
             language,
             format,
+            card_account,
             active,
         } => business::contact(
             dir,
@@ -2471,6 +2675,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 certificate: certificate.as_deref(),
                 language: language.as_deref(),
                 format: format.as_deref(),
+                card_account: card_account.as_deref(),
                 active: *active,
             },
         )?,
@@ -2595,6 +2800,160 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 active: *active,
             },
         )?,
+        Commands::Invoice {
+            dir,
+            new,
+            credit_note,
+            to,
+            date,
+            due,
+            terms,
+            currency,
+            lines,
+            notes,
+            show,
+            preview,
+            delete,
+            rate,
+            prices_include_tax,
+            issue,
+            mark_sent,
+            note,
+        } => invoices::document(
+            dir,
+            json,
+            books_app::api::InvoiceKind::Invoice,
+            &invoices::DocumentArguments {
+                new: *new,
+                credit: *credit_note,
+                contact: to.as_deref(),
+                date: date.as_deref(),
+                due: due.as_deref(),
+                terms: terms.as_deref(),
+                currency: currency.as_deref(),
+                prices_include_tax: *prices_include_tax,
+                their_number: None,
+                notes: notes.as_deref(),
+                lines,
+                post: issue.as_deref(),
+                show: show.as_deref(),
+                preview: preview.as_deref(),
+                delete: delete.as_deref(),
+                mark_sent: mark_sent.as_deref(),
+                reopen: None,
+                note: note.as_deref(),
+                rate: rate.as_deref(),
+            },
+        )?,
+        Commands::Invoices {
+            dir,
+            purchases,
+            state,
+            contact,
+            search,
+        } => invoices::invoices(
+            dir,
+            json,
+            *purchases,
+            state.as_deref(),
+            contact.as_deref(),
+            search.as_deref(),
+        )?,
+        Commands::Bill {
+            dir,
+            new,
+            credit,
+            from,
+            number,
+            date,
+            due,
+            terms,
+            currency,
+            lines,
+            notes,
+            show,
+            preview,
+            delete,
+            rate,
+            enter,
+            reopen,
+        } => invoices::document(
+            dir,
+            json,
+            books_app::api::InvoiceKind::Bill,
+            &invoices::DocumentArguments {
+                new: *new,
+                credit: *credit,
+                contact: from.as_deref(),
+                date: date.as_deref(),
+                due: due.as_deref(),
+                terms: terms.as_deref(),
+                currency: currency.as_deref(),
+                prices_include_tax: false,
+                their_number: number.as_deref(),
+                notes: notes.as_deref(),
+                lines,
+                post: enter.as_deref(),
+                show: show.as_deref(),
+                preview: preview.as_deref(),
+                delete: delete.as_deref(),
+                mark_sent: None,
+                reopen: reopen.as_deref(),
+                note: None,
+                rate: rate.as_deref(),
+            },
+        )?,
+        Commands::Voucher {
+            dir,
+            new,
+            employee,
+            date,
+            due,
+            terms,
+            currency,
+            lines,
+            notes,
+            show,
+            preview,
+            delete,
+            rate,
+            enter,
+            reopen,
+        } => invoices::document(
+            dir,
+            json,
+            books_app::api::InvoiceKind::Voucher,
+            &invoices::DocumentArguments {
+                new: *new,
+                credit: false,
+                contact: employee.as_deref(),
+                date: date.as_deref(),
+                due: due.as_deref(),
+                terms: terms.as_deref(),
+                currency: currency.as_deref(),
+                prices_include_tax: false,
+                their_number: None,
+                notes: notes.as_deref(),
+                lines,
+                post: enter.as_deref(),
+                show: show.as_deref(),
+                preview: preview.as_deref(),
+                delete: delete.as_deref(),
+                mark_sent: None,
+                reopen: reopen.as_deref(),
+                note: None,
+                rate: rate.as_deref(),
+            },
+        )?,
+        Commands::Credit {
+            dir,
+            invoice,
+            date,
+            issue,
+        } => invoices::credit(dir, json, invoice, date.as_deref(), *issue)?,
+        Commands::Cancel { dir, invoice, date } => {
+            invoices::cancel(dir, json, invoice, date.as_deref())?;
+        }
         Commands::Reports { dir } => {
             let app = open(dir)?;
             let view = app.reports_view()?;
@@ -3600,6 +3959,13 @@ fn describe(command: &str) -> &str {
         "tax.install_pack" => "Install the tax pack",
         "tax.import_rates" => "Bring in tax rates from",
         "series.save" => "Save series",
+        "invoice.save" => "Save draft",
+        "invoice.delete" => "Delete draft",
+        "invoice.issue" => "Issue",
+        "invoice.cancel" => "Cancel invoice",
+        "bill.post" => "Enter bill",
+        "bill.reopen" => "Reopen bill",
+        "invoice.mark_sent" => "Mark sent",
         other => other,
     }
 }
@@ -3984,6 +4350,25 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::SeriesSaved(_) => {
             unchanged_or(outcome, format!("Saved the series `{detail}`.\n"))
         }
+        CommandResult::InvoiceSaved(_) => {
+            unchanged_or(outcome, format!("Saved the draft for `{detail}`.\n"))
+        }
+        CommandResult::InvoiceDeleted(_) => format!("Deleted the draft for `{detail}`.\n"),
+        CommandResult::InvoiceIssued(issued) => format!(
+            "Issued `{detail}`. Its transaction is {}.\n",
+            issued.transaction
+        ),
+        CommandResult::InvoiceCancelled(credit) => {
+            format!("Cancelled `{detail}` with credit note {}.\n", credit.number)
+        }
+        CommandResult::BillPosted(entered) => format!(
+            "Entered `{detail}`. Its transaction is {}.\n",
+            entered.transaction
+        ),
+        CommandResult::BillReopened(_) => {
+            format!("Took `{detail}` back to a draft; it keeps its number.\n")
+        }
+        CommandResult::InvoiceMarkedSent(_) => format!("Marked `{detail}` as sent.\n"),
         CommandResult::NothingToUndo => "There is nothing to undo.\n".to_owned(),
         CommandResult::NothingToRedo => "There is nothing to redo.\n".to_owned(),
     }

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use blake3::Hasher;
 use books_domain::{
-    Account, AccountId, BookId, ChangeSetId, Commodity, CommodityId, ReconcileState, Transaction,
-    TransactionId,
+    Account, AccountId, BookId, ChangeSetId, Commodity, CommodityId, PartyId, ReconcileState,
+    Transaction, TransactionId,
 };
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -361,6 +361,7 @@ fn finish_change_set(conn: &Connection, set: i64) -> Result<Option<Closed>, Stor
     }
 
     check_touched_transactions(conn, set)?;
+    check_allocations(conn, set)?;
 
     let sql = format!(
         "SELECT {} FROM change_set WHERE seq = ?1",
@@ -466,6 +467,81 @@ fn check_touched_transactions(conn: &Connection, set: i64) -> Result<(), StoreEr
             _ => "its value and quantity have opposite signs",
         };
         return Err(StoreError::BadSplit { split, rule });
+    }
+    Ok(())
+}
+
+/// Checks the allocations a change set wrote, and those of every transaction it touched: each
+/// pairs a debit and a credit of one contact in one account, and no item has more allocated
+/// to it in an account than it holds there. Like the ledger's rules, it runs inside the write
+/// and stops the commit.
+fn check_allocations(conn: &Connection, set: i64) -> Result<(), StoreError> {
+    let written = format!(
+        "{TOUCHED_TRANSACTIONS},
+         written (id) AS (
+             SELECT row_id FROM change
+              WHERE change_set_seq = ?1 AND tbl = 'allocation' AND op <> 'delete'
+             UNION SELECT id FROM allocation WHERE debit_txn_id IN (SELECT txn_id FROM touched)
+             UNION SELECT id FROM allocation WHERE credit_txn_id IN (SELECT txn_id FROM touched)
+         )
+         SELECT a.id, a.party_id, a.account_id, a.debit_txn_id, a.credit_txn_id,
+                (SELECT party_id FROM txn WHERE id = a.debit_txn_id),
+                (SELECT party_id FROM txn WHERE id = a.credit_txn_id)
+           FROM allocation a
+          WHERE a.id IN (SELECT id FROM written)
+          ORDER BY a.id"
+    );
+    let mut statement = conn.prepare(&written)?;
+    let mut rows = statement.query([set])?;
+    let mut involved: Vec<(String, String)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let allocation: String = row.get(0)?;
+        let party: String = row.get(1)?;
+        let account: String = row.get(2)?;
+        let debit: String = row.get(3)?;
+        let credit: String = row.get(4)?;
+        let debit_party: Option<String> = row.get(5)?;
+        let credit_party: Option<String> = row.get(6)?;
+        let held = |txn: &str| -> Result<i64, StoreError> {
+            Ok(conn
+                .prepare_cached(
+                    "SELECT COALESCE(SUM(quantity), 0) FROM split
+                      WHERE txn_id = ?1 AND +account_id = ?2",
+                )?
+                .query_row([txn, account.as_str()], |row| row.get(0))?)
+        };
+        if debit_party.as_deref() != Some(party.as_str())
+            || credit_party.as_deref() != Some(party.as_str())
+            || held(&debit)? <= 0
+            || held(&credit)? >= 0
+        {
+            return Err(StoreError::AllocationMismatch { allocation });
+        }
+        for txn in [debit, credit] {
+            if !involved.contains(&(txn.clone(), account.clone())) {
+                involved.push((txn, account.clone()));
+            }
+        }
+    }
+    for (txn, account) in &involved {
+        let (held, allocated): (i64, i64) = conn
+            .prepare_cached(
+                "SELECT (SELECT COALESCE(SUM(quantity), 0) FROM split
+                          WHERE txn_id = ?1 AND +account_id = ?2),
+                        (SELECT COALESCE(SUM(amount), 0) FROM allocation
+                          WHERE debit_txn_id = ?1 AND account_id = ?2),
+                        (SELECT COALESCE(SUM(amount), 0) FROM allocation
+                          WHERE credit_txn_id = ?1 AND account_id = ?2)",
+            )?
+            .query_row([txn.as_str(), account.as_str()], |row| {
+                let held: i64 = row.get(0)?;
+                let as_debit: i64 = row.get(1)?;
+                let as_credit: i64 = row.get(2)?;
+                Ok((held.abs(), as_debit + as_credit))
+            })?;
+        if allocated > held {
+            return Err(StoreError::AllocationExceeds { txn: txn.clone() });
+        }
     }
     Ok(())
 }
@@ -630,12 +706,33 @@ impl Writer<'_> {
         entered_at: Timestamp,
         closing: bool,
     ) -> Result<(), StoreError> {
+        self.insert_txn(transaction, entered_at, closing, None)
+    }
+
+    /// Writes a transaction with the contact it is with, as a business document posts one.
+    pub fn insert_transaction_with(
+        &self,
+        transaction: &Transaction,
+        entered_at: Timestamp,
+        party: PartyId,
+    ) -> Result<(), StoreError> {
+        self.insert_txn(transaction, entered_at, false, Some(party))
+    }
+
+    fn insert_txn(
+        &self,
+        transaction: &Transaction,
+        entered_at: Timestamp,
+        closing: bool,
+        party: Option<PartyId>,
+    ) -> Result<(), StoreError> {
         let id = transaction.id.to_string();
         self.conn
             .prepare_cached(
                 "INSERT INTO txn
-                     (id, post_date, currency_id, description, number, entered_at, notes, closing)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     (id, post_date, currency_id, description, number, entered_at, notes, closing,
+                      party_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?
             .execute(params![
                 id,
@@ -646,6 +743,7 @@ impl Writer<'_> {
                 entered_at.to_string(),
                 transaction.notes,
                 i64::from(closing),
+                party.map(|party| party.to_string()),
             ])?;
         for (position, split) in transaction.splits.iter().enumerate() {
             self.insert_split(&id, position, split)?;

@@ -135,6 +135,7 @@ impl App {
 
     pub(crate) fn edit_transaction(&mut self, request: EditTransaction) -> Result<Done, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
+        self.refuse_held(id)?;
         let existing = self.stored_transaction(id)?;
         let index = AccountIndex::load(self.store.read())?;
         let currency =
@@ -175,6 +176,7 @@ impl App {
         request: DeleteTransaction,
     ) -> Result<Done, AppError> {
         let id: TransactionId = request.id.trim().parse()?;
+        self.refuse_held(id)?;
         let existing = self.stored_transaction(id)?;
         if !request.confirm_reconciled {
             let index = AccountIndex::load(self.store.read())?;
@@ -254,7 +256,20 @@ impl App {
         ))
     }
 
+    /// Undoes the latest action, unless it recorded something going out: then it is refused
+    /// with `undo.sent`, so that the person can be asked, and [`App::undo_confirmed`] goes ahead.
     pub(crate) fn undo(&mut self) -> Result<Done, AppError> {
+        if let Some(target) = self.undoable()?
+            && commands::ASK_BEFORE_UNDO.contains(&target.command.as_str())
+        {
+            return Err(AppError::UndoSent {
+                detail: target.detail,
+            });
+        }
+        self.undo_confirmed()
+    }
+
+    pub(crate) fn undo_confirmed(&mut self) -> Result<Done, AppError> {
         if self.undoable()?.is_none() {
             return Ok((CommandResult::NothingToUndo, None, Vec::new()));
         }
@@ -279,6 +294,18 @@ impl App {
             ),
             None => (CommandResult::NothingToRedo, None, Vec::new()),
         })
+    }
+
+    /// Refuses to change a transaction a posted document holds: it changes only through the
+    /// document.
+    pub(crate) fn refuse_held(&self, id: TransactionId) -> Result<(), AppError> {
+        match self.store.read().holder_of(id)? {
+            Some(holder) => Err(AppError::TransactionLocked {
+                kind: holder.kind,
+                number: holder.number,
+            }),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn stored_transaction(&self, id: TransactionId) -> Result<Transaction, AppError> {
