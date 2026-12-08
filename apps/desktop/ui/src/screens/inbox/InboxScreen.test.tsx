@@ -279,3 +279,58 @@ describe("the register", () => {
     );
   });
 });
+
+describe("a payment from the bank", () => {
+  it("is proposed against what the customer has open, and recorded as a payment", async () => {
+    const fake = fakeEngine({ payments: true });
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: /^Inbox/ }));
+    expect(await screen.findByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
+
+    const row = within(await rowFor("HARBOR LANE BAKERY"));
+    expect(
+      row.getByText("Payment from Harbor Lane Bakery (made up) for INV-2027-0001"),
+    ).toBeVisible();
+    expect(row.getByText(/their open items/)).toBeVisible();
+
+    await user.click(await rowFor("HARBOR LANE BAKERY"));
+    await user.keyboard("i");
+    const line = within(await screen.findByRole("dialog", { name: "HARBOR LANE BAKERY" }));
+    expect(
+      line.getByText(/Its amount and a number it gives both agree with what Harbor Lane Bakery/),
+    ).toBeVisible();
+    expect(line.getByText(/Entered, it settles INV-2027-0001/)).toBeVisible();
+    await user.click(line.getByRole("button", { name: "Record as a payment" }));
+
+    // The payment is the line: its date, amount and account, shown and not asked for.
+    const drawer = within(await screen.findByRole("dialog", { name: "Record a payment" }));
+    expect(
+      await drawer.findByText("From the bank: HARBOR LANE BAKERY, 850.00 on 01/14/2027."),
+    ).toBeVisible();
+    expect(drawer.queryByLabelText("Amount")).toBeNull();
+    expect(await drawer.findByLabelText("Amount set against Invoice INV-2027-0001")).toHaveValue(
+      "850.00",
+    );
+    const save = drawer.getByRole("button", { name: "Record the payment" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(
+      [...fake.dispatched].reverse().find((command) => command.type === "recordPayment"),
+    ).toMatchObject({
+      contact: "contact-bakery",
+      kind: "received",
+      date: "2027-01-14",
+      account: "Assets:Checking",
+      amount: "850.00",
+      shares: [{ item: "txn-doc-january", amount: "850.00", discount: "" }],
+      line: "l5",
+    });
+    expect(
+      await screen.findByText("Recorded a payment with Harbor Lane Bakery (made up)."),
+    ).toBeVisible();
+    // The line in full that held the button is gone, so focus goes back to the list.
+    const grid = screen.getByRole("grid", { name: "Lines waiting in the inbox" });
+    await waitFor(() => expect(grid).toContainElement(document.activeElement as HTMLElement));
+  });
+});

@@ -136,6 +136,7 @@ fn a_reconciled_split_is_only_changed_once_the_person_confirms() {
     let view = app.transaction_view(&opening).unwrap();
 
     let edit = |confirm: bool| EditTransaction {
+        contact: None,
         id: view.id.clone(),
         date: view.date.clone(),
         description: view.description.clone(),

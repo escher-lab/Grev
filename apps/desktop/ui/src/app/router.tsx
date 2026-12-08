@@ -13,6 +13,7 @@ import {
 import { AccountsScreen } from "../screens/accounts/AccountsScreen";
 import { readAccountsSearch } from "../screens/accounts/tree";
 import { BudgetsScreen } from "../screens/budgets/BudgetsScreen";
+import { ContactScreen } from "../screens/business/ContactScreen";
 import { ContactsScreen, readContactsSearch } from "../screens/business/ContactsScreen";
 import { InvoiceScreen } from "../screens/business/InvoiceScreen";
 import {
@@ -20,6 +21,7 @@ import {
   readInvoicesSearch,
   SalesScreen,
 } from "../screens/business/InvoicesScreen";
+import { PaymentsScreen, readPaymentsSearch } from "../screens/business/PaymentsScreen";
 import { SettingsScreen } from "../screens/business/SettingsScreen";
 import { readTaxSearch, TaxScreen } from "../screens/business/TaxScreen";
 import {
@@ -261,12 +263,25 @@ const businessPurchasesRoute = createRoute({
   validateSearch: readInvoicesSearch,
   component: PurchasesScreen,
 });
+/** Payments received and made, each with what it settled. */
+const businessPaymentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/payments",
+  validateSearch: readPaymentsSearch,
+  component: PaymentsScreen,
+});
 /** The business's contacts: customers, suppliers and employees, found by their words. */
 const businessContactsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/business/contacts",
   validateSearch: readContactsSearch,
   component: ContactsScreen,
+});
+/** One contact: what is open with them, their documents and their payments. */
+const businessContactRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/contact/$id",
+  component: ContactScreen,
 });
 /** One business document: a draft written line by line, or one issued, as it stands. */
 const businessInvoiceRoute = createRoute({
@@ -311,7 +326,9 @@ const routeTree = rootRoute.addChildren([
   priceHistoryRoute,
   businessRoute,
   businessPurchasesRoute,
+  businessPaymentsRoute,
   businessContactsRoute,
+  businessContactRoute,
   businessInvoiceRoute,
   businessTaxRoute,
   businessSettingsRoute,

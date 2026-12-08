@@ -1,8 +1,10 @@
 //! The commands that change a book.
 
 use books_domain::commodity::known_currency;
+use std::collections::HashSet;
+
 use books_domain::{
-    Account, AccountId, Amount, Commodity, CommodityId, CommodityKind, Date, DocumentId,
+    Account, AccountId, Amount, Commodity, CommodityId, CommodityKind, Date, DocumentId, PartyId,
     ReconcileState, Split, SplitId, Transaction, TransactionError, TransactionId,
 };
 use books_store::{DocumentState, StoreError};
@@ -106,6 +108,10 @@ impl App {
         let currency =
             self.currency_named(&index, request.currency.as_deref(), book.base_currency)?;
         let splits = self.build_splits(&index, &currency, &request.splits, None)?;
+        let party = match request.contact.as_deref().map(str::trim) {
+            Some(text) if !text.is_empty() => Some(self.find_party(text)?.id),
+            _ => None,
+        };
 
         let transaction = Transaction {
             id: TransactionId::from_uuid(self.environment.new_uuid()),
@@ -120,8 +126,9 @@ impl App {
 
         let new = self.change(commands::TRANSACTION_POST, &transaction.description);
         let entered_at = new.stamp.at;
-        let committed = self.store.write(&new, |writer| {
-            writer.insert_transaction(&transaction, entered_at)
+        let committed = self.store.write(&new, |writer| match party {
+            Some(party) => writer.insert_transaction_with(&transaction, entered_at, party),
+            None => writer.insert_transaction(&transaction, entered_at),
         })?;
 
         Ok((
@@ -154,15 +161,26 @@ impl App {
             notes: request.notes.unwrap_or_else(|| existing.notes.clone()),
             splits,
         };
+        // Who it is with: kept, changed, or no one.
+        let party: Option<Option<PartyId>> = match request.contact.as_deref().map(str::trim) {
+            None => None,
+            Some("") => Some(None),
+            Some(text) => Some(Some(self.find_party(text)?.id)),
+        };
         if !request.confirm_reconciled {
             guard_reconciled(&existing, Some(&transaction), &index)?;
         }
         validate(&transaction, &index, &currency)?;
+        self.guard_allocated(&existing, &transaction, party)?;
 
         let new = self.change(commands::TRANSACTION_EDIT, &transaction.description);
-        let committed = self
-            .store
-            .write(&new, |writer| writer.update_transaction(&transaction))?;
+        let committed = self.store.write(&new, |writer| {
+            writer.update_transaction(&transaction)?;
+            if let Some(party) = party {
+                writer.set_transaction_party(id, party)?;
+            }
+            Ok::<_, StoreError>(())
+        })?;
 
         Ok((
             CommandResult::TransactionEdited(Created { id: id.to_string() }),
@@ -306,6 +324,78 @@ impl App {
             }),
             None => Ok(()),
         }
+    }
+
+    /// Refuses to change a transaction so that what is set against it no longer fits: its
+    /// contact changed, or its part in an account where something is allocated gone, turned
+    /// the other way, or cut below what is allocated. The error names what to free it from
+    /// first. `party` is the contact it is to be with, where that changes.
+    pub(crate) fn guard_allocated(
+        &self,
+        existing: &Transaction,
+        replacement: &Transaction,
+        party: Option<Option<PartyId>>,
+    ) -> Result<(), AppError> {
+        let read = self.store.read();
+        let allocations = read.allocations_of(existing.id)?;
+        if allocations.is_empty() {
+            return Ok(());
+        }
+        let held = |transaction: &Transaction, account: AccountId| -> i64 {
+            transaction
+                .splits
+                .iter()
+                .filter(|split| split.account == account)
+                .map(|split| split.quantity.minor())
+                .sum()
+        };
+        let mut broken =
+            party.is_some_and(|party| party != read.txn_party(existing.id).ok().flatten());
+        let accounts: HashSet<AccountId> = allocations
+            .iter()
+            .map(|allocation| allocation.account)
+            .collect();
+        for account in accounts {
+            let before = held(existing, account);
+            let after = held(replacement, account);
+            let allocated: i64 = allocations
+                .iter()
+                .filter(|allocation| allocation.account == account)
+                .map(|allocation| allocation.amount)
+                .sum();
+            if after.signum() != before.signum() || after.abs() < allocated {
+                broken = true;
+            }
+        }
+        if !broken {
+            return Ok(());
+        }
+        let book = self.open_book()?;
+        let mut numbers: Vec<String> = Vec::new();
+        for allocation in &allocations {
+            let other = if allocation.debit == existing.id {
+                allocation.credit
+            } else {
+                allocation.debit
+            };
+            let named = book
+                .part(&(other, allocation.account))
+                .map(|part| {
+                    let number = book.number_of(part);
+                    if number.is_empty() {
+                        part.description.clone()
+                    } else {
+                        number
+                    }
+                })
+                .unwrap_or_default();
+            if !numbers.contains(&named) {
+                numbers.push(named);
+            }
+        }
+        Err(AppError::TransactionAllocated {
+            numbers: numbers.join(", "),
+        })
     }
 
     pub(crate) fn stored_transaction(&self, id: TransactionId) -> Result<Transaction, AppError> {

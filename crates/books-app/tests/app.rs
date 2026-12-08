@@ -66,6 +66,7 @@ fn split(account: &str, quantity: &str) -> NewSplit {
 
 fn transaction(description: &str, splits: Vec<NewSplit>) -> Command {
     Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-11-16".into(),
         description: description.into(),
         number: None,
@@ -283,6 +284,7 @@ fn bad_input_is_refused_with_a_code_the_interface_can_translate() {
     let mut app = book();
     let post = |app: &mut App, date: &str, account: &str, amount: &str| {
         app.dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: date.into(),
             description: "Test".into(),
             number: None,
@@ -663,6 +665,7 @@ fn commands_and_answers_have_a_stable_json_shape() {
     assert_eq!(
         command,
         Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-11-16".into(),
             description: "Weekly shop".into(),
             number: None,

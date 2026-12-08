@@ -46,6 +46,7 @@ fn split(account: &str, quantity: &str) -> NewSplit {
 
 fn post(app: &mut App, date: &str, description: &str, splits: Vec<NewSplit>) {
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,

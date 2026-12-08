@@ -443,6 +443,24 @@ fn render_page(page: &InvoicePage) -> String {
     if page.state != InvoiceState::Draft {
         let _ = writeln!(out, "Still open {} {code}", page.open);
     }
+    if !page.settled_by.is_empty() {
+        out.push_str("Settled by:\n");
+        for settled in &page.settled_by {
+            let number = if settled.number.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", settled.number)
+            };
+            let _ = writeln!(
+                out,
+                "  {}{number} of {}: {}  (allocation {})",
+                crate::payments::kind_words(settled.kind),
+                settled.date,
+                settled.amount,
+                settled.allocation
+            );
+        }
+    }
     for problem in &page.problems {
         let _ = writeln!(out, "Cannot be issued yet: {}", problem.message);
     }

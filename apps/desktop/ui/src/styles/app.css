@@ -346,7 +346,10 @@ a.account-name:hover {
   color: var(--muted);
 }
 
+/* Positioned, so the words kept for screen readers in its cells, such as "minus 100.00",
+ * stay within the region as it scrolls sideways, rather than widen the window. */
 .register-scroll {
+  position: relative;
   flex: 1 0 18rem;
   min-block-size: 18rem;
   overflow: auto;
@@ -392,6 +395,15 @@ a.account-name:hover {
 /* Its figures take more room, so the description keeps at least 13rem of its own. */
 .register-table.register-trading {
   min-inline-size: 70rem;
+}
+/* An account for what is owed adds who each row is with, and what is still open on it. Its
+ * numbers are documents' numbers, such as INV-2027-0012, so their column holds one whole, and
+ * description, contact and account keep about 8rem each before the region scrolls sideways. */
+.register-table.register-business {
+  min-inline-size: 74rem;
+}
+.register-table.register-business .col-number {
+  inline-size: 8.5rem;
 }
 
 /* The accounts beside a register are a convenience, and need room the rows need more. In
@@ -2952,8 +2964,9 @@ a.ranked-row:hover .ranked-name {
 
 /* --- business documents ------------------------------------------------------------- */
 
-/* The way back from a document to its list, a full-size target. */
-.invoice-page .back-link {
+/* The way back from a document or a contact to its list, a full-size target. */
+.invoice-page .back-link,
+.contact-page .back-link {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -3085,4 +3098,85 @@ a.ranked-row:hover .ranked-name {
 .issue-number {
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);
+}
+
+/* --- payments and open items --------------------------------------------------------- */
+
+/* Fields side by side as far as they fit, each wide enough for a date or an account. */
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* A figure typed that cannot be read is marked by its edge as well as by words. */
+.payment-form input[aria-invalid="true"],
+.share-input[aria-invalid="true"] {
+  border-color: var(--negative);
+  box-shadow: inset 0 0 0 1px var(--negative);
+}
+
+/* What a payment settles: each item's share is typed in its row. */
+.payment-items {
+  display: grid;
+  gap: var(--space-3);
+}
+.payment-items h3 {
+  margin: 0;
+}
+.share-input {
+  inline-size: 9rem;
+  min-block-size: var(--target-min);
+}
+
+/* The figures under the items stand to the right, as on paper; what is left of the payment
+ * stands in bold over a thin ink line. */
+.payment-summary {
+  display: grid;
+  grid-template-columns: max-content auto;
+  gap: var(--space-2) var(--space-6);
+  inline-size: fit-content;
+  min-inline-size: min(24rem, 100%);
+  margin: 0 0 0 auto;
+}
+.payment-summary dt {
+  color: var(--ink);
+}
+.payment-summary dd {
+  margin: 0;
+}
+.payment-summary .total {
+  padding-block-start: var(--space-2);
+  border-top: var(--border-width) solid var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+/* Dates, statuses, items' names and documents' numbers are each kept whole; what a payment
+ * settled wraps between items and before their amounts, and an account's path after its
+ * colons. */
+.payments-table .invoice-date,
+.open-items-table .invoice-date,
+.open-items-table .status,
+.payment-items-table .invoice-date,
+.payment-items-table .item-name,
+.payments-table .number-whole {
+  white-space: nowrap;
+}
+.payments-table .invoice-contact {
+  min-inline-size: 11rem;
+}
+
+/* What settled a document, under its lines. */
+.settled-by {
+  margin-block-start: var(--space-6);
+}
+
+/* A line in full offers up to five things to do with it. They wrap to a second row rather
+ * than squeeze their words onto two lines each. */
+.drawer > footer.line-drawer-actions {
+  flex-wrap: wrap;
+}
+.line-drawer-actions .btn {
+  white-space: nowrap;
 }

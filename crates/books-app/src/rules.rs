@@ -285,6 +285,7 @@ impl App {
                     closing: false,
                     description: "",
                     others: 0,
+                    contact: "",
                     document: None,
                     found: 0,
                 };
@@ -338,6 +339,7 @@ impl App {
                     closing: false,
                     description: "",
                     others: 0,
+                    contact: "",
                     document: None,
                     found: 0,
                 };

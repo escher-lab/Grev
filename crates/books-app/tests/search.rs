@@ -159,6 +159,7 @@ fn post(app: &mut App, description: &str, amount: &str) -> String {
     };
     let outcome = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-11-16".into(),
             description: description.into(),
             number: None,

@@ -144,6 +144,7 @@ fn book() -> App {
         action: None,
     };
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-01-02".into(),
         description: "Fund the brokerage".into(),
         number: None,

@@ -20,6 +20,7 @@ mod documents;
 mod error;
 mod invoices;
 mod keeping;
+mod open_items;
 mod originals;
 mod prices;
 mod queries;
@@ -49,6 +50,7 @@ pub use invoices::{
     InvoiceTaxRow,
 };
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
+pub use open_items::{PostedRow, RolePart};
 pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
 pub use prices::{LatestPrice, PriceRow};
 pub use queries::{

@@ -16,6 +16,7 @@ import type {
   BookView,
   Command,
   CommodityView,
+  ContactSummary,
   CurrencyChoice,
   ErrorReport,
   HistoryView,
@@ -141,6 +142,49 @@ interface FakeTransaction {
   number: string | null;
   description: string;
   splits: FakeSplit[];
+  /** Who it is with, where it is with a contact. */
+  contact?: ContactSummary | null;
+  /** In the receivable account: what is still open on it. */
+  open?: string;
+}
+
+/** The account the bakery's invoice and payment go through, when the chart has it. */
+const RECEIVABLE = "Assets:Accounts receivable";
+
+/** An invoice of 850.00 to the bakery, and a payment of 500.00 towards it. */
+function receivableLedger(bakery: ContactSummary | null): FakeTransaction[] {
+  return [
+    {
+      id: "t4",
+      date: "2027-01-05",
+      number: "INV-2027-0001",
+      description: "Design work",
+      contact: bakery,
+      open: "350.00",
+      splits: [
+        { id: "t4-a", account: RECEIVABLE, quantity: "850.00", memo: "", state: "unreconciled" },
+        {
+          id: "t4-b",
+          account: "Income:Design work",
+          quantity: "-850.00",
+          memo: "",
+          state: "unreconciled",
+        },
+      ],
+    },
+    {
+      id: "t5",
+      date: "2027-01-14",
+      number: null,
+      description: "Harbor Lane Bakery (made up)",
+      contact: bakery,
+      open: "0.00",
+      splits: [
+        { id: "t5-a", account: "Assets:Checking", quantity: "500.00", memo: "", state: "cleared" },
+        { id: "t5-b", account: RECEIVABLE, quantity: "-500.00", memo: "", state: "unreconciled" },
+      ],
+    },
+  ];
 }
 
 function ledger(): FakeTransaction[] {
@@ -215,9 +259,15 @@ const minor = (decimal: string) => toMinor(decimal, 2) ?? 0n;
  * below it, a row for each of them in each transaction; with `with`, only transactions that
  * also touch one of those accounts. The filter understands `from:` and `to:`, and words.
  */
-function registerOf(transactions: FakeTransaction[], query: RegisterQuery): RegisterView {
+function registerOf(
+  transactions: FakeTransaction[],
+  query: RegisterQuery,
+  chart: AccountView[] = ACCOUNTS.accounts,
+): RegisterView {
   const accountId = query.account;
-  const found = ACCOUNTS.accounts.find((candidate) => candidate.id === accountId);
+  const found = chart.find((candidate) => candidate.id === accountId);
+  // Only the receivable account's rows say who each is with and what is still open.
+  const business = accountId === RECEIVABLE;
   if (!found) {
     throw report("account.not_found", `\`${accountId}\` does not name an account`, {
       reference: accountId,
@@ -279,6 +329,9 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
         marked: false,
         converted: null,
         held: null,
+        contact: transaction.contact?.id ?? null,
+        contactName: transaction.contact?.name ?? "",
+        open: business ? (transaction.open ?? "0.00") : null,
       });
     }
   }
@@ -323,6 +376,7 @@ function registerOf(transactions: FakeTransaction[], query: RegisterQuery): Regi
           missing: null,
         }
       : null,
+    business,
   };
 }
 
@@ -429,6 +483,7 @@ function viewOf(transaction: FakeTransaction): TransactionView {
     trade: null,
     marked: false,
     held: null,
+    contact: transaction.contact ?? null,
   };
 }
 
@@ -500,6 +555,10 @@ export function fakeEngine(
     fetching?: boolean;
     /** Whether the business's details have been given. */
     business?: boolean;
+    /** Whether payments have been recorded, and a statement line pays an invoice. */
+    payments?: boolean;
+    /** Whether the chart has a receivable account, with the bakery's invoice and payment. */
+    receivable?: boolean;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -507,26 +566,42 @@ export function fakeEngine(
   let transactions = ledger();
   let posted = 0;
   let reconciliations: FakeReconciliation[] = [];
-  const inbox = fakeInbox(refOf, (statement) =>
-    reconciliations.some((reconciliation) => reconciliation.statement === statement),
+  const inbox = fakeInbox(
+    refOf,
+    (statement) => reconciliations.some((reconciliation) => reconciliation.statement === statement),
+    { payment: options.payments === true },
   );
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD);
   const invest = fakeInvest(USD, EUR);
-  const business = fakeBusiness(USD, { setUp: options.business !== false });
+  const business = fakeBusiness(USD, {
+    setUp: options.business !== false,
+    payments: options.payments === true,
+  });
+  if (options.receivable) {
+    transactions = [
+      ...transactions,
+      ...receivableLedger(business.contactSummary("contact-bakery")),
+    ];
+  }
   const investmentReports = fakeInvestmentReports(USD);
   const trading = fakeTrades(USD, { typed: options.typedTrade === true });
-  const chart = (): AccountsView =>
-    options.investing
-      ? { ...ACCOUNTS, accounts: [...ACCOUNTS.accounts, ...trading.accounts(USD)] }
-      : ACCOUNTS;
+  const chart = (): AccountsView => ({
+    ...ACCOUNTS,
+    accounts: [
+      ...ACCOUNTS.accounts,
+      ...(options.receivable ? [account(RECEIVABLE, "asset", "350.00")] : []),
+      ...(options.investing ? trading.accounts(USD) : []),
+    ],
+  });
   const reports = fakeReports(refOf, USD, EUR, () => ({
     waitingLines: inbox.waiting(),
     documentsToReview: documents.waiting(),
     dueSchedules: schedules.dueToAsk(),
     investments: options.investing ? { value: "3802.00", valueBefore: "0.00" } : null,
     investmentAttention: options.investing ? 1 : 0,
+    business: business.overview(),
   }));
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
@@ -733,6 +808,7 @@ export function fakeEngine(
               date: command.date,
               number: command.number ?? null,
               description: command.description,
+              contact: command.contact ? business.contactSummary(command.contact) : null,
               splits: command.splits.map((split, index) => ({
                 id: `${id}-${index}`,
                 account: split.account,
@@ -754,6 +830,13 @@ export function fakeEngine(
                   date: command.date,
                   description: command.description,
                   number: command.number || null,
+                  // Left out, it stays with whoever it is with; empty, it is with no one.
+                  contact:
+                    command.contact === undefined
+                      ? candidate.contact
+                      : command.contact === ""
+                        ? null
+                        : business.contactSummary(command.contact),
                   splits: command.splits.map((split, index) => ({
                     id: split.id ?? `${command.id}-new-${index}`,
                     account: split.account,
@@ -911,7 +994,7 @@ export function fakeEngine(
           if (traded) {
             return { type: "register", ...traded };
           }
-          const view = registerOf(transactions, query);
+          const view = registerOf(transactions, query, chart().accounts);
           return {
             type: "register",
             ...view,
@@ -956,6 +1039,25 @@ export function fakeEngine(
               ? inbox.toReconcile()
               : null;
           return { type: "reconcile", ...view, statement: offered };
+        }
+        case "paymentDraft": {
+          // A payment that is a statement line takes the line's date, amount and account.
+          const line =
+            query.line === undefined ? null : inbox.query({ type: "inboxLine", id: query.line });
+          const asked =
+            line?.type === "inboxLine"
+              ? {
+                  ...query,
+                  date: line.row.date,
+                  amount: line.row.amount.replace("-", ""),
+                  account: line.row.account.id,
+                }
+              : query;
+          const answer = business.query(asked);
+          if (!answer) {
+            throw new Error("The stand-in engine does not answer paymentDraft.");
+          }
+          return answer;
         }
         default: {
           const answer =

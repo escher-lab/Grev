@@ -86,6 +86,15 @@ export const keys = {
   invoice: (id: string) => ["book", "invoice", id] as const,
   /** What issuing or entering a draft would do. */
   invoicePreview: (id: string, rate: string) => ["book", "invoicePreview", id, rate] as const,
+  /** What is open: everyone's or one contact's, on one side or both. */
+  openItems: (contact: string, side: string) => ["book", "openItems", contact, side] as const,
+  /** What a payment would settle, as the drawer proposes it for what has been typed. */
+  paymentDraft: (request: string) => ["book", "paymentDraft", request] as const,
+  /** A contact's page: what is open with them, their documents and their payments. */
+  contactPage: (id: string) => ["book", "contactPage", id] as const,
+  /** Payments of one side or both, one contact's or everyone's, holding some words. */
+  payments: (side: string, contact: string, search: string) =>
+    ["book", "payments", side, contact, search] as const,
   /** Every security, with what holds it and its latest price. */
   securities: ["book", "securities"],
   /** Every security and currency besides the book's own, with its latest price. */

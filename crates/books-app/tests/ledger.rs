@@ -64,6 +64,7 @@ fn post(
 ) -> String {
     let outcome = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: date.into(),
             description: description.into(),
             number: None,
@@ -103,6 +104,7 @@ fn transaction(app: &App, id: &str) -> TransactionView {
 /// The transaction as an edit request, unchanged.
 fn as_edit(view: &TransactionView) -> EditTransaction {
     EditTransaction {
+        contact: None,
         id: view.id.clone(),
         date: view.date.clone(),
         description: view.description.clone(),
@@ -326,6 +328,7 @@ fn a_filter_keeps_matching_rows_but_balances_still_count_everything() {
 fn a_transaction_with_several_other_accounts_is_shown_as_split() {
     let mut app = book();
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-11-02".into(),
         description: "Supermarket".into(),
         number: Some("101".into()),
@@ -366,6 +369,7 @@ fn a_transaction_across_currencies_is_not_edited_in_place() {
     }))
     .unwrap();
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-11-02".into(),
         description: "Buy euros".into(),
         number: None,
@@ -429,6 +433,7 @@ fn an_edit_keeps_what_it_does_not_mention() {
     let mut app = book();
     let id = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-11-02".into(),
             description: "Pharmacy".into(),
             number: Some("7".into()),

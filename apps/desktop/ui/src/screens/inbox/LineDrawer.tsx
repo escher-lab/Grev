@@ -7,9 +7,11 @@ import { keys, useEngine, useProblems } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import type { AccountProposal, Command, Proposal } from "../../engine";
-import { formatMoment, readerLocale } from "../../format/amount";
-import { formatDate } from "../../format/entry";
+import { formatAmount, formatMoment, readerLocale } from "../../format/amount";
+import { formatDate, listOf } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
+import { useBusiness } from "../business/BusinessHead";
+import type { PaymentStart } from "../business/PaymentDrawer";
 import { conditionFor } from "./data";
 import { LevelStatus } from "./proposal";
 import type { RuleDraft } from "./RuleDrawer";
@@ -19,6 +21,8 @@ export function LineDrawer(props: {
   onClose: () => void;
   onMakeRule: (draft: RuleDraft) => void;
   onAnnounce: (text: string) => void;
+  /** Opens the payment drawer for the line, where the book keeps a business. */
+  onRecordPayment?: (start: PaymentStart) => void;
 }) {
   return (
     <ModalOverlay
@@ -45,8 +49,10 @@ function LineDetails(props: {
   onClose: () => void;
   onMakeRule: (draft: RuleDraft) => void;
   onAnnounce: (text: string) => void;
+  onRecordPayment?: (start: PaymentStart) => void;
 }) {
   const engine = useEngine();
+  const business = useBusiness();
   const queryClient = useQueryClient();
   const problems = useProblems();
   const t = useT();
@@ -235,7 +241,7 @@ function LineDetails(props: {
       </div>
 
       {view && row && (
-        <footer>
+        <footer className="line-drawer-actions">
           {waiting ? (
             <>
               <button
@@ -277,6 +283,29 @@ function LineDetails(props: {
                 <Icon name="rule" />
                 {t("line.makeRule")}
               </button>
+              {business.data?.setUp && props.onRecordPayment && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    props.onRecordPayment?.(
+                      row.proposal.type === "payment"
+                        ? {
+                            line: row.lineId,
+                            contact: row.proposal.contact,
+                            kind: row.proposal.kind,
+                          }
+                        : {
+                            line: row.lineId,
+                            kind: row.amount.startsWith("-") ? "paid" : "received",
+                          },
+                    )
+                  }
+                >
+                  <Icon name="payment" />
+                  {t("line.recordPayment")}
+                </button>
+              )}
             </>
           ) : row.state === "dismissed" ? (
             <button
@@ -344,6 +373,32 @@ function why(t: Translate, proposal: Proposal, locale: string): string {
       });
     case "duplicate":
       return t("line.why.duplicate", { file: proposal.fileName });
+    case "payment": {
+      const commodity = proposal.account.commodity;
+      const money = (amount: string) => formatAmount(amount, commodity, { locale }).text;
+      const sentences = [
+        t(proposal.confidence >= 75 ? "line.why.payment.ready" : "line.why.payment.check", {
+          contact: proposal.contactName,
+          confidence: proposal.confidence,
+        }),
+      ];
+      if (proposal.items.length > 0) {
+        sentences.push(
+          t("line.why.payment.settles", {
+            items: listOf(
+              proposal.items.map((item) =>
+                t("line.why.payment.item", { number: item.number, amount: money(item.amount) }),
+              ),
+              locale,
+            ),
+          }),
+        );
+      }
+      if (!/^-?0*\.?0*$/.test(proposal.onAccount)) {
+        sentences.push(t("line.why.payment.onAccount", { amount: money(proposal.onAccount) }));
+      }
+      return sentences.join(" ");
+    }
     case "nothing":
       return t("line.why.nothing");
   }

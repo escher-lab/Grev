@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import type { AccountView, Command, InboxRow, InboxShow, Outcome } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { describeError, type MessageId, useT } from "../../i18n";
+import { PaymentDrawer, type PaymentStart } from "../business/PaymentDrawer";
 import { useDebounced } from "../register/data";
 import { conditionFor, SHOWS, useInboxSummary } from "./data";
 import { ImportDrawer } from "./ImportDrawer";
@@ -48,6 +49,7 @@ export function InboxScreen() {
   const [shown, setShown] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [rule, setRule] = useState<RuleDraft | null>(null);
+  const [paying, setPaying] = useState<PaymentStart | null>(null);
 
   // A new choice of lines starts with nothing selected.
   // biome-ignore lint/correctness/useExhaustiveDependencies: again when the view changes.
@@ -378,6 +380,18 @@ export function InboxScreen() {
           setRule(draft);
         }}
         onAnnounce={setAnnouncement}
+        onRecordPayment={(start) => {
+          setShown(null);
+          setPaying(start);
+        }}
+      />
+      <PaymentDrawer
+        start={paying}
+        onClose={() => {
+          setPaying(null);
+          backToTheList();
+        }}
+        onDone={setAnnouncement}
       />
       <ImportDrawer
         isOpen={importing}
@@ -458,4 +472,31 @@ function Empty(props: {
       </div>
     </div>
   );
+}
+
+/**
+ * Where focus goes once a payment drawer opened from a line closes. It came from the line in
+ * full, which is gone by then, so focus would be left nowhere: it goes back to the list's
+ * current row instead, which the list moves on once the line is entered, or to the page's
+ * heading when no line is left. It waits for the next frame, so that a place the drawer could
+ * give back itself is kept.
+ */
+function backToTheList() {
+  const go = () => {
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (!lost) {
+      return;
+    }
+    const row = document.querySelector<HTMLElement>('.inbox-page [role="grid"] tr[tabindex="0"]');
+    if (row) {
+      row.focus();
+      return;
+    }
+    const heading = document.querySelector<HTMLElement>(".inbox-page h1");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  };
+  requestAnimationFrame(() => setTimeout(go, 0));
 }

@@ -177,6 +177,14 @@ pub enum Command {
     ReopenBill(InvoiceRef),
     /// Record that an issued document went out some other way.
     MarkSent(MarkSent),
+    /// Records money received or paid, and what it settles.
+    RecordPayment(Box<RecordPayment>),
+    /// Changes a recorded payment and what it settles.
+    EditPayment(Box<EditPayment>),
+    /// Sets one of a contact's items against others, with no money moving.
+    Allocate(Allocate),
+    /// Takes allocations apart, so what they paired is open again.
+    Unallocate(Unallocate),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest action even where it recorded something going out, which plain
@@ -232,6 +240,10 @@ pub struct PostTransaction {
     #[ts(optional)]
     pub notes: Option<String>,
     pub splits: Vec<NewSplit>,
+    /// Who it is with: a contact by id, number or name. Leave out, or empty, for no one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -286,6 +298,11 @@ pub struct EditTransaction {
     /// can be asked first.
     #[serde(default)]
     pub confirm_reconciled: bool,
+    /// Who it is with: a contact by id, number or name, or empty for no one. Leave out to keep
+    /// whoever it is with now.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -432,6 +449,10 @@ pub enum CommandResult {
     BillPosted(IssuedInvoice),
     BillReopened(Created),
     InvoiceMarkedSent(Created),
+    PaymentRecorded(Created),
+    PaymentEdited(Created),
+    Allocated(Counted),
+    Unallocated(Counted),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -602,6 +623,11 @@ pub enum Query {
     Invoice(InvoiceRef),
     /// What issuing or entering a draft would do.
     InvoicePreview(IssueInvoice),
+    OpenItems(OpenItemsQuery),
+    PaymentDraft(Box<PaymentDraftQuery>),
+    Ageing(AgeingQuery),
+    ContactPage(ContactRef),
+    Payments(PaymentsQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -727,6 +753,11 @@ pub enum Answer {
     Invoices(InvoicesView),
     Invoice(Box<InvoicePage>),
     InvoicePreview(Box<IssuePreview>),
+    OpenItems(OpenItemsView),
+    PaymentDraft(Box<PaymentDraftView>),
+    Ageing(AgeingView),
+    ContactPage(Box<ContactPageView>),
+    Payments(PaymentsView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -761,6 +792,9 @@ pub struct RegisterView {
     /// Where another currency was asked for and the account, or one below it shown with it,
     /// holds another commodity: what the rows come to in it.
     pub converted: Option<RegisterConverted>,
+    /// Whether the account is receivable or payable, so that its rows say who each is with
+    /// and what is still open on it.
+    pub business: bool,
 }
 
 /// What a register's rows come to in another currency, as a report converts them.
@@ -828,6 +862,12 @@ pub struct RegisterRow {
     pub converted: Option<String>,
     /// The posted document that holds the transaction, which then changes only through it.
     pub held: Option<HeldBy>,
+    /// Who the transaction is with, by id, where it is with a contact.
+    pub contact: Option<String>,
+    pub contact_name: String,
+    /// In a receivable or payable account: what is still open on the row, the way the
+    /// account is owed, as decimal text.
+    pub open: Option<String>,
 }
 
 /// Where the money in a register row came from or went.
@@ -886,6 +926,8 @@ pub struct TransactionView {
     pub marked: bool,
     /// The posted document that holds it, which it then changes only through.
     pub held: Option<HeldBy>,
+    /// Who it is with.
+    pub contact: Option<ContactSummary>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -1782,8 +1824,42 @@ pub enum Proposal {
     Transfer(TransferProposal),
     /// It looks like a line already imported: put it aside.
     Duplicate(DuplicateProposal),
+    /// It is a payment of what a contact owes, or is owed: enter it with what it settles.
+    Payment(PaymentProposal),
     /// Nothing to go on.
     Nothing,
+}
+
+/// A payment the inbox proposes a line is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentProposal {
+    /// The contact, by id.
+    pub contact: String,
+    pub contact_name: String,
+    pub kind: PaymentKind,
+    /// The receivable or payable account it would go through.
+    pub account: AccountRef,
+    /// What it would settle, in order.
+    pub items: Vec<PaymentProposalItem>,
+    /// What would wait on account, as decimal text in that account's currency.
+    pub on_account: String,
+    /// From 0 to 100: 75 or more only when the amount and a number the line gives agree.
+    pub confidence: u32,
+}
+
+/// An item a proposed payment would settle.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentProposalItem {
+    pub transaction: String,
+    /// The document holding it, by id, where one does.
+    pub invoice: Option<String>,
+    pub number: String,
+    /// How much of it would be settled, as decimal text.
+    pub amount: String,
+    /// Of that, the early-payment discount taken, as decimal text; empty for none.
+    pub discount: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3509,6 +3585,8 @@ pub struct OverviewView {
     pub attention: OverviewAttention,
     /// What the holdings are worth, where the book holds securities.
     pub investments: Option<OverviewInvestments>,
+    /// What the business is owed and owes, where the book has business.
+    pub business: Option<OverviewBusiness>,
     /// Accounts in other currencies, left out of every figure here until prices come.
     pub left_out: Vec<LeftOut>,
 }
@@ -3520,6 +3598,22 @@ pub struct OverviewView {
 pub struct OverviewInvestments {
     pub value: String,
     pub value_before: String,
+}
+
+/// What the business is owed and owes today, as the Sales and Purchases tabs count it: what is
+/// still open on documents issued or entered, credits counted against it, in the book's
+/// currency. Documents in another currency are left out here.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewBusiness {
+    /// Owed to the business, and of that what is past due.
+    pub owed_to_you: String,
+    pub overdue: String,
+    /// Owed by the business; of that what is past due, and what falls due within seven days,
+    /// not yet overdue.
+    pub you_owe: String,
+    pub you_owe_overdue: String,
+    pub due_soon: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -3576,6 +3670,14 @@ pub struct OverviewAttention {
     /// Things on the Investments screen that need looking at: prices missing or old, and the
     /// like.
     pub investments: u32,
+    /// Invoices past due with something still to be paid, in any currency.
+    pub overdue_invoices: u32,
+    /// Bills with something still to pay that fall due within seven days, or are overdue.
+    pub bills_due: u32,
+    /// Documents of any kind waiting as drafts.
+    pub drafts: u32,
+    /// Payments and refunds with something not yet set against anything.
+    pub unallocated_payments: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -6668,6 +6770,16 @@ pub struct BusinessDetailsInput {
     /// a liability.
     #[serde(default)]
     pub payable: String,
+    /// Where discounts customers take for paying early are kept: an expense account, by id or
+    /// path, or empty for none.
+    #[serde(default)]
+    pub discount_allowed: String,
+    /// Where discounts the business takes from suppliers are kept: an income account, as above.
+    #[serde(default)]
+    pub discount_received: String,
+    /// Where small differences written off are kept: an expense or income account, as above.
+    #[serde(default)]
+    pub write_off: String,
 }
 
 /// The business's details, and what it has set up.
@@ -7769,6 +7881,9 @@ pub struct InvoicePage {
     pub credits: Option<InvoiceLink>,
     /// The credit notes or supplier credits of this one.
     pub credited_by: Vec<InvoiceLink>,
+    /// What has been set against it once issued: payments, credits and anything else, each
+    /// by its allocation.
+    pub settled_by: Vec<SettledView>,
     /// The transaction it posted, once issued.
     pub transaction: Option<String>,
     /// The receivable or payable account it posted to.
@@ -7829,4 +7944,424 @@ pub struct HeldBy {
     pub invoice: String,
     pub kind: InvoiceKind,
     pub number: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// Payments and open items
+// ---------------------------------------------------------------------------------------
+
+/// What a payment is, as the person recording it says.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentKind {
+    /// Money a customer paid the business.
+    Received,
+    /// Money the business paid a supplier, or paid back to an employee.
+    Paid,
+    /// Money the business paid back to a customer.
+    RefundToThem,
+    /// Money a supplier paid back to the business.
+    RefundFromThem,
+}
+
+/// What an open item is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenItemKind {
+    Invoice,
+    CreditNote,
+    Bill,
+    SupplierCredit,
+    Voucher,
+    /// Money that settles what is owed.
+    Payment,
+    /// Money paid back the other way.
+    Refund,
+    /// Anything else in the account, such as an opening balance.
+    Other,
+}
+
+/// One transaction's part in a receivable or payable account.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenItemView {
+    pub transaction: String,
+    pub account: AccountRef,
+    /// Who it is with, by id; `None` where no contact was given.
+    pub contact: Option<String>,
+    pub contact_name: String,
+    pub kind: OpenItemKind,
+    /// The document holding it, by id, where one does.
+    pub invoice: Option<String>,
+    /// The document's number, or the transaction's own.
+    pub number: String,
+    pub description: String,
+    pub date: String,
+    /// When it falls due, for something owed.
+    pub due_date: Option<String>,
+    /// The account's currency.
+    pub currency: CommodityView,
+    /// What it put in the account, the way the account is owed, as decimal text: positive for
+    /// what is owed, negative for a credit.
+    pub amount: String,
+    /// What is still open on it, the same way.
+    pub open: String,
+    /// Past due with something still owed.
+    pub overdue: bool,
+    /// How many days past due it is, where it is.
+    pub days_overdue: u32,
+    /// The money account a payment or refund moved money through.
+    pub money: Option<AccountRef>,
+}
+
+/// Which open items to list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenItemsQuery {
+    /// One contact's, by id; leave out for everyone's.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// One side: sales for receivable accounts, purchases for payable ones.
+    #[serde(default)]
+    #[ts(optional)]
+    pub side: Option<InvoiceSide>,
+    /// As they stood at the end of this day; leave out for now.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
+    /// Settled items too.
+    #[serde(default)]
+    pub settled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenItemsView {
+    pub on: String,
+    pub items: Vec<OpenItemView>,
+}
+
+/// An item a payment or a credit settles, and how much of it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentShare {
+    /// The item, by its transaction.
+    pub item: String,
+    /// How much of it is settled, in its account's currency, as decimal text.
+    pub amount: String,
+    /// Of that, the early-payment discount taken, as decimal text; empty for none.
+    #[serde(default)]
+    pub discount: String,
+}
+
+/// A payment, as the "Record a payment" drawer gives it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordPayment {
+    /// The contact, by id, number or name.
+    pub contact: String,
+    pub kind: PaymentKind,
+    pub date: String,
+    /// The money account: a bank, cash or card account, by id or path.
+    pub account: String,
+    /// What moved through it, as positive decimal text in its currency.
+    pub amount: String,
+    /// The receivable or payable account; leave out for the one in the contact's currency.
+    #[serde(default)]
+    #[ts(optional)]
+    pub owed_account: Option<String>,
+    /// What it settles. What is not shared out stays on account, as a credit.
+    #[serde(default)]
+    pub shares: Vec<PaymentShare>,
+    /// A small difference written off, as decimal text in the owed account's currency: what is
+    /// settled beyond the money that moved and the discounts taken.
+    #[serde(default)]
+    pub write_off: String,
+    /// Where the money account's currency is not the owed account's: what one unit of the
+    /// money account's currency is worth in the owed account's, as decimal text. Leave out for
+    /// the rate the price list gives on the day.
+    #[serde(default)]
+    #[ts(optional)]
+    pub rate: Option<String>,
+    /// A cheque number or other reference.
+    #[serde(default)]
+    pub number: String,
+    /// What the transaction is called; empty for the contact's name.
+    #[serde(default)]
+    pub description: String,
+    /// The statement line waiting in the inbox that this payment is, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub line: Option<String>,
+}
+
+/// A recorded payment, changed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPayment {
+    /// The payment's transaction.
+    pub transaction: String,
+    pub payment: RecordPayment,
+}
+
+/// Sets one item against others of the same contact in the same account: a credit note or a
+/// credit on account against invoices, or a payment against bills.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocate {
+    /// The item set against the others, by its transaction.
+    pub from: String,
+    /// The account, where the item is in more than one; leave out otherwise.
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// The items, and how much of each. Discounts are not taken here.
+    pub to: Vec<PaymentShare>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Unallocate {
+    /// The allocations to take apart, by id.
+    pub ids: Vec<String>,
+}
+
+/// What the "Record a payment" drawer starts from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentDraftQuery {
+    pub contact: String,
+    pub kind: PaymentKind,
+    #[serde(default)]
+    #[ts(optional)]
+    pub date: Option<String>,
+    /// The money that moved, as decimal text; leave out to settle everything open.
+    #[serde(default)]
+    #[ts(optional)]
+    pub amount: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub account: Option<String>,
+    /// For an edit: the payment's transaction, whose own shares are open to it again.
+    #[serde(default)]
+    #[ts(optional)]
+    pub transaction: Option<String>,
+    /// A statement line it is to be, whose date, amount and account it takes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub line: Option<String>,
+    /// Items to settle first, by transaction, such as the invoice the drawer was opened from.
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+/// An item the drawer offers to settle.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentDraftItem {
+    pub item: OpenItemView,
+    /// What can be settled on it, as positive decimal text.
+    pub settleable: String,
+    /// The share proposed, as decimal text; empty for none.
+    pub share: String,
+    /// The early-payment discount paying it on the date earns, as decimal text; empty for none.
+    pub discount: String,
+    /// The last day that discount holds.
+    pub discount_until: Option<String>,
+    /// Whether the share proposed takes that discount: the money then settles the rest of the
+    /// item.
+    pub take_discount: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentDraftView {
+    pub contact: ContactSummary,
+    pub kind: PaymentKind,
+    pub date: String,
+    /// The money account proposed: the line's, the edited payment's, or the last one used.
+    pub account: Option<AccountRef>,
+    /// The money accounts to choose from.
+    pub accounts: Vec<AccountRef>,
+    /// The money that moved, as decimal text.
+    pub amount: String,
+    /// The receivable or payable account it would go through.
+    pub owed_account: Option<AccountRef>,
+    /// That account's currency.
+    pub currency: Option<CommodityView>,
+    pub items: Vec<PaymentDraftItem>,
+    /// What the shares leave over, which stays on account, as decimal text.
+    pub on_account: String,
+    pub number: String,
+    pub description: String,
+    pub write_off: String,
+    /// For money in another currency than the owed account's: the rate on the date, as decimal
+    /// text, where the price list has one.
+    pub rate: Option<String>,
+    /// Where the business keeps discounts and write-offs, where it has said.
+    pub discount_account: Option<AccountRef>,
+    pub write_off_account: Option<AccountRef>,
+    /// What stops a payment being recorded, such as no receivable account in the contact's
+    /// currency.
+    pub problem: Option<ErrorReport>,
+}
+
+/// What ageing counts an item's days from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AgeBasis {
+    /// The day it fell due.
+    #[default]
+    Due,
+    /// The day it was issued or entered.
+    Issued,
+}
+
+/// Which ageing to work out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgeingQuery {
+    pub side: InvoiceSide,
+    /// At the end of this day; leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
+    #[serde(default)]
+    pub basis: AgeBasis,
+}
+
+/// One contact's ageing, or a currency's totals.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgeingRow {
+    /// The contact, by id; `None` for the totals, and for items with no contact.
+    pub contact: Option<String>,
+    pub contact_name: String,
+    /// Five figures, as decimal text: not yet due (or issued today), 1 to 30 days, 31 to 60,
+    /// 61 to 90, and over 90.
+    pub buckets: Vec<String>,
+    /// Credits waiting to be set against something, as decimal text, never more than nought.
+    pub credit: String,
+    pub total: String,
+}
+
+/// The ageing of one currency's accounts.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgeingGroup {
+    pub currency: CommodityView,
+    pub rows: Vec<AgeingRow>,
+    pub total: AgeingRow,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgeingView {
+    pub side: InvoiceSide,
+    pub on: String,
+    pub basis: AgeBasis,
+    /// The book's own currency first.
+    pub groups: Vec<AgeingGroup>,
+}
+
+/// The figures a contact's page leads with, in the contact's own currency, or else the
+/// book's.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactTiles {
+    /// What they owe the business.
+    pub owes_you: String,
+    /// What the business owes them.
+    pub you_owe: String,
+    /// Of either, what is past due, and on how many items.
+    pub overdue: String,
+    pub overdue_count: u32,
+    /// Credits of theirs waiting to be set against something, as a positive figure.
+    pub credit: String,
+    pub sales_this_year: String,
+    pub purchases_this_year: String,
+}
+
+/// A contact, with what is open with them, their documents and their payments.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactPageView {
+    pub contact: ContactSummary,
+    pub currency: CommodityView,
+    pub tiles: ContactTiles,
+    pub open_items: Vec<OpenItemView>,
+    pub documents: Vec<InvoiceSummary>,
+    pub payments: Vec<PaymentSummary>,
+}
+
+/// Which payments to list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentsQuery {
+    /// Received or refunded to customers, or paid to or refunded by suppliers and employees.
+    #[serde(default)]
+    #[ts(optional)]
+    pub side: Option<InvoiceSide>,
+    /// One contact's, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// Words to find in the contact's name, the number or the description.
+    #[serde(default)]
+    pub search: String,
+}
+
+/// Something a payment settles.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SettledView {
+    pub allocation: String,
+    pub transaction: String,
+    pub invoice: Option<String>,
+    pub kind: OpenItemKind,
+    pub number: String,
+    pub date: String,
+    pub amount: String,
+}
+
+/// A payment in a list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentSummary {
+    pub transaction: String,
+    pub kind: PaymentKind,
+    pub date: String,
+    pub contact: Option<String>,
+    pub contact_name: String,
+    pub number: String,
+    pub description: String,
+    /// The money account it went through.
+    pub account: Option<AccountRef>,
+    /// The receivable or payable account's currency.
+    pub currency: CommodityView,
+    /// What it put through that account, as positive decimal text.
+    pub amount: String,
+    pub settled: Vec<SettledView>,
+    /// What is not yet set against anything, as positive decimal text.
+    pub unallocated: String,
+}
+
+/// The figures the Payments tab leads with, in the book's currency.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentTiles {
+    pub received_this_month: String,
+    pub paid_this_month: String,
+    /// Payments with something not yet set against anything, and how much.
+    pub unallocated_count: u32,
+    pub unallocated: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentsView {
+    pub currency: CommodityView,
+    pub tiles: PaymentTiles,
+    pub payments: Vec<PaymentSummary>,
 }

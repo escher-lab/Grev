@@ -3,7 +3,7 @@
 
 import { Icon, type IconName } from "../../components/Icon";
 import type { Proposal, ProposalLevel } from "../../engine";
-import { formatDate } from "../../format/entry";
+import { formatDate, listOf } from "../../format/entry";
 import type { MessageId, Translate } from "../../i18n";
 
 const LEVELS: Record<ProposalLevel, { icon: IconName; word: MessageId; tone: string }> = {
@@ -45,6 +45,8 @@ export function reasonFor(t: Translate, proposal: Proposal): string {
       return t("proposal.transfer");
     case "duplicate":
       return t("proposal.duplicate");
+    case "payment":
+      return t("proposal.payment");
     case "nothing":
       return t("proposal.nothing");
   }
@@ -64,6 +66,20 @@ export function destinationFor(t: Translate, proposal: Proposal, locale: string)
       return t("proposal.account.transfer", { account: proposal.account.path });
     case "duplicate":
       return t("proposal.account.duplicate", { file: proposal.fileName });
+    case "payment":
+      return proposal.items.length === 0
+        ? t("proposal.account.paymentOnAccount", {
+            kind: proposal.kind,
+            contact: proposal.contactName,
+          })
+        : t("proposal.account.payment", {
+            kind: proposal.kind,
+            contact: proposal.contactName,
+            numbers: listOf(
+              proposal.items.map((item) => item.number),
+              locale,
+            ),
+          });
     case "nothing":
       return t("proposal.account.nothing");
   }

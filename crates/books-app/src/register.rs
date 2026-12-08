@@ -17,8 +17,8 @@
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, AmountError, Commodity, CommodityId, CommodityKind, Date, ReconcileState,
-    Scale, TransactionId,
+    AccountId, Amount, AmountError, Commodity, CommodityId, CommodityKind, Date, PartyId,
+    ReconcileState, Scale, TransactionId,
 };
 use books_store::{AccountRow, Queries, RegisterEntry, StoredTransaction};
 
@@ -173,8 +173,8 @@ impl Entry {
         }
     }
 
-    /// What a filter tests it by.
-    pub(crate) fn candidate(&self) -> Candidate<'_> {
+    /// What a filter tests it by, with the name of its contact in lower case.
+    pub(crate) fn candidate<'a>(&'a self, contact: &'a str) -> Candidate<'a> {
         Candidate {
             text: &self.text,
             accounts: &self.accounts,
@@ -187,6 +187,7 @@ impl Entry {
             // The text starts with the description, up to the first separator.
             description: self.text.split('\u{1f}').next().unwrap_or_default(),
             others: self.others,
+            contact,
             document: None,
             found: 0,
         }
@@ -385,26 +386,48 @@ impl RegisterCache {
     }
 
     /// Applies a filter, and keeps only transactions that also touch one of `with` when it
-    /// names any, reusing the last result when neither has changed.
-    fn apply_filter(&mut self, text: &str, with: &[AccountId], scale: Scale) {
+    /// names any, reusing the last result when neither has changed. Contacts' names, which
+    /// can change without the register changing, are read afresh, through `names`, whenever
+    /// the filter asks about them.
+    fn apply_filter(
+        &mut self,
+        text: &str,
+        with: &[AccountId],
+        scale: Scale,
+        names: impl FnOnce() -> Result<HashMap<PartyId, String>, AppError>,
+    ) -> Result<(), AppError> {
         if text.is_empty() && with.is_empty() {
             self.filtered = None;
-            return;
-        }
-        if self
-            .filtered
-            .as_ref()
-            .is_some_and(|previous| previous.text == text && previous.with == with)
-        {
-            return;
+            return Ok(());
         }
         let filter = Filter::parse_in(Language::Register, text, scale);
+        if !filter.has_contacts()
+            && self
+                .filtered
+                .as_ref()
+                .is_some_and(|previous| previous.text == text && previous.with == with)
+        {
+            return Ok(());
+        }
+        let names: HashMap<PartyId, String> = if filter.has_contacts() {
+            names()?
+                .into_iter()
+                .map(|(party, name)| (party, name.to_lowercase()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let keep: Vec<u32> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| {
-                (filter.is_empty() || filter.matches(&entry.candidate()))
+                let contact = entry
+                    .stored
+                    .party
+                    .and_then(|party| names.get(&party))
+                    .map_or("", String::as_str);
+                (filter.is_empty() || filter.matches(&entry.candidate(contact)))
                     && (with.is_empty()
                         || entry
                             .stored
@@ -420,6 +443,7 @@ impl RegisterCache {
             keep,
             ignored: filter.ignored,
         });
+        Ok(())
     }
 }
 
@@ -462,7 +486,9 @@ impl App {
         let Some(cache) = slot.as_mut() else {
             unreachable!("the register was just worked out");
         };
-        cache.apply_filter(query.filter.trim(), &with, commodity.scale);
+        cache.apply_filter(query.filter.trim(), &with, commodity.scale, || {
+            crate::business::names_of(&self.store.read())
+        })?;
 
         // Another currency, where one is asked for and something shown is in another.
         let into: Option<Commodity> = match query.currency.as_deref().map(str::trim) {
@@ -503,6 +529,29 @@ impl App {
 
         let sign = i128::from(row.account.kind.natural_sign());
         let scale = commodity.scale;
+        // A receivable or payable account's rows say who each is with and what is still open.
+        let read = self.store.read();
+        let mut owed_accounts: HashSet<AccountId> =
+            read.accounts_with_role("receivable")?.into_iter().collect();
+        owed_accounts.extend(read.accounts_with_role("payable")?);
+        let business = owed_accounts.contains(&row.account.id);
+        let open_book = if cache
+            .members
+            .iter()
+            .any(|member| owed_accounts.contains(member))
+        {
+            Some(self.open_book()?)
+        } else {
+            None
+        };
+        let names: HashMap<PartyId, String> = if (start..end).any(|position| {
+            let entry_index = matches.map_or(position, |keep| keep[position] as usize);
+            cache.entries[entry_index].stored.party.is_some()
+        }) {
+            crate::business::names_of(&read)?
+        } else {
+            HashMap::new()
+        };
         let mut rows = Vec::with_capacity(end - start);
         for position in start..end {
             let entry_index = matches.map_or(position, |keep| keep[position] as usize);
@@ -555,6 +604,23 @@ impl App {
                     _ => None,
                 },
                 held: held_by(&self.store.read(), stored.transaction)?,
+                contact: stored.party.map(|party| party.to_string()),
+                contact_name: stored
+                    .party
+                    .and_then(|party| names.get(&party).cloned())
+                    .unwrap_or_default(),
+                open: open_book
+                    .as_ref()
+                    .filter(|book| book.is_owed(entry.account))
+                    .map(|book| {
+                        let left = book
+                            .open
+                            .get(&(stored.transaction, entry.account))
+                            .copied()
+                            .unwrap_or(0);
+                        Amount::from_minor(book.sign(entry.account) * left)
+                            .to_decimal(own.map_or(scale, |own| own.scale))
+                    }),
             });
         }
         let converted = match (&into, &cache.converted) {
@@ -597,6 +663,7 @@ impl App {
                 .map(|id| index.account_ref(*id))
                 .collect::<Result<_, _>>()?,
             converted,
+            business,
         })
     }
 
@@ -755,10 +822,15 @@ pub(crate) fn view_of(
     let trade = mark
         .as_ref()
         .and_then(|mark| crate::api::TradeKind::from_code(&mark.kind));
+    let contact = match read.txn_party(transaction.id)? {
+        Some(party) => read.party(party)?.as_ref().map(crate::business::summary_of),
+        None => None,
+    };
     Ok(TransactionView {
         trade,
         marked: mark.as_ref().is_some_and(crate::invest::is_marked),
         held: held_by(&read, transaction.id)?,
+        contact,
         id: transaction.id.to_string(),
         date: transaction.post_date.to_string(),
         number: transaction.number.clone(),
@@ -889,6 +961,7 @@ mod tests {
         };
         let mut app = App::in_memory(&book, identity, Box::<Ticks>::default()).unwrap();
         app.dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-11-01".into(),
             description: "Shop".into(),
             number: None,

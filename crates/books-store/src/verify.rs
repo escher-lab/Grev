@@ -111,6 +111,16 @@ pub enum Problem {
         year: i32,
         seq: i64,
     },
+    /// An allocation that does not pair a debit and a credit of one contact in one account, or
+    /// is not dated from the later of the two.
+    AllocationMismatch {
+        allocation: String,
+    },
+    /// An item with more allocated to it in an account than it holds there.
+    AllocationExceeds {
+        txn: String,
+        account: String,
+    },
 }
 
 impl Problem {
@@ -138,6 +148,8 @@ impl Problem {
             Problem::RateNotReduced { .. } => "verify.rate_not_reduced",
             Problem::DocumentFiguresDiffer { .. } => "verify.document_figures",
             Problem::NumberMissing { .. } => "verify.number_missing",
+            Problem::AllocationMismatch { .. } => "verify.allocation_mismatch",
+            Problem::AllocationExceeds { .. } => "verify.allocation_exceeds",
         }
     }
 }
@@ -242,6 +254,15 @@ impl fmt::Display for Problem {
                     "series {series} gave {number} in {year} but not number {seq} before it"
                 )
             }
+            Problem::AllocationMismatch { allocation } => write!(
+                f,
+                "allocation {allocation} does not pair a debit and a credit of one contact in \
+                 one account, dated from the later of the two"
+            ),
+            Problem::AllocationExceeds { txn, account } => write!(
+                f,
+                "more is allocated to transaction {txn} than it holds in account {account}"
+            ),
         }
     }
 }
@@ -498,6 +519,48 @@ impl Store {
                     });
                 }
             }
+        }
+
+        // Every allocation, as the store checks those a change set writes: a debit and a credit
+        // of its contact in its account, counted from the later of their dates, and no item
+        // with more allocated to it than it holds.
+        let mut statement = conn.prepare(
+            "SELECT a.id,
+                    (SELECT party_id FROM txn WHERE id = a.debit_txn_id) IS a.party_id
+                    AND (SELECT party_id FROM txn WHERE id = a.credit_txn_id) IS a.party_id
+                    AND (SELECT COALESCE(SUM(quantity), 0) FROM split
+                          WHERE txn_id = a.debit_txn_id AND account_id = a.account_id) > 0
+                    AND (SELECT COALESCE(SUM(quantity), 0) FROM split
+                          WHERE txn_id = a.credit_txn_id AND account_id = a.account_id) < 0
+                    AND a.date = MAX((SELECT post_date FROM txn WHERE id = a.debit_txn_id),
+                                     (SELECT post_date FROM txn WHERE id = a.credit_txn_id))
+               FROM allocation a
+              ORDER BY a.id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            if !row.get::<_, bool>(1)? {
+                problems.push(Problem::AllocationMismatch {
+                    allocation: row.get(0)?,
+                });
+            }
+        }
+        let mut statement = conn.prepare(
+            "SELECT x.txn, x.account
+               FROM (SELECT debit_txn_id AS txn, account_id AS account, amount FROM allocation
+                     UNION ALL
+                     SELECT credit_txn_id, account_id, amount FROM allocation) x
+              GROUP BY x.txn, x.account
+             HAVING SUM(x.amount) > (SELECT ABS(COALESCE(SUM(s.quantity), 0)) FROM split s
+                                      WHERE s.txn_id = x.txn AND s.account_id = x.account)
+              ORDER BY x.txn, x.account",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::AllocationExceeds {
+                txn: row.get(0)?,
+                account: row.get(1)?,
+            });
         }
 
         self.verify_originals(false, &mut problems)?;

@@ -13,9 +13,14 @@
 //!    with the opposite amount, a few days apart at most;
 //! 4. a line it seems to repeat: one from another statement with the same amount and day
 //!    and alike words, which a bank that changed its ids would give;
-//! 5. the first rule that matches it;
-//! 6. what earlier transactions like it were filed under;
-//! 7. the category the statement file itself named.
+//! 5. a payment of what a contact owes, or is owed: a line giving a document's number, for
+//!    what is open on one of a contact's items or several of them, or naming the contact;
+//! 6. the first rule that matches it;
+//! 7. what earlier transactions like it were filed under;
+//! 8. the category the statement file itself named.
+//!
+//! A line that would go to a receivable or payable account must say who it is with, so it is
+//! entered as a payment instead.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,9 +36,11 @@ use crate::actions::validate;
 use crate::api::{
     AccountProposal, ChooseForLine, CommandResult, Counted, Created, DuplicateProposal, EnterLines,
     InboxAccount, InboxLineView, InboxQuery, InboxRow, InboxShow, InboxView, LearnedExample,
-    LineIds, MatchLine, MatchProposal, Proposal, ProposalLevel, ProposalSource, TransferProposal,
+    LineIds, MatchLine, MatchProposal, PaymentProposal, PaymentProposalItem, PaymentShare,
+    Proposal, ProposalLevel, ProposalSource, RecordPayment, TransferProposal,
 };
 use crate::app::{App, Done, Subject, commands};
+use crate::business::{PaymentFinder, PaymentPlan, ProposedPayment, write_payment};
 use crate::error::AppError;
 use crate::filter::{Candidate, Filter};
 use crate::learn::{self, Learner};
@@ -108,6 +115,7 @@ pub(crate) enum Proposed {
         state: LineState,
         confidence: u32,
     },
+    Payment(Box<ProposedPayment>),
     Nothing,
 }
 
@@ -122,6 +130,13 @@ impl Proposed {
             },
             Proposed::Match { confidence, .. } | Proposed::Transfer { confidence, .. } => {
                 if *confidence >= READY {
+                    ProposalLevel::Ready
+                } else {
+                    ProposalLevel::Check
+                }
+            }
+            Proposed::Payment(payment) => {
+                if payment.confidence >= READY {
                     ProposalLevel::Ready
                 } else {
                     ProposalLevel::Check
@@ -145,13 +160,31 @@ pub(crate) struct Waiting {
     words: Vec<String>,
     /// Everything a filter word is looked for in, in lower case.
     text: String,
+    /// Whether it would go to a receivable or payable account with no one to say it is with,
+    /// so that it cannot be entered as it is.
+    needs_contact: bool,
 }
 
 impl Waiting {
+    /// How sure the inbox is of what it proposes. A line that needs a contact is never ready.
+    pub(crate) fn level(&self) -> ProposalLevel {
+        match self.proposal.level() {
+            ProposalLevel::Ready if self.needs_contact => ProposalLevel::Check,
+            level => level,
+        }
+    }
+
     /// What the transaction it becomes will be called.
     pub(crate) fn description(&self) -> String {
         if let Proposed::Match { description, .. } = &self.proposal {
             return description.clone();
+        }
+        if let Proposed::Payment(payment) = &self.proposal {
+            return self
+                .line
+                .description
+                .clone()
+                .unwrap_or_else(|| payment.name.clone());
         }
         let rule = match &self.proposal {
             Proposed::Account(guess) => guess.description.clone(),
@@ -172,13 +205,14 @@ impl Waiting {
         match &self.proposal {
             Proposed::Account(guess) => Some(guess.account),
             Proposed::Transfer { account, .. } => Some(*account),
+            Proposed::Payment(payment) => Some(payment.account),
             _ => None,
         }
     }
 }
 
 /// The bank's own wording for a line: who was paid, or failing that, the memo.
-fn bank_wording(line: &StatementLineRow) -> String {
+pub(crate) fn bank_wording(line: &StatementLineRow) -> String {
     if line.payee.trim().is_empty() {
         line.memo.clone()
     } else {
@@ -358,6 +392,7 @@ impl App {
                 fallback,
                 words,
                 text,
+                needs_contact: false,
             });
         }
 
@@ -563,6 +598,27 @@ impl App {
             }
         }
 
+        // Payments of what contacts owe, or are owed.
+        let book = self.open_book()?;
+        let mut payments: HashMap<usize, Proposed> = HashMap::new();
+        let finder = PaymentFinder::new(&read, index, &book)?;
+        if !finder.is_empty() {
+            for (at, item) in waiting.iter().enumerate() {
+                if matches.contains_key(&at)
+                    || transfers.contains_key(&at)
+                    || duplicates.contains_key(&at)
+                    || chosen(item)
+                    || book.is_owed(item.line.account)
+                {
+                    continue;
+                }
+                let commodity = index.commodity_of(item.line.account)?.id;
+                if let Some(payment) = finder.find(&item.line, commodity, &item.words) {
+                    payments.insert(at, Proposed::Payment(Box::new(payment)));
+                }
+            }
+        }
+
         for (at, item) in waiting.iter_mut().enumerate() {
             item.proposal = match &item.fallback {
                 Some(guess) if guess.source == ProposalSource::Chosen => {
@@ -572,9 +628,14 @@ impl App {
                     .remove(&at)
                     .or_else(|| transfers.remove(&at))
                     .or_else(|| duplicates.remove(&at))
+                    .or_else(|| payments.remove(&at))
                     .or_else(|| fallback.clone().map(Proposed::Account))
                     .unwrap_or(Proposed::Nothing),
             };
+            item.needs_contact = matches!(
+                &item.proposal,
+                Proposed::Account(guess) if book.is_owed(guess.account)
+            );
         }
         Ok(waiting)
     }
@@ -616,12 +677,7 @@ impl App {
                 .filter(|item| scope.is_none_or(|account| item.line.account == account))
                 .collect();
             let count_of = |level: ProposalLevel| {
-                count(
-                    in_scope
-                        .iter()
-                        .filter(|item| item.proposal.level() == level)
-                        .count(),
-                )
+                count(in_scope.iter().filter(|item| item.level() == level).count())
             };
 
             let mut accounts: Vec<InboxAccount> = Vec::new();
@@ -657,10 +713,10 @@ impl App {
                     .copied()
                     .filter(|item| match query.show {
                         InboxShow::All | InboxShow::Dismissed => true,
-                        InboxShow::Ready => item.proposal.level() == ProposalLevel::Ready,
-                        InboxShow::Check => item.proposal.level() == ProposalLevel::Check,
-                        InboxShow::Choose => item.proposal.level() == ProposalLevel::Choose,
-                        InboxShow::Duplicates => item.proposal.level() == ProposalLevel::Duplicate,
+                        InboxShow::Ready => item.level() == ProposalLevel::Ready,
+                        InboxShow::Check => item.level() == ProposalLevel::Check,
+                        InboxShow::Choose => item.level() == ProposalLevel::Choose,
+                        InboxShow::Duplicates => item.level() == ProposalLevel::Duplicate,
                     })
                     .filter(|item| {
                         if filter.is_empty() {
@@ -728,7 +784,7 @@ impl App {
             amount: line.amount.to_decimal(commodity.scale),
             description: item.description(),
             state: line.state.into(),
-            level: item.proposal.level(),
+            level: item.level(),
             proposal: proposal_view(index, &item.proposal)?,
         })
     }
@@ -900,7 +956,7 @@ impl App {
             self.with_inbox(&index, |cache| Ok(cache.waiting.clone()))?;
         if request.ready {
             for item in &everything {
-                if item.proposal.level() == ProposalLevel::Ready
+                if item.level() == ProposalLevel::Ready
                     && scope.is_none_or(|account| item.line.account == account)
                     && !asked.iter().any(|seen| seen.line.id == item.line.id)
                 {
@@ -911,6 +967,8 @@ impl App {
 
         let mut plans: Vec<Plan> = Vec::new();
         let mut settled: HashSet<StatementLineId> = HashSet::new();
+        // What payments planned so far settle, so that two lines never settle one item twice.
+        let mut taken: HashMap<(TransactionId, AccountId), i64> = HashMap::new();
         for item in &asked {
             if settled.contains(&item.line.id) {
                 continue;
@@ -936,6 +994,9 @@ impl App {
                     }
                 }
                 Proposed::Account(guess) => self.new_entry(&index, item, Some(guess))?,
+                Proposed::Payment(payment) => {
+                    self.inbox_payment(&index, item, payment, &mut taken)?
+                }
                 Proposed::Duplicate { .. } | Proposed::Nothing => {
                     self.new_entry(&index, item, item.fallback.as_ref())?
                 }
@@ -975,6 +1036,7 @@ impl App {
                         writer.mark_cleared(*transaction, *account)?;
                         writer.settle_line(*line, LineState::Matched, Some(*transaction))?;
                     }
+                    Plan::Payment(payment) => write_payment(writer, payment, entered_at)?,
                 }
             }
             Ok::<_, StoreError>(())
@@ -1002,6 +1064,11 @@ impl App {
             });
         };
         check_other_account(index, line.account, guess.account)?;
+        if self.open_book()?.is_owed(guess.account) {
+            return Err(AppError::InboxNeedsContact {
+                payee: bank_wording(line),
+            });
+        }
         let opposite = line.amount.checked_neg().ok_or(AmountError::Overflow)?;
         let transaction = self.entry(
             index,
@@ -1026,6 +1093,62 @@ impl App {
             lines: vec![line.id],
             transaction,
         })
+    }
+
+    /// A payment the inbox proposed for a line, worked out afresh: each share no more than is
+    /// still open once the payments planned before it in the same batch are counted.
+    fn inbox_payment(
+        &self,
+        index: &AccountIndex,
+        item: &Waiting,
+        proposed: &ProposedPayment,
+        taken: &mut HashMap<(TransactionId, AccountId), i64>,
+    ) -> Result<Plan, AppError> {
+        let line = &item.line;
+        let scale = index.commodity_of(proposed.account)?.scale;
+        let money_scale = index.commodity_of(line.account)?.scale;
+        let book = self.open_book()?;
+        let mut shares = Vec::with_capacity(proposed.shares.len());
+        for share in &proposed.shares {
+            let key = (share.txn, proposed.account);
+            let open = book.open.get(&key).copied().unwrap_or(0).abs()
+                - taken.get(&key).copied().unwrap_or(0);
+            let amount = share.amount.min(open);
+            if amount <= 0 {
+                continue;
+            }
+            let discount = if amount == share.amount {
+                share.discount
+            } else {
+                0
+            };
+            *taken.entry(key).or_insert(0) += amount;
+            shares.push(PaymentShare {
+                item: share.txn.to_string(),
+                amount: Amount::from_minor(amount).to_decimal(scale),
+                discount: if discount > 0 {
+                    Amount::from_minor(discount).to_decimal(scale)
+                } else {
+                    String::new()
+                },
+            });
+        }
+        let request = RecordPayment {
+            contact: proposed.party.to_string(),
+            kind: proposed.kind,
+            date: line.post_date.to_string(),
+            account: line.account.to_string(),
+            amount: Amount::from_minor(line.amount.minor().saturating_abs())
+                .to_decimal(money_scale),
+            owed_account: Some(proposed.account.to_string()),
+            shares,
+            write_off: String::new(),
+            rate: None,
+            number: line.number.clone().unwrap_or_default(),
+            description: line.description.clone().unwrap_or_default(),
+            line: Some(line.id.to_string()),
+        };
+        Ok(Plan::Payment(Box::new(self.plan_payment(&request, None)?)))
     }
 
     /// One transaction for both sides of a transfer, each side cleared, as both
@@ -1226,13 +1349,15 @@ enum Plan {
         transaction: TransactionId,
         description: String,
     },
+    /// A payment, with what it settles.
+    Payment(Box<PaymentPlan>),
 }
 
 impl Plan {
     fn lines(&self) -> usize {
         match self {
             Plan::New { lines, .. } => lines.len(),
-            Plan::Match { .. } => 1,
+            Plan::Match { .. } | Plan::Payment(_) => 1,
         }
     }
 
@@ -1240,6 +1365,7 @@ impl Plan {
         match self {
             Plan::New { transaction, .. } => transaction.description.clone(),
             Plan::Match { description, .. } => description.clone(),
+            Plan::Payment(payment) => payment.transaction.description.clone(),
         }
     }
 }
@@ -1406,6 +1532,7 @@ fn line_candidate<'a>(line: &StatementLineRow, accounts: &'a [String]) -> Candid
         closing: false,
         description: "",
         others: 0,
+        contact: "",
         document: None,
         found: 0,
     }
@@ -1457,6 +1584,32 @@ fn proposal_view(index: &AccountIndex, proposal: &Proposed) -> Result<Proposal, 
             state: (*state).into(),
             confidence: *confidence,
         }),
+        Proposed::Payment(payment) => {
+            let scale = index.commodity_of(payment.account)?.scale;
+            Proposal::Payment(PaymentProposal {
+                contact: payment.party.to_string(),
+                contact_name: payment.name.clone(),
+                kind: payment.kind,
+                account: index.account_ref(payment.account)?,
+                items: payment
+                    .shares
+                    .iter()
+                    .map(|share| PaymentProposalItem {
+                        transaction: share.txn.to_string(),
+                        invoice: share.invoice.map(|invoice| invoice.to_string()),
+                        number: share.number.clone(),
+                        amount: Amount::from_minor(share.amount).to_decimal(scale),
+                        discount: if share.discount > 0 {
+                            Amount::from_minor(share.discount).to_decimal(scale)
+                        } else {
+                            String::new()
+                        },
+                    })
+                    .collect(),
+                on_account: Amount::from_minor(payment.on_account).to_decimal(scale),
+                confidence: payment.confidence,
+            })
+        }
         Proposed::Nothing => Proposal::Nothing,
     })
 }

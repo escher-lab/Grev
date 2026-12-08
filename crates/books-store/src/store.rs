@@ -779,6 +779,17 @@ impl Writer<'_> {
                 id,
             });
         }
+        // An allocation counts from the later of its two items' dates, which may have moved.
+        self.conn
+            .prepare_cached(
+                "UPDATE allocation
+                    SET date = MAX((SELECT post_date FROM txn WHERE id = debit_txn_id),
+                                   (SELECT post_date FROM txn WHERE id = credit_txn_id))
+                  WHERE (debit_txn_id = ?1 OR credit_txn_id = ?1)
+                    AND date <> MAX((SELECT post_date FROM txn WHERE id = debit_txn_id),
+                                    (SELECT post_date FROM txn WHERE id = credit_txn_id))",
+            )?
+            .execute([&id])?;
 
         let existing: HashSet<String> = self
             .conn
@@ -831,9 +842,10 @@ impl Writer<'_> {
     }
 
     /// Removes a transaction and all its splits. Statement lines entered as it, or matched
-    /// to it, go back to the inbox, its splits leave any reconciliation that covered them, and
-    /// its documents are taken off it.
+    /// to it, go back to the inbox, its splits leave any reconciliation that covered them, its
+    /// documents are taken off it, and what was allocated to it is freed.
     pub fn delete_transaction(&self, id: TransactionId) -> Result<(), StoreError> {
+        self.release_allocations_of(id)?;
         let id = id.to_string();
         // First, so that no line or link is left pointing at a transaction that is gone, and
         // so that undo, which replays in reverse, brings the transaction back before

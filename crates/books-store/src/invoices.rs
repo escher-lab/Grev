@@ -244,10 +244,10 @@ fn read_sent(row: &Row<'_>) -> Result<InvoiceSentRow, StoreError> {
     })
 }
 
-const ALLOCATION_COLUMNS: &str =
+pub(crate) const ALLOCATION_COLUMNS: &str =
     "id, party_id, account_id, debit_txn_id, credit_txn_id, amount, date";
 
-fn read_allocation(row: &Row<'_>) -> Result<AllocationRow, StoreError> {
+pub(crate) fn read_allocation(row: &Row<'_>) -> Result<AllocationRow, StoreError> {
     let id: String = row.get(0)?;
     let party: String = row.get(1)?;
     let account: String = row.get(2)?;
@@ -597,6 +597,24 @@ impl Queries<'_> {
             marks.join(", ")
         );
         self.collect_invoices(&sql, params_from_iter(kinds.iter()))
+    }
+
+    /// How many documents of any kind are drafts.
+    pub fn draft_count(&self) -> Result<i64, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM invoice WHERE state = 'draft'",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// A contact's documents, newest first.
+    pub fn invoices_of_party(&self, party: PartyId) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice WHERE party_id = ?1
+              ORDER BY date DESC, number DESC, id"
+        );
+        self.collect_invoices(&sql, params![party.to_string()])
     }
 
     /// The credit notes of an invoice, or the credits of a bill, oldest first.

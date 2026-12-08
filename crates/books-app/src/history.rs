@@ -3,7 +3,7 @@
 //! are part of it.
 
 use books_domain::{
-    AccountId, Amount, CommodityId, DocumentId, ReconcileState, Scale, TransactionId,
+    AccountId, Amount, CommodityId, DocumentId, PartyId, ReconcileState, Scale, TransactionId,
 };
 use books_store::{ChangeOp, ChangeRecord, Queries};
 use serde_json::{Map, Value};
@@ -23,6 +23,7 @@ const TRANSACTION_FIELDS: &[(&str, &str)] = &[
     ("description", "description"),
     ("notes", "notes"),
     ("currency", "currency_id"),
+    ("contact", "party_id"),
 ];
 
 impl App {
@@ -91,10 +92,10 @@ impl Describer<'_> {
                 for (field, column) in TRANSACTION_FIELDS {
                     let (old, new) = (text(&before, column), text(&after, column));
                     if old != new {
-                        let (old, new) = if *field == "currency" {
-                            (self.currency_code(&old), self.currency_code(&new))
-                        } else {
-                            (old, new)
+                        let (old, new) = match *field {
+                            "currency" => (self.currency_code(&old), self.currency_code(&new)),
+                            "contact" => (self.contact_name(&old), self.contact_name(&new)),
+                            _ => (old, new),
                         };
                         out.push(TransactionChange::Field(FieldChange {
                             field: (*field).to_owned(),
@@ -197,6 +198,19 @@ impl Describer<'_> {
         let id: Option<CommodityId> = text(row, "currency_id").parse().ok();
         if let Some(commodity) = id.and_then(|id| self.index.commodity(id).ok()) {
             self.currency_scale = Some(commodity.scale);
+        }
+    }
+
+    /// A contact's name as the book has it now, by id; nothing for no one.
+    fn contact_name(&self, id: &str) -> String {
+        match id.parse::<PartyId>() {
+            Ok(party) => self
+                .read
+                .party(party)
+                .ok()
+                .flatten()
+                .map_or_else(|| id.to_owned(), |row| row.name),
+            Err(_) => id.to_owned(),
         }
     }
 

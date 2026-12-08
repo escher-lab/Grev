@@ -1,7 +1,7 @@
 // Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
 // To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
-export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "addFetchedPrices" } & AddFetchedPrices | { "type": "enterTrade" } & TradeInput | { "type": "markTrade" } & MarkTrade | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "setBusinessDetails" } & BusinessDetailsInput | { "type": "createContact" } & ContactInput | { "type": "editContact" } & EditContact | { "type": "deleteContact" } & ContactRef | { "type": "saveTerms" } & SaveTerms | { "type": "deleteTerms" } & TermsRef | { "type": "saveTaxRate" } & SaveTaxRate | { "type": "deleteTaxRate" } & TaxRef | { "type": "saveTaxCode" } & SaveTaxCode | { "type": "deleteTaxCode" } & TaxRef | { "type": "installTaxPack" } & InstallTaxPack | { "type": "importTaxRates" } & TaxRateFileInput | { "type": "saveSeries" } & SaveSeries | { "type": "saveInvoice" } & SaveInvoice | { "type": "deleteInvoice" } & InvoiceRef | { "type": "issueInvoice" } & IssueInvoice | { "type": "cancelInvoice" } & CancelInvoice | { "type": "postBill" } & IssueInvoice | { "type": "reopenBill" } & InvoiceRef | { "type": "markSent" } & MarkSent | { "type": "undo" } | { "type": "undoConfirmed" } | { "type": "redo" };
+export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "addFetchedPrices" } & AddFetchedPrices | { "type": "enterTrade" } & TradeInput | { "type": "markTrade" } & MarkTrade | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "setBusinessDetails" } & BusinessDetailsInput | { "type": "createContact" } & ContactInput | { "type": "editContact" } & EditContact | { "type": "deleteContact" } & ContactRef | { "type": "saveTerms" } & SaveTerms | { "type": "deleteTerms" } & TermsRef | { "type": "saveTaxRate" } & SaveTaxRate | { "type": "deleteTaxRate" } & TaxRef | { "type": "saveTaxCode" } & SaveTaxCode | { "type": "deleteTaxCode" } & TaxRef | { "type": "installTaxPack" } & InstallTaxPack | { "type": "importTaxRates" } & TaxRateFileInput | { "type": "saveSeries" } & SaveSeries | { "type": "saveInvoice" } & SaveInvoice | { "type": "deleteInvoice" } & InvoiceRef | { "type": "issueInvoice" } & IssueInvoice | { "type": "cancelInvoice" } & CancelInvoice | { "type": "postBill" } & IssueInvoice | { "type": "reopenBill" } & InvoiceRef | { "type": "markSent" } & MarkSent | { "type": "recordPayment" } & RecordPayment | { "type": "editPayment" } & EditPayment | { "type": "allocate" } & Allocate | { "type": "unallocate" } & Unallocate | { "type": "undo" } | { "type": "undoConfirmed" } | { "type": "redo" };
 
 export type CreateAccount = { name: string, 
 /**
@@ -40,7 +40,11 @@ number?: string,
  * The code of the currency the transaction balances in. Leave out for the book's
  * base currency.
  */
-currency?: string, notes?: string, splits: Array<NewSplit>, };
+currency?: string, notes?: string, splits: Array<NewSplit>, 
+/**
+ * Who it is with: a contact by id, number or name. Leave out, or empty, for no one.
+ */
+contact?: string, };
 
 export type NewSplit = { 
 /**
@@ -76,7 +80,12 @@ date: string, description: string, number?: string, notes?: string, currency?: s
  * Without it, the edit is refused with `transaction.reconciled`, so that the person
  * can be asked first.
  */
-confirmReconciled: boolean, };
+confirmReconciled: boolean, 
+/**
+ * Who it is with: a contact by id, number or name, or empty for no one. Leave out to keep
+ * whoever it is with now.
+ */
+contact?: string, };
 
 export type DeleteTransaction = { id: string, 
 /**
@@ -110,7 +119,7 @@ export type BookChanged = { changeSet: ChangeSetView,
  */
 touched: Array<string>, undo: UndoState, };
 
-export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "pricesFetched" } & Counted | { "type": "tradeEntered" } & Created | { "type": "tradeMarked" } & Created | { "type": "tradeEdited" } & Created | { "type": "investmentSettingsSet" } & InvestmentSettingsInput | { "type": "accountInvestingSet" } & AccountInvestingInput | { "type": "businessSet" } | { "type": "contactCreated" } & Created | { "type": "contactEdited" } & Created | { "type": "contactDeleted" } & Created | { "type": "termsSaved" } & Created | { "type": "termsDeleted" } & Created | { "type": "taxRateSaved" } & Created | { "type": "taxRateDeleted" } & Created | { "type": "taxCodeSaved" } & Created | { "type": "taxCodeDeleted" } & Created | { "type": "taxPackInstalled" } & TaxPackInstalled | { "type": "taxRatesImported" } & Counted | { "type": "seriesSaved" } & Created | { "type": "invoiceSaved" } & Created | { "type": "invoiceDeleted" } & Created | { "type": "invoiceIssued" } & IssuedInvoice | { "type": "invoiceCancelled" } & IssuedInvoice | { "type": "billPosted" } & IssuedInvoice | { "type": "billReopened" } & Created | { "type": "invoiceMarkedSent" } & Created | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
+export type CommandResult = { "type": "accountCreated" } & Created | { "type": "transactionPosted" } & Created | { "type": "transactionEdited" } & Created | { "type": "transactionDeleted" } & Created | { "type": "clearedChanged" } & Created | { "type": "statementImported" } & ImportedStatement | { "type": "layoutSaved" } & Created | { "type": "layoutDeleted" } & Created | { "type": "lineChosen" } & Created | { "type": "linesEntered" } & Counted | { "type": "lineMatched" } & Created | { "type": "linesDismissed" } & Counted | { "type": "linesRestored" } & Counted | { "type": "ruleCreated" } & Created | { "type": "ruleEdited" } & Created | { "type": "ruleMoved" } & Created | { "type": "ruleDeleted" } & Created | { "type": "reconciliationFinished" } & Created | { "type": "reconciliationSaved" } & Counted | { "type": "reconciliationReopened" } & Created | { "type": "scheduleCreated" } & Created | { "type": "scheduleEdited" } & Created | { "type": "scheduleDeleted" } & Created | { "type": "scheduledEntered" } & Counted | { "type": "scheduledSkipped" } & Counted | { "type": "dueSchedulesEntered" } & Counted | { "type": "budgetCreated" } & Created | { "type": "budgetEdited" } & Created | { "type": "budgetDeleted" } & Created | { "type": "budgetAmountsSet" } & Created | { "type": "yearStartSet" } & SetYearStart | { "type": "reportSaved" } & Created | { "type": "reportEdited" } & Created | { "type": "reportDeleted" } & Created | { "type": "documentsAdded" } & AddedDocuments | { "type": "documentEdited" } & Created | { "type": "documentLinked" } & Created | { "type": "documentUnlinked" } & Created | { "type": "documentsFiled" } & Counted | { "type": "documentsReturned" } & Counted | { "type": "documentsDeleted" } & Counted | { "type": "readingAgain" } & Counted | { "type": "documentConfirmed" } & ConfirmedDocument | { "type": "sureMatchesLinked" } & Counted | { "type": "documentSuperseded" } & Created | { "type": "retentionSet" } & SetRetention | { "type": "originalsRemoved" } & RemovedOriginals | { "type": "securityCreated" } & Created | { "type": "securityEdited" } & Created | { "type": "securityDeleted" } & Created | { "type": "priceSet" } & Created | { "type": "pricesDeleted" } & Counted | { "type": "pricesImported" } & Counted | { "type": "pricesFetched" } & Counted | { "type": "tradeEntered" } & Created | { "type": "tradeMarked" } & Created | { "type": "tradeEdited" } & Created | { "type": "investmentSettingsSet" } & InvestmentSettingsInput | { "type": "accountInvestingSet" } & AccountInvestingInput | { "type": "businessSet" } | { "type": "contactCreated" } & Created | { "type": "contactEdited" } & Created | { "type": "contactDeleted" } & Created | { "type": "termsSaved" } & Created | { "type": "termsDeleted" } & Created | { "type": "taxRateSaved" } & Created | { "type": "taxRateDeleted" } & Created | { "type": "taxCodeSaved" } & Created | { "type": "taxCodeDeleted" } & Created | { "type": "taxPackInstalled" } & TaxPackInstalled | { "type": "taxRatesImported" } & Counted | { "type": "seriesSaved" } & Created | { "type": "invoiceSaved" } & Created | { "type": "invoiceDeleted" } & Created | { "type": "invoiceIssued" } & IssuedInvoice | { "type": "invoiceCancelled" } & IssuedInvoice | { "type": "billPosted" } & IssuedInvoice | { "type": "billReopened" } & Created | { "type": "invoiceMarkedSent" } & Created | { "type": "paymentRecorded" } & Created | { "type": "paymentEdited" } & Created | { "type": "allocated" } & Counted | { "type": "unallocated" } & Counted | { "type": "undone" } & Reversible | { "type": "redone" } & Reversible | { "type": "nothingToUndo" } | { "type": "nothingToRedo" };
 
 export type Created = { id: string, };
 
@@ -141,7 +150,7 @@ undo: Reversible | null,
  */
 redo: Reversible | null, };
 
-export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery | { "type": "investmentReport" } & InvestmentReportQuery | { "type": "business" } | { "type": "contacts" } & ContactsQuery | { "type": "contact" } & ContactRef | { "type": "terms" } | { "type": "taxCodes" } & TaxCodesQuery | { "type": "taxPacks" } | { "type": "previewTaxRates" } & TaxRateFileInput | { "type": "series" } | { "type": "invoices" } & InvoicesQuery | { "type": "invoice" } & InvoiceRef | { "type": "invoicePreview" } & IssueInvoice;
+export type Query = { "type": "book" } | { "type": "accounts" } | { "type": "history" } & HistoryQuery | { "type": "verify" } | { "type": "register" } & RegisterQuery | { "type": "transaction" } & TransactionQuery | { "type": "suggest" } & SuggestQuery | { "type": "transactionHistory" } & TransactionQuery | { "type": "previewStatement" } & PreviewStatement | { "type": "statements" } | { "type": "inbox" } & InboxQuery | { "type": "inboxLine" } & LineQuery | { "type": "rules" } | { "type": "testRule" } & TestRule | { "type": "reconcile" } & ReconcileQuery | { "type": "schedules" } & ScheduleDay | { "type": "scheduleDates" } & ScheduleDatesQuery | { "type": "budgets" } | { "type": "budget" } & BudgetQuery | { "type": "reports" } | { "type": "report" } & ReportQuery | { "type": "reportFile" } & ReportFileQuery | { "type": "overview" } & OverviewQuery | { "type": "explore" } & ExploreQuery | { "type": "savedReport" } & SavedReportRef | { "type": "reconciliationReport" } & ReconciliationReportQuery | { "type": "documents" } & DocumentsQuery | { "type": "document" } & DocumentQuery | { "type": "documentOriginal" } & DocumentQuery | { "type": "documentHistory" } & DocumentQuery | { "type": "documentPage" } & DocumentPageQuery | { "type": "documentThumbnail" } & DocumentQuery | { "type": "documentReview" } & DocumentReviewQuery | { "type": "keeping" } | { "type": "documentSpace" } | { "type": "looseOriginals" } | { "type": "securities" } | { "type": "priceList" } | { "type": "priceHistory" } & PriceHistoryQuery | { "type": "previewPrices" } & PriceFileInput | { "type": "priceFetchPlan" } & PriceFetchQuery | { "type": "tradePreview" } & TradePreviewQuery | { "type": "tradeDraft" } & TradeDraftQuery | { "type": "holdings" } | { "type": "lots" } & LotsQuery | { "type": "investmentSettings" } | { "type": "investments" } & InvestmentsQuery | { "type": "securityPage" } & SecurityPageQuery | { "type": "performance" } & PerformanceQuery | { "type": "investmentReport" } & InvestmentReportQuery | { "type": "business" } | { "type": "contacts" } & ContactsQuery | { "type": "contact" } & ContactRef | { "type": "terms" } | { "type": "taxCodes" } & TaxCodesQuery | { "type": "taxPacks" } | { "type": "previewTaxRates" } & TaxRateFileInput | { "type": "series" } | { "type": "invoices" } & InvoicesQuery | { "type": "invoice" } & InvoiceRef | { "type": "invoicePreview" } & IssueInvoice | { "type": "openItems" } & OpenItemsQuery | { "type": "paymentDraft" } & PaymentDraftQuery | { "type": "ageing" } & AgeingQuery | { "type": "contactPage" } & ContactRef | { "type": "payments" } & PaymentsQuery;
 
 export type HistoryQuery = { 
 /**
@@ -200,7 +209,7 @@ text: string,
  */
 account?: string, limit: number, };
 
-export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView | { "type": "investmentReport" } & InvestmentReportView | { "type": "business" } & BusinessView | { "type": "contacts" } & ContactsView | { "type": "contact" } & ContactView | { "type": "terms" } & TermsListView | { "type": "taxCodes" } & TaxCodesView | { "type": "taxPacks" } & TaxPacksView | { "type": "previewTaxRates" } & TaxRatePreview | { "type": "series" } & SeriesListView | { "type": "invoices" } & InvoicesView | { "type": "invoice" } & InvoicePage | { "type": "invoicePreview" } & IssuePreview;
+export type Answer = { "type": "book" } & BookView | { "type": "accounts" } & AccountsView | { "type": "history" } & HistoryView | { "type": "verify" } & VerifyView | { "type": "register" } & RegisterView | { "type": "transaction" } & TransactionView | { "type": "suggest" } & SuggestionsView | { "type": "transactionHistory" } & TransactionHistoryView | { "type": "previewStatement" } & StatementPreview | { "type": "statements" } & StatementsView | { "type": "inbox" } & InboxView | { "type": "inboxLine" } & InboxLineView | { "type": "rules" } & RulesView | { "type": "testRule" } & RuleTestView | { "type": "reconcile" } & ReconcileView | { "type": "schedules" } & SchedulesView | { "type": "scheduleDates" } & ScheduleDatesView | { "type": "budgets" } & BudgetsView | { "type": "budget" } & BudgetView | { "type": "reports" } & ReportsView | { "type": "report" } & ReportView | { "type": "reportFile" } & ReportFileView | { "type": "overview" } & OverviewView | { "type": "explore" } & ExploreView | { "type": "savedReport" } & SavedReportView | { "type": "reconciliationReport" } & ReconciliationReportView | { "type": "documents" } & DocumentsView | { "type": "document" } & DocumentView | { "type": "documentOriginal" } & DocumentOriginalView | { "type": "documentHistory" } & DocumentHistoryView | { "type": "documentPage" } & DocumentPageView | { "type": "documentThumbnail" } & DocumentThumbnailView | { "type": "documentReview" } & DocumentReviewView | { "type": "keeping" } & KeepingView | { "type": "documentSpace" } & DocumentSpaceView | { "type": "looseOriginals" } & LooseOriginalsView | { "type": "securities" } & SecuritiesView | { "type": "priceList" } & PriceListView | { "type": "priceHistory" } & PriceHistoryView | { "type": "previewPrices" } & PricePreview | { "type": "priceFetchPlan" } & PriceFetchPlan | { "type": "tradePreview" } & TradePreviewView | { "type": "tradeDraft" } & TradeDraftView | { "type": "holdings" } & HoldingsView | { "type": "lots" } & LotsView | { "type": "investmentSettings" } & InvestmentSettingsView | { "type": "investments" } & InvestmentsView | { "type": "securityPage" } & SecurityPageView | { "type": "performance" } & PerformanceView | { "type": "investmentReport" } & InvestmentReportView | { "type": "business" } & BusinessView | { "type": "contacts" } & ContactsView | { "type": "contact" } & ContactView | { "type": "terms" } & TermsListView | { "type": "taxCodes" } & TaxCodesView | { "type": "taxPacks" } & TaxPacksView | { "type": "previewTaxRates" } & TaxRatePreview | { "type": "series" } & SeriesListView | { "type": "invoices" } & InvoicesView | { "type": "invoice" } & InvoicePage | { "type": "invoicePreview" } & IssuePreview | { "type": "openItems" } & OpenItemsView | { "type": "paymentDraft" } & PaymentDraftView | { "type": "ageing" } & AgeingView | { "type": "contactPage" } & ContactPageView | { "type": "payments" } & PaymentsView;
 
 export type RegisterView = { account: AccountView, 
 /**
@@ -240,7 +249,12 @@ with: Array<AccountRef>,
  * Where another currency was asked for and the account, or one below it shown with it,
  * holds another commodity: what the rows come to in it.
  */
-converted: RegisterConverted | null, };
+converted: RegisterConverted | null, 
+/**
+ * Whether the account is receivable or payable, so that its rows say who each is with
+ * and what is still open on it.
+ */
+business: boolean, };
 
 export type RegisterRow = { transactionId: string, 
 /**
@@ -306,7 +320,16 @@ converted: string | null,
 /**
  * The posted document that holds the transaction, which then changes only through it.
  */
-held: HeldBy | null, };
+held: HeldBy | null, 
+/**
+ * Who the transaction is with, by id, where it is with a contact.
+ */
+contact: string | null, contactName: string, 
+/**
+ * In a receivable or payable account: what is still open on the row, the way the
+ * account is owed, as decimal text.
+ */
+open: string | null, };
 
 export type RegisterConverted = { currency: CommodityView, 
 /**
@@ -355,7 +378,11 @@ marked: boolean,
 /**
  * The posted document that holds it, which it then changes only through.
  */
-held: HeldBy | null, };
+held: HeldBy | null, 
+/**
+ * Who it is with.
+ */
+contact: ContactSummary | null, };
 
 export type SplitView = { id: string, accountId: string, accountPath: string, 
 /**
@@ -968,7 +995,7 @@ export type LineState = "waiting" | "entered" | "matched" | "dismissed";
 
 export type ProposalLevel = "ready" | "check" | "choose" | "duplicate";
 
-export type Proposal = { "type": "account" } & AccountProposal | { "type": "match" } & MatchProposal | { "type": "transfer" } & TransferProposal | { "type": "duplicate" } & DuplicateProposal | { "type": "nothing" };
+export type Proposal = { "type": "account" } & AccountProposal | { "type": "match" } & MatchProposal | { "type": "transfer" } & TransferProposal | { "type": "duplicate" } & DuplicateProposal | { "type": "payment" } & PaymentProposal | { "type": "nothing" };
 
 export type AccountProposal = { account: AccountRef, source: ProposalSource, 
 /**
@@ -999,6 +1026,42 @@ export type DuplicateProposal = {
  * The line it looks like.
  */
 lineId: string, fileName: string, state: LineState, confidence: number, };
+
+export type PaymentProposal = { 
+/**
+ * The contact, by id.
+ */
+contact: string, contactName: string, kind: PaymentKind, 
+/**
+ * The receivable or payable account it would go through.
+ */
+account: AccountRef, 
+/**
+ * What it would settle, in order.
+ */
+items: Array<PaymentProposalItem>, 
+/**
+ * What would wait on account, as decimal text in that account's currency.
+ */
+onAccount: string, 
+/**
+ * From 0 to 100: 75 or more only when the amount and a number the line gives agree.
+ */
+confidence: number, };
+
+export type PaymentProposalItem = { transaction: string, 
+/**
+ * The document holding it, by id, where one does.
+ */
+invoice: string | null, number: string, 
+/**
+ * How much of it would be settled, as decimal text.
+ */
+amount: string, 
+/**
+ * Of that, the early-payment discount taken, as decimal text; empty for none.
+ */
+discount: string, };
 
 export type LineQuery = { id: string, };
 
@@ -1912,6 +1975,10 @@ categories: Array<OverviewCategory>, attention: OverviewAttention,
  */
 investments: OverviewInvestments | null, 
 /**
+ * What the business is owed and owes, where the book has business.
+ */
+business: OverviewBusiness | null, 
+/**
  * Accounts in other currencies, left out of every figure here until prices come.
  */
 leftOut: Array<LeftOut>, };
@@ -1965,7 +2032,23 @@ overBudget: Array<OverBudget>,
  * Things on the Investments screen that need looking at: prices missing or old, and the
  * like.
  */
-investments: number, };
+investments: number, 
+/**
+ * Invoices past due with something still to be paid, in any currency.
+ */
+overdueInvoices: number, 
+/**
+ * Bills with something still to pay that fall due within seven days, or are overdue.
+ */
+billsDue: number, 
+/**
+ * Documents of any kind waiting as drafts.
+ */
+drafts: number, 
+/**
+ * Payments and refunds with something not yet set against anything.
+ */
+unallocatedPayments: number, };
 
 export type OverBudget = { account: AccountRef, planned: string, spent: string, };
 
@@ -2894,7 +2977,20 @@ receivable: string,
  * The account what is owed to suppliers is kept in, in the book's currency, as above but
  * a liability.
  */
-payable: string, };
+payable: string, 
+/**
+ * Where discounts customers take for paying early are kept: an expense account, by id or
+ * path, or empty for none.
+ */
+discountAllowed: string, 
+/**
+ * Where discounts the business takes from suppliers are kept: an income account, as above.
+ */
+discountReceived: string, 
+/**
+ * Where small differences written off are kept: an expense or income account, as above.
+ */
+writeOff: string, };
 
 export type BusinessView = { 
 /**
@@ -3691,6 +3787,11 @@ credits: InvoiceLink | null,
  */
 creditedBy: Array<InvoiceLink>, 
 /**
+ * What has been set against it once issued: payments, credits and anything else, each
+ * by its allocation.
+ */
+settledBy: Array<SettledView>, 
+/**
  * The transaction it posted, once issued.
  */
 transaction: string | null, 
@@ -3751,6 +3852,332 @@ export type HeldBy = {
  * The document, by id.
  */
 invoice: string, kind: InvoiceKind, number: string, };
+
+export type PaymentKind = "received" | "paid" | "refund_to_them" | "refund_from_them";
+
+export type OpenItemKind = "invoice" | "credit_note" | "bill" | "supplier_credit" | "voucher" | "payment" | "refund" | "other";
+
+export type OpenItemView = { transaction: string, account: AccountRef, 
+/**
+ * Who it is with, by id; `None` where no contact was given.
+ */
+contact: string | null, contactName: string, kind: OpenItemKind, 
+/**
+ * The document holding it, by id, where one does.
+ */
+invoice: string | null, 
+/**
+ * The document's number, or the transaction's own.
+ */
+number: string, description: string, date: string, 
+/**
+ * When it falls due, for something owed.
+ */
+dueDate: string | null, 
+/**
+ * The account's currency.
+ */
+currency: CommodityView, 
+/**
+ * What it put in the account, the way the account is owed, as decimal text: positive for
+ * what is owed, negative for a credit.
+ */
+amount: string, 
+/**
+ * What is still open on it, the same way.
+ */
+open: string, 
+/**
+ * Past due with something still owed.
+ */
+overdue: boolean, 
+/**
+ * How many days past due it is, where it is.
+ */
+daysOverdue: number, 
+/**
+ * The money account a payment or refund moved money through.
+ */
+money: AccountRef | null, };
+
+export type OpenItemsQuery = { 
+/**
+ * One contact's, by id; leave out for everyone's.
+ */
+contact?: string, 
+/**
+ * One side: sales for receivable accounts, purchases for payable ones.
+ */
+side?: InvoiceSide, 
+/**
+ * As they stood at the end of this day; leave out for now.
+ */
+on?: string, 
+/**
+ * Settled items too.
+ */
+settled: boolean, };
+
+export type OpenItemsView = { on: string, items: Array<OpenItemView>, };
+
+export type PaymentShare = { 
+/**
+ * The item, by its transaction.
+ */
+item: string, 
+/**
+ * How much of it is settled, in its account's currency, as decimal text.
+ */
+amount: string, 
+/**
+ * Of that, the early-payment discount taken, as decimal text; empty for none.
+ */
+discount: string, };
+
+export type RecordPayment = { 
+/**
+ * The contact, by id, number or name.
+ */
+contact: string, kind: PaymentKind, date: string, 
+/**
+ * The money account: a bank, cash or card account, by id or path.
+ */
+account: string, 
+/**
+ * What moved through it, as positive decimal text in its currency.
+ */
+amount: string, 
+/**
+ * The receivable or payable account; leave out for the one in the contact's currency.
+ */
+owedAccount?: string, 
+/**
+ * What it settles. What is not shared out stays on account, as a credit.
+ */
+shares: Array<PaymentShare>, 
+/**
+ * A small difference written off, as decimal text in the owed account's currency: what is
+ * settled beyond the money that moved and the discounts taken.
+ */
+writeOff: string, 
+/**
+ * Where the money account's currency is not the owed account's: what one unit of the
+ * money account's currency is worth in the owed account's, as decimal text. Leave out for
+ * the rate the price list gives on the day.
+ */
+rate?: string, 
+/**
+ * A cheque number or other reference.
+ */
+number: string, 
+/**
+ * What the transaction is called; empty for the contact's name.
+ */
+description: string, 
+/**
+ * The statement line waiting in the inbox that this payment is, by id.
+ */
+line?: string, };
+
+export type EditPayment = { 
+/**
+ * The payment's transaction.
+ */
+transaction: string, payment: RecordPayment, };
+
+export type Allocate = { 
+/**
+ * The item set against the others, by its transaction.
+ */
+from: string, 
+/**
+ * The account, where the item is in more than one; leave out otherwise.
+ */
+account?: string, 
+/**
+ * The items, and how much of each. Discounts are not taken here.
+ */
+to: Array<PaymentShare>, };
+
+export type Unallocate = { 
+/**
+ * The allocations to take apart, by id.
+ */
+ids: Array<string>, };
+
+export type PaymentDraftQuery = { contact: string, kind: PaymentKind, date?: string, 
+/**
+ * The money that moved, as decimal text; leave out to settle everything open.
+ */
+amount?: string, account?: string, 
+/**
+ * For an edit: the payment's transaction, whose own shares are open to it again.
+ */
+transaction?: string, 
+/**
+ * A statement line it is to be, whose date, amount and account it takes.
+ */
+line?: string, 
+/**
+ * Items to settle first, by transaction, such as the invoice the drawer was opened from.
+ */
+items: Array<string>, };
+
+export type PaymentDraftItem = { item: OpenItemView, 
+/**
+ * What can be settled on it, as positive decimal text.
+ */
+settleable: string, 
+/**
+ * The share proposed, as decimal text; empty for none.
+ */
+share: string, 
+/**
+ * The early-payment discount paying it on the date earns, as decimal text; empty for none.
+ */
+discount: string, 
+/**
+ * The last day that discount holds.
+ */
+discountUntil: string | null, 
+/**
+ * Whether the share proposed takes that discount: the money then settles the rest of the
+ * item.
+ */
+takeDiscount: boolean, };
+
+export type PaymentDraftView = { contact: ContactSummary, kind: PaymentKind, date: string, 
+/**
+ * The money account proposed: the line's, the edited payment's, or the last one used.
+ */
+account: AccountRef | null, 
+/**
+ * The money accounts to choose from.
+ */
+accounts: Array<AccountRef>, 
+/**
+ * The money that moved, as decimal text.
+ */
+amount: string, 
+/**
+ * The receivable or payable account it would go through.
+ */
+owedAccount: AccountRef | null, 
+/**
+ * That account's currency.
+ */
+currency: CommodityView | null, items: Array<PaymentDraftItem>, 
+/**
+ * What the shares leave over, which stays on account, as decimal text.
+ */
+onAccount: string, number: string, description: string, writeOff: string, 
+/**
+ * For money in another currency than the owed account's: the rate on the date, as decimal
+ * text, where the price list has one.
+ */
+rate: string | null, 
+/**
+ * Where the business keeps discounts and write-offs, where it has said.
+ */
+discountAccount: AccountRef | null, writeOffAccount: AccountRef | null, 
+/**
+ * What stops a payment being recorded, such as no receivable account in the contact's
+ * currency.
+ */
+problem: ErrorReport | null, };
+
+export type AgeBasis = "due" | "issued";
+
+export type AgeingQuery = { side: InvoiceSide, 
+/**
+ * At the end of this day; leave out for today.
+ */
+on?: string, basis: AgeBasis, };
+
+export type AgeingRow = { 
+/**
+ * The contact, by id; `None` for the totals, and for items with no contact.
+ */
+contact: string | null, contactName: string, 
+/**
+ * Five figures, as decimal text: not yet due (or issued today), 1 to 30 days, 31 to 60,
+ * 61 to 90, and over 90.
+ */
+buckets: Array<string>, 
+/**
+ * Credits waiting to be set against something, as decimal text, never more than nought.
+ */
+credit: string, total: string, };
+
+export type AgeingGroup = { currency: CommodityView, rows: Array<AgeingRow>, total: AgeingRow, };
+
+export type AgeingView = { side: InvoiceSide, on: string, basis: AgeBasis, 
+/**
+ * The book's own currency first.
+ */
+groups: Array<AgeingGroup>, };
+
+export type ContactTiles = { 
+/**
+ * What they owe the business.
+ */
+owesYou: string, 
+/**
+ * What the business owes them.
+ */
+youOwe: string, 
+/**
+ * Of either, what is past due, and on how many items.
+ */
+overdue: string, overdueCount: number, 
+/**
+ * Credits of theirs waiting to be set against something, as a positive figure.
+ */
+credit: string, salesThisYear: string, purchasesThisYear: string, };
+
+export type ContactPageView = { contact: ContactSummary, currency: CommodityView, tiles: ContactTiles, openItems: Array<OpenItemView>, documents: Array<InvoiceSummary>, payments: Array<PaymentSummary>, };
+
+export type PaymentsQuery = { 
+/**
+ * Received or refunded to customers, or paid to or refunded by suppliers and employees.
+ */
+side?: InvoiceSide, 
+/**
+ * One contact's, by id.
+ */
+contact?: string, 
+/**
+ * Words to find in the contact's name, the number or the description.
+ */
+search: string, };
+
+export type SettledView = { allocation: string, transaction: string, invoice: string | null, kind: OpenItemKind, number: string, date: string, amount: string, };
+
+export type PaymentSummary = { transaction: string, kind: PaymentKind, date: string, contact: string | null, contactName: string, number: string, description: string, 
+/**
+ * The money account it went through.
+ */
+account: AccountRef | null, 
+/**
+ * The receivable or payable account's currency.
+ */
+currency: CommodityView, 
+/**
+ * What it put through that account, as positive decimal text.
+ */
+amount: string, settled: Array<SettledView>, 
+/**
+ * What is not yet set against anything, as positive decimal text.
+ */
+unallocated: string, };
+
+export type PaymentTiles = { receivedThisMonth: string, paidThisMonth: string, 
+/**
+ * Payments with something not yet set against anything, and how much.
+ */
+unallocatedCount: number, unallocated: string, };
+
+export type PaymentsView = { currency: CommodityView, tiles: PaymentTiles, payments: Array<PaymentSummary>, };
 
 export type BillDraft = { 
 /**
@@ -4560,6 +4987,17 @@ export type PerformanceView = { asOf: string, currency: CommodityView, periods: 
 leftOut: Array<LeftOut>, };
 
 export type OverviewInvestments = { value: string, valueBefore: string, };
+
+export type OverviewBusiness = { 
+/**
+ * Owed to the business, and of that what is past due.
+ */
+owedToYou: string, overdue: string, 
+/**
+ * Owed by the business; of that what is past due, and what falls due within seven days,
+ * not yet overdue.
+ */
+youOwe: string, youOweOverdue: string, dueSoon: string, };
 
 export type PriceFetchQuery = { 
 /**

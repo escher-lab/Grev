@@ -21,7 +21,8 @@
 //!   an income statement does; **`closing:yes`** keeps only them.
 //!   **`description:"Corner shop"`** keeps transactions described exactly so, case aside.
 //!   **`split:yes`** keeps transactions split among two or more other accounts, and
-//!   **`split:no`** those with just one other account.
+//!   **`split:no`** those with just one other account. **`contact:"Harbor Lane"`** keeps
+//!   transactions with a contact whose name contains the words.
 //! - For documents, **`kind:receipt`** (or invoice, credit_note, statement, contract,
 //!   other), **`supplier:grocer`**, **`state:waiting`** (or filed, superseded) and
 //!   **`linked:no`** or **`linked:yes`**. `amount` is the total, and `from:` and `to:` the
@@ -40,8 +41,11 @@ use books_store::{DocumentKind, DocumentState};
 pub(crate) enum Language {
     /// Statement lines, in the inbox and in rules.
     Lines,
-    /// An account's register: as for lines, and `document:`.
+    /// An account's register: as for lines, and `document:`, `closing:`, `description:`,
+    /// `split:` and `contact:`.
     Register,
+    /// Reports and the Explorer: as for a register, but for `contact:`.
+    Reports,
     /// Documents.
     Documents,
 }
@@ -53,7 +57,8 @@ impl Language {
                 key,
                 "account" | "amount" | "from" | "to" | "state" | "money"
             ),
-            Language::Register => {
+            Language::Register => Language::Reports.knows(key) || key == "contact",
+            Language::Reports => {
                 Language::Lines.knows(key)
                     || matches!(key, "document" | "closing" | "description" | "split")
             }
@@ -80,6 +85,7 @@ const KEYS: &[&str] = &[
     "closing",
     "description",
     "split",
+    "contact",
 ];
 
 /// The most words whose finding in a document's text a candidate can carry.
@@ -141,6 +147,8 @@ pub(crate) struct Filter {
     descriptions: Vec<String>,
     /// Whether a transaction is split among several other accounts.
     split: Vec<bool>,
+    /// Words each of which the name of the transaction's contact must contain, in lower case.
+    contacts: Vec<String>,
     kinds: Vec<DocumentKind>,
     suppliers: Vec<String>,
     document_states: Vec<DocumentState>,
@@ -168,6 +176,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) description: &'a str,
     /// How many accounts other than the candidate's own the transaction touches.
     pub(crate) others: u32,
+    /// The name of the transaction's contact, in lower case; empty for none.
+    pub(crate) contact: &'a str,
     /// A document's own facts, where documents are filtered.
     pub(crate) document: Option<DocumentFacts<'a>>,
     /// Which words were found in a document's text, each by its place among the filter's
@@ -197,6 +207,11 @@ impl Filter {
         !self.words.is_empty() || !self.descriptions.is_empty()
     }
 
+    /// Whether it has `contact:` terms, so that the contact a candidate carries matters.
+    pub(crate) fn has_contacts(&self) -> bool {
+        !self.contacts.is_empty()
+    }
+
     /// Whether it says anything about closing entries.
     pub(crate) fn has_closing(&self) -> bool {
         !self.closing.is_empty()
@@ -220,6 +235,7 @@ impl Filter {
             && self.closing.is_empty()
             && self.descriptions.is_empty()
             && self.split.is_empty()
+            && self.contacts.is_empty()
             && self.kinds.is_empty()
             && self.suppliers.is_empty()
             && self.document_states.is_empty()
@@ -286,6 +302,10 @@ impl Filter {
                 .all(|wanted| candidate.description == wanted)
             && (self.split.is_empty()
                 || (candidate.others > 0 && self.split.contains(&(candidate.others > 1))))
+            && self
+                .contacts
+                .iter()
+                .all(|wanted| candidate.contact.contains(wanted.as_str()))
             && (self.kinds.is_empty()
                 || document.is_some_and(|facts| self.kinds.contains(&facts.kind)))
             && self.suppliers.iter().all(|wanted| {
@@ -326,6 +346,7 @@ impl Filter {
                             "closing" => self.add_closing(value),
                             "description" => self.add_description(value),
                             "split" => self.add_split(value),
+                            "contact" => self.add_contact(value),
                             "kind" => self.add_kind(value),
                             _ => self.add_supplier(value),
                         }
@@ -404,6 +425,15 @@ impl Filter {
         if !self.kinds.contains(&kind) {
             self.kinds.push(kind);
         }
+        true
+    }
+
+    fn add_contact(&mut self, value: &str) -> bool {
+        let wanted = value.trim().to_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        self.contacts.push(wanted);
         true
     }
 
@@ -610,6 +640,7 @@ mod tests {
             closing: false,
             description: row.text.split('\u{1f}').next().unwrap_or_default(),
             others: 1,
+            contact: "",
             document: None,
             found: 0,
         })
@@ -721,6 +752,7 @@ mod tests {
                 closing: false,
                 description: &row.text,
                 others,
+                contact: "",
                 document: None,
                 found: 0,
             })
@@ -792,6 +824,7 @@ mod tests {
             closing: false,
             description: "",
             others: 0,
+            contact: "",
             document: Some(DocumentFacts {
                 kind: DocumentKind::Receipt,
                 state: DocumentState::Filed,
@@ -855,5 +888,44 @@ mod tests {
         // Statement lines have no documents.
         assert_eq!(parse("document:yes").ignored, ["document:yes"]);
         assert_eq!(parse("kind:receipt").ignored, ["kind:receipt"]);
+    }
+
+    #[test]
+    fn a_register_keeps_transactions_with_a_contact_whose_name_has_the_words() {
+        let row = shop();
+        let with = |text: &str, contact: &str| {
+            register(text).matches(&Candidate {
+                text: &row.text,
+                accounts: &row.accounts,
+                magnitude: 5_420,
+                direction: -1,
+                date: row.date,
+                state: row.state,
+                links: 0,
+                closing: false,
+                description: &row.text,
+                others: 1,
+                contact,
+                document: None,
+                found: 0,
+            })
+        };
+        assert!(with("contact:\"Harbor Lane\"", "harbor lane bakery"));
+        assert!(with("contact:bakery", "harbor lane bakery"));
+        assert!(!with("contact:\"harbor lane\"", "corner grocer"));
+        // A transaction with no one is with no contact a filter names.
+        assert!(!with("contact:harbor", ""));
+        // Every term must be found.
+        assert!(!with("contact:harbor contact:grocer", "harbor lane bakery"));
+        assert!(register("contact:harbor").has_contacts());
+        assert!(!register("harbor").has_contacts());
+        assert_eq!(register("contact:\"\"").ignored, ["contact:\"\""]);
+        // Statement lines, documents and reports have no contacts, so far.
+        assert_eq!(parse("contact:harbor").ignored, ["contact:harbor"]);
+        assert_eq!(documents("contact:harbor").ignored, ["contact:harbor"]);
+        assert_eq!(
+            Filter::parse_in(Language::Reports, "contact:harbor", cents()).ignored,
+            ["contact:harbor"]
+        );
     }
 }

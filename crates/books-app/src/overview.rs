@@ -246,6 +246,8 @@ impl App {
         } else {
             None
         };
+        let business = self.business_at_a_glance(&index, &base, today)?;
+        let count = |of: fn(&crate::business::AtAGlance) -> u32| business.as_ref().map_or(0, of);
         let book_view = self.book_view()?;
         Ok(OverviewView {
             today: today.to_string(),
@@ -267,11 +269,16 @@ impl App {
                 investments: investments.as_ref().map_or(0, |view| {
                     u32::try_from(view.attention.len()).unwrap_or(u32::MAX)
                 }),
+                overdue_invoices: count(|found| found.overdue_invoices),
+                bills_due: count(|found| found.bills_due),
+                drafts: count(|found| found.drafts),
+                unallocated_payments: count(|found| found.unallocated_payments),
             },
             investments: investments.map(|view| OverviewInvestments {
                 value: view.tiles.value,
                 value_before: view.tiles.value_before,
             }),
+            business: business.map(|found| found.figures),
             left_out: left_out
                 .into_values()
                 .map(|(commodity, accounts, on)| LeftOut {

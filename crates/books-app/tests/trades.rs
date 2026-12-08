@@ -80,6 +80,7 @@ fn book() -> App {
     account(&mut app, "Gains", "Income", None, false);
     account(&mut app, "Tax withheld", "Expenses", None, false);
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-01-02".into(),
         description: "Fund the brokerage".into(),
         number: None,
@@ -604,6 +605,7 @@ fn a_trade_opens_again_as_it_was_entered_and_changes_in_place() {
 
     // Changed by hand in the register, the trade no longer says what the transaction is.
     let edited = EditTransaction {
+        contact: None,
         id: sold.clone(),
         date: after.date.clone(),
         description: after.description.clone(),
@@ -633,6 +635,7 @@ fn a_trade_opens_again_as_it_was_entered_and_changes_in_place() {
     // A transaction typed by hand is not a trade.
     let typed = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-04-01".into(),
             description: "Typed".into(),
             number: None,
@@ -773,6 +776,7 @@ fn a_gain_posted_beside_a_sale_typed_at_cost_is_part_of_its_proceeds() {
     .unwrap();
     enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-03-05".into(),
         description: "Sold NWT, typed".into(),
         number: None,
@@ -1111,6 +1115,7 @@ fn a_merger_typed_by_hand_is_a_sale_and_a_purchase_until_it_is_marked() {
     enter(&mut app, buy("2026-01-05", "10", "100", None)).unwrap();
     let typed = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: "2026-03-01".into(),
             description: "NWT merged into NEWCO".into(),
             number: None,
@@ -1273,6 +1278,7 @@ fn trading_accounts_hold_securities_but_are_no_holdings() {
     .unwrap();
     // A purchase as GnuCash books it with trading accounts: the shares balanced in equity.
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-01-05".into(),
         description: "Bought NWT".into(),
         number: None,

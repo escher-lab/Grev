@@ -555,6 +555,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
       trade: typedMark === "none" ? null : typedMark,
       marked: typedMark !== "none",
       held: null,
+      contact: null,
     };
   }
 
@@ -592,6 +593,9 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
           marked: false,
           converted: null,
           held: null,
+          contact: null,
+          contactName: "",
+          open: null,
         };
       });
     const held = canonical(balance, 3);
@@ -609,6 +613,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
       subaccounts: false,
       with: [],
       converted: null,
+      business: false,
     };
   }
 
@@ -684,6 +689,9 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
         marked: entry.marked,
         converted: null,
         held: null,
+        contact: null,
+        contactName: "",
+        open: null,
       };
     });
     return {
@@ -700,6 +708,7 @@ export function fakeTrades(usd: CommodityView, options: { typed?: boolean } = {}
       subaccounts: false,
       with: [],
       converted: null,
+      business: false,
     };
   }
 

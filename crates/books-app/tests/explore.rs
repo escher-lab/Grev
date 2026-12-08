@@ -93,6 +93,7 @@ fn post_in(
     splits: Vec<NewSplit>,
 ) {
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,

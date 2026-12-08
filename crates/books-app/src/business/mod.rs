@@ -9,7 +9,10 @@ mod contacts;
 mod details;
 mod invoices;
 mod issue;
+mod open_items;
 mod packs;
+mod payments;
+mod proposals;
 mod rate_files;
 mod series;
 mod tax;
@@ -21,7 +24,10 @@ use crate::accounts::AccountIndex;
 use crate::app::App;
 use crate::error::AppError;
 
-pub(crate) use invoices::link_of;
+pub(crate) use invoices::{link_of, summary_of};
+pub(crate) use open_items::{AtAGlance, OpenItemsCache, names_of};
+pub(crate) use payments::{PaymentPlan, write_payment};
+pub(crate) use proposals::{PaymentFinder, ProposedPayment};
 pub(crate) use series::DEFAULT_SERIES;
 
 /// Text as typed, its ends tidied.

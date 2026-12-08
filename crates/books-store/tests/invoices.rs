@@ -430,3 +430,232 @@ fn allocations_pair_opposite_items_of_one_contact_and_never_exceed_them() {
         "{error}"
     );
 }
+
+/// Makes the fixture's receivable account one, and adds a made-up bank account.
+fn with_roles(book: &mut Book) -> AccountId {
+    let checking = AccountId::from_uuid(book.uuid());
+    let account = Account {
+        id: checking,
+        parent: None,
+        name: "Checking".into(),
+        code: None,
+        kind: AccountKind::Asset,
+        commodity: book.usd,
+        placeholder: false,
+        hidden: false,
+        description: String::new(),
+        notes: String::new(),
+    };
+    let receivable = book.receivable;
+    let change = book.change("business.edit");
+    book.store
+        .write(&change, |writer| {
+            writer.insert_account(&account, 2)?;
+            writer.set_account_role(receivable, "receivable")
+        })
+        .unwrap();
+    checking
+}
+
+/// A payment of `amount` cents into `checking`, out of what is owed.
+fn paid(
+    book: &mut Book,
+    party: PartyId,
+    checking: AccountId,
+    amount: i64,
+    on: &str,
+) -> Transaction {
+    let split = |id, account, value: i64| Split {
+        id,
+        account,
+        value: Amount::from_minor(value),
+        quantity: Amount::from_minor(value),
+        memo: String::new(),
+        action: String::new(),
+        reconcile: ReconcileState::Unreconciled,
+    };
+    let transaction = Transaction {
+        id: TransactionId::from_uuid(book.uuid()),
+        post_date: date(on),
+        currency: book.usd,
+        description: "Made-up payment".into(),
+        number: None,
+        notes: String::new(),
+        splits: vec![
+            split(SplitId::from_uuid(book.uuid()), checking, amount),
+            split(SplitId::from_uuid(book.uuid()), book.receivable, -amount),
+        ],
+    };
+    let at = book.now();
+    let change = book.change("payment.record");
+    book.store
+        .write(&change, |writer| {
+            writer.insert_transaction_with(&transaction, at, party)
+        })
+        .unwrap();
+    transaction
+}
+
+fn allocate(
+    book: &mut Book,
+    party: PartyId,
+    debit: TransactionId,
+    credit: TransactionId,
+    amount: i64,
+    on: &str,
+) {
+    let row = AllocationRow {
+        id: AllocationId::from_uuid(book.uuid()),
+        party,
+        account: book.receivable,
+        debit,
+        credit,
+        amount,
+        date: date(on),
+    };
+    let change = book.change("allocation.set");
+    book.store
+        .write(&change, |writer| writer.insert_allocation(&row))
+        .unwrap();
+}
+
+#[test]
+fn every_part_in_a_receivable_account_is_listed_with_its_contact_and_money_account() {
+    let mut book = Book::new();
+    let checking = with_roles(&mut book);
+    let party = book.party("Harbor Lane Bakery (made up)");
+    let invoice = book.owed(party.id, 10_000);
+    let payment = paid(&mut book, party.id, checking, 4_000, "2027-01-20");
+
+    let parts = book.store.read().role_parts(None).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].txn, invoice.id);
+    assert_eq!(parts[0].party, Some(party.id));
+    assert_eq!(parts[0].quantity, 10_000);
+    // The invoice's other side is income: no money moved.
+    assert_eq!(parts[0].money, None);
+    assert_eq!(parts[1].txn, payment.id);
+    assert_eq!(parts[1].quantity, -4_000);
+    assert_eq!(parts[1].money, Some(checking));
+
+    let only = book.store.read().role_parts(Some(&[payment.id])).unwrap();
+    assert_eq!(only, vec![parts[1].clone()]);
+    assert_eq!(
+        book.store.read().txn_party(payment.id).unwrap(),
+        Some(party.id)
+    );
+}
+
+#[test]
+fn deleting_a_payment_frees_what_it_settled_and_undo_brings_it_back() {
+    let mut book = Book::new();
+    let checking = with_roles(&mut book);
+    let party = book.party("Harbor Lane Bakery (made up)");
+    let invoice = book.owed(party.id, 10_000);
+    let payment = paid(&mut book, party.id, checking, 4_000, "2027-01-20");
+    allocate(
+        &mut book,
+        party.id,
+        invoice.id,
+        payment.id,
+        4_000,
+        "2027-01-20",
+    );
+    let before = book.store.content_digest().unwrap();
+
+    let change = book.change("transaction.delete");
+    book.store
+        .write(&change, |writer| writer.delete_transaction(payment.id))
+        .unwrap();
+    assert!(
+        book.store
+            .read()
+            .allocations_of(invoice.id)
+            .unwrap()
+            .is_empty()
+    );
+
+    let stamp = book.change("undo").stamp;
+    book.store.undo(&stamp).unwrap();
+    assert_eq!(book.store.content_digest().unwrap(), before);
+    assert_eq!(
+        book.store.read().allocations_of(invoice.id).unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn an_allocation_counts_from_the_later_date_even_after_one_moves() {
+    let mut book = Book::new();
+    let checking = with_roles(&mut book);
+    let party = book.party("Harbor Lane Bakery (made up)");
+    let invoice = book.owed(party.id, 10_000);
+    let payment = paid(&mut book, party.id, checking, 4_000, "2027-01-20");
+    allocate(
+        &mut book,
+        party.id,
+        invoice.id,
+        payment.id,
+        4_000,
+        "2027-01-20",
+    );
+
+    let mut later = payment.clone();
+    later.post_date = date("2027-02-03");
+    let change = book.change("transaction.edit");
+    book.store
+        .write(&change, |writer| writer.update_transaction(&later))
+        .unwrap();
+    let allocations = book.store.read().allocations_of(invoice.id).unwrap();
+    assert_eq!(allocations[0].date, date("2027-02-03"));
+    assert!(book.store.verify().unwrap().is_empty());
+}
+
+#[test]
+fn a_payment_keeps_its_contact_while_allocated_and_verify_finds_a_misdated_allocation() {
+    let mut book = Book::new();
+    let checking = with_roles(&mut book);
+    let party = book.party("Harbor Lane Bakery (made up)");
+    let other = book.party("Fjord Outfitters (made up)");
+    let invoice = book.owed(party.id, 10_000);
+    let payment = paid(&mut book, party.id, checking, 4_000, "2027-01-20");
+    allocate(
+        &mut book,
+        party.id,
+        invoice.id,
+        payment.id,
+        4_000,
+        "2027-01-20",
+    );
+
+    // Saying the payment is from someone else would leave its allocation pairing two contacts.
+    let change = book.change("transaction.edit");
+    let error = book
+        .store
+        .write(&change, |writer| {
+            writer.set_transaction_party(payment.id, Some(other.id))
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, StoreError::AllocationMismatch { .. }),
+        "{error}"
+    );
+    // A payment nothing is allocated to can change hands, or be with no one.
+    let loose = paid(&mut book, party.id, checking, 500, "2027-01-21");
+    let change = book.change("transaction.edit");
+    book.store
+        .write(&change, |writer| {
+            writer.set_transaction_party(loose.id, None)
+        })
+        .unwrap();
+    assert_eq!(book.store.read().txn_party(loose.id).unwrap(), None);
+
+    // Dated before either item: the store's commit check leaves dates to the engine, verify
+    // does not.
+    let second = book.owed(party.id, 2_000);
+    let third = paid(&mut book, party.id, checking, 300, "2027-01-22");
+    allocate(&mut book, party.id, second.id, third.id, 100, "2027-01-01");
+    let problems = book.store.verify().unwrap();
+    let codes: Vec<&str> = problems.iter().map(|problem| problem.code()).collect();
+    assert_eq!(codes, vec!["verify.allocation_mismatch"]);
+}

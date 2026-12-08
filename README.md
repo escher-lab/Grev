@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices and bills are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices, bills and payments are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -40,7 +40,10 @@ typed or read from a file, its terms of payment, and the series its numbers come
 and credit notes are written line by line and issued with the next number, which posts their
 transaction and keeps it as it was issued; an invoice can be credited, or cancelled. Suppliers'
 bills and credits and employees' expense vouchers are entered the same way, and a supplier's
-invoice waiting in Documents can be entered as a bill.
+invoice waiting in Documents can be entered as a bill. Payments received and made are set against
+what they settle, with early-payment discounts, small differences written off and money in other
+currencies; credits are applied; each contact has a page of their own; the inbox proposes a bank
+line as the payment of what a customer owes; and what is open can be aged.
 
 ## How it is built
 
@@ -725,8 +728,8 @@ never credits more than is still owed on it. "Mark as sent" records that a docum
 other way; undoing that asks first, since its number has left the building.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
-what you owe, what falls due within seven days, what was entered this month and what is to be paid
-back to employees. They are written as invoices are, a bill with the supplier's own number, and
+what you owe (and what of it is overdue), what falls due within seven days, what was entered this
+month and what is to be paid back to employees. They are written as invoices are, a bill with the supplier's own number, and
 entered rather than issued. Each line's account takes its amount, with any tax that is not
 reclaimed, as US sales tax is not, added to it; tax that is reclaimed goes to its account, and tax
 the buyer works out, under reverse charge, goes to both sides. A voucher's lines paid with the
@@ -740,8 +743,48 @@ code is chosen. The document then stays with the bill, a draft taken back includ
 sent back to review, unlinked, replaced or deleted, its page names the bill, and the bill's page
 links back to it.
 
-`verify` checks that each issued document's figures add up and agree with its transaction, and that
-no number is missing from a series.
+**Payments.** The Payments tab lists money received from customers and paid to suppliers and
+employees, and refunds either way, the latest first, each with what it settled and what is left of
+it, under tiles for what came in and went out this month and what waits to be set against anything.
+"Record a payment", there, on a contact's page or on a document's page, opens a drawer that proposes
+what the money settles: a document it matches exactly first, then the oldest due, as far as the
+money goes. Each share can be changed, and what is not set against anything waits on account, as a
+credit. Paid within the days its terms allow, a document's early-payment discount is taken, and
+lowers the tax it was charged where its tax code says so, as VAT does and US sales tax does not. A
+small difference can be written off, and money in another currency settles at the price list's rate
+on its day, or one typed. Discounts and write-offs go to accounts the business's details name.
+
+A payment is one transaction, between the bank and what the contact owes, and can be changed
+later, what it settles with it. Nothing is cut up or moved to settle a document: a payment and
+what it settles are paired, and what is open on each is what is left. "Apply credit" pairs a
+credit note, or money waiting on account, with what is open with the same contact, and no money
+moves. A document's page says what settled it, and "Take apart" undoes a pairing, leaving both
+open again. A transaction cannot be changed so that it no longer covers what is set against it,
+nor given another contact or account, until that is taken apart; deleting it takes its pairings
+with it, and undo brings them back.
+
+**A contact's page** leads with what they owe or are owed, what of it is overdue, any credit of
+theirs waiting, and this year's sales or purchases; then what is open with them, their documents
+and their payments.
+
+**Payments from the bank.** The inbox proposes a statement line as a payment when its amount is
+what one of a contact's documents still owes, or several, or when it names a document's number or
+the contact. It is ready to enter only when both the amount and a number agree, and waits to be
+checked otherwise. Entering it records the payment with what it settles. A line that would go to a
+receivable or payable account without a contact asks for one, and "Record as a payment" opens the
+drawer with the line's date, amount and account.
+
+**Elsewhere.** A receivable or payable account's register says who each row is with and what is
+still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
+transaction can say who it is with, in its details, and its history names who it was with. The
+Overview gains "Owed to you" and "You owe", each saying what of it is overdue, and points to
+overdue invoices, bills due within seven days, drafts and payments not yet set against anything. Ageing puts what is open on a day in
+buckets of days past due, or since issued, by contact, with credits apart; for now it is asked for
+at the command line, and its report comes with the business reports.
+
+`verify` checks that each issued document's figures add up and agree with its transaction, that
+no number is missing from a series, and that every pairing is of one contact's debit and credit in
+one account and sets no more against either than it holds.
 
 ## Speed, measured
 
@@ -1235,6 +1278,12 @@ cargo run -p books-cli -- bill ./my-book --reopen BILL-2027-0001
 cargo run -p books-cli -- voucher ./my-book --new --for E-001 --date 2027-01-14 --line "Train;1;40;Expenses:Travel;;card" --enter
 cargo run -p books-cli -- invoices ./my-book --purchases
 cargo run -p books-cli -- undo ./my-book --confirm
+cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 935 --account Checking --for INV-2027-0001
+cargo run -p books-cli -- pay ./my-book --to "Northmill Paper" --amount 150 --account Checking --for BILL-2027-0001:150 --number 1043
+cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 50 --on-account
+cargo run -p books-cli -- allocate ./my-book CN-2027-0001 --to INV-2027-0002
+cargo run -p books-cli -- open-items ./my-book --contact "Harbor Lane Bakery"
+cargo run -p books-cli -- ageing ./my-book --on 2027-03-31
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
@@ -1256,6 +1305,16 @@ supplier's credit. `--prices-include-tax` takes prices as including tax, and `--
 rate for a document in another currency. `credit` writes a credit note of an invoice, or a credit
 of a bill, with its lines, issued at once with `--issue`; `cancel` issues one for all of an
 invoice. `undo` refuses to take back a document marked as sent until it is given `--confirm`.
+
+`pay` records money `--from` a customer or `--to` a supplier or employee, or with `--refund` money
+paid back, through `--account` (the last one used when left out), on `--date`. Each `--for` names
+what it settles by number or transaction, with `:amount` and `:discount` where they are not as
+proposed; left out, it settles as the drawer proposes, and `--on-account` settles nothing yet.
+`--write-off` writes off a small difference and `--rate` gives the rate for money in another
+currency. `allocate` sets a credit or a payment against what it settles, or with `--release`
+takes a pairing apart by the id `invoice --show` gives. `open-items` lists what is still open,
+everyone's or one contact's, `--sales` or `--purchases`, `--on` a day; `ageing` puts it in buckets
+of days past due, or `--by-date` since issued.
 
 ### Notes
 

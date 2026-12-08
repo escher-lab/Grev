@@ -63,6 +63,7 @@ fn post(
 ) -> String {
     let outcome = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: date.into(),
             description: description.into(),
             number: None,
@@ -301,6 +302,7 @@ fn a_reconciliation_changed_since_no_longer_adds_up_and_says_so() {
         })
         .collect();
     app.dispatch(Command::EditTransaction(EditTransaction {
+        contact: None,
         id: months.shop.clone(),
         date: stored.date,
         description: stored.description,

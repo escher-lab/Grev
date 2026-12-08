@@ -6,6 +6,7 @@
 // Space marks it cleared, Delete deletes it and H shows its history.
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
@@ -91,7 +92,9 @@ export function RegisterTable(props: {
   // opens in full rather than being changed in place.
   const shownIn = view.converted?.currency ?? null;
   const fixed = sub || shownIn !== null;
-  const columns = (trading ? 8 : sub ? 9 : 8) + (shownIn ? 1 : 0);
+  // An account for what is owed shows who each row is with, and what is still open on it.
+  const business = view.business && !trading;
+  const columns = (trading ? 8 : sub ? 9 : 8) + (shownIn ? 1 : 0) + (business ? 2 : 0);
 
   const postable = useMemo(
     () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
@@ -470,6 +473,7 @@ export function RegisterTable(props: {
           locale={locale}
           index={index}
           measureRef={virtualizer.measureElement}
+          business={business}
           {...(entry.focus ? { autoFocus: entry.focus } : {})}
           onSaved={(saved) => {
             setEntry((current) => ({
@@ -517,6 +521,7 @@ export function RegisterTable(props: {
           locale={locale}
           index={index}
           measureRef={virtualizer.measureElement}
+          business={business}
           autoFocus={edit.focus}
           onSaved={(saved) => {
             closeAndReturn();
@@ -552,6 +557,7 @@ export function RegisterTable(props: {
         commodity={account.commodity}
         shownIn={shownIn}
         money={money}
+        business={business}
         locale={locale}
         columns={columns}
         root={sub ? account.path : null}
@@ -581,7 +587,13 @@ export function RegisterTable(props: {
   return (
     <div className="register-scroll" ref={scrollRef} data-scroll-root="">
       <table
-        className={trading ? "table register-table register-trading" : "table register-table"}
+        className={
+          trading
+            ? "table register-table register-trading"
+            : business
+              ? "table register-table register-business"
+              : "table register-table"
+        }
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard,
         // as in the WAI-ARIA data grid pattern.
@@ -611,12 +623,14 @@ export function RegisterTable(props: {
             <col className="col-date" />
             <col className="col-number" />
             <col className="col-description" />
+            {business && <col className="col-contact" />}
             {sub && <col className="col-account" />}
             <col className="col-account" />
             <col className="col-status" />
             <col className="col-figure" />
             <col className="col-figure" />
             {shownIn && <col className="col-figure" />}
+            {business && <col className="col-figure" />}
             <col className="col-balance" />
           </colgroup>
         )}
@@ -650,6 +664,7 @@ export function RegisterTable(props: {
               <th scope="col">{t("register.column.date")}</th>
               <th scope="col">{t("register.column.number")}</th>
               <th scope="col">{t("register.column.description")}</th>
+              {business && <th scope="col">{t("register.column.with")}</th>}
               {sub && <th scope="col">{t("register.column.own")}</th>}
               <th scope="col">{t("register.column.account")}</th>
               <th scope="col">{t("register.column.status")}</th>
@@ -662,6 +677,11 @@ export function RegisterTable(props: {
               {shownIn && (
                 <th scope="col" className="num">
                   {t("register.column.in", { code: shownIn.code })}
+                </th>
+              )}
+              {business && (
+                <th scope="col" className="num">
+                  {t("register.column.open")}
                 </th>
               )}
               <th scope="col" className="num">
@@ -735,6 +755,8 @@ const RowBody = memo(function RowBody(props: {
   /** The currency each row is shown in too, where a converted figure opened them. */
   shownIn: CommodityView | null;
   money: boolean;
+  /** Whether the account is for what is owed: each row then says who it is with. */
+  business: boolean;
   locale: string;
   columns: number;
   /** With the accounts below shown, the path of the account above them all. */
@@ -783,6 +805,17 @@ const RowBody = memo(function RowBody(props: {
             </span>
           )}
         </td>
+        {props.business && (
+          <td className="register-text">
+            {row.contact ? (
+              // The grid keeps one stop for the Tab key; the contact is chosen, and reached by
+              // keyboard, in the transaction's drawer.
+              <Link to="/business/contact/$id" params={{ id: row.contact }} tabIndex={-1}>
+                {row.contactName}
+              </Link>
+            ) : null}
+          </td>
+        )}
         {props.root !== null && (
           <td className="register-text">
             {row.account ? ownName(row.account.path, props.root) : null}
@@ -803,6 +836,13 @@ const RowBody = memo(function RowBody(props: {
         {props.shownIn && (
           <td className="num">
             <Converted row={row} currency={props.shownIn} />
+          </td>
+        )}
+        {props.business && (
+          <td className="num">
+            {row.open !== null && !/^-?0*\.?0*$/.test(row.open) && (
+              <Figure amount={row.open} commodity={commodity} />
+            )}
           </td>
         )}
         <td className="num">

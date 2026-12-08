@@ -989,6 +989,20 @@ impl App {
         } else {
             self.open_on(&invoice)?
         };
+        let settled_by = match (invoice.txn, invoice.account) {
+            (Some(txn), Some(account)) if state != InvoiceState::Draft => {
+                let book = self.open_book()?;
+                book.settled_views(
+                    txn,
+                    book.allocations.iter().filter(|allocation| {
+                        allocation.account == account
+                            && (allocation.debit == txn || allocation.credit == txn)
+                    }),
+                    scale,
+                )
+            }
+            _ => Vec::new(),
+        };
         Ok(InvoicePage {
             id: invoice.id.to_string(),
             kind,
@@ -1020,6 +1034,7 @@ impl App {
             open: money(open, scale),
             credits,
             credited_by,
+            settled_by,
             transaction: invoice.txn.map(|txn| txn.to_string()),
             account: invoice
                 .account

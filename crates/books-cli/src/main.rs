@@ -18,7 +18,7 @@ use books_app::api::{
     DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
     ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation,
     HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView,
-    InvestmentReportKind, InvestmentReportQuery, NewSplit, OtherSide, Outcome, Paper,
+    InvestmentReportKind, InvestmentReportQuery, NewSplit, OtherSide, Outcome, Paper, PaymentKind,
     PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
     ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
     RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
@@ -40,6 +40,7 @@ mod invest;
 mod invest_reports;
 mod investments;
 mod invoices;
+mod payments;
 mod printed;
 #[cfg(feature = "dev-server")]
 mod serve;
@@ -1239,6 +1240,96 @@ enum Commands {
         #[arg(long)]
         date: Option<String>,
     },
+    /// Record money received or paid, or paid back, settling what it is for.
+    Pay {
+        dir: PathBuf,
+        /// Who the money came from: a customer, or with --refund a supplier paying back.
+        #[arg(long)]
+        from: Option<String>,
+        /// Who the money went to: a supplier or an employee, or with --refund a customer paid
+        /// back.
+        #[arg(long)]
+        to: Option<String>,
+        /// Money paid back, rather than paid.
+        #[arg(long)]
+        refund: bool,
+        /// How much moved, in the money account's currency.
+        #[arg(long)]
+        amount: String,
+        /// The bank, cash or card account it went through; the last one used when left out.
+        #[arg(long)]
+        account: Option<String>,
+        /// The day it moved; today when left out.
+        #[arg(long)]
+        date: Option<String>,
+        /// What it settles: a document's number or a transaction's id, then :amount and
+        /// :discount where not as the app proposes. Give one for each. Leave out to settle as
+        /// the app proposes: an exact match first, then the oldest due.
+        #[arg(long = "for")]
+        settles: Vec<String>,
+        /// Settle nothing yet: all of it waits on account.
+        #[arg(long)]
+        on_account: bool,
+        /// A small difference written off.
+        #[arg(long)]
+        write_off: Option<String>,
+        /// For money in another currency than what is owed: so much of what is owed for one
+        /// of the money's.
+        #[arg(long)]
+        rate: Option<String>,
+        /// A cheque number or other reference.
+        #[arg(long)]
+        number: Option<String>,
+        /// What the transaction is called; the contact's name when left out.
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Set a credit, money on account or a refund against what it settles, or take such
+    /// settings apart.
+    Allocate {
+        dir: PathBuf,
+        /// The credit or payment: its number, or its transaction's id.
+        from: Option<String>,
+        /// What it settles: a number or a transaction's id, then :amount where not as much as
+        /// it can. Give one for each.
+        #[arg(long)]
+        to: Vec<String>,
+        /// Take an allocation apart, by the id `books invoice --show` gives. Give one for each.
+        #[arg(long)]
+        release: Vec<String>,
+    },
+    /// List what is still open: everyone's, or one contact's.
+    OpenItems {
+        dir: PathBuf,
+        /// One contact's: a name, a number or an id.
+        #[arg(long)]
+        contact: Option<String>,
+        /// Only what customers owe, or are owed.
+        #[arg(long, conflicts_with = "purchases")]
+        sales: bool,
+        /// Only what suppliers and employees are owed, or owe.
+        #[arg(long)]
+        purchases: bool,
+        /// As things stood at the end of this day.
+        #[arg(long)]
+        on: Option<String>,
+        /// Settled items too.
+        #[arg(long)]
+        settled: bool,
+    },
+    /// What is open on a day, by contact, in buckets of days past due, credits apart.
+    Ageing {
+        dir: PathBuf,
+        /// What the business owes, rather than what it is owed.
+        #[arg(long)]
+        purchases: bool,
+        /// At the end of this day; today when left out.
+        #[arg(long)]
+        on: Option<String>,
+        /// Count the days from each document's date, not from when it fell due.
+        #[arg(long)]
+        by_date: bool,
+    },
     /// Show or change how cost is worked out, the tax rules, and what accounts are for.
     Investing {
         dir: PathBuf,
@@ -1674,6 +1765,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 .clone()
                 .unwrap_or_else(|| jiff::ZonedDateTime::now().date().to_string());
             let command = Command::PostTransaction(PostTransaction {
+                contact: None,
                 date,
                 description: description.clone(),
                 number: number.clone(),
@@ -2954,6 +3046,69 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Cancel { dir, invoice, date } => {
             invoices::cancel(dir, json, invoice, date.as_deref())?;
         }
+        Commands::Pay {
+            dir,
+            from,
+            to,
+            refund,
+            amount,
+            account,
+            date,
+            settles,
+            on_account,
+            write_off,
+            rate,
+            number,
+            description,
+        } => payments::pay(
+            dir,
+            json,
+            &payments::PayArguments {
+                from: from.as_deref(),
+                to: to.as_deref(),
+                refund: *refund,
+                amount,
+                account: account.as_deref(),
+                date: date.as_deref(),
+                settles,
+                on_account: *on_account,
+                write_off: write_off.as_deref(),
+                rate: rate.as_deref(),
+                number: number.as_deref(),
+                description: description.as_deref(),
+            },
+        )?,
+        Commands::Allocate {
+            dir,
+            from,
+            to,
+            release,
+        } => payments::allocate(dir, json, from.as_deref(), to, release)?,
+        Commands::OpenItems {
+            dir,
+            contact,
+            sales,
+            purchases,
+            on,
+            settled,
+        } => payments::open_items(
+            dir,
+            json,
+            contact.as_deref(),
+            match (*sales, *purchases) {
+                (true, _) => Some(books_app::api::InvoiceSide::Sales),
+                (_, true) => Some(books_app::api::InvoiceSide::Purchases),
+                _ => None,
+            },
+            on.as_deref(),
+            *settled,
+        )?,
+        Commands::Ageing {
+            dir,
+            purchases,
+            on,
+            by_date,
+        } => payments::ageing(dir, json, *purchases, on.as_deref(), *by_date)?,
         Commands::Reports { dir } => {
             let app = open(dir)?;
             let view = app.reports_view()?;
@@ -3658,6 +3813,26 @@ fn render_inbox(view: &InboxView) -> String {
             Proposal::Match(found) => format!("is `{}` of {}", found.description, found.date),
             Proposal::Transfer(transfer) => format!("transfer with {}", transfer.account.path),
             Proposal::Duplicate(duplicate) => format!("repeats a line of {}", duplicate.file_name),
+            Proposal::Payment(payment) => {
+                let numbers: Vec<&str> = payment
+                    .items
+                    .iter()
+                    .map(|item| item.number.as_str())
+                    .collect();
+                let direction = match payment.kind {
+                    PaymentKind::Received | PaymentKind::RefundFromThem => "from",
+                    PaymentKind::Paid | PaymentKind::RefundToThem => "to",
+                };
+                if numbers.is_empty() {
+                    format!("payment {direction} {}, on account", payment.contact_name)
+                } else {
+                    format!(
+                        "payment {direction} {} for {}",
+                        payment.contact_name,
+                        numbers.join(", ")
+                    )
+                }
+            }
             Proposal::Nothing => "choose an account".to_owned(),
         };
         let level = match row.level {
@@ -4369,6 +4544,21 @@ fn render_outcome(outcome: &Outcome) -> String {
             format!("Took `{detail}` back to a draft; it keeps its number.\n")
         }
         CommandResult::InvoiceMarkedSent(_) => format!("Marked `{detail}` as sent.\n"),
+        CommandResult::PaymentRecorded(created) => {
+            format!(
+                "Recorded a payment with `{detail}`, transaction {}.\n",
+                created.id
+            )
+        }
+        CommandResult::PaymentEdited(_) => format!("Changed a payment with `{detail}`.\n"),
+        CommandResult::Allocated(counted) => format!(
+            "Set {} item(s) against each other for `{detail}`.\n",
+            counted.count
+        ),
+        CommandResult::Unallocated(counted) => format!(
+            "Took apart {} allocation(s) for `{detail}`.\n",
+            counted.count
+        ),
         CommandResult::NothingToUndo => "There is nothing to undo.\n".to_owned(),
         CommandResult::NothingToRedo => "There is nothing to redo.\n".to_owned(),
     }

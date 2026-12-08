@@ -89,6 +89,9 @@ export interface EditorProps {
   measureRef: (element: HTMLTableSectionElement | null) => void;
   /** Where the cursor starts when the editor opens. */
   autoFocus?: FieldName;
+  /** Whether the register is of an account for what is owed, with its contact and open
+   * columns, which the editor leaves empty. */
+  business?: boolean;
   onSaved: (saved: { id: string; description: string; date: string; isNew: boolean }) => void;
   onCancel: () => void;
   onHistory?: () => void;
@@ -507,17 +510,19 @@ export function Editor(props: EditorProps) {
             />
           )}
         </td>
+        {props.business && <td />}
         {!draft.expanded && <td>{other && accountField(other)}</td>}
         <td className="editor-state">{props.state && <StateMark state={props.state} />}</td>
         <td>{!draft.expanded && own && figureField(own, "debit")}</td>
         <td>{!draft.expanded && own && figureField(own, "credit")}</td>
+        {props.business && <td />}
         <td />
       </tr>
 
       {draft.expanded &&
         draft.splits.map((split) => (
           <tr key={split.key} className="editor-split">
-            <td colSpan={3}>
+            <td colSpan={props.business ? 4 : 3}>
               <input
                 ref={bind(`memo:${split.key}`)}
                 type="text"
@@ -533,6 +538,7 @@ export function Editor(props: EditorProps) {
             <td />
             <td>{figureField(split, "debit")}</td>
             <td>{figureField(split, "credit")}</td>
+            {props.business && <td />}
             <td className="editor-remove">
               {!isBlank(split) && (
                 <button
@@ -549,7 +555,7 @@ export function Editor(props: EditorProps) {
         ))}
 
       <tr className="editor-actions">
-        <td colSpan={8}>
+        <td colSpan={props.business ? 10 : 8}>
           <div className="editor-bar">
             {draft.expanded ? (
               <button type="button" className="btn" onClick={addSplit}>

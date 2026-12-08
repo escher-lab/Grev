@@ -14,6 +14,8 @@ export function SideDrawer(props: {
   isOpen: boolean;
   onClose: () => void;
   wide?: boolean;
+  /** For a drawer whose table has figures typed in its rows. */
+  widest?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -28,7 +30,11 @@ export function SideDrawer(props: {
       }}
     >
       <Modal className="drawer-modal">
-        <Dialog className={props.wide ? "drawer drawer-wide" : "drawer"}>
+        <Dialog
+          className={
+            props.widest ? "drawer drawer-widest" : props.wide ? "drawer drawer-wide" : "drawer"
+          }
+        >
           {props.isOpen && props.children}
         </Dialog>
       </Modal>
@@ -93,6 +99,8 @@ export function AccountField(props: {
   onChange: (value: string) => void;
   kinds: AccountKind[];
   example: string;
+  /** Words under the field in place of the usual ones. */
+  hint?: string;
 }) {
   const engine = useEngine();
   const t = useT();
@@ -120,7 +128,7 @@ export function AccountField(props: {
         ))}
       </datalist>
       <span id={`${id}-hint`} className="field-hint">
-        {t("business.account.hint", { example: props.example })}
+        {props.hint ?? t("business.account.hint", { example: props.example })}
       </span>
     </div>
   );

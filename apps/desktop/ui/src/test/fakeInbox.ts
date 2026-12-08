@@ -80,6 +80,10 @@ export function fakeInbox(
   refOf: (path: string) => AccountRef,
   /** Whether a reconciliation was done against the statement. */
   isReconciled: (statement: string) => boolean,
+  options: {
+    /** Whether a fifth line is the bakery paying INV-2027-0001, proposed as its payment. */
+    payment?: boolean;
+  } = {},
 ): FakeInbox {
   const ruled = (account: string, rule: string): Proposal => ({
     type: "account",
@@ -147,6 +151,43 @@ export function fakeInbox(
       level: "choose",
       proposal: { type: "nothing" },
     },
+    ...(options.payment
+      ? [
+          {
+            id: "l5",
+            account: "Assets:Checking",
+            date: "2027-01-14",
+            payee: "HARBOR LANE BAKERY",
+            memo: "INV-2027-0001",
+            amount: "850.00",
+            state: "waiting",
+            level: "ready",
+            proposal: {
+              type: "payment",
+              contact: "contact-bakery",
+              contactName: "Harbor Lane Bakery (made up)",
+              kind: "received",
+              account: {
+                id: "acc-receivable",
+                path: "Assets:Accounts receivable",
+                kind: "asset",
+                commodity: refOf("Assets:Checking").commodity,
+              },
+              items: [
+                {
+                  transaction: "txn-doc-january",
+                  invoice: "doc-january",
+                  number: "INV-2027-0001",
+                  amount: "850.00",
+                  discount: "",
+                },
+              ],
+              onAccount: "0.00",
+              confidence: 90,
+            },
+          } satisfies FakeLine,
+        ]
+      : []),
   ];
   let rules: FakeRule[] = [
     {

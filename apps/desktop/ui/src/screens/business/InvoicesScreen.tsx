@@ -17,7 +17,7 @@ import type {
   InvoiceSummary,
   InvoicesView,
 } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -25,6 +25,7 @@ import { BusinessDrawer } from "./BusinessDrawer";
 import { BusinessHead, useBusiness } from "./BusinessHead";
 import { InvoiceStatus, KIND_WORDS, statusOf } from "./InvoiceStatus";
 import { NewInvoiceDrawer } from "./NewInvoiceDrawer";
+import { isNought } from "./openItems";
 import { SetUpCard } from "./parts";
 
 export interface InvoicesSearch {
@@ -234,7 +235,10 @@ function InvoiceList(props: {
                 </div>
               )
             ) : (
-              <InvoiceTable invoices={view.invoices} side={side} />
+              <InvoiceTable
+                invoices={view.invoices}
+                caption={t(sales ? "invoices.caption.sales" : "invoices.caption.purchases")}
+              />
             )}
           </>
         )}
@@ -291,7 +295,18 @@ function Tiles(props: { view: InvoicesView }) {
   }
   return (
     <div className="tiles tiles-fit">
-      <MoneyTile label={t("invoices.tile.owe")} amount={tiles.open} currency={currency} />
+      <MoneyTile
+        label={t("invoices.tile.owe")}
+        amount={tiles.open}
+        currency={currency}
+        note={
+          isNought(tiles.overdue)
+            ? undefined
+            : t("invoices.tile.owe.overdue", {
+                amount: formatAmount(tiles.overdue, currency, { locale: readerLocale() }).text,
+              })
+        }
+      />
       <MoneyTile label={t("invoices.tile.dueSoon")} amount={tiles.dueSoon} currency={currency} />
       <MoneyTile label={t("invoices.tile.entered")} amount={tiles.thisMonth} currency={currency} />
       <MoneyTile
@@ -303,20 +318,24 @@ function Tiles(props: { view: InvoicesView }) {
   );
 }
 
-function InvoiceTable(props: { invoices: InvoiceSummary[]; side: InvoiceSide }) {
+/** Documents, each opening on its own page. */
+export function InvoiceTable(props: {
+  invoices: readonly InvoiceSummary[];
+  caption: string;
+  /** Leave out the column of who each is with, where every one is with the same contact. */
+  oneContact?: boolean;
+}) {
   const t = useT();
   const locale = readerLocale();
   return (
     <div className="table-scroll">
       <table className="table invoices-table">
-        <caption className="sr-only">
-          {t(props.side === "sales" ? "invoices.caption.sales" : "invoices.caption.purchases")}
-        </caption>
+        <caption className="sr-only">{props.caption}</caption>
         <thead>
           <tr>
             <th scope="col">{t("invoices.column.number")}</th>
             <th scope="col">{t("invoices.column.date")}</th>
-            <th scope="col">{t("invoices.column.contact")}</th>
+            {!props.oneContact && <th scope="col">{t("invoices.column.contact")}</th>}
             <th scope="col">{t("invoices.column.due")}</th>
             <th scope="col" className="num">
               {t("invoices.column.total")}
@@ -345,7 +364,13 @@ function InvoiceTable(props: { invoices: InvoiceSummary[]; side: InvoiceSide }) 
                 )}
               </td>
               <td className="invoice-date">{formatDate(invoice.date, locale)}</td>
-              <td className="invoice-contact">{invoice.contactName}</td>
+              {!props.oneContact && (
+                <td className="invoice-contact">
+                  <Link to="/business/contact/$id" params={{ id: invoice.contact }}>
+                    {invoice.contactName}
+                  </Link>
+                </td>
+              )}
               <td className="invoice-date">
                 {invoice.dueDate ? formatDate(invoice.dueDate, locale) : ""}
               </td>

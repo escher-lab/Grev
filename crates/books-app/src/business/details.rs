@@ -121,6 +121,42 @@ impl App {
             }
         }
 
+        // Where discounts and write-offs go: accounts in the book, of the right kind.
+        let mut kept: Vec<Option<AccountId>> = Vec::new();
+        for (reference, role, kinds, words) in [
+            (
+                &input.discount_allowed,
+                "discount_allowed",
+                &[AccountKind::Expense][..],
+                "an expense",
+            ),
+            (
+                &input.discount_received,
+                "discount_received",
+                &[AccountKind::Income][..],
+                "an income",
+            ),
+            (
+                &input.write_off,
+                "write_off",
+                &[AccountKind::Expense, AccountKind::Income][..],
+                "an income or expense",
+            ),
+        ] {
+            let account = self.account_or_none(&index, reference)?;
+            if let Some(account) = account
+                && let Some(row) = index.get(account)
+                && (!kinds.contains(&row.account.kind) || row.account.placeholder)
+            {
+                return Err(AppError::BusinessAccountKind {
+                    role,
+                    kind: words,
+                    account: index.path_of(account).unwrap_or_default().to_owned(),
+                });
+            }
+            kept.push(account);
+        }
+
         let row = BusinessRow {
             name: name.clone(),
             address: super::details::address_of(&input.address),
@@ -139,6 +175,9 @@ impl App {
             logo,
             language,
             terms,
+            discount_allowed_account: kept[0],
+            discount_received_account: kept[1],
+            write_off_account: kept[2],
             ..existing.clone().unwrap_or_default()
         };
         let mut roles_change = !unset.is_empty();
@@ -205,6 +244,12 @@ impl App {
             accounts.sort_by(|a, b| a.path.cmp(&b.path));
             Ok(accounts)
         };
+        let path_or_empty = |account: Option<AccountId>| {
+            account
+                .and_then(|id| index.path_of(id))
+                .unwrap_or_default()
+                .to_owned()
+        };
         let details = stored
             .as_ref()
             .map(|row| BusinessDetailsInput {
@@ -227,6 +272,9 @@ impl App {
                 terms: row.terms.map(|id| id.to_string()).unwrap_or_default(),
                 receivable: String::new(),
                 payable: String::new(),
+                discount_allowed: path_or_empty(row.discount_allowed_account),
+                discount_received: path_or_empty(row.discount_received_account),
+                write_off: path_or_empty(row.write_off_account),
             })
             .unwrap_or_else(|| BusinessDetailsInput {
                 language: "en".to_owned(),

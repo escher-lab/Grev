@@ -59,6 +59,7 @@ fn post(
     splits: &[(&str, &str, &str)],
 ) {
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,

@@ -11,6 +11,7 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type {
   AccountKind,
   CommodityView,
@@ -18,6 +19,8 @@ import type {
   InvoiceLineInput,
   InvoicePage,
   InvoicePageLine,
+  PaymentKind,
+  SettledView,
 } from "../../engine";
 import { toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
@@ -26,6 +29,8 @@ import { describeError, type MessageId, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { InvoiceStatus, issuedKind, KIND_WORDS, statusOf } from "./InvoiceStatus";
 import { IssueDrawer } from "./IssueDrawer";
+import { ItemLink, itemName } from "./openItems";
+import { PaymentDrawer, type PaymentStart } from "./PaymentDrawer";
 
 const route = getRouteApi("/business/invoice/$id");
 
@@ -40,9 +45,11 @@ export function InvoiceScreen() {
   const focused = useCallback(() => setFocusLine(null), []);
   const view = page.data;
   const sales = view ? issuedKind(view.kind) : true;
+  const pageRef = useRef<HTMLDivElement>(null);
+  useFocusKeeper(pageRef);
   return (
     <main className="main">
-      <div className="page business-page invoice-page">
+      <div ref={pageRef} className="page business-page invoice-page">
         <ProblemBanner />
         <Link to={sales ? "/business" : "/business/purchases"} className="back-link">
           <Icon name="chevronLeft" />
@@ -89,6 +96,16 @@ export function InvoiceScreen() {
 function isCredit(kind: InvoiceKind): boolean {
   return kind === "credit_note" || kind === "supplier_credit";
 }
+
+/** The payment that settles a kind of document: money in for an invoice, a refund for a
+ * credit, and money out for a bill or a voucher. */
+const PAYING_KIND: Record<InvoiceKind, PaymentKind> = {
+  invoice: "received",
+  credit_note: "refund_to_them",
+  bill: "paid",
+  supplier_credit: "refund_from_them",
+  voucher: "paid",
+};
 
 /** What a draft said when it was last saved: the editor starts again from each new version. */
 function versionOf(view: InvoicePage): string {
@@ -843,6 +860,7 @@ function ProblemShown(props: { problem: unknown }) {
 /** The figures at a document's foot: net, tax by part, rounding, total and what is open. */
 function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
   const t = useT();
+  const locale = readerLocale();
   const { view } = props;
   const currency: CommodityView = view.currency;
   const rounding = Number(view.rounding) !== 0;
@@ -865,7 +883,7 @@ function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
                 {t("invoice.taxPart", {
                   rate: tax.rateCode,
                   percent: tax.rate,
-                  base: tax.base,
+                  base: formatDecimal(tax.base, locale).text,
                 })}
               </th>
               <td className="num">
@@ -914,6 +932,8 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
   const taxed = view.lines.some((line) => line.taxCode !== null);
   const [asking, setAsking] = useState<"send" | "cancel" | "reopen" | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
+  const [paying, setPaying] = useState<PaymentStart | null>(null);
+  const [takingApart, setTakingApart] = useState<SettledView | null>(null);
   const status = statusOf({
     kind: view.kind,
     state: view.state,
@@ -964,6 +984,13 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
   }
 
   const canCredit = (view.kind === "invoice" || view.kind === "bill") && view.state === "issued";
+  // A document with something still open can be paid, or a credit refunded.
+  const payable = view.state === "issued" && view.transaction !== null && Number(view.open) !== 0;
+  // A credit note and the document it credits stay set against each other.
+  const kept = new Set<string>([
+    ...(view.credits ? [view.credits.id] : []),
+    ...view.creditedBy.map((linked) => linked.id),
+  ]);
   return (
     <>
       <div className="page-head">
@@ -975,6 +1002,22 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         </div>
         <div className="page-actions">
           <InvoiceStatus status={status} />
+          {payable && view.transaction !== null && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() =>
+                setPaying({
+                  contact: view.contact.id,
+                  kind: PAYING_KIND[view.kind],
+                  items: [view.transaction ?? ""],
+                })
+              }
+            >
+              <Icon name="payment" />
+              {t(isCredit(view.kind) ? "invoice.recordRefund" : "invoice.recordPayment")}
+            </button>
+          )}
           {sales && view.state === "issued" && (
             <button type="button" className="btn" onClick={() => setAsking("send")}>
               <Icon name="check" />
@@ -1145,6 +1188,88 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
       </div>
       <Totals view={view} stale={false} scale={view.currency.scale} />
       {view.notes !== "" && <p className="invoice-notes">{view.notes}</p>}
+
+      {view.state !== "draft" && (
+        <section className="settled-by" aria-labelledby="invoice-settled-by">
+          <h2 id="invoice-settled-by">{t("invoice.settledBy")}</h2>
+          {view.settledBy.length === 0 ? (
+            <p className="muted">{t("invoice.settledBy.none")}</p>
+          ) : (
+            <div className="table-scroll">
+              <table className="table">
+                <caption className="sr-only">{t("invoice.settledBy")}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("invoice.settledBy.item")}</th>
+                    <th scope="col">{t("invoice.settledBy.date")}</th>
+                    <th scope="col" className="num">
+                      {t("invoice.settledBy.amount")}
+                    </th>
+                    <th scope="col">
+                      <span className="sr-only">{t("invoice.settledBy.actions")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.settledBy.map((settled) => (
+                    <tr key={settled.allocation}>
+                      <td>
+                        <ItemLink item={settled} />
+                      </td>
+                      <td className="invoice-date">{formatDate(settled.date, locale)}</td>
+                      <td className="num">
+                        <Figure amount={settled.amount} commodity={view.currency} />
+                      </td>
+                      <td>
+                        {(settled.invoice === null || !kept.has(settled.invoice)) && (
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn"
+                              aria-label={t("invoice.takeApart.label", {
+                                number: itemName(t, settled),
+                              })}
+                              onClick={() => setTakingApart(settled)}
+                            >
+                              <Icon name="close" />
+                              {t("invoice.takeApart")}
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      <PaymentDrawer start={paying} onClose={() => setPaying(null)} onDone={props.onDone} />
+      <ConfirmDialog
+        isOpen={takingApart !== null}
+        title={t("invoice.takeApart.title", {
+          number: takingApart ? itemName(t, takingApart) : "",
+          document: view.number,
+        })}
+        body={t("invoice.takeApart.body")}
+        confirmLabel={t("invoice.takeApart")}
+        cancelLabel={t("business.cancel")}
+        onConfirm={() => {
+          if (takingApart) {
+            void act(
+              { type: "unallocate", ids: [takingApart.allocation] },
+              t("invoice.takeApart.done", {
+                number: itemName(t, takingApart),
+                document: view.number,
+              }),
+            );
+            setTakingApart(null);
+          }
+        }}
+        onCancel={() => setTakingApart(null)}
+      />
 
       <ConfirmDialog
         isOpen={asking === "send"}

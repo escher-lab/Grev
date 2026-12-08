@@ -285,6 +285,39 @@ describe("the register", () => {
     expect(within(await newLine()).getByRole("textbox", { name: "Date" })).toHaveFocus();
   });
 
+  it("keeps who a transaction is with, chosen in its details", async () => {
+    const { user, dispatched } = await openRegister();
+    // A bank account's register has no column for it.
+    expect(screen.queryByRole("columnheader", { name: "With" })).toBeNull();
+
+    await user.click(await rowFor("Weekly shop"));
+    await user.keyboard("h");
+    const drawer = within(await screen.findByRole("dialog", { name: "Details of “Weekly shop”" }));
+    const field = await drawer.findByLabelText("With");
+    expect(field).toHaveDisplayValue("No one");
+    await waitFor(() =>
+      expect(
+        within(field).getByRole("option", { name: "Harbor Lane Bakery (made up)" }),
+      ).toBeInTheDocument(),
+    );
+    await user.selectOptions(field, "Harbor Lane Bakery (made up)");
+    expect(await drawer.findByText("Saved who it is with.")).toBeVisible();
+    expect(
+      [...dispatched].reverse().find((command) => command.type === "editTransaction"),
+    ).toMatchObject({
+      id: "t2",
+      date: "2026-11-14",
+      description: "Weekly shop",
+      contact: "contact-bakery",
+      confirmReconciled: false,
+      splits: [
+        { id: "t2-a", account: "Expenses:Groceries", quantity: "54.20" },
+        { id: "t2-b", account: "Assets:Checking", quantity: "-54.20" },
+      ],
+    });
+    await waitFor(() => expect(field).toHaveDisplayValue("Harbor Lane Bakery (made up)"));
+  });
+
   it("shows a transaction's history with H", async () => {
     const { user } = await openRegister();
 
@@ -295,6 +328,32 @@ describe("the register", () => {
     expect(await within(drawer).findByText("Entered")).toBeVisible();
     expect(within(drawer).getByText("Expenses:Groceries: 54.20 USD")).toBeVisible();
     expect(within(drawer).getByText("by Sam on DESK")).toBeVisible();
+  });
+});
+
+describe("a receivable account's register", () => {
+  it("says who each row is with, and what is still open on it", async () => {
+    const user = userEvent.setup();
+    render(<App engine={fakeEngine({ receivable: true }).engine} />);
+    await user.click(await screen.findByRole("link", { name: "Accounts" }));
+    await user.click(await screen.findByRole("link", { name: "Accounts receivable" }));
+    expect(
+      await screen.findByRole("heading", { name: "Accounts receivable", level: 1 }),
+    ).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "With" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Still open" })).toBeVisible();
+
+    // The invoice: 850.00 of which 350.00 is still open.
+    const invoice = within(await rowFor("Design work"));
+    expect(invoice.getByRole("link", { name: "Harbor Lane Bakery (made up)" })).toHaveAttribute(
+      "href",
+      "/#/business/contact/contact-bakery",
+    );
+    expect(invoice.getByText("350.00")).toBeVisible();
+    // The payment towards it is set against it in full: nothing open is shown.
+    const payment = within(await rowFor("01/14/2027"));
+    expect(payment.getByRole("link", { name: "Harbor Lane Bakery (made up)" })).toBeVisible();
+    expect(payment.queryByText("0.00")).toBeNull();
   });
 });
 

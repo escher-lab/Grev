@@ -2,8 +2,9 @@
 // what each field and split was before and after. Every change to a book is recorded,
 // so this is read from the record, not guessed.
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
@@ -13,6 +14,8 @@ import { toEngineError } from "../../engine";
 import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
+import { useBusiness } from "../business/BusinessHead";
+import { ProblemNote } from "../business/parts";
 import { StateMark } from "./Editor";
 import { canMark, TradeMark } from "./TradeMark";
 import { TransactionDocuments } from "./TransactionDocuments";
@@ -49,6 +52,7 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
     queryKey: keys.transactionHistory(id),
     queryFn: () => engine.transactionHistory(id),
   });
+  const business = useBusiness();
 
   // A deleted transaction is gone from the book, but not from its history.
   const gone =
@@ -107,6 +111,14 @@ function TransactionDetails({ id, onClose }: { id: string; onClose: () => void }
           </div>
         )}
         {transaction.data && <Details view={transaction.data} />}
+        {/* Who it is with is chosen here, where the register could change it; a posted
+            document's is the document's, and a trade's is nobody's. */}
+        {transaction.data &&
+          business.data?.setUp &&
+          !transaction.data.held &&
+          transaction.data.trade === null && (
+            <WithField key={transaction.data.id} view={transaction.data} />
+          )}
         {transaction.data && canMark(transaction.data) && (
           <TradeMark key={transaction.data.id} view={transaction.data} />
         )}
@@ -163,6 +175,16 @@ function Details({ view }: { view: TransactionView }) {
             <dd>{view.notes}</dd>
           </>
         )}
+        {view.held && view.contact && (
+          <>
+            <dt>{t("transaction.with")}</dt>
+            <dd>
+              <Link to="/business/contact/$id" params={{ id: view.contact.id }}>
+                {view.contact.name}
+              </Link>
+            </dd>
+          </>
+        )}
       </dl>
       <table className="table">
         <caption className="sr-only">{t("history.splits")}</caption>
@@ -206,6 +228,83 @@ function Details({ view }: { view: TransactionView }) {
         </tbody>
       </table>
     </>
+  );
+}
+
+/** Who a transaction is with, chosen from the book's contacts and kept at once. */
+function WithField({ view }: { view: TransactionView }) {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const t = useT();
+  const id = useId();
+  const contacts = useQuery({
+    queryKey: keys.contacts("", "", false),
+    queryFn: () => engine.contacts({ search: "", inactive: false }),
+  });
+  const [problem, setProblem] = useState<unknown>(null);
+  const [saved, setSaved] = useState(false);
+  const listed = contacts.data?.contacts ?? [];
+  const current = view.contact;
+  // One no longer active is still offered while the transaction is with them.
+  const offered =
+    current && !listed.some((contact) => contact.id === current.id) ? [current, ...listed] : listed;
+
+  async function choose(contact: string) {
+    setProblem(null);
+    setSaved(false);
+    try {
+      await engine.dispatch({
+        type: "editTransaction",
+        id: view.id,
+        date: view.date,
+        description: view.description,
+        number: view.number ?? "",
+        notes: view.notes,
+        splits: view.splits.map((split) => ({
+          id: split.id,
+          account: split.accountId,
+          quantity: split.quantity,
+          ...(view.simple ? {} : { value: split.value }),
+          memo: split.memo,
+          action: split.action,
+        })),
+        confirmReconciled: false,
+        contact,
+      });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      setSaved(true);
+    } catch (error) {
+      setProblem(error);
+    }
+  }
+
+  return (
+    <div className="field transaction-with">
+      <label htmlFor={id}>{t("transaction.with")}</label>
+      <select
+        id={id}
+        value={current?.id ?? ""}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => void choose(event.target.value)}
+      >
+        <option value="">{t("transaction.with.none")}</option>
+        {offered.map((contact) => (
+          <option key={contact.id} value={contact.id}>
+            {contact.name}
+          </option>
+        ))}
+      </select>
+      <span id={`${id}-hint`} className="field-hint">
+        {t("transaction.with.hint")}
+      </span>
+      {saved && (
+        <span className="status status-positive" role="status">
+          <Icon name="check" size={18} />
+          {t("transaction.with.saved")}
+        </span>
+      )}
+      <ProblemNote problem={problem} />
+    </div>
   );
 }
 

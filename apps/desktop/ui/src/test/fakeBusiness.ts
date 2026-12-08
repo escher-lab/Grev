@@ -23,7 +23,7 @@ import type {
   TermsInput,
   TermsView,
 } from "../engine";
-import { fakeInvoices } from "./fakeInvoices";
+import { type BusinessAtAGlance, fakeInvoices } from "./fakeInvoices";
 
 export interface FakeBusiness {
   dispatch: (command: Command) => Outcome["result"] | null;
@@ -32,6 +32,10 @@ export interface FakeBusiness {
   takeAction: () => Reversible | null;
   /** Takes back the latest document marked as sent. */
   undoSend: () => void;
+  /** A contact as lists show it, by id; null where there is none. */
+  contactSummary: (id: string) => ContactSummary | null;
+  /** What the Overview says of the business; null until it is set up. */
+  overview: () => BusinessAtAGlance | null;
 }
 
 /** The day the stand-in counts from. */
@@ -122,7 +126,14 @@ function packs(installed: (code: string) => boolean): TaxPackView[] {
   ];
 }
 
-export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): FakeBusiness {
+export function fakeBusiness(
+  usd: CommodityView,
+  options: {
+    setUp: boolean;
+    /** Whether payments have been recorded, with something left on account. */
+    payments?: boolean;
+  },
+): FakeBusiness {
   let setUp = options.setUp;
   let details: BusinessDetailsInput = {
     name: setUp ? "Harbor Lane Studio (made up)" : "",
@@ -152,6 +163,9 @@ export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): F
     terms: "",
     receivable: "",
     payable: "",
+    discountAllowed: "",
+    discountReceived: "",
+    writeOff: "",
   };
   const account = (id: string, path: string, kind: AccountRef["kind"]): AccountRef => ({
     id,
@@ -357,12 +371,17 @@ export function fakeBusiness(usd: CommodityView, options: { setUp: boolean }): F
     usd,
     () => contacts.map(summary),
     (role) => (role === "receivable" ? (receivable[0] ?? null) : (payable[0] ?? null)),
-    { seeded: setUp },
+    { seeded: setUp, payments: options.payments === true },
   );
 
   return {
     takeAction: invoices.takeAction,
     undoSend: invoices.undoSend,
+    contactSummary: (contactId) => {
+      const found = contacts.find((one) => one.id === contactId);
+      return found ? summary(found) : null;
+    },
+    overview: () => (setUp ? invoices.overview() : null),
     dispatch: (command) => {
       switch (command.type) {
         case "setBusinessDetails": {

@@ -339,9 +339,10 @@ pub enum AppError {
 
     #[error("what {role} accounts hold must be kept in {kind} account, and `{account}` is not one")]
     BusinessAccountKind {
-        /// `receivable` or `payable`.
+        /// `receivable`, `payable`, `discount_allowed`, `discount_received` or `write_off`.
         role: &'static str,
-        /// `an asset` or `a liability`, for the English message.
+        /// `an asset`, `a liability`, `an expense`, `an income` or `an income or expense`, for
+        /// the English message.
         kind: &'static str,
         account: String,
     },
@@ -482,6 +483,66 @@ pub enum AppError {
     InvoiceDocumentKept { number: String },
     #[error("undoing this takes back {detail}, which has gone out; it must be confirmed")]
     UndoSent { detail: String },
+
+    #[error("{}", payment_words(why))]
+    PaymentAmount {
+        /// What is wrong, as a code: positive, share, discount or write_off.
+        why: &'static str,
+    },
+    #[error("more would be set against {number} than the {open} still open on it")]
+    PaymentExceeds { number: String, open: String },
+    #[error("the shares come to {shared}, more than the {paid} the payment settles")]
+    PaymentShares { shared: String, paid: String },
+    #[error("{}", payment_account_words(why))]
+    PaymentAccount {
+        /// What is wrong, as a code: money, owed, discount, write_off or ambiguous.
+        why: &'static str,
+        account: String,
+    },
+    #[error("`{name}` is not a {role}, so this payment cannot be with them")]
+    PaymentContact {
+        name: String,
+        /// `customer` or `supplier`.
+        role: &'static str,
+    },
+    #[error("`{item}` is not open with this contact in this account")]
+    PaymentItem { item: String },
+    #[error("the statement line is {amount} in {account}, so the payment must be too")]
+    PaymentLine { account: String, amount: String },
+    #[error("`{reference}` is not a payment in this book")]
+    PaymentNotFound { reference: String },
+    #[error("`{id}` is not an allocation in this book")]
+    AllocationNotFound { id: String },
+    #[error("{number} credits that document, so the two stay set against each other")]
+    AllocationKept { number: String },
+    #[error("something is set against this transaction: free it from {numbers} first")]
+    TransactionAllocated { numbers: String },
+    #[error("the line from {payee} goes to an account for what is owed, so it needs a contact")]
+    InboxNeedsContact { payee: String },
+}
+
+/// What is wrong with a payment's figures, in words, for the English message.
+fn payment_words(why: &str) -> &'static str {
+    match why {
+        "positive" => "a payment must be of more than nought",
+        "share" => "each share must be more than nought",
+        "discount" => {
+            "a discount must be nought or more, no more than its share, and only on a payment"
+        }
+        "write_off" => "a write-off cannot be below nought",
+        _ => "a figure is out of range",
+    }
+}
+
+/// What is wrong with a payment's account, in words, for the English message.
+fn payment_account_words(why: &str) -> &'static str {
+    match why {
+        "money" => "a payment needs a bank, cash or card account for the money",
+        "owed" => "that is not an account for what this payment settles",
+        "discount" => "the business needs an account for discounts before one can be taken",
+        "write_off" => "the business needs an account for write-offs before one can be made",
+        _ => "the item is in more than one account, so say which",
+    }
 }
 
 /// What is wrong with a document's line, in words, for the English message.
@@ -684,6 +745,18 @@ impl ErrorCode for AppError {
             AppError::TransactionLocked { .. } => "transaction.locked",
             AppError::InvoiceDocumentKept { .. } => "invoice.document_kept",
             AppError::UndoSent { .. } => "undo.sent",
+            AppError::PaymentAmount { .. } => "payment.amount",
+            AppError::PaymentExceeds { .. } => "payment.exceeds",
+            AppError::PaymentShares { .. } => "payment.shares",
+            AppError::PaymentAccount { .. } => "payment.account",
+            AppError::PaymentContact { .. } => "payment.contact",
+            AppError::PaymentItem { .. } => "payment.item",
+            AppError::PaymentLine { .. } => "payment.line",
+            AppError::PaymentNotFound { .. } => "payment.not_found",
+            AppError::AllocationNotFound { .. } => "allocation.not_found",
+            AppError::AllocationKept { .. } => "allocation.kept",
+            AppError::TransactionAllocated { .. } => "transaction.allocated",
+            AppError::InboxNeedsContact { .. } => "inbox.needs_contact",
             AppError::BusinessAccountKind { .. } => "business.account_kind",
             AppError::BusinessLanguage { .. } => "business.language",
             AppError::BusinessNameRequired => "business.name_required",
@@ -973,6 +1046,28 @@ impl AppError {
                 vec![("kind", kind.clone()), ("number", number.clone())]
             }
             AppError::UndoSent { detail } => vec![("detail", detail.clone())],
+            AppError::PaymentAmount { why } => vec![("why", (*why).to_owned())],
+            AppError::PaymentExceeds { number, open } => {
+                vec![("number", number.clone()), ("open", open.clone())]
+            }
+            AppError::PaymentShares { shared, paid } => {
+                vec![("shared", shared.clone()), ("paid", paid.clone())]
+            }
+            AppError::PaymentAccount { why, account } => {
+                vec![("why", (*why).to_owned()), ("account", account.clone())]
+            }
+            AppError::PaymentContact { name, role } => {
+                vec![("name", name.clone()), ("role", (*role).to_owned())]
+            }
+            AppError::PaymentItem { item } => vec![("item", item.clone())],
+            AppError::PaymentLine { account, amount } => {
+                vec![("account", account.clone()), ("amount", amount.clone())]
+            }
+            AppError::PaymentNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::AllocationNotFound { id } => vec![("id", id.clone())],
+            AppError::AllocationKept { number } => vec![("number", number.clone())],
+            AppError::TransactionAllocated { numbers } => vec![("numbers", numbers.clone())],
+            AppError::InboxNeedsContact { payee } => vec![("payee", payee.clone())],
             AppError::TaxPackChoice { pack, choice } => {
                 vec![("pack", pack.clone()), ("choice", choice.clone())]
             }

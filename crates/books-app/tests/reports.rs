@@ -67,6 +67,7 @@ fn post(app: &mut App, date: &str, description: &str, to: &str, from: &str, amou
         action: None,
     };
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,
@@ -652,6 +653,7 @@ fn an_account_in_another_currency_is_shown_and_left_out_of_totals() {
         action: None,
     };
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2025-06-01".into(),
         description: "Euros".into(),
         number: None,

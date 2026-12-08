@@ -993,6 +993,7 @@ impl Facts {
             closing: false,
             description: "",
             others: 0,
+            contact: "",
             document: Some(DocumentFacts {
                 kind: self.kind,
                 state: self.state,

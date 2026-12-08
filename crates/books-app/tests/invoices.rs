@@ -392,6 +392,7 @@ fn a_posted_documents_transaction_changes_only_through_the_document() {
     let (_, txn) = issue(&mut app, &id);
 
     let edit = Command::EditTransaction(EditTransaction {
+        contact: None,
         id: txn.clone(),
         date: "2027-01-15".into(),
         description: "Changed".into(),

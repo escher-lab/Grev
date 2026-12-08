@@ -7,6 +7,8 @@
 
 import type {
   AccountsView,
+  AgeingQuery,
+  AgeingView,
   Answer,
   BookChanged,
   BookView,
@@ -15,6 +17,7 @@ import type {
   BudgetView,
   BusinessView,
   Command,
+  ContactPageView,
   ContactsQuery,
   ContactsView,
   ContactView,
@@ -55,8 +58,14 @@ import type {
   LotsQuery,
   LotsView,
   NewBookRequest,
+  OpenItemsQuery,
+  OpenItemsView,
   Outcome,
   OverviewView,
+  PaymentDraftQuery,
+  PaymentDraftView,
+  PaymentsQuery,
+  PaymentsView,
   PerformanceQuery,
   PerformanceView,
   PreviewStatement,
@@ -465,6 +474,34 @@ export class Engine {
       await this.#transport.query({ type: "invoicePreview", ...request }),
       "invoicePreview",
     );
+  }
+
+  /** What is still open: everyone's, one side's or one contact's, now or on a day. */
+  async openItems(request: OpenItemsQuery): Promise<OpenItemsView> {
+    return answerOf(await this.#transport.query({ type: "openItems", ...request }), "openItems");
+  }
+
+  /** What a payment would settle, as the drawer proposes it. */
+  async paymentDraft(request: PaymentDraftQuery): Promise<PaymentDraftView> {
+    return answerOf(
+      await this.#transport.query({ type: "paymentDraft", ...request }),
+      "paymentDraft",
+    );
+  }
+
+  /** What is open on one side on a day, by contact, in buckets of how long it has waited. */
+  async ageing(request: AgeingQuery): Promise<AgeingView> {
+    return answerOf(await this.#transport.query({ type: "ageing", ...request }), "ageing");
+  }
+
+  /** A contact with what is open with them, their documents and their payments. */
+  async contactPage(id: string): Promise<ContactPageView> {
+    return answerOf(await this.#transport.query({ type: "contactPage", id }), "contactPage");
+  }
+
+  /** Payments received and made, each with what it settled. */
+  async payments(request: PaymentsQuery): Promise<PaymentsView> {
+    return answerOf(await this.#transport.query({ type: "payments", ...request }), "payments");
   }
 
   async securities(): Promise<SecuritiesView> {

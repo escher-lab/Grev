@@ -25,6 +25,9 @@ export function BusinessDrawer(props: {
 
 const RECEIVABLE = "Assets:Accounts receivable";
 const PAYABLE = "Liabilities:Accounts payable";
+const DISCOUNT_ALLOWED = "Expenses:Discounts allowed";
+const DISCOUNT_RECEIVED = "Income:Discounts received";
+const WRITE_OFF = "Expenses:Written off";
 
 function BusinessForm(props: {
   view: BusinessView;
@@ -242,6 +245,36 @@ function BusinessForm(props: {
           onChange={(payable) => change({ payable })}
           kinds={["liability"]}
           example={PAYABLE}
+        />
+        <AccountField
+          label={t("businessDetails.discountAllowed")}
+          value={draft.discountAllowed}
+          onChange={(discountAllowed) => change({ discountAllowed })}
+          kinds={["expense"]}
+          example={DISCOUNT_ALLOWED}
+          hint={t("businessDetails.optional", {
+            hint: t("business.account.hint", { example: DISCOUNT_ALLOWED }),
+          })}
+        />
+        <AccountField
+          label={t("businessDetails.discountReceived")}
+          value={draft.discountReceived}
+          onChange={(discountReceived) => change({ discountReceived })}
+          kinds={["income"]}
+          example={DISCOUNT_RECEIVED}
+          hint={t("businessDetails.optional", {
+            hint: t("business.account.hint", { example: DISCOUNT_RECEIVED }),
+          })}
+        />
+        <AccountField
+          label={t("businessDetails.writeOff")}
+          value={draft.writeOff}
+          onChange={(writeOff) => change({ writeOff })}
+          kinds={["expense", "income"]}
+          example={WRITE_OFF}
+          hint={t("businessDetails.optional", {
+            hint: t("business.account.hint", { example: WRITE_OFF }),
+          })}
         />
         <ProblemNote problem={problem} />
       </form>

@@ -128,4 +128,47 @@ describe("the Overview", () => {
       }),
     ).toBeVisible();
   });
+
+  it("says what is owed each way where the book keeps a business, and what waits", async () => {
+    const { user } = await openOverview();
+
+    // Two invoices owed, one of them late; one bill, due within the week.
+    expect(tile("Owed to you")).toHaveTextContent("$950.00");
+    expect(tile("Owed to you")).toHaveTextContent("100.00 of it overdue");
+    expect(tile("You owe")).toHaveTextContent("$200.00");
+    expect(tile("You owe")).toHaveTextContent("200.00 due within seven days");
+
+    const attention = within(screen.getByRole("region", { name: "Needs attention" }));
+    expect(attention.getByRole("link", { name: "1 invoice is overdue" })).toHaveAttribute(
+      "href",
+      "/#/business",
+    );
+    expect(
+      attention.getByRole("link", { name: "1 bill is due within seven days, or overdue" }),
+    ).toHaveAttribute("href", "/#/business/purchases");
+    // Every payment is set against something, so none is said to wait.
+    expect(attention.queryByRole("link", { name: /not yet set against anything/ })).toBeNull();
+    await user.click(attention.getByRole("link", { name: "1 business document waits as a draft" }));
+    expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Invoice, not yet numbered" })).toBeVisible();
+  });
+
+  it("says nothing of a business where the book keeps none", async () => {
+    render(<App engine={fakeEngine({ business: false }).engine} />);
+    expect(await screen.findByText("Net worth", { selector: ".tile .label" })).toBeVisible();
+    expect(screen.queryByText("Owed to you")).toBeNull();
+    expect(screen.queryByText("You owe")).toBeNull();
+  });
+
+  it("says when payments wait to be set against something, leading to them", async () => {
+    const user = userEvent.setup();
+    render(<App engine={fakeEngine({ payments: true }).engine} />);
+    const attention = within(await screen.findByRole("region", { name: "Needs attention" }));
+    // The November invoice is paid, so nothing is overdue.
+    expect(tile("Owed to you")).toHaveTextContent("None of it overdue");
+    await user.click(
+      attention.getByRole("link", { name: "1 payment has money not yet set against anything" }),
+    );
+    expect(await screen.findByRole("table", { name: "Payments received and made" })).toBeVisible();
+  });
 });

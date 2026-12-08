@@ -125,6 +125,7 @@ fn a_register_caught_up_after_each_change_matches_one_worked_out_afresh() {
 
     // A new transaction dated in the middle of the history.
     warm.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-08-01".into(),
         description: "Late receipt".into(),
         number: None,
@@ -142,6 +143,7 @@ fn a_register_caught_up_after_each_change_matches_one_worked_out_afresh() {
     let moved = id_at(&start, 10);
     let view = warm.transaction_view(&moved).unwrap();
     warm.dispatch(Command::EditTransaction(EditTransaction {
+        contact: None,
         id: moved.clone(),
         date: "2026-11-17".into(),
         description: view.description.clone(),

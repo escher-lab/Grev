@@ -65,6 +65,7 @@ fn post(
 ) -> String {
     let outcome = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: date.into(),
             description: description.into(),
             number: None,
@@ -487,6 +488,7 @@ fn a_reconciliation_shows_when_something_it_covered_has_changed_since() {
         .collect();
     let refused = app
         .dispatch(Command::EditTransaction(EditTransaction {
+            contact: None,
             id: shop.clone(),
             date: stored.date.clone(),
             description: stored.description.clone(),
@@ -499,6 +501,7 @@ fn a_reconciliation_shows_when_something_it_covered_has_changed_since() {
         .unwrap_err();
     assert_eq!(refused.code(), "transaction.reconciled");
     app.dispatch(Command::EditTransaction(EditTransaction {
+        contact: None,
         id: shop,
         date: stored.date,
         description: stored.description,

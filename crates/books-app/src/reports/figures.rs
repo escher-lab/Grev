@@ -109,7 +109,7 @@ pub(crate) struct Kept {
 impl<'a> Screen<'a> {
     pub(crate) fn new(index: &'a AccountIndex, text: &'a str) -> Self {
         let sample = Filter::parse_in(
-            Language::Register,
+            Language::Reports,
             text,
             Scale::new(2).expect("two places is a scale"),
         );
@@ -220,7 +220,7 @@ impl<'a> Screen<'a> {
             let filter = self
                 .read
                 .entry(scale)
-                .or_insert_with(|| Filter::parse_in(Language::Register, text_of_filter, scale));
+                .or_insert_with(|| Filter::parse_in(Language::Reports, text_of_filter, scale));
             let keeps = filter.matches(&Candidate {
                 text: &text,
                 accounts: &others,
@@ -232,6 +232,7 @@ impl<'a> Screen<'a> {
                 closing: transaction.closing,
                 description,
                 others: touched,
+                contact: "",
                 document: None,
                 found: 0,
             });
@@ -418,7 +419,7 @@ impl App {
 
 /// The filter terms not understood, read in a currency with `scale` places.
 pub(crate) fn ignored_terms(filter: &str, scale: Scale) -> Vec<String> {
-    Filter::parse_in(Language::Register, filter.trim(), scale).ignored
+    Filter::parse_in(Language::Reports, filter.trim(), scale).ignored
 }
 
 /// From the first day of the earliest range to the last of the latest.

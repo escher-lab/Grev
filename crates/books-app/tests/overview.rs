@@ -39,6 +39,7 @@ fn split(account: &str, quantity: &str, value: Option<&str>) -> NewSplit {
 
 fn post(app: &mut App, date: &str, description: &str, to: &str, from: &str, amount: &str) {
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,
@@ -117,6 +118,17 @@ fn net_worth_income_and_spending_go_back_twelve_calendar_months() {
     let view = overview(&app, "2026-11-21");
 
     assert_eq!(view.months.len(), 12);
+    // A household's book has no business to speak of.
+    assert!(view.business.is_none());
+    assert_eq!(
+        (
+            view.attention.overdue_invoices,
+            view.attention.bills_due,
+            view.attention.drafts,
+            view.attention.unallocated_payments
+        ),
+        (0, 0, 0, 0)
+    );
     assert_eq!(
         (view.months[0].from.as_str(), view.months[0].to.as_str()),
         ("2025-12-01", "2025-12-31")
@@ -261,6 +273,7 @@ fn an_account_in_another_currency_is_left_out_and_said_to_be() {
     let mut app = household();
     create_account(&mut app, "Euro account", "Assets", Some("EUR"));
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-11-10".into(),
         description: "Euros".into(),
         number: None,

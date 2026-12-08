@@ -75,6 +75,7 @@ fn book() -> App {
     account(&mut app, "Brokerage cash", "Assets", None, false);
     account(&mut app, "Dividends", "Income", None, false);
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-01-02".into(),
         description: "Fund the brokerage".into(),
         number: None,
@@ -250,6 +251,7 @@ fn an_old_or_missing_price_is_said_and_needs_attention() {
     security(&mut app, "LALA");
     account(&mut app, "LALA", "Assets:Brokerage", Some("LALA"), false);
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-07-01".into(),
         description: "Shares given".into(),
         number: None,
@@ -513,6 +515,7 @@ fn lots_kept_up_after_changes_are_the_lots_worked_out_afresh() {
     );
     app.lots_view(&everything).unwrap();
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-03-04".into(),
         description: "Groceries".into(),
         number: None,
@@ -668,6 +671,7 @@ fn a_share_priced_in_euros_counts_in_the_totals_at_the_day_s_rate() {
     rate(&mut app, "2026-01-02", "1.10");
     rate(&mut app, "2026-06-30", "1.20");
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: "2026-01-02".into(),
         description: "Euros".into(),
         number: None,

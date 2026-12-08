@@ -160,6 +160,11 @@ pub mod commands {
     pub const BILL_POST: &str = "bill.post";
     pub const BILL_REOPEN: &str = "bill.reopen";
     pub const INVOICE_MARK_SENT: &str = "invoice.mark_sent";
+    /// The detail of each is the contact's name.
+    pub const PAYMENT_RECORD: &str = "payment.record";
+    pub const PAYMENT_EDIT: &str = "payment.edit";
+    pub const ALLOCATION_SET: &str = "allocation.set";
+    pub const ALLOCATION_RELEASE: &str = "allocation.release";
 
     /// The actions that record something going out of the building. Undoing one asks first,
     /// since the number has been seen.
@@ -319,6 +324,8 @@ pub struct App {
     pub(crate) investments: RefCell<Option<(InvestmentsKey, crate::api::InvestmentsView)>>,
     /// The rates last read for converting into a currency, and the change they were read after.
     pub(crate) rates: RefCell<Option<(i64, CommodityId, std::sync::Arc<crate::convert::Rates>)>>,
+    /// The open items as last worked out, kept until the book changes.
+    pub(crate) open_items: RefCell<Option<crate::business::OpenItemsCache>>,
 }
 
 impl App {
@@ -350,6 +357,7 @@ impl App {
             holdings: RefCell::new(None),
             investments: RefCell::new(None),
             rates: RefCell::new(None),
+            open_items: RefCell::new(None),
         }
     }
 
@@ -495,6 +503,10 @@ impl App {
             Command::PostBill(request) => self.post_bill(request)?,
             Command::ReopenBill(request) => self.reopen_bill(&request)?,
             Command::MarkSent(request) => self.mark_sent(&request)?,
+            Command::RecordPayment(request) => self.record_payment(*request)?,
+            Command::EditPayment(request) => self.edit_payment(*request)?,
+            Command::Allocate(request) => self.allocate(request)?,
+            Command::Unallocate(request) => self.unallocate(&request)?,
             Command::Undo => self.undo()?,
             Command::UndoConfirmed => self.undo_confirmed()?,
             Command::Redo => self.redo()?,
@@ -614,6 +626,15 @@ impl App {
             Query::InvoicePreview(request) => {
                 Answer::InvoicePreview(Box::new(self.invoice_preview(&request)?))
             }
+            Query::OpenItems(request) => Answer::OpenItems(self.open_items_view(&request)?),
+            Query::PaymentDraft(request) => {
+                Answer::PaymentDraft(Box::new(self.payment_draft(&request)?))
+            }
+            Query::Ageing(request) => Answer::Ageing(self.ageing_view(&request)?),
+            Query::ContactPage(request) => {
+                Answer::ContactPage(Box::new(self.contact_page_view(&request)?))
+            }
+            Query::Payments(request) => Answer::Payments(self.payments_view(&request)?),
         })
     }
 

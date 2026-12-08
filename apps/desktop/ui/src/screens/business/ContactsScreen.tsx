@@ -3,7 +3,7 @@
 // finds contacts by their words and role; the table lists them, and each opens in a drawer.
 
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
@@ -273,9 +273,9 @@ function ContactRow(props: { contact: ContactSummary; onOpen: () => void }) {
         ))}
       </td>
       <td>
-        <button type="button" className="link-button" onClick={props.onOpen}>
+        <Link to="/business/contact/$id" params={{ id: contact.id }}>
           {contact.name}
-        </button>
+        </Link>
       </td>
       <td>{roles.join(", ")}</td>
       <td>{contact.email}</td>

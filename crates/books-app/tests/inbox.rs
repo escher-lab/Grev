@@ -120,6 +120,7 @@ fn post(
 ) -> String {
     let outcome = app
         .dispatch(Command::PostTransaction(PostTransaction {
+            contact: None,
             date: date.into(),
             description: description.into(),
             number: None,

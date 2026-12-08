@@ -438,7 +438,7 @@ impl App {
 
         // Closing entries are left out, as from an income statement, unless the filter asks
         // about them.
-        let filter = Filter::parse_in(Language::Register, filter_text, currency.scale);
+        let filter = Filter::parse_in(Language::Reports, filter_text, currency.scale);
         let skip_closing = !filter.has_closing();
         let ignored = filter.ignored.clone();
 

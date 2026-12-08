@@ -18,6 +18,7 @@ import type { CommodityView, OverviewView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { canonical, formatDate, today, toMinor } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
+import { isNought } from "../business/openItems";
 import { rangeLabel } from "../reports/data";
 
 /** The most accounts over their plan named one by one; the rest are counted. */
@@ -96,6 +97,37 @@ function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
             amount={view.investments.value}
             commodity={view.currency}
             note={investmentWords(t, view, locale)}
+          />
+        )}
+        {view.business && (
+          <Tile
+            label={t("overview.tile.owedToYou")}
+            amount={view.business.owedToYou}
+            commodity={view.currency}
+            note={
+              isNought(view.business.overdue)
+                ? t("overview.tile.owedToYou.none")
+                : t("overview.tile.owedToYou.overdue", {
+                    amount: money(view.business.overdue).text,
+                  })
+            }
+          />
+        )}
+        {view.business && (
+          <Tile
+            label={t("overview.tile.youOwe")}
+            amount={view.business.youOwe}
+            commodity={view.currency}
+            note={
+              // What is late matters first; then what falls due within the week.
+              !isNought(view.business.youOweOverdue)
+                ? t("overview.tile.youOwe.overdue", {
+                    amount: money(view.business.youOweOverdue).text,
+                  })
+                : isNought(view.business.dueSoon)
+                  ? t("overview.tile.youOwe.none")
+                  : t("overview.tile.youOwe.dueSoon", { amount: money(view.business.dueSoon).text })
+            }
           />
         )}
         {view.budget && (
@@ -220,6 +252,46 @@ function Attention(props: { t: Translate; view: OverviewView }) {
         <Icon name="chart" />
         <Link to="/investments">
           {t("overview.attention.investments", { count: attention.investments })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.overdueInvoices > 0) {
+    items.push(
+      <li key="overdue-invoices">
+        <Icon name="warning" />
+        <Link to="/business">
+          {t("overview.attention.overdueInvoices", { count: attention.overdueInvoices })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.billsDue > 0) {
+    items.push(
+      <li key="bills-due">
+        <Icon name="document" />
+        <Link to="/business/purchases">
+          {t("overview.attention.billsDue", { count: attention.billsDue })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.drafts > 0) {
+    items.push(
+      <li key="drafts">
+        <Icon name="edit" />
+        <Link to="/business" search={{ state: "draft" }}>
+          {t("overview.attention.drafts", { count: attention.drafts })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.unallocatedPayments > 0) {
+    items.push(
+      <li key="unallocated">
+        <Icon name="payment" />
+        <Link to="/business/payments">
+          {t("overview.attention.unallocated", { count: attention.unallocatedPayments })}
         </Link>
       </li>,
     );

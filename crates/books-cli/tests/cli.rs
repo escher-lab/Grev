@@ -594,3 +594,102 @@ fn investment_reports_are_shown_and_written_from_the_command_line() {
     assert!(listed.contains("realized-gains"), "{listed}");
     assert!(listed.contains("Cost basis history"), "{listed}");
 }
+
+#[test]
+fn a_payment_settles_an_invoice_and_what_is_left_is_listed_aged_and_set_against_it() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let bakery = "Harbor Lane Bakery (made up)";
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Studio (made up)",
+        "--country",
+        "US",
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+    ]);
+    sandbox.ok(&["contact", &book, "--add", bakery]);
+    for (date, due, line) in [
+        (
+            "2027-01-05",
+            "2027-02-04",
+            "Design work;10;85;Income:Other income",
+        ),
+        ("2026-11-02", "2026-12-02", "Logo;1;400;Income:Other income"),
+    ] {
+        sandbox.ok(&[
+            "invoice", &book, "--new", "--to", bakery, "--date", date, "--due", due, "--line",
+            line, "--issue",
+        ]);
+    }
+
+    // Paying one invoice leaves what is over on account.
+    let paid = sandbox.ok(&[
+        "pay",
+        &book,
+        "--from",
+        bakery,
+        "--amount",
+        "935",
+        "--account",
+        "Checking",
+        "--date",
+        "2027-01-10",
+        "--for",
+        "INV-2027-0001",
+    ]);
+    assert!(paid.contains("Settles INV-2027-0001: 850.00"), "{paid}");
+    let open = sandbox.ok(&["open-items", &book, "--on", "2027-01-15"]);
+    assert!(open.contains("400.00 USD  44 days overdue"), "{open}");
+    assert!(open.contains("-85.00 USD"), "{open}");
+    assert!(!open.contains("INV-2027-0001"), "{open}");
+    let refused = sandbox.run(&[
+        "pay",
+        &book,
+        "--from",
+        bakery,
+        "--amount",
+        "10",
+        "--account",
+        "Checking",
+        "--for",
+        "INV-9999",
+    ]);
+    assert!(!refused.status.success());
+
+    let aged = sandbox.ok(&["ageing", &book, "--on", "2027-01-15"]);
+    let total = line_for(&aged, "Total");
+    assert!(
+        total.contains("400.00") && total.contains("-85.00"),
+        "{aged}"
+    );
+
+    // What waits on account is set against the late invoice, and taken apart again.
+    let payment = sandbox.ok(&["open-items", &book, "--json"]);
+    let items: serde_json::Value = serde_json::from_str(&payment).unwrap();
+    let on_account = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "payment")
+        .map(|item| item["transaction"].as_str().unwrap().to_owned())
+        .unwrap();
+    sandbox.ok(&["allocate", &book, &on_account, "--to", "INV-2026-0001"]);
+    let shown = sandbox.ok(&["invoice", &book, "--show", "INV-2026-0001"]);
+    assert!(shown.contains("Still open 315.00 USD"), "{shown}");
+    let allocation = line_for(&shown, "Payment of 2027-01-10")
+        .rsplit("allocation ")
+        .next()
+        .unwrap()
+        .trim_end_matches(')')
+        .to_owned();
+    sandbox.ok(&["allocate", &book, "--release", &allocation]);
+    let shown = sandbox.ok(&["invoice", &book, "--show", "INV-2026-0001"]);
+    assert!(shown.contains("Still open 400.00 USD"), "{shown}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}

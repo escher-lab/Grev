@@ -18,6 +18,7 @@ import type {
   ExploreQuery,
   ExploreView,
   Outcome,
+  OverviewBusiness,
   OverviewMonth,
   OverviewView,
   Query,
@@ -44,6 +45,14 @@ export interface Waiting {
   investments?: { value: string; valueBefore: string } | null;
   /** How many things on the Investments screen need attention. */
   investmentAttention?: number;
+  /** What is owed each way, and what waits to be done, where the book has a business. */
+  business?: {
+    figures: OverviewBusiness;
+    overdueInvoices: number;
+    billsDue: number;
+    drafts: number;
+    unallocatedPayments: number;
+  } | null;
 }
 
 export interface FakeReports {
@@ -829,8 +838,13 @@ export function fakeReports(
         dueSchedules: counts.dueSchedules,
         overBudget: [{ account: refOf("Expenses:Groceries"), planned: "50.00", spent: "54.20" }],
         investments: counts.investmentAttention ?? 0,
+        overdueInvoices: counts.business?.overdueInvoices ?? 0,
+        billsDue: counts.business?.billsDue ?? 0,
+        drafts: counts.business?.drafts ?? 0,
+        unallocatedPayments: counts.business?.unallocatedPayments ?? 0,
       },
       investments: counts.investments ?? null,
+      business: counts.business?.figures ?? null,
       leftOut: [{ commodity: euro, accounts: 1, on: null }],
     };
   }

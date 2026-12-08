@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use books_domain::{
     Account, AccountFacts, AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, Date,
-    Listing, ReconcileState, Scale, Split, Transaction, TransactionId, YearStart,
+    Listing, PartyId, ReconcileState, Scale, Split, Transaction, TransactionId, YearStart,
 };
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -71,6 +71,8 @@ pub struct RegisterEntry {
     pub documents: u32,
     /// Whether the transaction is a closing entry.
     pub closing: bool,
+    /// Who the transaction is with, where it is with a contact.
+    pub party: Option<PartyId>,
 }
 
 /// A split of a register entry's transaction that posts to some other account.
@@ -357,7 +359,7 @@ impl<'conn> Queries<'conn> {
                     SUM(s.quantity), SUM(s.value),
                     MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
                     COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
-                    t.entered_at, t.closing
+                    t.entered_at, t.closing, t.party_id
                FROM txn t
               CROSS JOIN split s
               WHERE t.id = ?2 AND s.txn_id = t.id AND +s.account_id = ?1
@@ -367,7 +369,7 @@ impl<'conn> Queries<'conn> {
                     SUM(s.quantity), SUM(s.value),
                     MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
                     COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
-                    t.entered_at, t.closing
+                    t.entered_at, t.closing, t.party_id
                FROM split s
                JOIN txn t ON t.id = s.txn_id
               WHERE s.account_id = ?1
@@ -403,6 +405,10 @@ impl<'conn> Queries<'conn> {
                 others: others.remove(&txn).unwrap_or_default(),
                 documents: documents.remove(&txn).unwrap_or_default(),
                 closing: row.get::<_, i64>(11)? == 1,
+                party: row
+                    .get::<_, Option<String>>(12)?
+                    .map(|id| parse(&id, "contact id"))
+                    .transpose()?,
             });
         }
         Ok(entries)
@@ -462,7 +468,7 @@ impl<'conn> Queries<'conn> {
                     SUM(s.quantity), SUM(s.value),
                     MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
                     COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
-                    t.entered_at, s.account_id, t.closing
+                    t.entered_at, s.account_id, t.closing, t.party_id
                FROM txn t
               CROSS JOIN split s
               WHERE t.id = ?2 AND s.txn_id = t.id
@@ -473,7 +479,7 @@ impl<'conn> Queries<'conn> {
                     SUM(s.quantity), SUM(s.value),
                     MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END),
                     COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
-                    t.entered_at, s.account_id, t.closing
+                    t.entered_at, s.account_id, t.closing, t.party_id
                FROM split s
                JOIN txn t ON t.id = s.txn_id
               WHERE s.account_id IN (SELECT value FROM json_each(?1))
@@ -521,6 +527,10 @@ impl<'conn> Queries<'conn> {
                     others,
                     documents: documents.get(&txn).copied().unwrap_or_default(),
                     closing: row.get::<_, i64>(12)? == 1,
+                    party: row
+                        .get::<_, Option<String>>(13)?
+                        .map(|id| parse(&id, "contact id"))
+                        .transpose()?,
                 },
             ));
         }

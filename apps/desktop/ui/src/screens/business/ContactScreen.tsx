@@ -1,0 +1,223 @@
+// One contact on a page of their own. Figures first, as tiles: what they owe the business or
+// are owed, what of it is overdue, any credit of theirs waiting to be set against something,
+// and this year's sales or purchases. Then what is open with them, their documents and their
+// payments. A payment is recorded, a credit applied or their details changed from here.
+
+import { useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { useRef, useState } from "react";
+import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { Icon } from "../../components/Icon";
+import { Tile } from "../../components/Tile";
+import { useFocusKeeper } from "../../components/useFocusKeeper";
+import type { ContactPageView, ContactSummary } from "../../engine";
+import { toEngineError } from "../../engine";
+import { describeError, type Translate, useT } from "../../i18n";
+import { useAnnouncement } from "../inbox/InboxFrame";
+import { ApplyCreditDrawer } from "./ApplyCreditDrawer";
+import { type ContactDraft, ContactDrawer } from "./ContactDrawer";
+import { InvoiceTable } from "./InvoicesScreen";
+import { isNought, OpenItemsTable } from "./openItems";
+import { PaymentDrawer, type PaymentStart } from "./PaymentDrawer";
+import { PaymentsTable } from "./PaymentsScreen";
+
+const route = getRouteApi("/business/contact/$id");
+
+export function ContactScreen() {
+  const { id } = route.useParams();
+  const engine = useEngine();
+  const t = useT();
+  const page = useQuery({ queryKey: keys.contactPage(id), queryFn: () => engine.contactPage(id) });
+  const contacts = useQuery({
+    queryKey: keys.contacts("", "", false),
+    queryFn: () => engine.contacts({ search: "", inactive: false }),
+  });
+  const [announcement, announce] = useAnnouncement();
+  const [paying, setPaying] = useState<PaymentStart | null>(null);
+  const [crediting, setCrediting] = useState(false);
+  const [editing, setEditing] = useState<ContactDraft | null>(null);
+  const view = page.data;
+  const pageRef = useRef<HTMLDivElement>(null);
+  useFocusKeeper(pageRef);
+
+  async function edit() {
+    try {
+      const found = await engine.contact(id);
+      setEditing({ id: found.id, contact: found.contact, deletable: found.deletable });
+    } catch (error) {
+      announce(describeError(t, error));
+    }
+  }
+
+  return (
+    <main className="main">
+      <div ref={pageRef} className="page business-page contact-page">
+        <ProblemBanner />
+        <Link to="/business/contacts" className="back-link">
+          <Icon name="chevronLeft" />
+          {t("contactPage.back")}
+        </Link>
+        <p className="register-note" role="status">
+          {announcement}
+        </p>
+        {page.isError && toEngineError(page.error).code === "contact.not_found" ? (
+          <div className="banner banner-warning" role="status">
+            <Icon name="warning" />
+            <span>{t("contactPage.gone")}</span>
+          </div>
+        ) : page.isError ? (
+          <div className="banner banner-negative" role="alert">
+            <Icon name="error" />
+            <span>{describeError(t, page.error)}</span>
+          </div>
+        ) : !view ? (
+          <p className="sr-only" role="status">
+            {t("app.loading")}
+          </p>
+        ) : (
+          <>
+            <div className="page-head">
+              <div>
+                <h1>{view.contact.name}</h1>
+                <p>{numbersOf(t, view.contact)}</p>
+              </div>
+              <div className="page-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setPaying({ contact: view.contact.id })}
+                >
+                  <Icon name="payment" />
+                  {t("contactPage.recordPayment")}
+                </button>
+                {!isNought(view.tiles.credit) && (
+                  <button type="button" className="btn" onClick={() => setCrediting(true)}>
+                    <Icon name="link" />
+                    {t("contactPage.applyCredit")}
+                  </button>
+                )}
+                <button type="button" className="btn" onClick={() => void edit()}>
+                  <Icon name="edit" />
+                  {t("contactPage.edit")}
+                </button>
+              </div>
+            </div>
+            <Tiles t={t} view={view} />
+
+            <section className="business-section" aria-labelledby="contact-open">
+              <h2 id="contact-open">{t("contactPage.openItems")}</h2>
+              {view.openItems.length === 0 ? (
+                <p className="muted">{t("contactPage.openItems.none")}</p>
+              ) : (
+                <OpenItemsTable items={view.openItems} caption={t("contactPage.openItems")} />
+              )}
+            </section>
+
+            <section className="business-section" aria-labelledby="contact-documents">
+              <h2 id="contact-documents">{t("contactPage.documents")}</h2>
+              {view.documents.length === 0 ? (
+                <p className="muted">{t("contactPage.documents.none")}</p>
+              ) : (
+                <InvoiceTable
+                  invoices={view.documents}
+                  caption={t("contactPage.documents")}
+                  oneContact
+                />
+              )}
+            </section>
+
+            <section className="business-section" aria-labelledby="contact-payments">
+              <h2 id="contact-payments">{t("contactPage.payments")}</h2>
+              {view.payments.length === 0 ? (
+                <p className="muted">{t("contactPage.payments.none")}</p>
+              ) : (
+                <PaymentsTable
+                  payments={view.payments}
+                  oneContact
+                  onChange={(payment) =>
+                    setPaying({
+                      contact: view.contact.id,
+                      kind: payment.kind,
+                      transaction: payment.transaction,
+                    })
+                  }
+                />
+              )}
+            </section>
+          </>
+        )}
+      </div>
+      <PaymentDrawer start={paying} onClose={() => setPaying(null)} onDone={announce} />
+      <ApplyCreditDrawer
+        contact={crediting && view ? view.contact : null}
+        onClose={() => setCrediting(false)}
+        onDone={announce}
+      />
+      <ContactDrawer
+        draft={editing}
+        next={contacts.data?.next ?? { customer: "", supplier: "", employee: "" }}
+        onClose={() => setEditing(null)}
+        onDone={announce}
+      />
+    </main>
+  );
+}
+
+/** What a contact is, with the number each role gives them: “Customer C-0001 · Supplier S-0003”. */
+function numbersOf(t: Translate, contact: ContactSummary): string {
+  const parts: string[] = [];
+  const add = (role: boolean, words: string, number: string) => {
+    if (role) {
+      parts.push(number === "" ? words : t("contactPage.number", { role: words, number }));
+    }
+  };
+  add(contact.customer, t("contacts.roles.customer"), contact.customerNumber);
+  add(contact.supplier, t("contacts.roles.supplier"), contact.supplierNumber);
+  add(contact.employee, t("contacts.roles.employee"), contact.employeeNumber);
+  return parts.join(" · ");
+}
+
+function Tiles(props: { t: Translate; view: ContactPageView }) {
+  const { t, view } = props;
+  const { tiles, currency, contact } = view;
+  const buys = contact.customer;
+  const sells = contact.supplier || contact.employee;
+  return (
+    <div className="tiles tiles-fit">
+      {buys && (
+        <Tile label={t("contactPage.tile.owesYou")} amount={tiles.owesYou} commodity={currency} />
+      )}
+      {sells && (
+        <Tile label={t("contactPage.tile.youOwe")} amount={tiles.youOwe} commodity={currency} />
+      )}
+      <Tile
+        label={t("contactPage.tile.overdue")}
+        amount={tiles.overdue}
+        commodity={currency}
+        note={t("contactPage.tile.overdue.count", { count: tiles.overdueCount })}
+      />
+      <Tile
+        label={t("contactPage.tile.credit")}
+        amount={tiles.credit}
+        commodity={currency}
+        note={t(
+          isNought(tiles.credit) ? "contactPage.tile.credit.none" : "contactPage.tile.credit.note",
+        )}
+      />
+      {buys && (
+        <Tile
+          label={t("contactPage.tile.sales")}
+          amount={tiles.salesThisYear}
+          commodity={currency}
+        />
+      )}
+      {sells && (
+        <Tile
+          label={t("contactPage.tile.purchases")}
+          amount={tiles.purchasesThisYear}
+          commodity={currency}
+        />
+      )}
+    </div>
+  );
+}

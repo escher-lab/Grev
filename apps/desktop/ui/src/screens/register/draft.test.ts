@@ -77,6 +77,7 @@ function view(splits: [string, string][], simple = true): TransactionView {
     trade: null,
     marked: false,
     held: null,
+    contact: null,
     splits: splits.map(([path, quantity], index) => ({
       id: `s${index + 1}`,
       accountId: path,

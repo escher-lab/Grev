@@ -50,6 +50,7 @@ fn post(app: &mut App, date: &str, description: &str, to: &str, from: &str, amou
         action: None,
     };
     app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: None,
         date: date.into(),
         description: description.into(),
         number: None,
