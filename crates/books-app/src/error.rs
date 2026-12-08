@@ -479,7 +479,7 @@ pub enum AppError {
     BillAllocated { number: String },
     #[error("{number} holds this transaction, so it can only change through the document")]
     TransactionLocked { kind: String, number: String },
-    #[error("bill {number} was entered from this document, so it stays with it")]
+    #[error("{number} was entered from this document, or sent as it, so it stays with it")]
     InvoiceDocumentKept { number: String },
     #[error("undoing this takes back {detail}, which has gone out; it must be confirmed")]
     UndoSent { detail: String },
@@ -519,6 +519,12 @@ pub enum AppError {
     TransactionAllocated { numbers: String },
     #[error("the line from {payee} goes to an account for what is owed, so it needs a contact")]
     InboxNeedsContact { payee: String },
+    #[error("the template could not set the document: {detail}")]
+    PrintTemplate { detail: String },
+    #[error(
+        "the logo, {title}, is not a picture a document can show: use a PNG, JPEG, GIF or WebP"
+    )]
+    BusinessLogo { title: String },
 }
 
 /// What is wrong with a payment's figures, in words, for the English message.
@@ -757,6 +763,8 @@ impl ErrorCode for AppError {
             AppError::AllocationKept { .. } => "allocation.kept",
             AppError::TransactionAllocated { .. } => "transaction.allocated",
             AppError::InboxNeedsContact { .. } => "inbox.needs_contact",
+            AppError::PrintTemplate { .. } => "print.template",
+            AppError::BusinessLogo { .. } => "business.logo_unreadable",
             AppError::BusinessAccountKind { .. } => "business.account_kind",
             AppError::BusinessLanguage { .. } => "business.language",
             AppError::BusinessNameRequired => "business.name_required",
@@ -976,7 +984,10 @@ impl AppError {
             AppError::Commodity(CommodityError::InvalidExchange { exchange }) => {
                 vec![("exchange", exchange.clone())]
             }
-            AppError::PrintFailed { detail } => vec![("detail", detail.clone())],
+            AppError::PrintFailed { detail } | AppError::PrintTemplate { detail } => {
+                vec![("detail", detail.clone())]
+            }
+            AppError::BusinessLogo { title } => vec![("title", title.clone())],
             AppError::BusinessAccountKind { role, account, .. } => {
                 vec![("role", (*role).to_owned()), ("account", account.clone())]
             }

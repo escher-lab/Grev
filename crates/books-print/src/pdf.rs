@@ -43,9 +43,9 @@ const NARROWEST_WRAP: f64 = 120.0;
 const WIDEST_WANT: f64 = 280.0;
 
 pub(crate) struct Typesetter {
-    library: LazyHash<Library>,
-    book: LazyHash<FontBook>,
-    fonts: Vec<Font>,
+    pub(crate) library: LazyHash<Library>,
+    pub(crate) book: LazyHash<FontBook>,
+    pub(crate) fonts: Vec<Font>,
     template: Source,
 }
 
@@ -86,7 +86,7 @@ impl Typesetter {
     }
 }
 
-fn failure(errors: &[typst::diag::SourceDiagnostic]) -> PrintFailure {
+pub(crate) fn failure(errors: &[typst::diag::SourceDiagnostic]) -> PrintFailure {
     PrintFailure::new(
         errors
             .iter()
@@ -141,7 +141,7 @@ impl World for Sheet<'_> {
     }
 }
 
-fn not_found(id: FileId) -> FileError {
+pub(crate) fn not_found(id: FileId) -> FileError {
     FileError::NotFound(id.get().vpath().get_without_slash().into())
 }
 

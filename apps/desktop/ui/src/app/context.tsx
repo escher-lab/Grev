@@ -79,6 +79,10 @@ export const keys = {
   taxPacks: ["book", "taxPacks"],
   /** Every series numbers are given from. */
   series: ["book", "series"],
+  /** The book's own template of a kind, if it keeps one, and the one Books comes with. */
+  template: (kind: string) => ["book", "template", kind] as const,
+  /** The business's logo, as the picture kept. */
+  logo: (id: string) => ["book", "documents", "logo", id] as const,
   /** The documents of one side, of a kind and a state, holding some words. */
   invoices: (side: string, kind: string, state: string, search: string) =>
     ["book", "invoices", side, kind, state, search] as const,

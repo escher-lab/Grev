@@ -160,6 +160,13 @@ pub mod commands {
     pub const BILL_POST: &str = "bill.post";
     pub const BILL_REOPEN: &str = "bill.reopen";
     pub const INVOICE_MARK_SENT: &str = "invoice.mark_sent";
+    /// An issued document's file saved, and a copy kept; the detail is the document's number
+    /// and its contact's name.
+    pub const INVOICE_SAVE_FILE: &str = "invoice.save_file";
+    /// A book's own template used; the detail is its file's name.
+    pub const TEMPLATE_SET: &str = "template.set";
+    /// The template Books comes with used again; the detail is what it sets, as its code.
+    pub const TEMPLATE_BUILT_IN: &str = "template.built_in";
     /// The detail of each is the contact's name.
     pub const PAYMENT_RECORD: &str = "payment.record";
     pub const PAYMENT_EDIT: &str = "payment.edit";
@@ -168,7 +175,7 @@ pub mod commands {
 
     /// The actions that record something going out of the building. Undoing one asks first,
     /// since the number has been seen.
-    pub(crate) const ASK_BEFORE_UNDO: &[&str] = &[INVOICE_MARK_SENT];
+    pub(crate) const ASK_BEFORE_UNDO: &[&str] = &[INVOICE_MARK_SENT, INVOICE_SAVE_FILE];
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -215,6 +222,7 @@ impl Subject<'_> {
             "tax:",
             "series:",
             "invoice:",
+            "template:",
         ];
         if let Some(id) = subject.strip_prefix("txn:") {
             Subject::Transaction(id)
@@ -503,6 +511,8 @@ impl App {
             Command::PostBill(request) => self.post_bill(request)?,
             Command::ReopenBill(request) => self.reopen_bill(&request)?,
             Command::MarkSent(request) => self.mark_sent(&request)?,
+            Command::SaveInvoiceFile(request) => self.save_invoice_file(&request)?,
+            Command::SetTemplate(request) => self.set_template(&request)?,
             Command::RecordPayment(request) => self.record_payment(*request)?,
             Command::EditPayment(request) => self.edit_payment(*request)?,
             Command::Allocate(request) => self.allocate(request)?,
@@ -626,6 +636,8 @@ impl App {
             Query::InvoicePreview(request) => {
                 Answer::InvoicePreview(Box::new(self.invoice_preview(&request)?))
             }
+            Query::InvoiceFile(request) => Answer::InvoiceFile(self.invoice_file(&request)?),
+            Query::Template(request) => Answer::Template(Box::new(self.template_view(&request)?)),
             Query::OpenItems(request) => Answer::OpenItems(self.open_items_view(&request)?),
             Query::PaymentDraft(request) => {
                 Answer::PaymentDraft(Box::new(self.payment_draft(&request)?))

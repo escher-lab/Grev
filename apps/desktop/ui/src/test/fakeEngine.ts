@@ -21,6 +21,7 @@ import type {
   ErrorReport,
   HistoryView,
   ImportOutcome,
+  InvoiceFormat,
   NewBookRequest,
   Outcome,
   Query,
@@ -31,6 +32,7 @@ import type {
   RegisterView,
   ReportFileQuery,
   Session,
+  TemplateKind,
   TransactionHistoryView,
   TransactionView,
   Transport,
@@ -517,6 +519,24 @@ export interface SavedFile {
   label: string;
 }
 
+/** A business document the stand-in desktop app was asked to save as a file. */
+export interface SavedInvoiceFile {
+  id: string;
+  format: InvoiceFormat;
+  name: string;
+  label: string;
+  /** Whether the book was to keep the copy as the one sent. */
+  record: boolean;
+}
+
+/** A template the stand-in desktop app was asked to save as a file. */
+export interface SavedTemplateFile {
+  kind: TemplateKind;
+  builtIn: boolean;
+  name: string;
+  label: string;
+}
+
 /** Where the stand-in desktop app saves files, as if the person chose this folder. */
 export const SAVE_FOLDER = "C:\\Users\\Sam\\Documents";
 
@@ -526,6 +546,10 @@ export interface FakeEngine {
   dispatched: Command[];
   /** Every report saved as a file, oldest first. */
   saved: SavedFile[];
+  /** Every business document saved as a file, oldest first. */
+  savedInvoices: SavedInvoiceFile[];
+  /** Every template saved as a file, oldest first. */
+  savedTemplates: SavedTemplateFile[];
   /** Every request to create a book. */
   created: NewBookRequest[];
   /** Tells the interface the book has changed, as the real engine does. */
@@ -578,6 +602,7 @@ export function fakeEngine(
   const business = fakeBusiness(USD, {
     setUp: options.business !== false,
     payments: options.payments === true,
+    keepPicture: (file, mediaType) => documents.keepPicture(file, mediaType),
   });
   if (options.receivable) {
     transactions = [
@@ -607,6 +632,8 @@ export function fakeEngine(
   const dispatched: Command[] = [];
   const created: NewBookRequest[] = [];
   const saved: SavedFile[] = [];
+  const savedInvoices: SavedInvoiceFile[] = [];
+  const savedTemplates: SavedTemplateFile[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
   let watched: string | null = null;
@@ -758,6 +785,20 @@ export function fakeEngine(
       saved.push({ query, name, label });
       return `${SAVE_FOLDER}\\${name}.${query.format}`;
     },
+    saveInvoiceFile: async (id, format, name, label, record) => {
+      savedInvoices.push({ id, format, name, label, record });
+      // As the desktop app does: the place is chosen first, then the copy is kept, and every
+      // window hears of the change.
+      if (record) {
+        await transport.dispatch({ type: "saveInvoiceFile", id, format });
+        announceChange();
+      }
+      return `${SAVE_FOLDER}\\${name}.pdf`;
+    },
+    saveTemplateFile: async (kind, builtIn, name, label) => {
+      savedTemplates.push({ kind, builtIn, name, label });
+      return `${SAVE_FOLDER}\\${name}.typ`;
+    },
     session: async () => session(),
     currencies: async () => CURRENCIES,
     openBook: async () => {
@@ -789,7 +830,7 @@ export function fakeEngine(
           return done({ type: "undone", ...SHOP });
         case "undoConfirmed": {
           const undone = undo.undo ?? SHOP;
-          if (undone.command === "invoice.mark_sent") {
+          if (undone.command === "invoice.mark_sent" || undone.command === "invoice.save_file") {
             business.undoSend();
           }
           undo = { undo: SHOP, redo: undone };
@@ -1091,6 +1132,8 @@ export function fakeEngine(
     engine: new Engine(transport),
     dispatched,
     saved,
+    savedInvoices,
+    savedTemplates,
     created,
     announceChange,
     priceKey: fetching.key,

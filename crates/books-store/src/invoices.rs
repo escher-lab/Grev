@@ -816,6 +816,18 @@ impl Queries<'_> {
             .pop())
     }
 
+    /// The business document a filed document is the copy of, as it was sent, if it is one.
+    pub fn invoice_sent_as(&self, document: DocumentId) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE id IN (SELECT invoice_id FROM invoice_sent WHERE document_id = ?1)
+              ORDER BY date, id LIMIT 1"
+        );
+        Ok(self
+            .collect_invoices(&sql, params![document.to_string()])?
+            .pop())
+    }
+
     /// The allocations of a transaction, on either side.
     pub fn allocations_of(&self, txn: TransactionId) -> Result<Vec<AllocationRow>, StoreError> {
         let sql = format!(

@@ -45,7 +45,7 @@ impl InvoiceKind {
         }
     }
 
-    pub(crate) const fn side(self) -> InvoiceSide {
+    pub const fn side(self) -> InvoiceSide {
         match self {
             InvoiceKind::Invoice | InvoiceKind::CreditNote => InvoiceSide::Sales,
             _ => InvoiceSide::Purchases,
@@ -1047,13 +1047,22 @@ impl App {
             sends: read
                 .invoice_sends(invoice.id)?
                 .into_iter()
-                .map(|sent| InvoiceSentView {
-                    at: sent.sent_at.to_string(),
-                    how: sent.how,
-                    format: sent.format,
-                    note: sent.note,
+                .map(|sent| {
+                    let copy = match sent.document {
+                        Some(document) => {
+                            read.document(document)?.as_ref().map(summary_of_document)
+                        }
+                        None => None,
+                    };
+                    Ok::<_, AppError>(InvoiceSentView {
+                        at: sent.sent_at.to_string(),
+                        how: sent.how,
+                        format: sent.format,
+                        note: sent.note,
+                        copy,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, _>>()?,
             created_at: invoice.created_at.to_string(),
             issued_at: invoice.issued_at.map(|at| at.to_string()),
             problems,

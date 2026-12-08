@@ -56,6 +56,7 @@ const NOT_LOTS: &[&str] = &[
     "tax:",
     "series:",
     "invoice:",
+    "template:",
 ];
 
 /// How many things may have changed before the lots are better worked out afresh than kept up.

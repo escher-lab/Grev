@@ -8,7 +8,7 @@ use books_app::api::{
     BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput, CreateAccount,
     DeleteTransaction, DocumentFormat, EditTransaction, InvoiceKind, InvoiceLineInput, InvoicePage,
     InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, IssueInvoice, MarkSent, NewSplit,
-    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, TaxCodeInput, TaxRateInput,
+    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesKind, TaxCodeInput, TaxRateInput,
     TaxRateValueInput, TermsInput, TermsKindView,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
@@ -365,14 +365,18 @@ fn numbers_come_without_gaps_whatever_undo_and_redo_do() {
     let first = bakery_invoice(&mut app, "2027-01-15");
     let second = bakery_invoice(&mut app, "2027-01-16");
     let third = bakery_invoice(&mut app, "2027-01-17");
+    assert_eq!(next_invoice_number(&app), "INV-2027-0001");
     assert_eq!(issue(&mut app, &first).0, "INV-2027-0001");
     let before = app.content_digest().unwrap();
+    assert_eq!(next_invoice_number(&app), "INV-2027-0002");
     assert_eq!(issue(&mut app, &second).0, "INV-2027-0002");
+    assert_eq!(next_invoice_number(&app), "INV-2027-0003");
 
     // Undoing the issue gives its number back and frees its transaction; the book is as it was.
     app.dispatch(Command::Undo).unwrap();
     assert_eq!(app.content_digest().unwrap(), before);
     assert_eq!(page(&app, &second).state, InvoiceState::Draft);
+    assert_eq!(next_invoice_number(&app), "INV-2027-0002");
     // The next issue takes the number again.
     assert_eq!(issue(&mut app, &third).0, "INV-2027-0002");
     assert_eq!(issue(&mut app, &second).0, "INV-2027-0003");
@@ -382,7 +386,19 @@ fn numbers_come_without_gaps_whatever_undo_and_redo_do() {
     let redone = app.dispatch(Command::Redo).unwrap();
     assert!(matches!(redone.result, CommandResult::Redone(_)));
     assert_eq!(page(&app, &second).number, "INV-2027-0003");
+    assert_eq!(next_invoice_number(&app), "INV-2027-0004");
     assert!(app.verify_view().unwrap().healthy);
+}
+
+/// The next number the settings page says the active invoice series will give.
+fn next_invoice_number(app: &App) -> String {
+    app.series_view()
+        .unwrap()
+        .series
+        .into_iter()
+        .find(|one| one.series.kind == SeriesKind::Invoice && one.series.active)
+        .unwrap()
+        .next
 }
 
 #[test]

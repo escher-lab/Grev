@@ -28,7 +28,7 @@ pub use id::{
     InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, LotChoiceId, PartyId, PriceId,
     ReconciliationId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId,
     ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId, TaxCodePartId,
-    TaxRateId, TaxRateValueId, TermsId, TransactionId,
+    TaxRateId, TaxRateValueId, TemplateId, TermsId, TransactionId,
 };
 pub use period::{Compare, DateRange, PeriodError, Preset, Step, YearStart};
 pub use price::{Price, PriceError, PriceSource};

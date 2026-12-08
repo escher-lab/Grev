@@ -212,6 +212,10 @@ typed_id!(
     /// invoice, a payment and what it pays.
     AllocationId
 );
+typed_id!(
+    /// Identifies a book's own template for one kind of printed document.
+    TemplateId
+);
 
 #[cfg(test)]
 mod tests {

@@ -30,6 +30,7 @@ mod schedules;
 mod schema;
 mod statements;
 mod store;
+mod templates;
 mod trades;
 mod verify;
 
@@ -68,6 +69,7 @@ pub use statements::{
     TransactionWords,
 };
 pub use store::{Committed, Reverted, Store, Writer};
+pub use templates::TemplateRow;
 pub use trades::{
     AccountInvesting, BookInvesting, HistorySplit, HistoryTransaction, LotChoiceRow, TradeRow,
 };

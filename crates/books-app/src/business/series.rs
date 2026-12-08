@@ -117,8 +117,9 @@ impl App {
     /// would give.
     pub fn series_view(&self) -> Result<SeriesListView, AppError> {
         let year = self.local_today().year();
+        let read = self.store.read();
         let mut series = Vec::new();
-        for row in self.store.read().series_list()? {
+        for row in read.series_list()? {
             let Some(kind) = SeriesKind::from_code(&row.kind) else {
                 continue;
             };
@@ -126,8 +127,16 @@ impl App {
                 self.next_party_number(kind.code(), year, &[])?
                     .unwrap_or_default()
             } else {
+                // A document series gives one more than the highest it has given this year
+                // (or ever, when it does not start again each year), as issuing does.
+                let first = row.first.max(1);
+                let latest =
+                    read.latest_in_series(row.id, if row.yearly { i32::from(year) } else { 0 })?;
+                let seq = latest
+                    .and_then(|latest| latest.seq)
+                    .map_or(first, |highest| (highest + 1).max(first));
                 Pattern::parse(&row.pattern)
-                    .map(|pattern| pattern.format(year, u64::try_from(row.first).unwrap_or(1)))
+                    .map(|pattern| pattern.format(year, u64::try_from(seq).unwrap_or(1)))
                     .unwrap_or_default()
             };
             series.push(SeriesView {

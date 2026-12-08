@@ -10,6 +10,7 @@ import type {
   CommodityView,
   ContactInput,
   ContactSummary,
+  DocumentFile,
   ErrorReport,
   Outcome,
   Query,
@@ -30,7 +31,7 @@ export interface FakeBusiness {
   query: (query: Query) => Answer | null;
   /** What the latest command did, for Undo to say, once. */
   takeAction: () => Reversible | null;
-  /** Takes back the latest document marked as sent. */
+  /** Takes back the latest document marked as sent, or saved as the copy sent. */
   undoSend: () => void;
   /** A contact as lists show it, by id; null where there is none. */
   contactSummary: (id: string) => ContactSummary | null;
@@ -46,6 +47,15 @@ function failure(code: string, details: Record<string, string> = {}): ErrorRepor
 }
 
 const BLANK_ADDRESS = { lines: "", postcode: "", city: "", region: "", country: "" };
+
+/** The pictures a document can show, by the ending of their file's name. */
+const PICTURES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
 
 function contactOf(name: string, patch: Partial<ContactInput>): ContactInput {
   return {
@@ -132,6 +142,8 @@ export function fakeBusiness(
     setUp: boolean;
     /** Whether payments have been recorded, with something left on account. */
     payments?: boolean;
+    /** Keeps a picture as a filed document, as a logo given as a file is kept; returns its id. */
+    keepPicture?: (file: DocumentFile, mediaType: string) => string;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -388,8 +400,16 @@ export function fakeBusiness(
           if (command.name.trim() === "") {
             throw failure("business.name_required");
           }
-          const { type: _type, ...input } = command;
-          details = { ...input, receivable: "", payable: "" };
+          const { type: _type, logoFile, ...input } = command;
+          let logo = input.logo;
+          if (logoFile) {
+            const mediaType = PICTURES[logoFile.fileName.split(".").pop()?.toLowerCase() ?? ""];
+            if (!mediaType || !options.keepPicture) {
+              throw failure("business.logo_unreadable", { title: logoFile.fileName });
+            }
+            logo = options.keepPicture(logoFile, mediaType);
+          }
+          details = { ...input, logo, receivable: "", payable: "" };
           if (command.receivable !== "") {
             receivable = [account("acc-receivable", command.receivable, "asset")];
           }

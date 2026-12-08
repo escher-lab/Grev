@@ -1,5 +1,5 @@
-// The business's own details: its name and address, how to reach it, its tax ids, how it is
-// paid, the language of its invoices, its terms, and the accounts that hold what customers owe
+// The business's own details: its name, address and logo, how to reach it, its tax ids, how it
+// is paid, the language of its invoices, its terms, and the accounts that hold what customers owe
 // it and what it owes suppliers. The first time they are saved, its numbering series are made.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +8,7 @@ import { keys, useEngine } from "../../app/context";
 import type { BusinessDetailsInput, BusinessView } from "../../engine";
 import { type MessageId, useT } from "../../i18n";
 import { AddressFields } from "./AddressFields";
+import { LogoField } from "./Logo";
 import { AccountField, DrawerHead, ProblemNote, SideDrawer } from "./parts";
 
 export function BusinessDrawer(props: {
@@ -132,6 +133,11 @@ function BusinessForm(props: {
           />
         </div>
         <AddressFields value={draft.address} onChange={(address) => change({ address })} />
+        <LogoField
+          logo={draft.logo}
+          file={draft.logoFile}
+          onChange={(logo, logoFile) => change({ logo, logoFile })}
+        />
 
         <h3>{t("businessDetails.section.reach")}</h3>
         {text(ids.contact, "businessDetails.contact", draft.contact, (contact) =>

@@ -50,7 +50,7 @@ pub use app::{App, NewBook, commands, known_currencies};
 pub use bindings::typescript_bindings;
 pub use environment::{Environment, Identity, SystemEnvironment};
 pub use error::AppError;
-pub use print::{MOST_PRINTED_ROWS, PrintFailure, PrintReports};
+pub use print::{MOST_PRINTED_ROWS, Picture, PrintFailure, PrintReports};
 pub use sample::SampleSpec;
 pub use sample_documents::{DocumentPlan, DocumentPlans, DocumentsSpec};
 pub use sample_spread::SpreadSpec;

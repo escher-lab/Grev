@@ -2145,6 +2145,20 @@ input[type="month"] {
 .menu-item[data-focus-visible] {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+/* A choice with a line under it saying what choosing it does. */
+.menu-item-text {
+  display: grid;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+}
+.menu-item-hint {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.menu-item[data-hovered] .menu-item-hint,
+.menu-item[data-focused] .menu-item-hint {
+  color: inherit;
+}
 
 /* --- charts -------------------------------------------------------------------------------- */
 
@@ -2889,6 +2903,53 @@ a.ranked-row:hover .ranked-name {
 /* Payment instructions keep the lines they were typed on. */
 .business-fact {
   white-space: pre-line;
+}
+
+/* The logo at about the size it is printed, on white paper in both modes: the bar's own white
+ * is the one white that stays white in the dark. */
+.business-logo {
+  display: block;
+  box-sizing: content-box;
+  max-inline-size: 12rem;
+  max-block-size: 5rem;
+  padding: var(--space-2);
+  object-fit: contain;
+  background: var(--on-bar);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+}
+.logo-field {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+/* As a field's label is. */
+.logo-field legend {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  margin-block-end: var(--space-1);
+}
+.logo-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--target-min);
+}
+/* Buttons that act on what a card or field shows, side by side, wrapping when narrow. */
+.business-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.business-template {
+  display: grid;
+  gap: var(--space-3);
+}
+.business-template p {
+  margin: 0;
 }
 
 /* The rates a tax code adds up, in order, each with its buttons. */

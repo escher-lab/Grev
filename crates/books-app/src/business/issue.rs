@@ -18,7 +18,7 @@ use books_store::{
     InvoiceTaxRow, PartyRow, StoreError, Writer,
 };
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::invoices::{has_role, kind_of, money, state_of};
 use crate::accounts::AccountIndex;
@@ -48,30 +48,38 @@ pub(crate) struct IssuePlan {
     pub(crate) link: Option<books_domain::DocumentLinkId>,
 }
 
-/// Who one side of a document was, as it is kept with the document.
-#[derive(Serialize)]
-struct SideSnapshot {
-    name: String,
-    lines: String,
-    postcode: String,
-    city: String,
-    region: String,
-    country: String,
-    contact: String,
-    email: String,
-    phone: String,
-    vat_id: String,
-    tax_number: String,
-    registration: String,
-    endpoint_scheme: String,
-    endpoint_id: String,
-    iban: String,
-    bic: String,
-    number: String,
+/// Who one side of a document was, as it is kept with the document. What was added after the
+/// first documents were issued reads as empty from theirs.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub(crate) struct SideSnapshot {
+    pub(crate) name: String,
+    pub(crate) lines: String,
+    pub(crate) postcode: String,
+    pub(crate) city: String,
+    pub(crate) region: String,
+    pub(crate) country: String,
+    pub(crate) contact: String,
+    pub(crate) email: String,
+    pub(crate) phone: String,
+    pub(crate) website: String,
+    pub(crate) vat_id: String,
+    pub(crate) tax_number: String,
+    pub(crate) registration: String,
+    pub(crate) sales_tax_permit: String,
+    pub(crate) endpoint_scheme: String,
+    pub(crate) endpoint_id: String,
+    pub(crate) iban: String,
+    pub(crate) bic: String,
+    /// How to pay, in words: the business's own.
+    pub(crate) payment_words: String,
+    pub(crate) number: String,
+    /// The language the document is written in: the contact's, or else the business's.
+    pub(crate) language: String,
 }
 
 impl SideSnapshot {
-    fn of_business(business: &BusinessRow) -> Self {
+    pub(crate) fn of_business(business: &BusinessRow) -> Self {
         SideSnapshot {
             name: business.name.clone(),
             lines: business.address.lines.clone(),
@@ -82,22 +90,31 @@ impl SideSnapshot {
             contact: business.contact.clone(),
             email: business.email.clone(),
             phone: business.phone.clone(),
+            website: business.website.clone(),
             vat_id: business.vat_id.clone(),
             tax_number: business.tax_number.clone(),
             registration: business.registration.clone(),
+            sales_tax_permit: business.sales_tax_permit.clone(),
             endpoint_scheme: String::new(),
             endpoint_id: String::new(),
             iban: business.iban.clone(),
             bic: business.bic.clone(),
+            payment_words: business.payment_words.clone(),
             number: String::new(),
+            language: business.language.clone(),
         }
     }
 
-    fn of_party(party: &PartyRow, role: &str) -> Self {
+    pub(crate) fn of_party(party: &PartyRow, role: &str, business: &BusinessRow) -> Self {
         let number = match role {
             "customer" => party.customer_number.clone(),
             "supplier" => party.supplier_number.clone(),
             _ => party.employee_number.clone(),
+        };
+        let language = if party.language.trim().is_empty() {
+            business.language.clone()
+        } else {
+            party.language.clone()
         };
         SideSnapshot {
             name: party.name.clone(),
@@ -109,14 +126,18 @@ impl SideSnapshot {
             contact: party.contact.clone(),
             email: party.email.clone(),
             phone: party.phone.clone(),
+            website: String::new(),
             vat_id: party.vat_id.clone(),
             tax_number: party.tax_number.clone(),
             registration: party.registration.clone(),
+            sales_tax_permit: String::new(),
             endpoint_scheme: party.endpoint_scheme.clone(),
             endpoint_id: party.endpoint_id.clone(),
             iban: party.iban.clone(),
             bic: party.bic.clone(),
+            payment_words: String::new(),
             number: number.unwrap_or_default(),
+            language,
         }
     }
 }
@@ -586,10 +607,10 @@ impl App {
         let (seller, buyer) = match kind.side() {
             InvoiceSide::Sales => (
                 SideSnapshot::of_business(&business),
-                SideSnapshot::of_party(&party, kind.role()),
+                SideSnapshot::of_party(&party, kind.role(), &business),
             ),
             InvoiceSide::Purchases => (
-                SideSnapshot::of_party(&party, kind.role()),
+                SideSnapshot::of_party(&party, kind.role(), &business),
                 SideSnapshot::of_business(&business),
             ),
         };
@@ -947,7 +968,7 @@ impl App {
     }
 
     /// What a change set says a document was: its number, or for a draft none, and its contact.
-    fn document_detail(&self, invoice: &InvoiceRow) -> Result<String, AppError> {
+    pub(crate) fn document_detail(&self, invoice: &InvoiceRow) -> Result<String, AppError> {
         let name = self
             .store
             .read()

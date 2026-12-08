@@ -142,11 +142,17 @@ impl App {
         ))
     }
 
-    /// Refuses to let go of a document a bill was entered from.
+    /// Refuses to let go of a document a bill was entered from, or the copy of a document as it
+    /// was sent.
     pub(crate) fn refuse_kept(&self, document: books_domain::DocumentId) -> Result<(), AppError> {
-        match self.store.read().invoice_from_document(document)? {
-            Some(bill) => Err(AppError::InvoiceDocumentKept {
-                number: bill.number,
+        let read = self.store.read();
+        let keeping = match read.invoice_from_document(document)? {
+            Some(bill) => Some(bill),
+            None => read.invoice_sent_as(document)?,
+        };
+        match keeping {
+            Some(invoice) => Err(AppError::InvoiceDocumentKept {
+                number: invoice.number,
             }),
             None => Ok(()),
         }

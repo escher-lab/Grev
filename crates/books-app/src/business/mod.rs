@@ -12,6 +12,7 @@ mod issue;
 mod open_items;
 mod packs;
 mod payments;
+mod print;
 mod proposals;
 mod rate_files;
 mod series;
@@ -215,7 +216,15 @@ mod tests {
 
     #[test]
     fn business_changes_sit_beside_the_ledger() {
-        for subject in ["business", "party:1", "terms:1", "tax:1", "series:1"] {
+        for subject in [
+            "business",
+            "party:1",
+            "terms:1",
+            "tax:1",
+            "series:1",
+            "invoice:1",
+            "template:invoice",
+        ] {
             assert!(matches!(Subject::of(subject), Subject::Aside), "{subject}");
         }
     }

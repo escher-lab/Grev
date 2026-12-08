@@ -12,7 +12,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::api::{FileFormat, PrintedReport, ReportFileQuery, ReportFileView};
+use crate::api::{
+    FileFormat, InvoicePrint, PrintedReport, ReportFileQuery, ReportFileView, TemplateKind,
+};
 use crate::app::App;
 use crate::error::AppError;
 
@@ -20,9 +22,38 @@ use crate::error::AppError;
 /// number.
 pub const MOST_PRINTED_ROWS: usize = 5_000;
 
-/// Something that makes a printed report into a file of one format.
+/// Something that makes a printed report into a file of one format, and, where it can, sets
+/// the business's documents.
 pub trait PrintReports: Send + Sync {
     fn print(&self, report: &PrintedReport, format: FileFormat) -> Result<Vec<u8>, PrintFailure>;
+
+    /// A business document set as a PDF with `template`, Typst's text, or with the template
+    /// this printer comes with where that is none. `logo` is the business's picture, which the
+    /// document names in its `logo`. A printer that sets no documents refuses.
+    fn document(
+        &self,
+        print: &InvoicePrint,
+        template: Option<&str>,
+        logo: Option<&Picture>,
+    ) -> Result<Vec<u8>, PrintFailure> {
+        let _ = (print, template, logo);
+        Err(PrintFailure::new("documents cannot be set here"))
+    }
+
+    /// The template this printer sets a kind of document with, as Typst's text; none where it
+    /// sets no documents.
+    fn template(&self, kind: TemplateKind) -> Option<String> {
+        let _ = kind;
+        None
+    }
+}
+
+/// A picture handed to a template, such as the business's logo.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Picture {
+    pub bytes: Vec<u8>,
+    /// What kind of picture it is, as a file's extension: png, jpg, gif or webp.
+    pub extension: &'static str,
 }
 
 /// Why a file could not be made.

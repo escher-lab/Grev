@@ -10,11 +10,11 @@ use base64::engine::general_purpose::STANDARD;
 use books_app::App;
 use books_app::api::{
     BusinessDetailsInput, BusinessView, Command, ContactInput, ContactRef, ContactRole,
-    ContactView, ContactsQuery, ContactsView, DocumentFormat, EditContact, InstallTaxPack,
-    SaveSeries, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesInput, SeriesKind, SeriesListView,
-    TaxCodeInput, TaxCodesQuery, TaxCodesView, TaxPacksView, TaxRateChange, TaxRateFileInput,
-    TaxRateInput, TaxRatePreview, TaxRateValueInput, TaxRef, TermsInput, TermsKindView,
-    TermsListView, TermsRef,
+    ContactView, ContactsQuery, ContactsView, DocumentFile, DocumentFormat, EditContact,
+    InstallTaxPack, SaveSeries, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesInput, SeriesKind,
+    SeriesListView, TaxCodeInput, TaxCodesQuery, TaxCodesView, TaxPacksView, TaxRateChange,
+    TaxRateFileInput, TaxRateInput, TaxRatePreview, TaxRateValueInput, TaxRef, TermsInput,
+    TermsKindView, TermsListView, TermsRef,
 };
 
 use crate::{Failure, open, print, render_outcome, widest};
@@ -41,6 +41,7 @@ pub(crate) struct BusinessArguments<'a> {
     pub language: Option<&'a str>,
     pub receivable: Option<&'a str>,
     pub payable: Option<&'a str>,
+    pub logo: Option<&'a Path>,
 }
 
 impl BusinessArguments<'_> {
@@ -63,6 +64,7 @@ impl BusinessArguments<'_> {
         ]
         .iter()
         .any(Option::is_some)
+            || self.logo.is_some()
     }
 }
 
@@ -92,6 +94,17 @@ pub(crate) fn business(
         details.address.city = set(given.city, &current.address.city);
         details.address.region = set(given.region, &current.address.region);
         details.address.country = set(given.country, &current.address.country);
+        if let Some(path) = given.logo {
+            let bytes =
+                fs::read(path).map_err(Failure::io(format!("reading {}", path.display())))?;
+            details.logo_file = Some(DocumentFile {
+                file_name: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                content: STANDARD.encode(bytes),
+            });
+        }
         let outcome = app.dispatch(Command::SetBusinessDetails(details))?;
         print(json, &outcome, || render_outcome(&outcome));
         return Ok(());

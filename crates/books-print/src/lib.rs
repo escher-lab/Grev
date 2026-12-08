@@ -4,18 +4,25 @@
 //! the desktop app give it a [`Printer`]. Each format draws the same printed report, so the
 //! files and the screen agree.
 //!
-//! PDFs are set by Typst from the template in `templates/`, in Hanken Grotesk, which travels
-//! inside the program. Typst sees only what this crate hands it: the template, the report as
-//! JSON, and the typeface. Nothing is read from the disk and no package is fetched.
+//! PDFs are set by Typst from the templates in `templates/`, in Hanken Grotesk, which travels
+//! inside the program. Typst sees only what this crate hands it: the template, the report or
+//! document as JSON, the typeface, and a business document's logo. Nothing is read from the
+//! disk and no package is fetched.
+//!
+//! Business documents (invoices, credit notes, expense claims) come here as an
+//! [`InvoicePrint`] and leave as PDF/A-3b, set with the book's own template where it keeps
+//! one.
 
 mod csv;
+mod document;
 mod measure;
 mod pdf;
 mod xlsx;
 
-use books_app::api::{FileFormat, PrintedReport};
-use books_app::{PrintFailure, PrintReports};
+use books_app::api::{FileFormat, InvoicePrint, PrintedReport, TemplateKind};
+use books_app::{Picture, PrintFailure, PrintReports};
 
+pub use document::INVOICE_TEMPLATE;
 pub use pdf::TEMPLATE;
 
 /// Makes reports into files. Making one reads the typeface; each file after that takes
@@ -49,6 +56,21 @@ impl PrintReports for Printer {
             FileFormat::Csv => Ok(csv::write(report)),
             FileFormat::Xlsx => xlsx::write(report),
             FileFormat::Pdf => self.pdf(report).map(|(pdf, _)| pdf),
+        }
+    }
+
+    fn document(
+        &self,
+        print: &InvoicePrint,
+        template: Option<&str>,
+        logo: Option<&Picture>,
+    ) -> Result<Vec<u8>, PrintFailure> {
+        document::set(&self.typesetter, print, template, logo)
+    }
+
+    fn template(&self, kind: TemplateKind) -> Option<String> {
+        match kind {
+            TemplateKind::Invoice => Some(INVOICE_TEMPLATE.to_owned()),
         }
     }
 }

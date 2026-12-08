@@ -19,6 +19,7 @@ import type {
   InvoiceLineInput,
   InvoicePage,
   InvoicePageLine,
+  InvoiceSentView,
   PaymentKind,
   SettledView,
 } from "../../engine";
@@ -27,6 +28,7 @@ import { formatDecimal, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
+import { InvoiceFileMenu, printable } from "./InvoiceFileMenu";
 import { InvoiceStatus, issuedKind, KIND_WORDS, statusOf } from "./InvoiceStatus";
 import { IssueDrawer } from "./IssueDrawer";
 import { ItemLink, itemName } from "./openItems";
@@ -430,6 +432,15 @@ function DraftDocument(props: {
         </div>
         <div className="page-actions">
           <InvoiceStatus status="draft" />
+          {printable(view.kind) && (
+            <InvoiceFileMenu
+              view={view}
+              name={t("invoiceFile.draftName", { title, name: view.contact.name })}
+              prepare={async () => !dirty || (await save(null))}
+              onSaved={(text) => props.onSaved(text, null)}
+              onProblem={setProblem}
+            />
+          )}
           <button
             type="button"
             className="btn btn-primary"
@@ -1018,6 +1029,14 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
               {t(isCredit(view.kind) ? "invoice.recordRefund" : "invoice.recordPayment")}
             </button>
           )}
+          {printable(view.kind) && (
+            <InvoiceFileMenu
+              view={view}
+              name={view.number}
+              onSaved={props.onDone}
+              onProblem={setProblem}
+            />
+          )}
           {sales && view.state === "issued" && (
             <button type="button" className="btn" onClick={() => setAsking("send")}>
               <Icon name="check" />
@@ -1134,7 +1153,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
           </>
         )}
         {view.sends.map((sent) => (
-          <SentFact key={sent.at} at={sent.at} note={sent.note} />
+          <SentFact key={sent.at} sent={sent} />
         ))}
       </dl>
 
@@ -1318,15 +1337,33 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
   );
 }
 
-function SentFact(props: { at: string; note: string }) {
+/** The words for each kind of file a document goes out as. */
+const FORMAT_WORDS: Record<string, MessageId> = {
+  pdf: "invoice.sent.format.pdf",
+};
+
+/** One time the document went out: marked as sent, or saved as a file with the copy kept. */
+function SentFact(props: { sent: InvoiceSentView }) {
   const t = useT();
-  const day = props.at.slice(0, 10);
+  const { sent } = props;
+  const date = formatDate(sent.at.slice(0, 10), readerLocale());
+  const format = FORMAT_WORDS[sent.format];
   return (
     <>
       <dt>{t("invoice.sent")}</dt>
       <dd>
-        {t("invoice.sent.on", { date: formatDate(day, readerLocale()) })}
-        {props.note !== "" && `: ${props.note}`}
+        {sent.how === "saved"
+          ? t("invoice.sent.saved", { date, format: format ? t(format) : sent.format })
+          : t("invoice.sent.on", { date })}
+        {sent.note !== "" && `: ${sent.note}`}
+        {sent.copy && (
+          <>
+            {" · "}
+            <Link to="/documents/all" search={{ doc: sent.copy.id }}>
+              {t("invoice.sent.copy")}
+            </Link>
+          </>
+        )}
       </dd>
     </>
   );

@@ -10,10 +10,12 @@ import type {
   CommodityView,
   ContactPageView,
   ContactSummary,
+  DocumentSummary,
   ErrorReport,
   InvoiceKind,
   InvoiceLineInput,
   InvoicePage,
+  InvoiceSentView,
   InvoiceSide,
   InvoiceState,
   InvoiceSummary,
@@ -21,6 +23,7 @@ import type {
   OpenItemView,
   Outcome,
   OverviewBusiness,
+  OwnTemplate,
   PaymentDraftItem,
   PaymentDraftQuery,
   PaymentDraftView,
@@ -59,7 +62,7 @@ interface Document {
   pricesIncludeTax: boolean;
   credits: string | null;
   lines: Line[];
-  sends: { at: string; note: string }[];
+  sends: InvoiceSentView[];
   /** An early-payment discount its terms give: so many percent off, if paid by a day. */
   discount?: { percent: number; until: string };
 }
@@ -199,6 +202,8 @@ export function fakeInvoices(
     return `${prefix}-${made}`;
   };
   let action: Reversible | null = null;
+  /** The book's own invoice template, where it keeps one. */
+  let template: OwnTemplate | null = null;
   const line = (description: string, quantity: string, price: string): Line => ({
     id: id("line"),
     description,
@@ -571,12 +576,7 @@ export function fakeInvoices(
       transaction: document.state === "draft" ? null : `txn-${document.id}`,
       account: document.state === "draft" ? null : account(role),
       document: null,
-      sends: document.sends.map((one) => ({
-        at: one.at,
-        how: "marked",
-        format: "",
-        note: one.note,
-      })),
+      sends: document.sends.map((one) => ({ ...one })),
       createdAt: `${document.date}T09:00:00Z`,
       issuedAt: document.state === "draft" ? null : `${document.date}T09:00:00Z`,
       settledBy: document.state === "draft" ? [] : settledFor(`txn-${document.id}`),
@@ -1051,13 +1051,75 @@ export function fakeInvoices(
           if (document.state === "draft") {
             throw failure("invoice.not_issued");
           }
-          document.sends.push({ at: `${TODAY}T10:00:00Z`, note: command.note });
+          document.sends.push({
+            at: `${TODAY}T10:00:00Z`,
+            how: "marked",
+            format: "",
+            note: command.note,
+            copy: null,
+          });
           action = {
             command: "invoice.mark_sent",
             detail: `${document.number}, ${contactOf(document.contact).name}`,
             asks: true,
           };
           return { type: "invoiceMarkedSent", id: document.id };
+        }
+        case "saveInvoiceFile": {
+          const document = find(command.id);
+          if (sideOf(document.kind) !== "sales") {
+            throw failure("invoice.kind", { kind: document.kind });
+          }
+          if (document.state === "draft") {
+            throw failure("invoice.not_issued");
+          }
+          const fileName = `${document.number}.pdf`;
+          const copy: DocumentSummary = {
+            id: `copy-${document.id}`,
+            title: fileName,
+            kind: document.kind === "credit_note" ? "credit_note" : "invoice",
+            state: "filed",
+            mediaType: "application/pdf",
+          };
+          document.sends.push({
+            at: `${TODAY}T11:00:00Z`,
+            how: "saved",
+            format: command.format,
+            note: "",
+            copy,
+          });
+          action = {
+            command: "invoice.save_file",
+            detail: `${document.number}, ${contactOf(document.contact).name}`,
+            asks: true,
+          };
+          return {
+            type: "invoiceFileSaved",
+            id: document.id,
+            copy: copy.id,
+            fileName,
+            mediaType: "application/pdf",
+          };
+        }
+        case "setTemplate": {
+          const given = command.template;
+          if (!given) {
+            if (template !== null) {
+              template = null;
+              action = { command: "template.built_in", detail: command.kind, asks: false };
+            }
+            return { type: "templateSet", kind: command.kind, fileName: null };
+          }
+          const content = given.content.replace(/^\uFEFF/, "");
+          if (content.trim() === "") {
+            throw failure("print.template", { detail: "the file is empty" });
+          }
+          if (content.includes("#broken")) {
+            throw failure("print.template", { detail: "line 3: unknown variable: broken" });
+          }
+          template = { fileName: given.fileName, addedAt: `${TODAY}T12:00:00Z`, content };
+          action = { command: "template.set", detail: given.fileName, asks: false };
+          return { type: "templateSet", kind: command.kind, fileName: given.fileName };
         }
         case "cancelInvoice": {
           const document = find(command.id);
@@ -1216,6 +1278,29 @@ export function fakeInvoices(
         }
         case "invoice":
           return { type: "invoice", ...page(find(query.id)) };
+        case "invoiceFile": {
+          const document = find(query.id);
+          if (document.kind === "bill" || document.kind === "supplier_credit") {
+            throw failure("invoice.kind", { kind: document.kind });
+          }
+          const name =
+            document.state === "draft"
+              ? `Draft ${contactOf(document.contact).name}`
+              : document.number;
+          return {
+            type: "invoiceFile",
+            fileName: `${name}.pdf`,
+            mediaType: "application/pdf",
+            content: btoa(`%PDF-stand-in ${document.number}`),
+          };
+        }
+        case "template":
+          return {
+            type: "template",
+            kind: query.kind,
+            own: template,
+            builtIn: "// The template Books comes with, as the stand-in has it.\n",
+          };
         case "invoicePreview": {
           const document = find(query.id);
           const total = text(totalOf(document));

@@ -177,6 +177,12 @@ pub enum Command {
     ReopenBill(InvoiceRef),
     /// Record that an issued document went out some other way.
     MarkSent(MarkSent),
+    /// Make an issued invoice or credit note into a file to send, keep a copy with the book,
+    /// and record that it went out.
+    SaveInvoiceFile(SaveInvoiceFile),
+    /// Use a template of the book's own for a kind of printed document, or go back to the one
+    /// Books comes with.
+    SetTemplate(SetTemplate),
     /// Records money received or paid, and what it settles.
     RecordPayment(Box<RecordPayment>),
     /// Changes a recorded payment and what it settles.
@@ -449,6 +455,8 @@ pub enum CommandResult {
     BillPosted(IssuedInvoice),
     BillReopened(Created),
     InvoiceMarkedSent(Created),
+    InvoiceFileSaved(SavedInvoiceFile),
+    TemplateSet(TemplateSet),
     PaymentRecorded(Created),
     PaymentEdited(Created),
     Allocated(Counted),
@@ -623,6 +631,11 @@ pub enum Query {
     Invoice(InvoiceRef),
     /// What issuing or entering a draft would do.
     InvoicePreview(IssueInvoice),
+    /// A document made into a file, without recording that it went out.
+    InvoiceFile(InvoiceFileQuery),
+    /// The template a kind of printed document is set with: the book's own, if it keeps one,
+    /// and the one Books comes with.
+    Template(TemplateQuery),
     OpenItems(OpenItemsQuery),
     PaymentDraft(Box<PaymentDraftQuery>),
     Ageing(AgeingQuery),
@@ -753,6 +766,8 @@ pub enum Answer {
     Invoices(InvoicesView),
     Invoice(Box<InvoicePage>),
     InvoicePreview(Box<IssuePreview>),
+    InvoiceFile(InvoiceFileView),
+    Template(Box<TemplateView>),
     OpenItems(OpenItemsView),
     PaymentDraft(Box<PaymentDraftView>),
     Ageing(AgeingView),
@@ -6755,6 +6770,12 @@ pub struct BusinessDetailsInput {
     /// The picture set at the head of each invoice: a document's id, or empty for none.
     #[serde(default)]
     pub logo: String,
+    /// A picture to make the logo instead of `logo`, as the interface read it. It is kept with
+    /// the book as a filed document in the same step, unless the very same file is kept
+    /// already, which is then the logo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logo_file: Option<DocumentFile>,
     /// The language invoices are written in unless a contact says otherwise: `en` or `de`.
     #[serde(default)]
     pub language: String,
@@ -7838,6 +7859,8 @@ pub struct InvoiceSentView {
     pub how: String,
     pub format: String,
     pub note: String,
+    /// The copy kept of the file that went out, a filed document.
+    pub copy: Option<DocumentSummary>,
 }
 
 /// A document, whole.
@@ -7944,6 +7967,265 @@ pub struct HeldBy {
     pub invoice: String,
     pub kind: InvoiceKind,
     pub number: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// Printed documents: invoices, credit notes and expense claims as files, and a book's own
+// template
+// ---------------------------------------------------------------------------------------
+
+/// What a business document is written out as.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceFormat {
+    /// A PDF to print or send; once the document is issued, PDF/A-3b, made to be kept.
+    Pdf,
+}
+
+impl InvoiceFormat {
+    /// The code a send records it under.
+    pub fn code(self) -> &'static str {
+        match self {
+            InvoiceFormat::Pdf => "pdf",
+        }
+    }
+
+    pub fn media_type(self) -> &'static str {
+        match self {
+            InvoiceFormat::Pdf => "application/pdf",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            InvoiceFormat::Pdf => "pdf",
+        }
+    }
+}
+
+/// A document made into a file without recording that it went out: a draft to look over, an
+/// expense claim to print, or another copy of an issued document.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceFileQuery {
+    /// The document, by id or number.
+    pub id: String,
+    pub format: InvoiceFormat,
+}
+
+/// A document's file.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceFileView {
+    /// The name to offer it under, such as `INV-2027-0012.pdf`.
+    pub file_name: String,
+    pub media_type: String,
+    /// The file, in base64.
+    pub content: String,
+}
+
+/// Makes an issued invoice or credit note into a file to send. The file is kept with the
+/// book as a filed document, tied to the document's transaction, and the send is recorded,
+/// so that undoing it asks first. Saving the same document again, unchanged, gives the same
+/// file and keeps no second copy.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveInvoiceFile {
+    /// The document, by id or number.
+    pub id: String,
+    pub format: InvoiceFormat,
+}
+
+/// A document's file saved: the copy kept, which is the file to hand on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedInvoiceFile {
+    /// The business document.
+    pub id: String,
+    /// The copy kept, a filed document whose original is the file.
+    pub copy: String,
+    pub file_name: String,
+    pub media_type: String,
+}
+
+/// What a book's own template sets.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateKind {
+    /// Every document the business prints: invoices, credit notes and expense claims.
+    Invoice,
+}
+
+impl TemplateKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            TemplateKind::Invoice => "invoice",
+        }
+    }
+}
+
+/// A template brought in from a file: Typst's own text.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateFile {
+    pub file_name: String,
+    pub content: String,
+}
+
+/// Uses a template of the book's own for a kind of printed document, or, given none, goes
+/// back to the one Books comes with. A template that cannot set a sample document is refused
+/// with `print.template`, saying why.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SetTemplate {
+    pub kind: TemplateKind,
+    #[serde(default)]
+    #[ts(optional)]
+    pub template: Option<TemplateFile>,
+}
+
+/// The template now in use for a kind.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSet {
+    pub kind: TemplateKind,
+    /// The file the book's own template came from; none for the one Books comes with.
+    pub file_name: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateQuery {
+    pub kind: TemplateKind,
+}
+
+/// The book's own template for a kind, as it keeps it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnTemplate {
+    pub file_name: String,
+    pub added_at: String,
+    pub content: String,
+}
+
+/// The templates a kind of printed document can be set with.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateView {
+    pub kind: TemplateKind,
+    /// The book's own, where it keeps one; documents are then set with it.
+    pub own: Option<OwnTemplate>,
+    /// The template Books comes with, to save and start one from; empty where this engine
+    /// has no printer.
+    pub built_in: String,
+}
+
+/// What a printed document says, every word and figure written out in its language: what a
+/// template is given, as JSON, to set. A book's own template is given the same, so this is
+/// the shape such a template reads.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct InvoicePrint {
+    /// The document's id, which the PDF keeps as its own, so the same document always makes
+    /// the same file.
+    pub id: String,
+    /// The document's date as `YYYY-MM-DD`, the PDF's date.
+    pub date: String,
+    /// The language it is written in: `en` or `de`.
+    pub language: String,
+    pub kind: InvoiceKind,
+    pub draft: bool,
+    /// `a4`, or `us-letter` for a business in a country that uses it.
+    pub paper: String,
+    /// What it is called: Invoice, Draft invoice, Rechnung.
+    pub title: String,
+    /// Its number; empty for a draft, which has none yet.
+    pub number: String,
+    /// Where the template finds the business's logo, such as `/logo.png`; none without one.
+    pub logo: Option<String>,
+    /// The business: its name, address and how to reach it.
+    pub seller: PrintedParty,
+    /// Whom it is for: the customer, or for an expense claim the employee.
+    pub buyer: PrintedParty,
+    /// A word over the address, such as From for an expense claim; empty for none.
+    pub buyer_label: String,
+    /// The line over the address in a window envelope: where it comes back to.
+    pub return_address: String,
+    /// Its numbers, dates and references, each with its label.
+    pub facts: Vec<PrintedFact>,
+    /// The heads of the lines' columns.
+    pub heads: PrintedHeads,
+    /// Whether any line has a discount, and whether any is taxed: columns with nothing in
+    /// them are left out.
+    pub discounts: bool,
+    pub taxes: bool,
+    pub lines: Vec<PrintedLine>,
+    /// The figures under the lines: the net, tax by rate, rounding, the total, and once
+    /// issued what has been paid and what is still due.
+    pub totals: Vec<PrintedTotal>,
+    /// How and when to pay, as sentences.
+    pub payment: Vec<String>,
+    /// The account to pay into: IBAN and BIC, each with its label.
+    pub bank: Vec<PrintedFact>,
+    /// What the tax codes ask the document to say, and its own notes.
+    pub notes: Vec<String>,
+    /// The business's registration, tax ids and how to reach it, for the foot of each page.
+    pub footer: Vec<PrintedFact>,
+    /// How each page is numbered, with `{page}` and `{pages}` to fill.
+    pub page: String,
+    /// The word set across a draft's pages.
+    pub draft_mark: String,
+}
+
+/// One side of a printed document.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
+pub struct PrintedParty {
+    pub name: String,
+    /// The contact person, where one is named.
+    pub contact: String,
+    /// The address, line by line, its country last where that is not the business's own.
+    pub address: Vec<String>,
+}
+
+/// A label and what it says.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct PrintedFact {
+    pub label: String,
+    pub value: String,
+}
+
+/// The heads of a printed document's columns.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct PrintedHeads {
+    pub description: String,
+    pub quantity: String,
+    pub price: String,
+    pub discount: String,
+    pub tax: String,
+    pub amount: String,
+}
+
+/// One line of a printed document.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct PrintedLine {
+    pub description: String,
+    /// More about it, under its description: its period of service, a card that paid it.
+    pub detail: Vec<String>,
+    /// How many, with what is counted, such as `10 hours`.
+    pub quantity: String,
+    pub price: String,
+    pub discount: String,
+    /// The rate it is taxed at, such as `19%`.
+    pub tax: String,
+    pub amount: String,
+}
+
+/// One figure under the lines.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct PrintedTotal {
+    pub label: String,
+    pub value: String,
+    /// The total, and what is still due: set strong, over a rule.
+    pub strong: bool,
 }
 
 // ---------------------------------------------------------------------------------------

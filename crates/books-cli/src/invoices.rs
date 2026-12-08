@@ -5,12 +5,16 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use books_app::App;
 use books_app::api::{
-    CancelInvoice, Command, CommandResult, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef,
-    InvoiceSide, InvoiceState, InvoicesQuery, InvoicesView, IssueInvoice, IssuePreview, MarkSent,
-    SaveInvoice,
+    CancelInvoice, Command, CommandResult, InvoiceFileQuery, InvoiceFormat, InvoiceKind,
+    InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery,
+    InvoicesView, IssueInvoice, IssuePreview, MarkSent, SaveInvoice, SaveInvoiceFile, SetTemplate,
+    TemplateFile, TemplateKind, TemplateQuery, TemplateView,
 };
+use serde::Serialize;
 
 use crate::{Failure, open, print, render_outcome, widest};
 
@@ -461,6 +465,20 @@ fn render_page(page: &InvoicePage) -> String {
             );
         }
     }
+    for sent in &page.sends {
+        let how = match (sent.how.as_str(), sent.note.trim()) {
+            ("saved", _) => format!("saved as {}", sent.format.to_uppercase()),
+            (_, "") => "marked as sent".to_owned(),
+            (_, note) => format!("marked as sent: {note}"),
+        };
+        let _ = write!(out, "Sent {}, {how}", sent.at);
+        match &sent.copy {
+            Some(copy) => {
+                let _ = writeln!(out, "; the copy sent is kept as {}.", copy.title);
+            }
+            None => out.push_str(".\n"),
+        }
+    }
     for problem in &page.problems {
         let _ = writeln!(out, "Cannot be issued yet: {}", problem.message);
     }
@@ -492,6 +510,143 @@ fn render_preview(preview: &IssuePreview) -> String {
         let _ = writeln!(out, "  {:<width$}  {:>12}", line.account.path, line.value);
     }
     out
+}
+
+/// A document's file as written.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WrittenDocument {
+    path: String,
+    bytes: usize,
+    /// Whether the file was kept with the book as the copy sent, and the send recorded.
+    recorded: bool,
+}
+
+/// Makes a document into a PDF at `out`. An issued invoice or credit note is recorded as sent,
+/// with its file kept as the copy sent, unless `preview`; anything else is only written.
+pub(crate) fn invoice_file(
+    dir: &Path,
+    json: bool,
+    reference: &str,
+    out: &Path,
+    preview: bool,
+) -> Result<(), Failure> {
+    let mut app = open(dir)?;
+    app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
+    let page = app.invoice_view(&InvoiceRef {
+        id: reference.to_owned(),
+    })?;
+    let recorded =
+        !preview && page.kind.side() == InvoiceSide::Sales && page.state != InvoiceState::Draft;
+    let content = if recorded {
+        let outcome = app.dispatch(Command::SaveInvoiceFile(SaveInvoiceFile {
+            id: page.id.clone(),
+            format: InvoiceFormat::Pdf,
+        }))?;
+        let CommandResult::InvoiceFileSaved(saved) = &outcome.result else {
+            return Err(usage("the file was not kept"));
+        };
+        app.document_original(&saved.copy)?.content
+    } else {
+        app.invoice_file(&InvoiceFileQuery {
+            id: page.id.clone(),
+            format: InvoiceFormat::Pdf,
+        })?
+        .content
+    };
+    let bytes = STANDARD
+        .decode(content)
+        .map_err(|error| usage(format!("the file could not be read back: {error}")))?;
+    std::fs::write(out, &bytes)
+        .map_err(|error| usage(format!("could not write {}: {error}", out.display())))?;
+    let written = WrittenDocument {
+        path: out.display().to_string(),
+        bytes: bytes.len(),
+        recorded,
+    };
+    print(json, &written, || {
+        let mut text = format!("Wrote {} ({} bytes).\n", written.path, written.bytes);
+        if recorded {
+            text.push_str(
+                "The file is kept with the book as the copy sent, and the send recorded.\n",
+            );
+        } else {
+            text.push_str("Nothing was recorded: the file is only written.\n");
+        }
+        text
+    });
+    Ok(())
+}
+
+/// What `books template` was given.
+pub(crate) struct TemplateArguments<'a> {
+    pub save: Option<&'a Path>,
+    pub save_built_in: Option<&'a Path>,
+    pub use_file: Option<&'a Path>,
+    pub built_in: bool,
+}
+
+/// Says which template documents are set with, saves it or the built-in one, uses one from a
+/// file, or goes back to the built-in one.
+pub(crate) fn template(
+    dir: &Path,
+    json: bool,
+    given: &TemplateArguments<'_>,
+) -> Result<(), Failure> {
+    let mut app = open(dir)?;
+    app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
+    let kind = TemplateKind::Invoice;
+    if let Some(file) = given.use_file {
+        let content = std::fs::read_to_string(file)
+            .map_err(|error| usage(format!("could not read {}: {error}", file.display())))?;
+        let file_name = file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let outcome = app.dispatch(Command::SetTemplate(SetTemplate {
+            kind,
+            template: Some(TemplateFile { file_name, content }),
+        }))?;
+        print(json, &outcome, || render_outcome(&outcome));
+        return Ok(());
+    }
+    if given.built_in {
+        let outcome = app.dispatch(Command::SetTemplate(SetTemplate {
+            kind,
+            template: None,
+        }))?;
+        print(json, &outcome, || render_outcome(&outcome));
+        return Ok(());
+    }
+    let view = app.template_view(&TemplateQuery { kind })?;
+    let mut said = String::new();
+    for (path, content) in [
+        (
+            given.save,
+            view.own
+                .as_ref()
+                .map_or(view.built_in.as_str(), |own| own.content.as_str()),
+        ),
+        (given.save_built_in, view.built_in.as_str()),
+    ] {
+        if let Some(path) = path {
+            std::fs::write(path, content)
+                .map_err(|error| usage(format!("could not write {}: {error}", path.display())))?;
+            let _ = writeln!(said, "Wrote {}.", path.display());
+        }
+    }
+    print(json, &view, || said + &render_template(&view));
+    Ok(())
+}
+
+fn render_template(view: &TemplateView) -> String {
+    match &view.own {
+        Some(own) => format!(
+            "Documents are set with the book's own template, {}, kept since {}.\n",
+            own.file_name, own.added_at
+        ),
+        None => "Documents are set with the template Books comes with.\n".to_owned(),
+    }
 }
 
 #[cfg(test)]

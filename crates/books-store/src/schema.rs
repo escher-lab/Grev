@@ -27,6 +27,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (14, include_str!("migrations/0014_trades.sql")),
     (15, include_str!("migrations/0015_contacts.sql")),
     (16, include_str!("migrations/0016_documents.sql")),
+    (17, include_str!("migrations/0017_templates.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -74,6 +75,7 @@ pub const TRACKED_TABLES: &[&str] = &[
     "invoice_snapshot",
     "invoice_sent",
     "allocation",
+    "template",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -243,6 +245,8 @@ fn subject_sql(table: &str, row: &str) -> String {
             format!("'invoice:' || {row}.invoice_id")
         }
         "allocation" => format!("'party:' || {row}.party_id"),
+        // A book's own template is known by what it sets, before and after it is replaced.
+        "template" => format!("'template:' || {row}.kind"),
         _ => "NULL".to_owned(),
     }
 }
@@ -260,7 +264,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// rate's value is of that rate, and a code's part joins that code to that rate, for life; a
 /// series numbers one kind of thing. A document stays the kind it was made as, and its lines,
 /// tax, snapshot and sends are its own for life; a snapshot never changes. An allocation pairs
-/// the same two items of one contact in one account for life.
+/// the same two items of one contact in one account for life. A book's own template sets one
+/// kind of document for life.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -306,6 +311,7 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("allocation", "account_id"),
     ("allocation", "debit_txn_id"),
     ("allocation", "credit_txn_id"),
+    ("template", "kind"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

@@ -48,6 +48,9 @@ import type {
   InvestmentSettingsView,
   InvestmentsQuery,
   InvestmentsView,
+  InvoiceFileQuery,
+  InvoiceFileView,
+  InvoiceFormat,
   InvoicePage,
   InvoicesQuery,
   InvoicesView,
@@ -110,6 +113,8 @@ import type {
   TaxPacksView,
   TaxRateFileInput,
   TaxRatePreview,
+  TemplateKind,
+  TemplateView,
   TermsListView,
   TestRule,
   TradeDraftView,
@@ -208,6 +213,34 @@ export interface Transport {
    * nowhere. Only the desktop app can; elsewhere the browser downloads the file.
    */
   saveReportFile?(query: ReportFileQuery, name: string, label: string): Promise<string | null>;
+
+  /**
+   * Makes a business document into a file and saves it where the person chooses, offering
+   * `name` and `label` for the kind of file. With `record`, the book keeps a copy as the one
+   * sent once they have chosen where; without it, nothing is recorded. Resolves with where it
+   * went, or null if they chose nowhere. Only the desktop app can; elsewhere the browser
+   * downloads the file.
+   */
+  saveInvoiceFile?(
+    id: string,
+    format: InvoiceFormat,
+    name: string,
+    label: string,
+    record: boolean,
+  ): Promise<string | null>;
+
+  /**
+   * Saves a template as a Typst file where the person chooses, offering `name` and `label`: with
+   * `builtIn`, the one Books comes with, to start a book's own from; without, the book's own.
+   * Resolves with where it went, or null if they chose nowhere. Only the desktop app can;
+   * elsewhere the browser downloads the file.
+   */
+  saveTemplateFile?(
+    kind: TemplateKind,
+    builtIn: boolean,
+    name: string,
+    label: string,
+  ): Promise<string | null>;
 
   /** The folder watched for the open book's new documents, or null if none is. */
   watchedFolder?(): Promise<string | null>;
@@ -644,15 +677,71 @@ export class Engine {
       return this.#transport.saveReportFile(request, name, label);
     }
     const file = await this.reportFile(request);
-    const bytes = Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: file.mediaType }));
-    const fileName = `${name}.${request.format}`;
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    return fileName;
+    return download(file.content, file.mediaType, `${name}.${request.format}`);
+  }
+
+  /** A business document made into a file, with nothing recorded. */
+  async invoiceFile(request: InvoiceFileQuery): Promise<InvoiceFileView> {
+    return answerOf(
+      await this.#transport.query({ type: "invoiceFile", ...request }),
+      "invoiceFile",
+    );
+  }
+
+  /**
+   * Makes a business document into a file and saves it: where the person chooses in the
+   * desktop app, and as a download in a browser. With `record`, the book keeps a copy as the
+   * one sent, and undo asks before taking that back. Resolves with where it went, or null if
+   * they chose nowhere.
+   */
+  async saveInvoiceFile(
+    request: InvoiceFileQuery,
+    name: string,
+    label: string,
+    record: boolean,
+  ): Promise<string | null> {
+    if (this.#transport.saveInvoiceFile) {
+      return this.#transport.saveInvoiceFile(request.id, request.format, name, label, record);
+    }
+    if (!record) {
+      const file = await this.invoiceFile(request);
+      return download(file.content, file.mediaType, file.fileName);
+    }
+    const outcome = await this.dispatch({ type: "saveInvoiceFile", ...request });
+    if (outcome.result.type !== "invoiceFileSaved") {
+      throw new EngineError({
+        code: "engine.mismatched_answer",
+        message: `The engine answered saveInvoiceFile with ${outcome.result.type}.`,
+        details: {},
+      });
+    }
+    const saved = outcome.result;
+    const copy = await this.documentOriginal(saved.copy);
+    return download(copy.content, saved.mediaType, saved.fileName);
+  }
+
+  /** The book's own template of a kind, if it keeps one, and the one Books comes with. */
+  async template(kind: TemplateKind): Promise<TemplateView> {
+    return answerOf(await this.#transport.query({ type: "template", kind }), "template");
+  }
+
+  /**
+   * Saves a template as a Typst file: where the person chooses in the desktop app, and as a
+   * download in a browser. With `builtIn`, the one Books comes with; without, the book's own.
+   * Resolves with where it went, or null if they chose nowhere.
+   */
+  async saveTemplateFile(
+    kind: TemplateKind,
+    builtIn: boolean,
+    name: string,
+    label: string,
+  ): Promise<string | null> {
+    if (this.#transport.saveTemplateFile) {
+      return this.#transport.saveTemplateFile(kind, builtIn, name, label);
+    }
+    const view = await this.template(kind);
+    const content = builtIn ? view.builtIn : (view.own?.content ?? "");
+    return downloadBlob(new Blob([content], { type: "text/plain" }), `${name}.typ`);
   }
 
   async documents(query: DocumentsQuery): Promise<DocumentsView> {
@@ -745,4 +834,24 @@ function answerOf<Kind extends Answer["type"]>(
     });
   }
   return answer as Extract<Answer, { type: Kind }>;
+}
+
+/**
+ * Hands a file to the browser to download, from its bytes in base64. Resolves with the name
+ * it was offered under.
+ */
+function download(content: string, mediaType: string, fileName: string): string {
+  const bytes = Uint8Array.from(atob(content), (char) => char.charCodeAt(0));
+  return downloadBlob(new Blob([bytes], { type: mediaType }), fileName);
+}
+
+/** Hands a file to the browser to download. Resolves with the name it was offered under. */
+function downloadBlob(blob: Blob, fileName: string): string {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return fileName;
 }

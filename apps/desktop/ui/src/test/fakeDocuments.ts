@@ -11,6 +11,7 @@ import type {
   CommandResult,
   CommodityView,
   CountedFrom,
+  DocumentFile,
   DocumentKind,
   DocumentReviewView,
   DocumentRowView,
@@ -55,6 +56,8 @@ interface FakeDocument {
   review: ReviewStatus;
   /** The newer version that replaced it. */
   supersededBy?: string;
+  /** The file itself, in base64, where it is not a made-up PDF. */
+  content?: string;
 }
 
 /** The day the stand-in reckons keeping periods on. */
@@ -423,6 +426,41 @@ export function fakeDocuments(currency: CommodityView) {
 
   return {
     waiting: () => documents.filter((document) => document.state === "waiting").length,
+    /** Keeps a picture as a filed document, as the business's logo is kept; or finds the one
+     * kept already with the same content. Returns its id. */
+    keepPicture(file: DocumentFile, mediaType: string): string {
+      const earlier = documents.find((document) => document.content === file.content);
+      if (earlier) {
+        return earlier.id;
+      }
+      added += 1;
+      const id = `new-document-${added}`;
+      documents = [
+        {
+          id,
+          kind: "other",
+          state: "filed",
+          title: "",
+          fileName: file.fileName,
+          mediaType,
+          size: file.content.length,
+          issuedOn: null,
+          supplier: "",
+          total: null,
+          notes: "",
+          addedAt: "2026-11-19T09:00:00Z",
+          transactions: [],
+          reading: "read",
+          code: null,
+          pages: [],
+          invoice: null,
+          review: "matches",
+          content: file.content,
+        },
+        ...documents,
+      ];
+      return id;
+    },
     ofTransaction: (id: string): DocumentSummary[] =>
       documents.filter((document) => document.transactions.includes(id)).map(summary),
     countFor: (id: string) =>
@@ -771,7 +809,7 @@ export function fakeDocuments(currency: CommodityView) {
             type: "documentOriginal",
             fileName: document.fileName,
             mediaType: document.mediaType,
-            content: btoa("%PDF-1.4 a made-up receipt"),
+            content: document.content ?? btoa("%PDF-1.4 a made-up receipt"),
           };
         }
         default:

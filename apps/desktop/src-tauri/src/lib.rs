@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use books_app::api::{
-    Answer, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings, FetchSettingsView,
-    ImportOutcome, NewBookRequest, Outcome, PriceFetchQuery, Query, ReportFileQuery, Session,
-    SymbolFound,
+    Answer, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
+    FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat, NewBookRequest, Outcome,
+    PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile, Session, SymbolFound, TemplateKind,
+    TemplateQuery,
 };
 use books_app::{
     App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
@@ -601,6 +602,111 @@ async fn save_report_file(
     Ok(Some(path.display().to_string()))
 }
 
+/// Saves a business document's file where the person chooses, offering `name` and `label`
+/// for the kind of file. With `record`, it is an issued invoice's or credit note's file to
+/// send: only once a place is chosen is it kept with the book as the copy sent and the send
+/// recorded, and the copy kept is what is written. Without, the file is only written: a
+/// draft's, an expense claim's, another copy. Nothing is made or recorded if they choose
+/// nowhere. Answers where it went.
+#[tauri::command]
+async fn save_invoice_file(
+    app: AppHandle,
+    desk: State<'_, Desk>,
+    id: String,
+    format: InvoiceFormat,
+    name: String,
+    label: String,
+    record: bool,
+) -> Reply<Option<String>> {
+    if desk.book().is_none() {
+        return Err(no_book_open());
+    }
+    let extension = format.extension();
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_file_name(format!("{}.{extension}", folder_name(&name)))
+        .add_filter(label, &[extension])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    if record {
+        let (outcome, original) = {
+            let mut book = desk.book();
+            let book = book.as_mut().ok_or_else(no_book_open)?;
+            let outcome = book
+                .dispatch(Command::SaveInvoiceFile(SaveInvoiceFile { id, format }))
+                .map_err(refusal)?;
+            let CommandResult::InvoiceFileSaved(saved) = &outcome.result else {
+                return Err(shell_failure("shell.save", "the file was not kept"));
+            };
+            let original = book.original_path(&saved.copy).map_err(refusal)?;
+            (outcome, original)
+        };
+        if let Some(changed) = outcome.changed() {
+            let _ = app.emit(BOOK_CHANGED, changed);
+        }
+        fs::copy(&original, &path).map_err(|error| shell_failure("shell.save", error))?;
+    } else {
+        let (_, bytes) = desk
+            .book()
+            .as_ref()
+            .ok_or_else(no_book_open)?
+            .invoice_file_bytes(&InvoiceFileQuery { id, format })
+            .map_err(refusal)?;
+        fs::write(&path, bytes).map_err(|error| shell_failure("shell.save", error))?;
+    }
+    Ok(Some(path.display().to_string()))
+}
+
+/// Saves a template where the person chooses, offering `name` and `label` for a Typst file:
+/// with `built_in`, the one Books comes with, to start a book's own from; without, the book's
+/// own. Answers where it went, or nothing if they chose nowhere.
+#[tauri::command]
+async fn save_template_file(
+    app: AppHandle,
+    desk: State<'_, Desk>,
+    kind: TemplateKind,
+    built_in: bool,
+    name: String,
+    label: String,
+) -> Reply<Option<String>> {
+    let view = desk
+        .book()
+        .as_ref()
+        .ok_or_else(no_book_open)?
+        .template_view(&TemplateQuery { kind })
+        .map_err(refusal)?;
+    let content = if built_in {
+        if view.built_in.is_empty() {
+            return Err(refusal(AppError::PrinterMissing));
+        }
+        view.built_in
+    } else {
+        view.own
+            .map(|own| own.content)
+            .ok_or_else(|| shell_failure("shell.save", "the book keeps no template of its own"))?
+    };
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_file_name(format!("{}.typ", folder_name(&name)))
+        .add_filter(label, &["typ"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|error| shell_failure("shell.path", error))?;
+    fs::write(&path, content).map_err(|error| shell_failure("shell.save", error))?;
+    Ok(Some(path.display().to_string()))
+}
+
 #[tauri::command]
 fn close_book(desk: State<'_, Desk>) -> Reply<Session> {
     desk.close()
@@ -790,6 +896,8 @@ pub fn run() {
             query,
             open_original,
             save_report_file,
+            save_invoice_file,
+            save_template_file,
             watched_folder,
             watch_folder,
             stop_watching,

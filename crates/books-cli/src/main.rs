@@ -827,6 +827,9 @@ enum Commands {
         /// there yet.
         #[arg(long)]
         payable: Option<String>,
+        /// A picture to set at the head of invoices: a PNG, JPEG, GIF or WebP file.
+        #[arg(long)]
+        logo: Option<PathBuf>,
     },
     /// List contacts: customers, suppliers and employees.
     Contacts {
@@ -1239,6 +1242,37 @@ enum Commands {
         /// The credit note's date; today when left out.
         #[arg(long)]
         date: Option<String>,
+    },
+    /// Make an invoice, credit note or expense claim into a PDF. An issued invoice's or credit
+    /// note's file is kept with the book as the copy sent, and the send recorded, so that
+    /// undoing it asks first; a draft's or an expense claim's is only written.
+    InvoiceFile {
+        dir: PathBuf,
+        /// The document's number, or its id.
+        invoice: String,
+        /// Where to write the file.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only write the file: keep no copy and record no send.
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Say which template business documents are set with; save it or the built-in one to a
+    /// file to start from; use one from a file; or go back to the built-in one.
+    Template {
+        dir: PathBuf,
+        /// Write the template documents are set with to this file.
+        #[arg(long)]
+        save: Option<PathBuf>,
+        /// Write the template Books comes with to this file.
+        #[arg(long)]
+        save_built_in: Option<PathBuf>,
+        /// Set documents with the template in this file, once it has set a sample.
+        #[arg(long = "use")]
+        use_file: Option<PathBuf>,
+        /// Go back to the template Books comes with.
+        #[arg(long)]
+        built_in: bool,
     },
     /// Record money received or paid, or paid back, settling what it is for.
     Pay {
@@ -2689,6 +2723,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             language,
             receivable,
             payable,
+            logo,
         } => business::business(
             dir,
             json,
@@ -2707,6 +2742,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 language: language.as_deref(),
                 receivable: receivable.as_deref(),
                 payable: payable.as_deref(),
+                logo: logo.as_deref(),
             },
         )?,
         Commands::Contacts {
@@ -3046,6 +3082,28 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Cancel { dir, invoice, date } => {
             invoices::cancel(dir, json, invoice, date.as_deref())?;
         }
+        Commands::InvoiceFile {
+            dir,
+            invoice,
+            out,
+            preview,
+        } => invoices::invoice_file(dir, json, invoice, out, *preview)?,
+        Commands::Template {
+            dir,
+            save,
+            save_built_in,
+            use_file,
+            built_in,
+        } => invoices::template(
+            dir,
+            json,
+            &invoices::TemplateArguments {
+                save: save.as_deref(),
+                save_built_in: save_built_in.as_deref(),
+                use_file: use_file.as_deref(),
+                built_in: *built_in,
+            },
+        )?,
         Commands::Pay {
             dir,
             from,
@@ -4141,6 +4199,9 @@ fn describe(command: &str) -> &str {
         "bill.post" => "Enter bill",
         "bill.reopen" => "Reopen bill",
         "invoice.mark_sent" => "Mark sent",
+        "invoice.save_file" => "Save the file of",
+        "template.set" => "Use the template",
+        "template.built_in" => "Use the built-in template for",
         other => other,
     }
 }
@@ -4544,6 +4605,14 @@ fn render_outcome(outcome: &Outcome) -> String {
             format!("Took `{detail}` back to a draft; it keeps its number.\n")
         }
         CommandResult::InvoiceMarkedSent(_) => format!("Marked `{detail}` as sent.\n"),
+        CommandResult::InvoiceFileSaved(saved) => format!(
+            "Kept {} with the book as the copy of `{detail}` sent.\n",
+            saved.file_name
+        ),
+        CommandResult::TemplateSet(set) => match &set.file_name {
+            Some(name) => format!("Documents are now set with {name}.\n"),
+            None => "Documents are now set with the built-in template.\n".to_owned(),
+        },
         CommandResult::PaymentRecorded(created) => {
             format!(
                 "Recorded a payment with `{detail}`, transaction {}.\n",

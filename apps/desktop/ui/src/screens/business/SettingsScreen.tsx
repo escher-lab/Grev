@@ -1,11 +1,13 @@
 // How the business works: its own details and the accounts that hold what is owed to it and
-// by it, its terms of payment, each with what it means for a document dated today, and the
-// series its numbers come from, each with the next number it would give.
+// by it, its terms of payment, each with what it means for a document dated today, the series
+// its numbers come from, each with the next number it would give, and the template its invoices
+// are set with.
 
-import { useQuery } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { BusinessView, SeriesView, TermsView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -14,7 +16,8 @@ import { useAnnouncement } from "../inbox/InboxFrame";
 import { addressLines } from "./AddressFields";
 import { BusinessDrawer } from "./BusinessDrawer";
 import { BusinessHead, useBusiness } from "./BusinessHead";
-import { ActiveStatus, SetUpCard } from "./parts";
+import { LogoPicture } from "./Logo";
+import { ActiveStatus, ProblemNote, SetUpCard } from "./parts";
 import { BLANK_SERIES, type SeriesDraft, SeriesDrawer } from "./SeriesDrawer";
 import { BLANK_TERMS, type TermsDraft, TermsDrawer } from "./TermsDrawer";
 
@@ -29,10 +32,12 @@ export function SettingsScreen() {
   const [editingTerms, setEditingTerms] = useState<TermsDraft | null>(null);
   const [editingSeries, setEditingSeries] = useState<SeriesDraft | null>(null);
   const view = business.data;
+  const pageRef = useRef<HTMLDivElement>(null);
+  useFocusKeeper(pageRef);
 
   return (
     <main className="main">
-      <div className="page business-page">
+      <div ref={pageRef} className="page business-page">
         <ProblemBanner />
         <BusinessHead />
         <p className="register-note" role="status">
@@ -60,6 +65,7 @@ export function SettingsScreen() {
               onAdd={() => setEditingSeries({ series: BLANK_SERIES })}
               onEdit={(one) => setEditingSeries({ id: one.id, series: one.series })}
             />
+            <TemplateSection onDone={announce} />
           </>
         )}
       </div>
@@ -126,6 +132,14 @@ function Details(props: { view: BusinessView; onChange: () => void }) {
                 <dd className="business-fact">{value}</dd>
               </Fragment>
             ))}
+          <dt>{t("businessSettings.logo")}</dt>
+          <dd>
+            {details.logo === "" ? (
+              <span className="muted">{t("businessDetails.logo.none")}</span>
+            ) : (
+              <LogoPicture id={details.logo} />
+            )}
+          </dd>
           <dt>{t("businessDetails.language")}</dt>
           <dd>{t(details.language === "de" ? "language.de" : "language.en")}</dd>
           <dt>{t("businessSettings.receivable")}</dt>
@@ -294,6 +308,144 @@ function SeriesTable(props: {
             ))}
           </tbody>
         </table>
+      </div>
+    </section>
+  );
+}
+
+/** The template invoices, credit notes and expense claims are set with: the book's own, brought
+ * in from a file and tried on a made-up invoice first, or the one Books comes with. */
+function TemplateSection(props: { onDone: (text: string) => void }) {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const t = useT();
+  const locale = readerLocale();
+  const view = useQuery({
+    queryKey: keys.template("invoice"),
+    queryFn: () => engine.template("invoice"),
+  });
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<unknown>(null);
+  // The file being tried, while it is.
+  const [trying, setTrying] = useState<string | null>(null);
+  const own = view.data?.own ?? null;
+
+  async function use(file: File | undefined) {
+    if (!file) {
+      return;
+    }
+    setProblem(null);
+    setTrying(file.name);
+    try {
+      const content = new TextDecoder().decode(await file.arrayBuffer());
+      await engine.dispatch({
+        type: "setTemplate",
+        kind: "invoice",
+        template: { fileName: file.name, content },
+      });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onDone(t("businessSettings.template.done", { name: file.name }));
+    } catch (error) {
+      setProblem(error);
+    } finally {
+      setTrying(null);
+    }
+  }
+
+  async function goBack() {
+    setProblem(null);
+    try {
+      await engine.dispatch({ type: "setTemplate", kind: "invoice" });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      props.onDone(t("businessSettings.template.wentBack"));
+    } catch (error) {
+      setProblem(error);
+    }
+  }
+
+  async function save(builtIn: boolean) {
+    setProblem(null);
+    try {
+      const name =
+        builtIn || !own
+          ? t("businessSettings.template.fileName")
+          : own.fileName.replace(/\.typ$/i, "");
+      const place = await engine.saveTemplateFile(
+        "invoice",
+        builtIn,
+        name,
+        t("businessSettings.template.label"),
+      );
+      if (place !== null) {
+        props.onDone(t("businessSettings.template.saved", { place }));
+      }
+    } catch (error) {
+      setProblem(error);
+    }
+  }
+
+  return (
+    <section className="business-section" aria-labelledby="business-template">
+      <div className="group-head business-group-head">
+        <h2 id="business-template">{t("businessSettings.template")}</h2>
+      </div>
+      <div className="card business-template">
+        <p>
+          {own
+            ? t("businessSettings.template.own", {
+                name: own.fileName,
+                date: formatDate(own.addedAt.slice(0, 10), locale),
+              })
+            : t("businessSettings.template.builtIn")}
+        </p>
+        <p className="muted">{t("businessSettings.template.hint")}</p>
+        <input
+          ref={inputRef}
+          type="file"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          accept=".typ,text/plain"
+          onChange={(event) => {
+            void use(event.target.files?.[0]);
+            // The same file can be tried again once it has been changed.
+            event.target.value = "";
+          }}
+        />
+        <div className="business-actions">
+          {/* Not disabled while a file is tried, which would take the keyboard's place away. */}
+          <button
+            type="button"
+            className="btn"
+            aria-disabled={trying !== null || undefined}
+            onClick={() => {
+              if (trying === null) {
+                inputRef.current?.click();
+              }
+            }}
+          >
+            <Icon name="upload" />
+            {t(own ? "businessSettings.template.useAnother" : "businessSettings.template.use")}
+          </button>
+          <button type="button" className="btn" onClick={() => void save(true)}>
+            <Icon name="export" />
+            {t("businessSettings.template.saveBuiltIn")}
+          </button>
+          {own && (
+            <>
+              <button type="button" className="btn" onClick={() => void save(false)}>
+                <Icon name="export" />
+                {t("businessSettings.template.saveOwn")}
+              </button>
+              <button type="button" className="btn" onClick={() => void goBack()}>
+                <Icon name="undo" />
+                {t("businessSettings.template.goBack")}
+              </button>
+            </>
+          )}
+        </div>
+        {trying && <p role="status">{t("businessSettings.template.reading", { name: trying })}</p>}
+        <ProblemNote problem={problem} />
       </div>
     </section>
   );

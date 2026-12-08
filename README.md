@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices, bills and payments are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices and their PDFs, bills and payments are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -43,7 +43,9 @@ bills and credits and employees' expense vouchers are entered the same way, and 
 invoice waiting in Documents can be entered as a bill. Payments received and made are set against
 what they settle, with early-payment discounts, small differences written off and money in other
 currencies; credits are applied; each contact has a page of their own; the inbox proposes a bank
-line as the payment of what a customer owes; and what is open can be aged.
+line as the payment of what a customer owes; and what is open can be aged. Invoices, credit notes
+and expense claims are set as PDFs, in English or German, with the business's logo, and the copy
+sent is kept with the book.
 
 ## How it is built
 
@@ -727,6 +729,23 @@ for all of it and marks the invoice cancelled. Either is set against the invoice
 never credits more than is still owed on it. "Mark as sent" records that a document went out some
 other way; undoing that asks first, since its number has left the building.
 
+**The paper.** "Save as" on a document's page sets an invoice, a credit note or an expense claim
+as a PDF, in the customer's language, English or German, with dates and figures written that
+language's way: the business's logo and details at the head, the customer's address where a
+window envelope shows it (DIN 5008 on A4, a No. 10 envelope on Letter), the lines, tax by rate,
+what has been paid and what is still due, the terms and how to pay, and what each tax code says an
+invoice must carry. Pages say "page 2 of 3" and repeat the lines' headings, and no type is smaller
+than 10 points. An issued document is set as PDF/A-3b, dated by its issue rather than the moment
+it is saved, so its file changes only when what it says does. Its file is kept with the book as
+the copy sent, linked to its transaction, and the document's page says when it went out and opens
+the copy; undoing that asks first, as marking it sent does. A draft's PDF is marked as a draft,
+has no number, and records nothing.
+
+The Settings tab shows the logo, chosen in the business's details and kept with the book as a
+document, and the template documents are set with: the one Books comes with, which can be saved
+to a file to start from, or a book's own Typst file, tried on a made-up invoice before the book
+keeps it and refused with Typst's own message when it fails. "Use the built-in template" goes back.
+
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
 month and what is to be paid back to employees. They are written as invoices are, a bill with the supplier's own number, and
@@ -1284,6 +1303,12 @@ cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 50 
 cargo run -p books-cli -- allocate ./my-book CN-2027-0001 --to INV-2027-0002
 cargo run -p books-cli -- open-items ./my-book --contact "Harbor Lane Bakery"
 cargo run -p books-cli -- ageing ./my-book --on 2027-03-31
+cargo run -p books-cli -- business ./my-book --logo ./logo.png
+cargo run -p books-cli -- invoice-file ./my-book INV-2027-0001 --out INV-2027-0001.pdf
+cargo run -p books-cli -- invoice-file ./my-book INV-2027-0002 --out look.pdf --preview
+cargo run -p books-cli -- template ./my-book --save-built-in ./invoice-template.typ
+cargo run -p books-cli -- template ./my-book --use ./invoice-template.typ
+cargo run -p books-cli -- template ./my-book --built-in
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
@@ -1315,6 +1340,13 @@ currency. `allocate` sets a credit or a payment against what it settles, or with
 takes a pairing apart by the id `invoice --show` gives. `open-items` lists what is still open,
 everyone's or one contact's, `--sales` or `--purchases`, `--on` a day; `ageing` puts it in buckets
 of days past due, or `--by-date` since issued.
+
+`invoice-file` sets a document as a PDF at `--out`. An issued invoice's or credit note's file is
+kept with the book as the copy sent, and the send recorded, unless `--preview` says only to write
+it; a draft's or an expense claim's is only written. `template` says which template documents are
+set with; `--save` writes it to a file, `--save-built-in` writes the one Books comes with, `--use`
+sets documents with a Typst file once it has set a made-up invoice, and `--built-in` goes back.
+`business --logo` takes a PNG, JPEG, GIF or WebP picture for the head of each document.
 
 ### Notes
 
