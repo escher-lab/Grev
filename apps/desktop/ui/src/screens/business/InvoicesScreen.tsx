@@ -1,5 +1,5 @@
-// What the business issues, and what it enters. Sales lists invoices and credit notes, and
-// Purchases bills, suppliers' credits and expense vouchers. Figures first, as tiles: what is
+// What the business issues, and what it enters. Sales lists invoices, credit notes and quotes,
+// and Purchases bills, suppliers' credits and expense vouchers. Figures first, as tiles: what is
 // owed and overdue, and what came this month. One control strip finds documents by their
 // words, kind and state; the table lists them, and each opens on its own page.
 
@@ -23,7 +23,7 @@ import { describeError, type MessageId, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
 import { BusinessDrawer } from "./BusinessDrawer";
 import { BusinessHead, useBusiness } from "./BusinessHead";
-import { InvoiceStatus, KIND_WORDS, statusOf } from "./InvoiceStatus";
+import { InvoiceStatus, KIND_WORDS, posts, statusOf } from "./InvoiceStatus";
 import { NewInvoiceDrawer } from "./NewInvoiceDrawer";
 import { isNought } from "./openItems";
 import { SetUpCard } from "./parts";
@@ -34,8 +34,15 @@ export interface InvoicesSearch {
   state?: InvoiceState;
 }
 
-const KINDS: InvoiceKind[] = ["invoice", "credit_note", "bill", "supplier_credit", "voucher"];
-const STATES: InvoiceState[] = ["draft", "issued", "cancelled"];
+const KINDS: InvoiceKind[] = [
+  "invoice",
+  "credit_note",
+  "quote",
+  "bill",
+  "supplier_credit",
+  "voucher",
+];
+const STATES: InvoiceState[] = ["draft", "issued", "cancelled", "accepted", "declined"];
 
 export function readInvoicesSearch(search: Record<string, unknown>): InvoicesSearch {
   const read: InvoicesSearch = {};
@@ -83,13 +90,15 @@ export function PurchasesScreen() {
 }
 
 const SIDE_KINDS: Record<InvoiceSide, InvoiceKind[]> = {
-  sales: ["invoice", "credit_note"],
+  sales: ["invoice", "credit_note", "quote"],
   purchases: ["bill", "supplier_credit", "voucher"],
 };
 
 const PLURAL_KINDS: Record<InvoiceKind, MessageId> = {
   invoice: "invoices.kind.invoice",
   credit_note: "invoices.kind.credit_note",
+  quote: "invoices.kind.quote",
+  template: "invoices.kind.template",
   bill: "invoices.kind.bill",
   supplier_credit: "invoices.kind.supplier_credit",
   voucher: "invoices.kind.voucher",
@@ -123,7 +132,12 @@ function InvoiceList(props: {
   const view = list.data;
   const setUp = business.data?.setUp;
   const sales = side === "sales";
-  const newKinds: InvoiceKind[] = sales ? ["invoice"] : ["bill", "voucher"];
+  // The first is the primary action: a quote's, where only quotes are listed.
+  const newKinds: InvoiceKind[] = !sales
+    ? ["bill", "voucher"]
+    : search.kind === "quote"
+      ? ["quote", "invoice"]
+      : ["invoice", "quote"];
   return (
     <main className="main">
       <div className="page business-page">
@@ -161,7 +175,7 @@ function InvoiceList(props: {
           </p>
         ) : (
           <>
-            <Tiles view={view} />
+            <Tiles view={view} kind={search.kind} />
             <div className="control-strip">
               <div className="field invoices-search">
                 <label htmlFor="invoices-search">{t("invoices.search")}</label>
@@ -218,6 +232,13 @@ function InvoiceList(props: {
                     {t(sales ? "invoices.state.issued" : "invoices.state.entered")}
                   </option>
                   {sales && <option value="cancelled">{t("invoices.state.cancelled")}</option>}
+                  {/* Only a quote is answered. */}
+                  {sales && search.kind !== "invoice" && search.kind !== "credit_note" && (
+                    <>
+                      <option value="accepted">{t("invoices.state.accepted")}</option>
+                      <option value="declined">{t("invoices.state.declined")}</option>
+                    </>
+                  )}
                 </select>
               </div>
             </div>
@@ -238,6 +259,7 @@ function InvoiceList(props: {
               <InvoiceTable
                 invoices={view.invoices}
                 caption={t(sales ? "invoices.caption.sales" : "invoices.caption.purchases")}
+                quotes={search.kind === "quote"}
               />
             )}
           </>
@@ -271,9 +293,38 @@ function MoneyTile(props: {
   );
 }
 
-function Tiles(props: { view: InvoicesView }) {
+function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
   const t = useT();
   const { tiles, currency } = props.view;
+  if (props.kind === "quote") {
+    // Quotes ask for nothing to be paid: they lead with where they stand.
+    return (
+      <div className="tiles tiles-fit">
+        <MoneyTile
+          label={t("invoices.tile.waiting")}
+          amount={tiles.waiting}
+          currency={currency}
+          note={t("invoices.tile.waiting.count", { count: tiles.waitingCount })}
+        />
+        <MoneyTile
+          label={t("invoices.tile.toInvoice")}
+          amount={tiles.toInvoice}
+          currency={currency}
+          note={t("invoices.tile.toInvoice.count", { count: tiles.toInvoiceCount })}
+        />
+        <CountTile
+          label={t("invoices.tile.expired")}
+          count={tiles.expiredCount}
+          note={t("invoices.tile.expired.note")}
+        />
+        <CountTile
+          label={t("invoices.tile.drafts")}
+          count={tiles.drafts}
+          note={t("invoices.tile.drafts.note")}
+        />
+      </div>
+    );
+  }
   if (props.view.side === "sales") {
     return (
       <div className="tiles tiles-fit">
@@ -324,6 +375,8 @@ export function InvoiceTable(props: {
   caption: string;
   /** Leave out the column of who each is with, where every one is with the same contact. */
   oneContact?: boolean;
+  /** Every one is a quote: its date is the last day it holds, and nothing is open on it. */
+  quotes?: boolean;
 }) {
   const t = useT();
   const locale = readerLocale();
@@ -336,13 +389,15 @@ export function InvoiceTable(props: {
             <th scope="col">{t("invoices.column.number")}</th>
             <th scope="col">{t("invoices.column.date")}</th>
             {!props.oneContact && <th scope="col">{t("invoices.column.contact")}</th>}
-            <th scope="col">{t("invoices.column.due")}</th>
+            <th scope="col">{t(props.quotes ? "invoice.validUntil" : "invoices.column.due")}</th>
             <th scope="col" className="num">
               {t("invoices.column.total")}
             </th>
-            <th scope="col" className="num">
-              {t("invoices.column.open")}
-            </th>
+            {!props.quotes && (
+              <th scope="col" className="num">
+                {t("invoices.column.open")}
+              </th>
+            )}
             <th scope="col">{t("invoices.column.status")}</th>
           </tr>
         </thead>
@@ -377,12 +432,14 @@ export function InvoiceTable(props: {
               <td className="num">
                 <Figure amount={invoice.total} commodity={invoice.currency} />
               </td>
-              <td className="num">
-                {/* A draft is owed nothing until it is issued. */}
-                {invoice.state !== "draft" && (
-                  <Figure amount={invoice.open} commodity={invoice.currency} />
-                )}
-              </td>
+              {!props.quotes && (
+                <td className="num">
+                  {/* A draft is owed nothing until it is issued, and a quote never is. */}
+                  {invoice.state !== "draft" && posts(invoice.kind) && (
+                    <Figure amount={invoice.open} commodity={invoice.currency} />
+                  )}
+                </td>
+              )}
               <td>
                 <InvoiceStatus status={statusOf(invoice)} />
               </td>

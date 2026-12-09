@@ -260,6 +260,8 @@ fn draft(
         memo: String::new(),
         credits: None,
         lines,
+        job: String::new(),
+        costs: Vec::new(),
     }
 }
 

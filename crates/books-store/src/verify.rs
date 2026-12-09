@@ -473,8 +473,8 @@ impl Store {
 
         // Every issued document's kept figures add up, and the transaction it posted holds its
         // total in the account it posted to: a debit for an invoice and a supplier's credit, a
-        // credit for the rest. A voucher's company card takes part of its total elsewhere, so
-        // only its figures are checked.
+        // credit for the rest. A voucher's company card takes part of its total elsewhere, and a
+        // quote posts nothing, so only their figures are checked.
         let mut statement = conn.prepare(
             "SELECT i.number, i.kind, i.net + i.tax + i.rounding = i.total, i.total,
                     i.txn_id IS NOT NULL AND EXISTS (SELECT 1 FROM txn x WHERE x.id = i.txn_id),
@@ -497,7 +497,11 @@ impl Store {
             } else {
                 -1
             };
-            if !adds_up || !posted || (kind != "voucher" && held != sign * total) {
+            let unposted = kind == "quote";
+            if !adds_up
+                || (!unposted && !posted)
+                || (!unposted && kind != "voucher" && held != sign * total)
+            {
                 problems.push(Problem::DocumentFiguresDiffer { number });
             }
         }

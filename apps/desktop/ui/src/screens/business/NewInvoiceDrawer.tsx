@@ -16,6 +16,8 @@ export function roleOf(kind: InvoiceKind): ContactRole {
   switch (kind) {
     case "invoice":
     case "credit_note":
+    case "quote":
+    case "template":
       return "customer";
     case "voucher":
       return "employee";
@@ -73,7 +75,9 @@ function NewForm(props: { kind: InvoiceKind; onClose: () => void }) {
         buyerRef: "",
         notes: "",
         memo: "",
+        job: "",
         lines: [],
+        costs: [],
       });
       await queryClient.invalidateQueries({ queryKey: keys.book });
       if (outcome.result.type === "invoiceSaved") {

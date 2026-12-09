@@ -33,7 +33,9 @@ function tile(label: string): HTMLElement {
 describe("sales", () => {
   it("lead with what is owed and overdue, and list each document with its status", async () => {
     await openSales();
-    const table = within(await screen.findByRole("table", { name: "Invoices and credit notes" }));
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
     expect(within(tile("Owed to you")).getByText("$950.00")).toBeVisible();
     expect(within(tile("Overdue")).getByText("$100.00")).toBeVisible();
     expect(within(tile("Overdue")).getByText("On 1 invoice")).toBeVisible();

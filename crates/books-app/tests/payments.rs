@@ -272,6 +272,8 @@ fn draft(
         memo: String::new(),
         credits: None,
         lines,
+        job: String::new(),
+        costs: Vec::new(),
     }
 }
 
@@ -1938,6 +1940,7 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             kind: None,
             state: None,
             contact: None,
+            job: None,
             search: String::new(),
         })
         .unwrap()

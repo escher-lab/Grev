@@ -3098,6 +3098,31 @@ a.ranked-row:hover .ranked-name {
 .invoice-percent {
   min-inline-size: 5rem;
 }
+/* Choices keep their words whole: the table scrolls before a code or a name is cut. */
+.invoice-code {
+  min-inline-size: 7.5rem;
+}
+.invoice-contact-choice,
+.invoice-job-choice {
+  min-inline-size: 12rem;
+}
+/* Beside "Add a line", the costs waiting to be charged on. */
+.invoice-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+/* A cost's bill, with who sent it on the line below. */
+.costs-supplier {
+  display: block;
+}
+/* A job's facts stand apart from the sections under them, and its notes keep their lines. */
+.job-facts {
+  margin-block-end: var(--space-8);
+}
+.job-notes {
+  white-space: pre-line;
+}
 .invoice-card {
   inline-size: 1.25rem;
   block-size: 1.25rem;

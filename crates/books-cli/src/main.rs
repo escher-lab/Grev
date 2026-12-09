@@ -40,6 +40,7 @@ mod invest;
 mod invest_reports;
 mod investments;
 mod invoices;
+mod jobs;
 mod payments;
 mod printed;
 #[cfg(feature = "dev-server")]
@@ -1065,7 +1066,8 @@ enum Commands {
         #[arg(long, value_parser = invest::yes)]
         active: Option<bool>,
     },
-    /// Write an invoice or credit note, issue one, show one, mark one sent, or delete a draft.
+    /// Write an invoice or credit note, issue one, show one, mark one sent, delete a draft, or
+    /// make an invoice repeat.
     Invoice {
         dir: PathBuf,
         /// Write a new draft, from --to, --line and the rest.
@@ -1119,18 +1121,181 @@ enum Commands {
         /// How it went out, for --mark-sent.
         #[arg(long)]
         note: Option<String>,
+        /// The job it is for: its number or name.
+        #[arg(long)]
+        job: Option<String>,
+        /// With --new, add every cost waiting to be charged on to the customer.
+        #[arg(long)]
+        charge_costs: bool,
+        /// The markup on costs charged on, as a percentage, such as 15.
+        #[arg(long)]
+        markup: Option<String>,
+        /// Make an invoice repeat: with --new, the new one; or else the invoice, or repeating
+        /// invoice, with this number or id.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        repeat: Option<String>,
+        /// How often it repeats: daily, weekly, monthly or yearly. Monthly when left out.
+        #[arg(long)]
+        every: Option<String>,
+        /// Every how many days, weeks, months or years.
+        #[arg(long)]
+        interval: Option<u16>,
+        /// The first date one is made on, as YYYY-MM-DD; one period after the invoice's own
+        /// date when left out.
+        #[arg(long)]
+        starts: Option<String>,
+        /// It ends after this many in all.
+        #[arg(long)]
+        times: Option<u32>,
+        /// It ends with the last date on or before this one.
+        #[arg(long)]
+        until: Option<String>,
+        /// Leave each repeat as a draft to look over, rather than issuing it.
+        #[arg(long)]
+        draft_each: bool,
+        /// Make each repeat only when entered from the schedules, rather than when the book
+        /// opens.
+        #[arg(long)]
+        ask: bool,
     },
-    /// List invoices and credit notes; with --purchases, bills, supplier credits and vouchers.
+    /// Write a quote, issue one, show one, mark one sent, delete a draft, accept or decline
+    /// one, or make an invoice of an accepted one.
+    Quote {
+        dir: PathBuf,
+        /// Write a new draft, from --to, --line and the rest.
+        #[arg(long)]
+        new: bool,
+        /// The customer: a name or a number.
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        date: Option<String>,
+        /// The last day the quote holds.
+        #[arg(long)]
+        valid_until: Option<String>,
+        /// The currency's code, where it is not the contact's or the book's.
+        #[arg(long)]
+        currency: Option<String>,
+        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        #[arg(long = "line")]
+        lines: Vec<String>,
+        /// Words printed on it.
+        #[arg(long)]
+        notes: Option<String>,
+        /// The job it is for: its number or name.
+        #[arg(long)]
+        job: Option<String>,
+        /// Prices include tax.
+        #[arg(long)]
+        prices_include_tax: bool,
+        /// Show the quote with this number or id.
+        #[arg(long)]
+        show: Option<String>,
+        /// Delete the draft with this id.
+        #[arg(long)]
+        delete: Option<String>,
+        /// Issue it, giving it its number: with --new, the new draft at once; or else the
+        /// draft with this id.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        issue: Option<String>,
+        /// Record that the quote with this number went out some other way.
+        #[arg(long)]
+        mark_sent: Option<String>,
+        /// How it went out, for --mark-sent.
+        #[arg(long)]
+        note: Option<String>,
+        /// Record that the customer accepted the quote with this number.
+        #[arg(long)]
+        accept: Option<String>,
+        /// Record that the customer declined the quote with this number.
+        #[arg(long)]
+        decline: Option<String>,
+        /// Make a draft invoice of the accepted quote with this number.
+        #[arg(long)]
+        invoice: Option<String>,
+    },
+    /// Add, change, close, reopen, show or delete a job: a piece of work for a customer, or
+    /// with a supplier, that documents and their lines name.
+    Job {
+        dir: PathBuf,
+        /// Add a job with this name, for the contact given by --for.
+        #[arg(long)]
+        add: Option<String>,
+        /// Change the job with this number or name.
+        #[arg(long)]
+        edit: Option<String>,
+        /// Close the job with this number or name, so nothing new names it.
+        #[arg(long)]
+        close: Option<String>,
+        /// Open the closed job with this number or name again.
+        #[arg(long)]
+        reopen: Option<String>,
+        /// Show the job with this number or name: its documents, its costs waiting to be
+        /// charged on, and what it has earned less what it has cost.
+        #[arg(long)]
+        show: Option<String>,
+        /// Delete the job with this number or name, if nothing names it.
+        #[arg(long)]
+        delete: Option<String>,
+        /// The customer or supplier a new job is for: a name or a number.
+        #[arg(long = "for")]
+        contact: Option<String>,
+        /// Its new name, for --edit.
+        #[arg(long)]
+        name: Option<String>,
+        /// Its number; left out, the next the job series gives.
+        #[arg(long)]
+        number: Option<String>,
+        /// The customer's own reference for it.
+        #[arg(long)]
+        reference: Option<String>,
+        /// What it is charged at: a line for it typed with no price takes it.
+        #[arg(long)]
+        rate: Option<String>,
+        #[arg(long)]
+        notes: Option<String>,
+    },
+    /// List the jobs, with what each has earned less what it has cost.
+    Jobs {
+        dir: PathBuf,
+        /// Only one contact's: a name, a number or an id.
+        #[arg(long = "for")]
+        contact: Option<String>,
+        /// Closed jobs too.
+        #[arg(long)]
+        closed: bool,
+        /// Words to find in the number, the name, the reference or the contact's name.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// List the costs on bills and vouchers that wait to be charged on to customers.
+    Costs {
+        dir: PathBuf,
+        /// Only one customer's: a name, a number or an id.
+        #[arg(long = "for")]
+        contact: Option<String>,
+        /// Only one job's: its number or name.
+        #[arg(long)]
+        job: Option<String>,
+    },
+    /// List invoices, credit notes and quotes; with --purchases, bills, supplier credits and
+    /// vouchers.
     Invoices {
         dir: PathBuf,
         #[arg(long)]
         purchases: bool,
-        /// Only draft, issued (or entered) or cancelled documents.
+        /// Only one kind: invoice, credit-note, quote, bill, supplier-credit or voucher.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Only draft, issued (or entered), cancelled, accepted or declined documents.
         #[arg(long)]
         state: Option<String>,
-        /// Only those with one contact, by id.
+        /// Only those with one contact: a name, a number or an id.
         #[arg(long)]
         contact: Option<String>,
+        /// Only those for one job: its number or name.
+        #[arg(long)]
+        job: Option<String>,
         /// Words to find in the number, the contact's name or the notes.
         #[arg(long)]
         search: Option<String>,
@@ -1186,6 +1351,13 @@ enum Commands {
         /// Take the bill with this number back to a draft, while nothing is allocated to it.
         #[arg(long)]
         reopen: Option<String>,
+        /// The job each line is for, its number or name: the supplier's, or a customer's whose
+        /// cost it is.
+        #[arg(long)]
+        job: Option<String>,
+        /// The customer each line's cost is to be charged on to: a name or a number.
+        #[arg(long)]
+        charge_to: Option<String>,
     },
     /// Write an expense voucher, enter one, show one, reopen one, or delete a draft. A line
     /// ending `;card` was paid with the company card.
@@ -1233,6 +1405,12 @@ enum Commands {
         /// Take the voucher with this number back to a draft.
         #[arg(long)]
         reopen: Option<String>,
+        /// The job each line is for, its number or name: a customer's whose cost it is.
+        #[arg(long)]
+        job: Option<String>,
+        /// The customer each line's cost is to be charged on to: a name or a number.
+        #[arg(long)]
+        charge_to: Option<String>,
     },
     /// Write a credit note of an issued invoice, or a credit of an entered bill, with its lines.
     Credit {
@@ -2989,6 +3167,17 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             issue,
             mark_sent,
             note,
+            job,
+            charge_costs,
+            markup,
+            repeat,
+            every,
+            interval,
+            starts,
+            times,
+            until,
+            draft_each,
+            ask,
         } => invoices::document(
             dir,
             json,
@@ -3013,21 +3202,135 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 reopen: None,
                 note: note.as_deref(),
                 rate: rate.as_deref(),
+                job: job.as_deref(),
+                charge_to: None,
+                charge_costs: *charge_costs,
+                markup: markup.as_deref(),
+                repeat: repeat.as_deref().map(|invoice| invoices::RepeatArguments {
+                    invoice,
+                    every: every.as_deref(),
+                    interval: *interval,
+                    starts: starts.as_deref(),
+                    times: *times,
+                    until: until.as_deref(),
+                    draft_each: *draft_each,
+                    ask: *ask,
+                }),
             },
         )?,
+        Commands::Quote {
+            dir,
+            new,
+            to,
+            date,
+            valid_until,
+            currency,
+            lines,
+            notes,
+            job,
+            prices_include_tax,
+            show,
+            delete,
+            issue,
+            mark_sent,
+            note,
+            accept,
+            decline,
+            invoice,
+        } => {
+            let answer = [
+                (accept, jobs::QuoteAnswer::Accept),
+                (decline, jobs::QuoteAnswer::Decline),
+                (invoice, jobs::QuoteAnswer::Invoice),
+            ]
+            .into_iter()
+            .find_map(|(given, answer)| given.as_deref().map(|quote| (quote, answer)));
+            match answer {
+                Some((quote, answer)) => jobs::answer_quote(dir, json, quote, answer)?,
+                None => invoices::document(
+                    dir,
+                    json,
+                    books_app::api::InvoiceKind::Quote,
+                    &invoices::DocumentArguments {
+                        new: *new,
+                        contact: to.as_deref(),
+                        date: date.as_deref(),
+                        due: valid_until.as_deref(),
+                        currency: currency.as_deref(),
+                        prices_include_tax: *prices_include_tax,
+                        notes: notes.as_deref(),
+                        lines,
+                        post: issue.as_deref(),
+                        show: show.as_deref(),
+                        delete: delete.as_deref(),
+                        mark_sent: mark_sent.as_deref(),
+                        note: note.as_deref(),
+                        job: job.as_deref(),
+                        ..invoices::DocumentArguments::default()
+                    },
+                )?,
+            }
+        }
+        Commands::Job {
+            dir,
+            add,
+            edit,
+            close,
+            reopen,
+            show,
+            delete,
+            contact,
+            name,
+            number,
+            reference,
+            rate,
+            notes,
+        } => jobs::job(
+            dir,
+            json,
+            &jobs::JobArguments {
+                add: add.as_deref(),
+                edit: edit.as_deref(),
+                close: close.as_deref(),
+                reopen: reopen.as_deref(),
+                show: show.as_deref(),
+                delete: delete.as_deref(),
+                contact: contact.as_deref(),
+                name: name.as_deref(),
+                number: number.as_deref(),
+                reference: reference.as_deref(),
+                rate: rate.as_deref(),
+                notes: notes.as_deref(),
+            },
+        )?,
+        Commands::Jobs {
+            dir,
+            contact,
+            closed,
+            search,
+        } => jobs::jobs(dir, json, contact.as_deref(), *closed, search.as_deref())?,
+        Commands::Costs { dir, contact, job } => {
+            jobs::costs(dir, json, contact.as_deref(), job.as_deref())?;
+        }
         Commands::Invoices {
             dir,
             purchases,
+            kind,
             state,
             contact,
+            job,
             search,
         } => invoices::invoices(
             dir,
             json,
-            *purchases,
-            state.as_deref(),
-            contact.as_deref(),
-            search.as_deref(),
+            &invoices::ListArguments {
+                purchases: *purchases,
+                kind: kind.as_deref(),
+                state: state.as_deref(),
+                contact: contact.as_deref(),
+                job: job.as_deref(),
+                search: search.as_deref(),
+            },
         )?,
         Commands::Bill {
             dir,
@@ -3047,6 +3350,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             rate,
             enter,
             reopen,
+            job,
+            charge_to,
         } => invoices::document(
             dir,
             json,
@@ -3071,6 +3376,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 reopen: reopen.as_deref(),
                 note: None,
                 rate: rate.as_deref(),
+                job: job.as_deref(),
+                charge_to: charge_to.as_deref(),
+                ..invoices::DocumentArguments::default()
             },
         )?,
         Commands::Voucher {
@@ -3089,6 +3397,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             rate,
             enter,
             reopen,
+            job,
+            charge_to,
         } => invoices::document(
             dir,
             json,
@@ -3113,6 +3423,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 reopen: reopen.as_deref(),
                 note: None,
                 rate: rate.as_deref(),
+                job: job.as_deref(),
+                charge_to: charge_to.as_deref(),
+                ..invoices::DocumentArguments::default()
             },
         )?,
         Commands::Credit {
@@ -4245,6 +4558,13 @@ fn describe(command: &str) -> &str {
         "invoice.save_file" => "Save the file of",
         "template.set" => "Use the template",
         "template.built_in" => "Use the built-in template for",
+        "job.save" => "Save job",
+        "job.delete" => "Delete job",
+        "quote.issue" => "Issue quote",
+        "quote.accept" => "Accept quote",
+        "quote.decline" => "Decline quote",
+        "quote.convert" => "Make an invoice of quote",
+        "invoice.repeat" => "Repeat the invoice to",
         other => other,
     }
 }
@@ -4472,15 +4792,22 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::ScheduleCreated(_) => format!("Added the schedule `{detail}`.\n"),
         CommandResult::ScheduleEdited(_) => format!("Changed the schedule `{detail}`.\n"),
         CommandResult::ScheduleDeleted(_) => format!("Deleted the schedule `{detail}`.\n"),
-        CommandResult::ScheduledEntered(counted) => {
-            format!("Entered {} scheduled date(s).\n", counted.count)
+        CommandResult::ScheduledEntered(entered) => {
+            format!(
+                "Entered {} scheduled date(s).\n{}",
+                entered.count,
+                invoices_made(entered)
+            )
         }
         CommandResult::ScheduledSkipped(counted) => {
             format!("Skipped {} scheduled date(s).\n", counted.count)
         }
-        CommandResult::DueSchedulesEntered(counted) => match counted.count {
+        CommandResult::DueSchedulesEntered(entered) => match entered.count {
             0 => "Nothing that is entered without asking was due.\n".to_owned(),
-            count => format!("Entered {count} scheduled date(s) that were due.\n"),
+            count => format!(
+                "Entered {count} scheduled date(s) that were due.\n{}",
+                invoices_made(entered)
+            ),
         },
         CommandResult::BudgetCreated(_) => format!("Added the budget `{detail}`.\n"),
         CommandResult::BudgetEdited(_) => format!("Changed the budget `{detail}`.\n"),
@@ -4671,8 +4998,31 @@ fn render_outcome(outcome: &Outcome) -> String {
             "Took apart {} allocation(s) for `{detail}`.\n",
             counted.count
         ),
+        CommandResult::JobSaved(_) => unchanged_or(outcome, format!("Saved the job `{detail}`.\n")),
+        CommandResult::JobDeleted(_) => format!("Deleted the job `{detail}`.\n"),
+        CommandResult::QuoteIssued(_) => format!("Issued the quote `{detail}`.\n"),
+        CommandResult::QuoteAccepted(_) => format!("Recorded that `{detail}` was accepted.\n"),
+        CommandResult::QuoteDeclined(_) => format!("Recorded that `{detail}` was declined.\n"),
+        CommandResult::QuoteConverted(_) => {
+            format!("Made a draft invoice of the quote `{detail}`.\n")
+        }
+        CommandResult::InvoiceRepeated(_) => format!(
+            "The invoice to `{detail}` now repeats; the schedules list each date it is made on.\n"
+        ),
         CommandResult::NothingToUndo => "There is nothing to undo.\n".to_owned(),
         CommandResult::NothingToRedo => "There is nothing to redo.\n".to_owned(),
+    }
+}
+
+/// The invoices that entering scheduled dates made, in words.
+fn invoices_made(entered: &books_app::api::EnteredSchedules) -> String {
+    match (entered.invoices, entered.drafts) {
+        (0, 0) => String::new(),
+        (issued, 0) => format!("Issued {issued} repeating invoice(s).\n"),
+        (0, drafts) => format!("Drafted {drafts} repeating invoice(s) to look over and issue.\n"),
+        (issued, drafts) => format!(
+            "Issued {issued} repeating invoice(s), and drafted {drafts} to look over and issue.\n"
+        ),
     }
 }
 

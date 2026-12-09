@@ -96,6 +96,13 @@ export const keys = {
   paymentDraft: (request: string) => ["book", "paymentDraft", request] as const,
   /** A contact's page: what is open with them, their documents and their payments. */
   contactPage: (id: string) => ["book", "contactPage", id] as const,
+  /** Jobs: one contact's or everyone's, closed ones too or not, holding some words. */
+  jobs: (contact: string, closed: boolean, search: string) =>
+    ["book", "jobs", contact, closed, search] as const,
+  /** One job's page. */
+  job: (id: string) => ["book", "job", id] as const,
+  /** Costs waiting to be charged on: one customer's, in one currency. */
+  costs: (contact: string, currency: string) => ["book", "costs", contact, currency] as const,
   /** Payments of one side or both, one contact's or everyone's, holding some words. */
   payments: (side: string, contact: string, search: string) =>
     ["book", "payments", side, contact, search] as const,

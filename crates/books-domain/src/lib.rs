@@ -25,7 +25,7 @@ pub use error::ErrorCode;
 pub use id::{
     AccountId, AllocationId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId,
     CommodityId, CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, InvoiceId, InvoiceLineId,
-    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, LotChoiceId, PartyId, PriceId,
+    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, JobId, LotChoiceId, PartyId, PriceId,
     ReconciliationId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId,
     ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId, TaxCodePartId,
     TaxRateId, TaxRateValueId, TemplateId, TermsId, TransactionId,

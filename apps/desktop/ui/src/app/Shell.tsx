@@ -5,17 +5,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
-import type { ImportReport } from "../engine";
+import type { EnteredSchedules, ImportReport } from "../engine";
 import { readerLocale } from "../format/amount";
 import { today } from "../format/entry";
 import { useT } from "../i18n";
+import { invoiceWords } from "../screens/schedules/draft";
 import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
 import { UndoRedo } from "./UndoRedo";
 
 /**
  * When a book opens, the dates of schedules entered without asking that have fallen due are
- * entered, in one step, and said, with a way to undo them while that is still the latest.
+ * entered, in one step, and said, with a way to undo them while that is still the latest. A
+ * schedule that makes invoices issues each, or leaves it as a draft to look over.
  */
 function DueOnOpen() {
   const engine = useEngine();
@@ -26,7 +28,7 @@ function DueOnOpen() {
   const bookId = book.data?.id;
   const dueNow = book.data?.dueAutomatic ?? 0;
   const done = useRef<string | null>(null);
-  const [entered, setEntered] = useState(0);
+  const [entered, setEntered] = useState<EnteredSchedules | null>(null);
 
   // Once for each book opened, and only when its figures say something is due.
   useEffect(() => {
@@ -40,23 +42,28 @@ function DueOnOpen() {
     engine
       .dispatch({ type: "enterDueSchedules", today: today() })
       .then(async (outcome) => {
-        const count = "count" in outcome.result ? outcome.result.count : 0;
-        if (count > 0) {
+        const result = outcome.result;
+        if (result.type === "dueSchedulesEntered" && result.count > 0) {
           await queryClient.invalidateQueries({ queryKey: keys.book });
-          setEntered(count);
+          setEntered({ count: result.count, invoices: result.invoices, drafts: result.drafts });
         }
       })
       .catch(problems.report);
   }, [bookId, dueNow, engine, queryClient, problems.report]);
 
-  if (entered === 0) {
+  if (entered === null) {
     return null;
   }
   const latest = book.data?.undo.undo?.command === "schedule.enter_due";
+  const transactions = entered.count - entered.invoices - entered.drafts;
+  const words = [
+    ...(transactions > 0 ? [t("schedules.enteredOnOpen", { count: transactions })] : []),
+    ...invoiceWords(t, entered),
+  ];
   return (
     <div className="banner banner-positive shell-banner" role="status">
       <Icon name="repeat" />
-      <span>{t("schedules.enteredOnOpen", { count: entered })}</span>
+      <span>{words.join(". ")}</span>
       {latest && (
         <button
           type="button"
@@ -64,13 +71,13 @@ function DueOnOpen() {
           onClick={async () => {
             await engine.dispatch({ type: "undo" });
             await queryClient.invalidateQueries({ queryKey: keys.book });
-            setEntered(0);
+            setEntered(null);
           }}
         >
-          {t("schedules.undo", { count: entered })}
+          {t("schedules.undo", { count: entered.count })}
         </button>
       )}
-      <button type="button" className="btn btn-ghost" onClick={() => setEntered(0)}>
+      <button type="button" className="btn btn-ghost" onClick={() => setEntered(null)}>
         {t("schedules.close")}
       </button>
     </div>

@@ -2,31 +2,36 @@
   "format": 1,
   "language": "de",
   "name": "Deutsch",
-  "note": "The words Books prints on invoices, credit notes and expense claims written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording should be checked by someone who knows German invoicing before real use.",
+  "note": "The words Books prints on invoices, credit notes, quotes and expense claims written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording should be checked by someone who knows German invoicing before real use.",
   "titles": {
     "invoice": "Rechnung",
     "credit_note": "Rechnungskorrektur",
+    "quote": "Angebot",
     "voucher": "Auslagenabrechnung"
   },
   "drafts": {
     "invoice": "Rechnungsentwurf",
     "credit_note": "Entwurf einer Rechnungskorrektur",
+    "quote": "Angebotsentwurf",
     "voucher": "Entwurf einer Auslagenabrechnung"
   },
   "numbers": {
     "invoice": "Rechnungsnummer",
     "credit_note": "Belegnummer",
+    "quote": "Angebotsnummer",
     "voucher": "Belegnummer"
   },
   "dates": {
     "invoice": "Rechnungsdatum",
     "credit_note": "Datum",
+    "quote": "Angebotsdatum",
     "voucher": "Datum"
   },
   "words": {
     "draft": "Entwurf",
     "supply_date": "Leistungsdatum",
     "due_date": "Fällig am",
+    "valid_until": "Gültig bis",
     "customer_number": "Kundennummer",
     "employee_number": "Personalnummer",
     "order": "Ihre Bestellung",

@@ -52,6 +52,15 @@ export function BusinessHead(props: { actions?: ReactNode }) {
           {t("business.tab.contacts")}
         </Link>
         <Link
+          to="/business/jobs"
+          activeOptions={{ includeSearch: false }}
+          aria-current={
+            path === "/business/jobs" || path.startsWith("/business/job/") ? "page" : undefined
+          }
+        >
+          {t("business.tab.jobs")}
+        </Link>
+        <Link
           to="/business/tax"
           activeOptions={{ includeSearch: false }}
           aria-current={path === "/business/tax" ? "page" : undefined}

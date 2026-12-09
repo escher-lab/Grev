@@ -103,6 +103,10 @@ impl App {
             rate: None,
             created_at: now,
             issued_at: None,
+            job: None,
+            quote: None,
+            schedule: None,
+            repeat_issues: false,
         };
 
         // The e-invoice's lines where they come across exactly; otherwise one line, of the
@@ -148,6 +152,9 @@ impl App {
                     amount: net,
                     card: false,
                     receipt: None,
+                    job: None,
+                    charge_to: None,
+                    charges: None,
                 }]
             }
         };
@@ -232,6 +239,10 @@ impl App {
             rate: None,
             created_at: self.environment.now(),
             issued_at: None,
+            job: None,
+            quote: None,
+            schedule: None,
+            repeat_issues: false,
         };
         let tax = told.tax.map_or(0, |tax| tax.minor().abs());
         let Some(lines) = self.bill_lines(&einvoice, &probe, total.minor().abs(), tax, None)?
@@ -321,6 +332,9 @@ impl App {
                 amount,
                 card: false,
                 receipt: None,
+                job: None,
+                charge_to: None,
+                charges: None,
             });
         }
         let worked = self.work_out_document(bill, &lines)?;

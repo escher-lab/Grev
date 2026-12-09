@@ -477,6 +477,15 @@ pub enum AppError {
     },
     #[error("something is allocated to {number}, so it can no longer be reopened")]
     BillAllocated { number: String },
+    #[error(
+        "{} charges costs from this document on, so it can no longer be reopened",
+        charged_words(number, *draft)
+    )]
+    BillCharged {
+        /// The invoice that charges them: its number, or for a draft none.
+        number: String,
+        draft: bool,
+    },
     #[error("{number} holds this transaction, so it can only change through the document")]
     TransactionLocked { kind: String, number: String },
     #[error("{number} was entered from this document, or sent as it, so it stays with it")]
@@ -548,6 +557,51 @@ pub enum AppError {
         einvoice_name(format)
     )]
     EinvoiceReadBackDiffers { format: &'static str, field: String },
+
+    #[error("`{reference}` is not a job in this book")]
+    JobNotFound { reference: String },
+    #[error("a job needs a name")]
+    JobNameRequired,
+    #[error("another job already has the number {number}")]
+    JobNumberTaken { number: String },
+    #[error("the job {job} is closed, so nothing new can name it")]
+    JobClosed { job: String },
+    #[error("the job {job} is for another contact than {name}")]
+    JobContact { job: String, name: String },
+    #[error("{uses} documents and lines name the job {job}, so it can only be closed")]
+    JobInUse { job: String, uses: u64 },
+    #[error("{}", quote_words(number, state))]
+    QuoteNotOpen {
+        number: String,
+        /// Why not, as a code: draft, accepted, declined, sent or invoiced.
+        state: &'static str,
+    },
+    #[error("this cost is charged on by {}, so it stays as it is", charged_words(number, *draft))]
+    CostCharged {
+        /// The invoice that charges it: its number, or for a draft none.
+        number: String,
+        draft: bool,
+    },
+}
+
+/// The invoice that charges a cost on, for the English message.
+fn charged_words(number: &str, draft: bool) -> String {
+    if draft {
+        "a draft invoice".to_owned()
+    } else {
+        number.to_owned()
+    }
+}
+
+/// Why a quote cannot be dealt with that way, for the English message.
+fn quote_words(number: &str, state: &str) -> String {
+    match state {
+        "draft" => "the quote has not been sent yet".to_owned(),
+        "accepted" => format!("{number} has already been accepted"),
+        "declined" => format!("{number} has been declined"),
+        "sent" => format!("{number} has not been accepted"),
+        _ => format!("an invoice has already been made from {number}"),
+    }
 }
 
 /// An e-invoice format's name, for the English message.
@@ -632,6 +686,8 @@ fn line_words(why: &str) -> &'static str {
         "tax_side" => "its tax code is not offered on this side",
         "period" => "its period of service must end after it starts",
         "card" => "it was paid by company card, and the employee has no card account",
+        "charge" => "only a line of a bill or voucher can be charged on, to a customer",
+        "cost" => "the cost it charges on is not waiting to be charged on to this customer",
         _ => "it has a figure out of range",
     }
 }
@@ -818,6 +874,7 @@ impl ErrorCode for AppError {
             AppError::TaxNoRate { .. } => "tax.no_rate",
             AppError::TaxAccountRequired { .. } => "tax.account_required",
             AppError::BillAllocated { .. } => "bill.allocated",
+            AppError::BillCharged { .. } => "bill.charged",
             AppError::TransactionLocked { .. } => "transaction.locked",
             AppError::InvoiceDocumentKept { .. } => "invoice.document_kept",
             AppError::UndoSent { .. } => "undo.sent",
@@ -837,6 +894,14 @@ impl ErrorCode for AppError {
             AppError::EinvoiceMissing { .. } => "einvoice.missing",
             AppError::EinvoiceTaxCode { .. } => "einvoice.tax_code",
             AppError::EinvoiceReadBackDiffers { .. } => "einvoice.read_back_differs",
+            AppError::JobNotFound { .. } => "job.not_found",
+            AppError::JobNameRequired => "job.name_required",
+            AppError::JobNumberTaken { .. } => "job.number_taken",
+            AppError::JobClosed { .. } => "job.closed",
+            AppError::JobContact { .. } => "job.contact",
+            AppError::JobInUse { .. } => "job.in_use",
+            AppError::QuoteNotOpen { .. } => "quote.not_open",
+            AppError::CostCharged { .. } => "cost.charged",
             AppError::BusinessLogo { .. } => "business.logo_unreadable",
             AppError::BusinessAccountKind { .. } => "business.account_kind",
             AppError::BusinessLanguage { .. } => "business.language",
@@ -1179,6 +1244,21 @@ impl AppError {
             }
             AppError::Recurrence(RecurrenceError::MonthDay { day }) => {
                 vec![("day", day.to_string())]
+            }
+            AppError::JobNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::JobNumberTaken { number } => vec![("number", number.clone())],
+            AppError::CostCharged { number, draft } | AppError::BillCharged { number, draft } => {
+                vec![("number", number.clone()), ("draft", draft.to_string())]
+            }
+            AppError::JobClosed { job } => vec![("job", job.clone())],
+            AppError::JobContact { job, name } => {
+                vec![("job", job.clone()), ("name", name.clone())]
+            }
+            AppError::JobInUse { job, uses } => {
+                vec![("job", job.clone()), ("uses", uses.to_string())]
+            }
+            AppError::QuoteNotOpen { number, state } => {
+                vec![("number", number.clone()), ("state", (*state).to_owned())]
             }
             AppError::Recurrence(RecurrenceError::EndsBeforeStart { start, end }) => {
                 vec![("start", start.to_string()), ("end", end.to_string())]

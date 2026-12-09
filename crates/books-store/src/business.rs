@@ -917,12 +917,14 @@ impl Queries<'_> {
             .transpose()
     }
 
-    /// The numbers contacts already have for a role: `customer`, `supplier` or `employee`.
+    /// The numbers contacts already have for a role: `customer`, `supplier` or `employee`; or,
+    /// for `job`, the numbers jobs have.
     pub fn party_numbers(&self, role: &str) -> Result<Vec<String>, StoreError> {
         let column = match role {
             "customer" => "customer_number",
             "supplier" => "supplier_number",
             "employee" => "employee_number",
+            "job" => return self.job_numbers(),
             _ => return Ok(Vec::new()),
         };
         let sql = format!("SELECT {column} FROM party WHERE {column} IS NOT NULL");

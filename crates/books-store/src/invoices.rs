@@ -7,8 +7,8 @@
 
 use books_domain::{
     AccountId, AllocationId, CommodityId, Date, DocumentId, InvoiceId, InvoiceLineId,
-    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, PartyId, SeriesId, TaxCodeId, TaxRateId,
-    TermsId, TransactionId,
+    InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, JobId, PartyId, ScheduleId, SeriesId,
+    TaxCodeId, TaxRateId, TermsId, TransactionId,
 };
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
@@ -21,9 +21,9 @@ use crate::store::Writer;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InvoiceRow {
     pub id: InvoiceId,
-    /// invoice, credit_note, bill, supplier_credit or voucher.
+    /// invoice, credit_note, quote, template, bill, supplier_credit or voucher.
     pub kind: String,
-    /// draft, issued or cancelled.
+    /// draft, issued or cancelled; a quote's also accepted or declined.
     pub state: String,
     pub party: PartyId,
     pub date: Date,
@@ -54,6 +54,15 @@ pub struct InvoiceRow {
     pub rate: Option<(i64, i64)>,
     pub created_at: Timestamp,
     pub issued_at: Option<Timestamp>,
+    /// The job it is for.
+    pub job: Option<JobId>,
+    /// The quote an invoice was made from.
+    pub quote: Option<InvoiceId>,
+    /// A template's schedule.
+    pub schedule: Option<ScheduleId>,
+    /// For a template: whether the invoices it makes are issued at once, rather than left as
+    /// drafts.
+    pub repeat_issues: bool,
 }
 
 /// One line of a document.
@@ -77,6 +86,12 @@ pub struct InvoiceLineRow {
     pub amount: i64,
     pub card: bool,
     pub receipt: Option<DocumentId>,
+    /// The job it is for.
+    pub job: Option<JobId>,
+    /// A bill's or voucher's line to charge on: the customer it is to be charged on to.
+    pub charge_to: Option<PartyId>,
+    /// An invoice's line that charges a cost on: the bill's or voucher's line it charges.
+    pub charges: Option<InvoiceLineId>,
 }
 
 /// The tax one part of a code charged on an issued document.
@@ -140,7 +155,8 @@ pub struct Holder {
 const INVOICE_COLUMNS: &str = "id, kind, state, party_id, date, supply_date, due_date, currency_id,
      prices_include_tax, terms_id, account_id, txn_id, series_id, year, seq, number,
      their_number, order_ref, buyer_ref, notes, memo, credits_id, document_id, net, tax,
-     rounding, total, rate_num, rate_den, created_at, issued_at";
+     rounding, total, rate_num, rate_den, created_at, issued_at, job_id, quote_id, schedule_id,
+     repeat_issues";
 
 fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
     let id: String = row.get(0)?;
@@ -181,31 +197,19 @@ fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
         rate: rate_num.zip(rate_den),
         created_at: parse(&created_at, "time")?,
         issued_at: opt(row.get(30)?, "time")?,
+        job: opt(row.get(31)?, "job id")?,
+        quote: opt(row.get(32)?, "document id")?,
+        schedule: opt(row.get(33)?, "schedule id")?,
+        repeat_issues: row.get(34)?,
     })
 }
 
 const LINE_COLUMNS: &str = "id, position, description, quantity_num, quantity_den, price_num,
      price_den, unit, discount_num, discount_den, account_id, tax_code_id, period_from,
-     period_to, amount, card, receipt_id";
+     period_to, amount, card, receipt_id, job_id, charge_party_id, charges_line_id";
 
 fn read_line(row: &Row<'_>) -> Result<InvoiceLineRow, StoreError> {
-    let id: String = row.get(0)?;
-    Ok(InvoiceLineRow {
-        id: parse(&id, "line id")?,
-        position: row.get(1)?,
-        description: row.get(2)?,
-        quantity: (row.get(3)?, row.get(4)?),
-        price: (row.get(5)?, row.get(6)?),
-        unit: row.get(7)?,
-        discount: (row.get(8)?, row.get(9)?),
-        account: opt(row.get(10)?, "account id")?,
-        tax_code: opt(row.get(11)?, "tax code id")?,
-        period_from: opt(row.get(12)?, "date")?,
-        period_to: opt(row.get(13)?, "date")?,
-        amount: row.get(14)?,
-        card: row.get(15)?,
-        receipt: opt(row.get(16)?, "document id")?,
-    })
+    read_line_at(row, 0)
 }
 
 const TAX_COLUMNS: &str =
@@ -286,7 +290,8 @@ impl Writer<'_> {
         let sql = format!(
             "INSERT INTO invoice ({INVOICE_COLUMNS})
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)"
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
+                     ?33, ?34, ?35)"
         );
         self.conn
             .prepare_cached(&sql)?
@@ -362,7 +367,8 @@ impl Writer<'_> {
                                 quantity_den = ?6, price_num = ?7, price_den = ?8, unit = ?9,
                                 discount_num = ?10, discount_den = ?11, account_id = ?12,
                                 tax_code_id = ?13, period_from = ?14, period_to = ?15,
-                                amount = ?16, card = ?17, receipt_id = ?18
+                                amount = ?16, card = ?17, receipt_id = ?18, job_id = ?19,
+                                charge_party_id = ?20, charges_line_id = ?21
                           WHERE id = ?1 AND invoice_id = ?2",
                     )?
                     .execute(params_from_iter(values))?;
@@ -371,7 +377,7 @@ impl Writer<'_> {
                     .prepare_cached(&format!(
                         "INSERT INTO invoice_line (id, invoice_id, {})
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                                 ?15, ?16, ?17, ?18)",
+                                 ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                         LINE_COLUMNS.trim_start_matches("id, ")
                     ))?
                     .execute(params_from_iter(values))?;
@@ -534,6 +540,10 @@ fn invoice_params(row: &InvoiceRow) -> Vec<rusqlite::types::Value> {
         row.rate.map_or(Value::Null, |(_, den)| Value::Integer(den)),
         text(row.created_at.to_string()),
         optional(text_of(row.issued_at)),
+        optional(text_of(row.job)),
+        optional(text_of(row.quote)),
+        optional(text_of(row.schedule)),
+        Value::Integer(i64::from(row.repeat_issues)),
     ]
 }
 
@@ -559,6 +569,9 @@ fn line_params(invoice: &str, line: &InvoiceLineRow) -> Vec<rusqlite::types::Val
         Value::Integer(line.amount),
         Value::Integer(i64::from(line.card)),
         optional(text_of(line.receipt)),
+        optional(text_of(line.job)),
+        optional(text_of(line.charge_to)),
+        optional(text_of(line.charges)),
     ]
 }
 
@@ -599,10 +612,11 @@ impl Queries<'_> {
         self.collect_invoices(&sql, params_from_iter(kinds.iter()))
     }
 
-    /// How many documents of any kind are drafts.
+    /// How many documents of any kind are drafts. A template is never issued, so it is not
+    /// one waiting.
     pub fn draft_count(&self) -> Result<i64, StoreError> {
         Ok(self.conn.query_row(
-            "SELECT count(*) FROM invoice WHERE state = 'draft'",
+            "SELECT count(*) FROM invoice WHERE state = 'draft' AND kind <> 'template'",
             [],
             |row| row.get(0),
         )?)
@@ -779,6 +793,21 @@ impl Queries<'_> {
         Ok(found)
     }
 
+    /// The quotes a draft or issued invoice was made from: once one is, the quote is invoiced.
+    pub fn invoiced_quotes(&self) -> Result<std::collections::HashSet<InvoiceId>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT DISTINCT quote_id FROM invoice
+              WHERE quote_id IS NOT NULL AND state IN ('draft', 'issued')",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            found.insert(parse(&id, "quote id")?);
+        }
+        Ok(found)
+    }
+
     /// The document that holds a transaction: issued, entered or cancelled, not a draft.
     pub fn holder_of(&self, txn: TransactionId) -> Result<Option<Holder>, StoreError> {
         let found: Option<(String, String, String)> = self
@@ -888,15 +917,215 @@ impl Queries<'_> {
         Ok(found)
     }
 
-    /// The documents a contact names, and the transactions and documents with them.
+    /// The documents a contact names, the transactions and documents with them, its jobs, and
+    /// the costs to be charged on to it.
     pub fn invoice_uses_of_party(&self, party: PartyId) -> Result<u64, StoreError> {
         let count: i64 = self.conn.query_row(
             "SELECT (SELECT COUNT(*) FROM invoice WHERE party_id = ?1)
                   + (SELECT COUNT(*) FROM txn WHERE party_id = ?1)
-                  + (SELECT COUNT(*) FROM document WHERE party_id = ?1)",
+                  + (SELECT COUNT(*) FROM document WHERE party_id = ?1)
+                  + (SELECT COUNT(*) FROM job WHERE party_id = ?1)
+                  + (SELECT COUNT(*) FROM invoice_line WHERE charge_party_id = ?1)",
             [party.to_string()],
             |row| row.get(0),
         )?;
         Ok(count.unsigned_abs())
     }
+}
+
+/// A line of a bill or voucher waiting to be charged on, with the document it is on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CostRow {
+    pub bill: InvoiceRow,
+    pub line: InvoiceLineRow,
+}
+
+/// One line of a document that is for a job, with what the job's figures need of its
+/// document. A line is for its own job, or else for its document's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct JobLineRow {
+    pub job: JobId,
+    pub invoice: InvoiceId,
+    pub kind: String,
+    pub state: String,
+    pub currency: CommodityId,
+    pub prices_include_tax: bool,
+    pub line: InvoiceLineId,
+    /// Its place among its document's lines, from nought.
+    pub position: i64,
+    pub amount: i64,
+}
+
+/// A line counts as charging its cost while its invoice is a draft or issued: deleting the
+/// draft, or cancelling the invoice, frees the cost again.
+const LIVE_CHARGE: &str = "SELECT 1 FROM invoice_line c JOIN invoice i ON i.id = c.invoice_id
+     WHERE c.charges_line_id = l.id AND i.kind = 'invoice' AND i.state IN ('draft', 'issued')";
+
+impl Queries<'_> {
+    /// The lines of entered bills and vouchers waiting to be charged on, to one customer or to
+    /// any, oldest first: none charged by a draft or an issued invoice.
+    pub fn costs_to_charge(&self, party: Option<PartyId>) -> Result<Vec<CostRow>, StoreError> {
+        let line_columns: Vec<String> = LINE_COLUMNS
+            .split(',')
+            .map(|column| format!("l.{}", column.trim()))
+            .collect();
+        let sql = format!(
+            "SELECT l.invoice_id, {} FROM invoice_line l JOIN invoice b ON b.id = l.invoice_id
+              WHERE l.charge_party_id IS NOT NULL
+                AND (?1 IS NULL OR l.charge_party_id = ?1)
+                AND b.kind IN ('bill', 'voucher') AND b.state = 'issued'
+                AND NOT EXISTS ({LIVE_CHARGE})
+              ORDER BY b.date, b.number, l.position, l.id",
+            line_columns.join(", ")
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query(params![text_of(party)])?;
+        let mut found: Vec<(InvoiceId, InvoiceLineRow)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let invoice: String = row.get(0)?;
+            let line = read_line_at(row, 1)?;
+            found.push((parse(&invoice, "document id")?, line));
+        }
+        drop(rows);
+        let mut costs = Vec::with_capacity(found.len());
+        for (invoice, line) in found {
+            let bill = self
+                .invoice(invoice)?
+                .ok_or_else(|| not_found("document", invoice))?;
+            costs.push(CostRow { bill, line });
+        }
+        Ok(costs)
+    }
+
+    /// The draft or issued invoice whose line charges a cost on, if one does.
+    pub fn charged_by(&self, line: InvoiceLineId) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE kind = 'invoice' AND state IN ('draft', 'issued')
+                AND id IN (SELECT invoice_id FROM invoice_line WHERE charges_line_id = ?1)
+              ORDER BY date, id LIMIT 1"
+        );
+        Ok(self
+            .collect_invoices(&sql, params![line.to_string()])?
+            .pop())
+    }
+
+    /// The draft or issued invoices whose lines charge on the costs of one bill or voucher.
+    pub fn charging_lines_of(&self, bill: InvoiceId) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE kind = 'invoice' AND state IN ('draft', 'issued')
+                AND id IN (SELECT c.invoice_id FROM invoice_line c
+                            JOIN invoice_line l ON l.id = c.charges_line_id
+                           WHERE l.invoice_id = ?1)
+              ORDER BY date, id"
+        );
+        self.collect_invoices(&sql, params![bill.to_string()])
+    }
+
+    /// One line of any document, with the document it is on.
+    pub fn invoice_line(
+        &self,
+        id: InvoiceLineId,
+    ) -> Result<Option<(InvoiceId, InvoiceLineRow)>, StoreError> {
+        let sql = format!("SELECT invoice_id, {LINE_COLUMNS} FROM invoice_line WHERE id = ?1");
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query([id.to_string()])?;
+        match rows.next()? {
+            Some(row) => {
+                let invoice: String = row.get(0)?;
+                Ok(Some((
+                    parse(&invoice, "document id")?,
+                    read_line_at(row, 1)?,
+                )))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// The template a schedule makes invoices from, if it is one that does.
+    pub fn template_of_schedule(
+        &self,
+        schedule: ScheduleId,
+    ) -> Result<Option<InvoiceRow>, StoreError> {
+        let sql = format!("SELECT {INVOICE_COLUMNS} FROM invoice WHERE schedule_id = ?1");
+        Ok(self
+            .collect_invoices(&sql, params![schedule.to_string()])?
+            .pop())
+    }
+
+    /// The invoices made from a quote, oldest first.
+    pub fn invoices_from_quote(&self, quote: InvoiceId) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql =
+            format!("SELECT {INVOICE_COLUMNS} FROM invoice WHERE quote_id = ?1 ORDER BY date, id");
+        self.collect_invoices(&sql, params![quote.to_string()])
+    }
+
+    /// The documents a job names, itself or on any of their lines, newest first.
+    pub fn invoices_of_job(&self, job: JobId) -> Result<Vec<InvoiceRow>, StoreError> {
+        let sql = format!(
+            "SELECT {INVOICE_COLUMNS} FROM invoice
+              WHERE job_id = ?1
+                 OR id IN (SELECT invoice_id FROM invoice_line WHERE job_id = ?1)
+              ORDER BY date DESC, number DESC, id"
+        );
+        self.collect_invoices(&sql, params![job.to_string()])
+    }
+
+    /// Every line that is for a job, its own or its document's, on documents of every kind
+    /// and state, or of one job only, with what its document says that the job's figures need.
+    pub fn job_lines(&self, job: Option<JobId>) -> Result<Vec<JobLineRow>, StoreError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT coalesce(l.job_id, i.job_id), i.id, i.kind, i.state, i.currency_id,
+                    i.prices_include_tax, l.id, l.amount, l.position
+               FROM invoice_line l JOIN invoice i ON i.id = l.invoice_id
+              WHERE coalesce(l.job_id, i.job_id) IS NOT NULL
+                AND (?1 IS NULL OR coalesce(l.job_id, i.job_id) = ?1)
+              ORDER BY i.date, i.id, l.position",
+        )?;
+        let mut rows = statement.query(params![text_of(job)])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let job: String = row.get(0)?;
+            let invoice: String = row.get(1)?;
+            let currency: String = row.get(4)?;
+            let line: String = row.get(6)?;
+            found.push(JobLineRow {
+                job: parse(&job, "job id")?,
+                invoice: parse(&invoice, "document id")?,
+                kind: row.get(2)?,
+                state: row.get(3)?,
+                currency: parse(&currency, "commodity id")?,
+                prices_include_tax: row.get(5)?,
+                line: parse(&line, "line id")?,
+                amount: row.get(7)?,
+                position: row.get(8)?,
+            });
+        }
+        Ok(found)
+    }
+}
+
+/// A line read from columns that start at `at`, in [`LINE_COLUMNS`] order.
+fn read_line_at(row: &Row<'_>, at: usize) -> Result<InvoiceLineRow, StoreError> {
+    let id: String = row.get(at)?;
+    Ok(InvoiceLineRow {
+        id: parse(&id, "line id")?,
+        position: row.get(at + 1)?,
+        description: row.get(at + 2)?,
+        quantity: (row.get(at + 3)?, row.get(at + 4)?),
+        price: (row.get(at + 5)?, row.get(at + 6)?),
+        unit: row.get(at + 7)?,
+        discount: (row.get(at + 8)?, row.get(at + 9)?),
+        account: opt(row.get(at + 10)?, "account id")?,
+        tax_code: opt(row.get(at + 11)?, "tax code id")?,
+        period_from: opt(row.get(at + 12)?, "date")?,
+        period_to: opt(row.get(at + 13)?, "date")?,
+        amount: row.get(at + 14)?,
+        card: row.get(at + 15)?,
+        receipt: opt(row.get(at + 16)?, "document id")?,
+        job: opt(row.get(at + 17)?, "job id")?,
+        charge_to: opt(row.get(at + 18)?, "contact id")?,
+        charges: opt(row.get(at + 19)?, "line id")?,
+    })
 }

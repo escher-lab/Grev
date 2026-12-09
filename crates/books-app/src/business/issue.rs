@@ -9,9 +9,9 @@
 
 use books_business::{Pattern, share_out};
 use books_domain::{
-    AccountId, AllocationId, Amount, CommodityId, InvoiceId, InvoiceLineId, InvoiceSentId,
-    InvoiceSnapshotId, InvoiceTaxId, Price, ReconcileState, Rounding, Split, SplitId, Transaction,
-    TransactionId,
+    AccountId, AllocationId, Amount, CommodityId, Date, InvoiceId, InvoiceLineId, InvoiceSentId,
+    InvoiceSnapshotId, InvoiceTaxId, Price, ReconcileState, Rounding, SeriesId, Split, SplitId,
+    Transaction, TransactionId,
 };
 use books_store::{
     AllocationRow, BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::einvoice::profile_of;
-use super::invoices::{has_role, kind_of, money, state_of};
+use super::invoices::{Worked, has_role, kind_of, money, state_of};
 use crate::accounts::AccountIndex;
 use crate::actions::{parse_date, validate};
 use crate::api::{
@@ -47,6 +47,41 @@ pub(crate) struct IssuePlan {
     pub(crate) rate: Option<Price>,
     /// The link to the document a bill was entered from.
     pub(crate) link: Option<books_domain::DocumentLinkId>,
+}
+
+/// A number given in a change set not yet written, so that the next one given in it follows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Taken {
+    pub(crate) series: SeriesId,
+    pub(crate) year: i32,
+    pub(crate) seq: i64,
+}
+
+impl Taken {
+    /// The number a planned document takes, where it has one.
+    pub(crate) fn of(invoice: &InvoiceRow) -> Option<Taken> {
+        match (invoice.series, invoice.year, invoice.seq) {
+            (Some(series), Some(year), Some(seq)) => Some(Taken { series, year, seq }),
+            _ => None,
+        }
+    }
+}
+
+/// The number a document takes: its series, year and place, the number as written, and the
+/// latest of its series and year where that is dated after it.
+pub(crate) struct Numbered {
+    pub(crate) series: SeriesId,
+    pub(crate) year: i32,
+    pub(crate) seq: i64,
+    pub(crate) number: String,
+    pub(crate) dated_before: Option<InvoiceRow>,
+}
+
+/// Everything issuing a quote will write: it posts nothing.
+pub(crate) struct QuotePlan {
+    pub(crate) invoice: InvoiceRow,
+    pub(crate) taxes: Vec<InvoiceTaxRow>,
+    pub(crate) snapshot: InvoiceSnapshotRow,
 }
 
 /// Who one side of a document was, as it is kept with the document. What was added after the
@@ -229,6 +264,17 @@ impl App {
         now: Timestamp,
         given: Option<&PartyRow>,
     ) -> Result<IssuePlan, AppError> {
+        self.plan_issue_taking(invoice, lines, typed_rate, now, given, &[])
+    }
+
+    /// What issuing anything needs first: the business set up, a line, and a contact with the
+    /// document's role.
+    fn issue_basics(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        given: Option<&PartyRow>,
+    ) -> Result<(BusinessRow, PartyRow), AppError> {
         let kind = kind_of(invoice)?;
         let read = self.store.read();
         let business = read.business()?.ok_or(AppError::BusinessNotSetUp)?;
@@ -249,16 +295,17 @@ impl App {
                 role: kind.role(),
             });
         }
-        let index = AccountIndex::load(read)?;
-        let currency = index.commodity(invoice.currency)?.clone();
-        for (place, line) in lines.iter().enumerate() {
-            if line.account.is_none() {
-                return Err(AppError::InvoiceLine {
-                    line: line_number(place),
-                    why: "account",
-                });
-            }
-        }
+        Ok((business, party))
+    }
+
+    /// A document's figures for issuing: every tax code with a rate on its tax point, and
+    /// offered on its side.
+    fn issue_figures(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+    ) -> Result<Worked, AppError> {
+        let kind = kind_of(invoice)?;
         let worked = self.work_out_document(invoice, lines)?;
         if let Some((code, date)) = worked.missing {
             return Err(AppError::TaxNoRate {
@@ -280,6 +327,85 @@ impl App {
                 });
             }
         }
+        Ok(worked)
+    }
+
+    /// The next number of a kind of document, on its date: one more than the highest its
+    /// series has given that year, or than any given in the change set being planned, or the
+    /// series' first.
+    pub(crate) fn next_number(
+        &self,
+        series_kind: &str,
+        date: Date,
+        taken: &[Taken],
+    ) -> Result<Numbered, AppError> {
+        let read = self.store.read();
+        let series = read
+            .active_series(series_kind)?
+            .ok_or_else(|| AppError::SeriesNotFound {
+                reference: series_kind.to_owned(),
+            })?;
+        let pattern = Pattern::parse(&series.pattern)?;
+        let year = if series.yearly {
+            i32::from(date.year())
+        } else {
+            0
+        };
+        let latest = read.latest_in_series(series.id, year)?;
+        let first = series.first.max(1);
+        let highest = latest
+            .as_ref()
+            .and_then(|latest| latest.seq)
+            .into_iter()
+            .chain(
+                taken
+                    .iter()
+                    .filter(|given| given.series == series.id && given.year == year)
+                    .map(|given| given.seq),
+            )
+            .max();
+        let seq = highest.map_or(first, |highest| (highest + 1).max(first));
+        let number = pattern.format(date.year(), u64::try_from(seq).unwrap_or(u64::MAX));
+        Ok(Numbered {
+            series: series.id,
+            year,
+            seq,
+            number,
+            dated_before: latest.filter(|latest| latest.date > date),
+        })
+    }
+
+    /// As [`App::plan_issue_with`], after other documents planned in the same change set have
+    /// taken numbers.
+    pub(crate) fn plan_issue_taking(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        typed_rate: Option<&str>,
+        now: Timestamp,
+        given: Option<&PartyRow>,
+        taken: &[Taken],
+    ) -> Result<IssuePlan, AppError> {
+        let kind = kind_of(invoice)?;
+        if !kind.posts() {
+            return Err(AppError::InvoiceKindWrong {
+                wanted: "an invoice, credit note, bill or voucher",
+                kind: kind.code(),
+            });
+        }
+        let (business, party) = self.issue_basics(invoice, lines, given)?;
+        let read = self.store.read();
+        let index = AccountIndex::load(read)?;
+        let currency = index.commodity(invoice.currency)?.clone();
+        for (place, line) in lines.iter().enumerate() {
+            if line.account.is_none() {
+                return Err(AppError::InvoiceLine {
+                    line: line_number(place),
+                    why: "account",
+                });
+            }
+        }
+        let worked = self.issue_figures(invoice, lines)?;
 
         // What it credits, and the account its total goes to: a credit's is what it credits'.
         let credited = match invoice.credits {
@@ -322,34 +448,20 @@ impl App {
 
         // Its number: kept, for a bill taken back to a draft and entered again; otherwise one
         // more than the highest its series has given this year, or the series' first.
-        let series_kind = kind.series();
         let (series, year, seq, number, dated_before) =
             match (invoice.series, invoice.year, invoice.seq) {
                 (Some(series), Some(year), Some(seq)) => {
                     (series, year, seq, invoice.number.clone(), None)
                 }
                 _ => {
-                    let series = read.active_series(series_kind)?.ok_or_else(|| {
-                        AppError::SeriesNotFound {
-                            reference: series_kind.to_owned(),
-                        }
-                    })?;
-                    let pattern = Pattern::parse(&series.pattern)?;
-                    let year = if series.yearly {
-                        i32::from(invoice.date.year())
-                    } else {
-                        0
-                    };
-                    let latest = read.latest_in_series(series.id, year)?;
-                    let first = series.first.max(1);
-                    let seq = latest
-                        .as_ref()
-                        .and_then(|latest| latest.seq)
-                        .map_or(first, |highest| (highest + 1).max(first));
-                    let number =
-                        pattern.format(invoice.date.year(), u64::try_from(seq).unwrap_or(u64::MAX));
-                    let dated_before = latest.filter(|latest| latest.date > invoice.date);
-                    (series.id, year, seq, number, dated_before)
+                    let numbered = self.next_number(kind.series(), invoice.date, taken)?;
+                    (
+                        numbered.series,
+                        numbered.year,
+                        numbered.seq,
+                        numbered.number,
+                        numbered.dated_before,
+                    )
                 }
             };
         let due = self.due_of(invoice)?;
@@ -626,29 +738,7 @@ impl App {
             _ => None,
         };
 
-        let (seller, buyer) = match kind.side() {
-            InvoiceSide::Sales => (
-                SideSnapshot::of_business(&business),
-                SideSnapshot::of_party(&party, kind.role(), &business),
-            ),
-            InvoiceSide::Purchases => (
-                SideSnapshot::of_party(&party, kind.role(), &business),
-                SideSnapshot::of_business(&business),
-            ),
-        };
-        let json = |side: &SideSnapshot| {
-            serde_json::to_string(side).map_err(|error| {
-                AppError::Store(StoreError::Corrupt {
-                    what: format!("a document's snapshot could not be written: {error}"),
-                })
-            })
-        };
-        let snapshot = InvoiceSnapshotRow {
-            id: InvoiceSnapshotId::from_uuid(self.environment.new_uuid()),
-            invoice: invoice.id,
-            seller: json(&seller)?,
-            buyer: json(&buyer)?,
-        };
+        let snapshot = self.snapshot_of(invoice, &business, &party)?;
         let issued = InvoiceRow {
             state: InvoiceState::Issued.code().to_owned(),
             account: Some(owed),
@@ -694,6 +784,12 @@ impl App {
     fn post_document(&mut self, request: &IssueInvoice, sales: bool) -> Result<Done, AppError> {
         let invoice = self.find_invoice(&request.id)?;
         let kind = kind_of(&invoice)?;
+        // A quote issued is sent, and posts nothing.
+        if sales && kind == InvoiceKind::Quote {
+            return self.issue_quote(&InvoiceRef {
+                id: invoice.id.to_string(),
+            });
+        }
         if (kind.side() == InvoiceSide::Sales) != sales {
             return Err(if sales {
                 AppError::InvoiceKindWrong {
@@ -769,6 +865,10 @@ impl App {
             .into_iter()
             .map(|line| InvoiceLineRow {
                 id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                // Cancelling the invoice frees the costs it charged on; its credit note charges
+                // none.
+                charges: None,
+                charge_to: None,
                 ..line
             })
             .collect();
@@ -794,6 +894,9 @@ impl App {
             document: None,
             created_at: now,
             issued_at: None,
+            quote: None,
+            schedule: None,
+            repeat_issues: false,
             ..invoice.clone()
         };
         let plan = self.plan_issue(&credit, &lines, None, now)?;
@@ -840,6 +943,13 @@ impl App {
         if self.store.read().allocated_to(txn, account)? != 0 {
             return Err(AppError::BillAllocated {
                 number: invoice.number.clone(),
+            });
+        }
+        // A cost an invoice charges on stays as it was charged.
+        if let Some(charging) = self.store.read().charging_lines_of(invoice.id)?.first() {
+            return Err(AppError::BillCharged {
+                number: charging.number.clone(),
+                draft: state_of(charging)? == InvoiceState::Draft,
             });
         }
         // Entering kept the due date its terms gave; a draft lets its terms say again, and keeps
@@ -911,6 +1021,93 @@ impl App {
         ))
     }
 
+    /// Works out everything issuing a quote would write: its number, its figures and tax as
+    /// they are on its tax point, and both sides as they are today. It posts nothing.
+    pub(crate) fn plan_quote(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        now: Timestamp,
+    ) -> Result<QuotePlan, AppError> {
+        let kind = kind_of(invoice)?;
+        let (business, party) = self.issue_basics(invoice, lines, None)?;
+        let worked = self.issue_figures(invoice, lines)?;
+        let numbered = self.next_number(kind.series(), invoice.date, &[])?;
+        let figures = &worked.figures;
+        let mut taxes = Vec::with_capacity(figures.taxes.len() + worked.assessed.len());
+        // Tax the buyer works out is kept as they will owe it, once, as an invoice keeps it.
+        for part in figures
+            .taxes
+            .iter()
+            .filter(|part| !worked.taxed.codes[part.code].self_assessed)
+            .chain(&worked.assessed)
+        {
+            let code = &worked.taxed.codes[part.code];
+            let (rate, _) = &worked.taxed.parts[part.code][part.part];
+            taxes.push(InvoiceTaxRow {
+                id: InvoiceTaxId::from_uuid(self.environment.new_uuid()),
+                position: i64::try_from(taxes.len()).unwrap_or(i64::MAX),
+                tax_code: code.id,
+                tax_rate: rate.id,
+                rate: (part.rate.numerator(), part.rate.denominator()),
+                base: part.base,
+                amount: part.amount,
+                account: None,
+            });
+        }
+        let snapshot = self.snapshot_of(invoice, &business, &party)?;
+        Ok(QuotePlan {
+            invoice: InvoiceRow {
+                state: InvoiceState::Issued.code().to_owned(),
+                series: Some(numbered.series),
+                year: Some(numbered.year),
+                seq: Some(numbered.seq),
+                number: numbered.number,
+                net: figures.net,
+                tax: figures.tax,
+                rounding: figures.rounding,
+                total: figures.total,
+                issued_at: Some(now),
+                ..invoice.clone()
+            },
+            taxes,
+            snapshot,
+        })
+    }
+
+    /// Both sides of a document as they are today, to keep with it.
+    fn snapshot_of(
+        &self,
+        invoice: &InvoiceRow,
+        business: &BusinessRow,
+        party: &PartyRow,
+    ) -> Result<InvoiceSnapshotRow, AppError> {
+        let kind = kind_of(invoice)?;
+        let (seller, buyer) = match kind.side() {
+            InvoiceSide::Sales => (
+                SideSnapshot::of_business(business),
+                SideSnapshot::of_party(party, kind.role(), business),
+            ),
+            InvoiceSide::Purchases => (
+                SideSnapshot::of_party(party, kind.role(), business),
+                SideSnapshot::of_business(business),
+            ),
+        };
+        let json = |side: &SideSnapshot| {
+            serde_json::to_string(side).map_err(|error| {
+                AppError::Store(StoreError::Corrupt {
+                    what: format!("a document's snapshot could not be written: {error}"),
+                })
+            })
+        };
+        Ok(InvoiceSnapshotRow {
+            id: InvoiceSnapshotId::from_uuid(self.environment.new_uuid()),
+            invoice: invoice.id,
+            seller: json(&seller)?,
+            buyer: json(&buyer)?,
+        })
+    }
+
     /// What issuing or entering a draft would do: the number it would take and the transaction
     /// it would post, or what stops it.
     pub fn invoice_preview(&self, request: &IssueInvoice) -> Result<IssuePreview, AppError> {
@@ -942,6 +1139,18 @@ impl App {
                 number: invoice.number.clone(),
             };
             return Ok(blank(Some(error.report())));
+        }
+        // A quote takes a number and posts nothing.
+        if kind == InvoiceKind::Quote {
+            return Ok(match self.plan_quote(&invoice, &lines, now) {
+                Ok(plan) => IssuePreview {
+                    number: plan.invoice.number.clone(),
+                    due_date: plan.invoice.due_date.map(|until| until.to_string()),
+                    total: money(plan.invoice.total, currency.scale),
+                    ..blank(None)
+                },
+                Err(error) => blank(Some(error.report())),
+            });
         }
         let plan = match self.plan_issue(&invoice, &lines, request.rate.as_deref(), now) {
             Ok(plan) => plan,

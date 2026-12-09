@@ -3,7 +3,7 @@
 // this" on a transaction opens one made from it.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { Figure } from "../../components/Figure";
@@ -18,6 +18,7 @@ import {
   draftFromSchedule,
   draftFromTransaction,
   emptyDraft,
+  invoiceWords,
   type ScheduleDraft,
 } from "./draft";
 import { ScheduleDrawer } from "./ScheduleDrawer";
@@ -72,6 +73,14 @@ export function SchedulesScreen() {
   }
 
   const counted = (outcome: Outcome) => ("count" in outcome.result ? outcome.result.count : 0);
+  /** The dates entered, then any invoices they issued or left as drafts. */
+  const enteredWords = (outcome: Outcome) => {
+    const result = outcome.result;
+    return [
+      t("schedules.entered", { count: counted(outcome) }),
+      ...(result.type === "scheduledEntered" ? invoiceWords(t, result) : []),
+    ].join(". ");
+  };
   const view = schedules.data;
   const byId = new Map((view?.schedules ?? []).map((schedule) => [schedule.id, schedule]));
   const keyOf = (due: DueDate) => `${due.scheduleId}|${due.date}`;
@@ -103,7 +112,7 @@ export function SchedulesScreen() {
           };
         }),
       },
-      (outcome) => t("schedules.entered", { count: counted(outcome) }),
+      enteredWords,
     ).then((done) => {
       if (done) {
         setAmounts({});
@@ -229,7 +238,9 @@ export function SchedulesScreen() {
                                 </span>
                               )}
                             </td>
-                            <td>{accountsOf(t, schedule)}</td>
+                            <td>
+                              <WhatItMakes t={t} schedule={schedule} />
+                            </td>
                             <td className="num">
                               {isSimple(schedule) ? (
                                 <input
@@ -318,7 +329,9 @@ export function SchedulesScreen() {
                     {view.schedules.map((schedule) => (
                       <tr key={schedule.id} className="table-row-h">
                         <td>{schedule.description}</td>
-                        <td>{accountsOf(t, schedule)}</td>
+                        <td>
+                          <WhatItMakes t={t} schedule={schedule} />
+                        </td>
                         <td className="num">
                           <Figure amount={schedule.amount} commodity={schedule.currency} />
                         </td>
@@ -342,17 +355,34 @@ export function SchedulesScreen() {
                         </td>
                         <td>
                           <div className="row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-icon"
-                              aria-label={t("schedules.edit", {
-                                description: schedule.description,
-                              })}
-                              title={t("schedules.edit", { description: schedule.description })}
-                              onClick={() => setEditing(draftFromSchedule(schedule, locale))}
-                            >
-                              <Icon name="edit" />
-                            </button>
+                            {schedule.invoice ? (
+                              // An invoice schedule is changed on its template's own page.
+                              <Link
+                                to="/business/invoice/$id"
+                                params={{ id: schedule.invoice.template }}
+                                className="btn btn-icon"
+                                aria-label={t("schedules.openTemplate", {
+                                  description: schedule.description,
+                                })}
+                                title={t("schedules.openTemplate", {
+                                  description: schedule.description,
+                                })}
+                              >
+                                <Icon name="edit" />
+                              </Link>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-icon"
+                                aria-label={t("schedules.edit", {
+                                  description: schedule.description,
+                                })}
+                                title={t("schedules.edit", { description: schedule.description })}
+                                onClick={() => setEditing(draftFromSchedule(schedule, locale))}
+                              >
+                                <Icon name="edit" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -396,6 +426,24 @@ function State({ t, schedule }: { t: Translate; schedule: ScheduleView }) {
       {t("schedules.state.off")}
     </span>
   );
+}
+
+/** Where a schedule's money comes from and goes; or for one that makes invoices, whom they
+ * are to, and whether each is issued or left as a draft. */
+function WhatItMakes({ t, schedule }: { t: Translate; schedule: ScheduleView }) {
+  if (schedule.invoice) {
+    return (
+      <>
+        <Link to="/business/invoice/$id" params={{ id: schedule.invoice.template }}>
+          {t("schedules.invoice", { name: schedule.invoice.contactName })}
+        </Link>
+        <span className="muted schedule-name">
+          {t(schedule.invoice.issues ? "schedules.invoice.issues" : "schedules.invoice.drafts")}
+        </span>
+      </>
+    );
+  }
+  return <>{accountsOf(t, schedule)}</>;
 }
 
 /** Whether a schedule moves one amount from one account to another. */

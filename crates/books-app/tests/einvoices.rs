@@ -251,6 +251,8 @@ fn draft(contact: &str, lines: Vec<InvoiceLineInput>) -> SaveInvoice {
         memo: String::new(),
         credits: None,
         lines,
+        job: String::new(),
+        costs: Vec::new(),
     }
 }
 

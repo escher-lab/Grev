@@ -21,6 +21,8 @@ import type {
   ContactsQuery,
   ContactsView,
   ContactView,
+  CostsQuery,
+  CostsView,
   CurrencyChoice,
   DocumentHistoryView,
   DocumentOriginalView,
@@ -56,6 +58,9 @@ import type {
   InvoicesView,
   IssueInvoice,
   IssuePreview,
+  JobPage,
+  JobsQuery,
+  JobsView,
   KeepingView,
   LooseOriginalsView,
   LotsQuery,
@@ -530,6 +535,24 @@ export class Engine {
   /** A contact with what is open with them, their documents and their payments. */
   async contactPage(id: string): Promise<ContactPageView> {
     return answerOf(await this.#transport.query({ type: "contactPage", id }), "contactPage");
+  }
+
+  /** Jobs: one contact's or everyone's, open or all, holding some words. */
+  async jobs(request: JobsQuery): Promise<JobsView> {
+    return answerOf(await this.#transport.query({ type: "jobs", ...request }), "jobs");
+  }
+
+  /** One job, with its documents, its costs waiting and what it earned less what it cost. */
+  async job(id: string): Promise<JobPage> {
+    return answerOf(await this.#transport.query({ type: "job", id }), "job");
+  }
+
+  /** Costs on bills and vouchers waiting to be charged on to a customer. */
+  async costsToCharge(request: CostsQuery): Promise<CostsView> {
+    return answerOf(
+      await this.#transport.query({ type: "costsToCharge", ...request }),
+      "costsToCharge",
+    );
   }
 
   /** Payments received and made, each with what it settled. */

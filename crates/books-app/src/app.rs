@@ -172,6 +172,18 @@ pub mod commands {
     pub const PAYMENT_EDIT: &str = "payment.edit";
     pub const ALLOCATION_SET: &str = "allocation.set";
     pub const ALLOCATION_RELEASE: &str = "allocation.release";
+    /// The detail of each is the job's name.
+    pub const JOB_SAVE: &str = "job.save";
+    pub const JOB_DELETE: &str = "job.delete";
+    /// The detail of each is the quote's number and its contact's name.
+    pub const QUOTE_ISSUE: &str = "quote.issue";
+    pub const QUOTE_ACCEPT: &str = "quote.accept";
+    pub const QUOTE_DECLINE: &str = "quote.decline";
+    /// A draft invoice made from an accepted quote; the detail is the quote's number and its
+    /// contact's name.
+    pub const QUOTE_CONVERT: &str = "quote.convert";
+    /// An invoice made to repeat, or how it repeats changed; the detail is its contact's name.
+    pub const INVOICE_REPEAT: &str = "invoice.repeat";
 
     /// The actions that record something going out of the building. Undoing one asks first,
     /// since the number has been seen.
@@ -517,6 +529,13 @@ impl App {
             Command::EditPayment(request) => self.edit_payment(*request)?,
             Command::Allocate(request) => self.allocate(request)?,
             Command::Unallocate(request) => self.unallocate(&request)?,
+            Command::SaveJob(request) => self.save_job(request)?,
+            Command::DeleteJob(request) => self.delete_job(&request)?,
+            Command::IssueQuote(request) => self.issue_quote(&request)?,
+            Command::AcceptQuote(request) => self.answer_quote(&request, true)?,
+            Command::DeclineQuote(request) => self.answer_quote(&request, false)?,
+            Command::QuoteToInvoice(request) => self.quote_to_invoice(&request)?,
+            Command::RepeatInvoice(request) => self.repeat_invoice(&request)?,
             Command::Undo => self.undo()?,
             Command::UndoConfirmed => self.undo_confirmed()?,
             Command::Redo => self.redo()?,
@@ -647,6 +666,9 @@ impl App {
                 Answer::ContactPage(Box::new(self.contact_page_view(&request)?))
             }
             Query::Payments(request) => Answer::Payments(self.payments_view(&request)?),
+            Query::Jobs(request) => Answer::Jobs(self.jobs_view(&request)?),
+            Query::Job(request) => Answer::Job(Box::new(self.job_view(&request)?)),
+            Query::CostsToCharge(request) => Answer::CostsToCharge(self.costs_view(&request)?),
         })
     }
 

@@ -1,7 +1,7 @@
-// Issuing an invoice or credit note, or entering a bill or voucher: what it will do, shown
-// before it is done. The number it will take, its date and due date, the transaction it will
-// post, and anything that would stop it, so that no number goes to a document that cannot be
-// posted.
+// Issuing an invoice, credit note or quote, or entering a bill or voucher: what it will do,
+// shown before it is done. The number it will take, its date and due date, the transaction it
+// will post, and anything that would stop it, so that no number goes to a document that cannot
+// be posted. A quote posts nothing, so only its number, dates and total are shown.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -51,7 +51,8 @@ function IssueForm(props: {
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const view = preview.data;
-  const title = t(props.sales ? "issue.title" : "issue.title.enter");
+  const quote = view?.kind === "quote";
+  const title = t(quote ? "issue.title.quote" : props.sales ? "issue.title" : "issue.title.enter");
 
   async function go() {
     if (!view) {
@@ -100,7 +101,7 @@ function IssueForm(props: {
               <dd>{formatDate(view.date, locale)}</dd>
               {view.dueDate && (
                 <>
-                  <dt>{t("invoice.dueDate")}</dt>
+                  <dt>{t(quote ? "invoice.validUntil" : "invoice.dueDate")}</dt>
                   <dd>{formatDate(view.dueDate, locale)}</dd>
                 </>
               )}
@@ -126,48 +127,52 @@ function IssueForm(props: {
                 </span>
               </div>
             )}
-            <h3>{t("issue.posting")}</h3>
-            <div className="table-scroll">
-              <table className="table">
-                <caption className="sr-only">{t("issue.posting")}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{t("issue.posting.account")}</th>
-                    <th scope="col" className="num">
-                      {t("issue.posting.debit")}
-                    </th>
-                    <th scope="col" className="num">
-                      {t("issue.posting.credit")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {view.posting.map((line, index) => {
-                    const credit = line.value.startsWith("-");
-                    const amount = credit ? line.value.slice(1) : line.value;
-                    return (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: the posting's lines keep their order.
-                      <tr key={index}>
-                        <td>{line.account.path}</td>
-                        <td className="num">
-                          {!credit && <Figure amount={amount} commodity={view.currency} />}
-                        </td>
-                        <td className="num">
-                          {credit && <Figure amount={amount} commodity={view.currency} />}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {!quote && <h3>{t("issue.posting")}</h3>}
+            {!quote && (
+              <div className="table-scroll">
+                <table className="table">
+                  <caption className="sr-only">{t("issue.posting")}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("issue.posting.account")}</th>
+                      <th scope="col" className="num">
+                        {t("issue.posting.debit")}
+                      </th>
+                      <th scope="col" className="num">
+                        {t("issue.posting.credit")}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.posting.map((line, index) => {
+                      const credit = line.value.startsWith("-");
+                      const amount = credit ? line.value.slice(1) : line.value;
+                      return (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: the posting's lines keep their order.
+                        <tr key={index}>
+                          <td>{line.account.path}</td>
+                          <td className="num">
+                            {!credit && <Figure amount={amount} commodity={view.currency} />}
+                          </td>
+                          <td className="num">
+                            {credit && <Figure amount={amount} commodity={view.currency} />}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <p className="field-hint">
               {t(
                 !props.sales
                   ? "issue.hint.enter"
-                  : view.kind === "credit_note"
-                    ? "issue.hint.credit"
-                    : "issue.hint",
+                  : quote
+                    ? "issue.hint.quote"
+                    : view.kind === "credit_note"
+                      ? "issue.hint.credit"
+                      : "issue.hint",
               )}
             </p>
           </>

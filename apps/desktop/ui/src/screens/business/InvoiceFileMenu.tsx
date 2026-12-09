@@ -1,6 +1,6 @@
-// Saving a business document as a file. The file of an issued invoice or credit note is the copy
-// that goes to the customer: the book keeps it as the one sent, and undo asks before taking that
-// back. A draft's file, marked as a draft, and an expense claim's are only saved. An issued
+// Saving a business document as a file. The file of an issued invoice, credit note or quote is the
+// copy that goes to the customer: the book keeps it as the one sent, and undo asks before taking
+// that back. A draft's file, marked as a draft, and an expense claim's are only saved. An issued
 // invoice or credit note can also be saved as an e-invoice, Factur-X or XRechnung, and the format
 // the contact takes comes first. The engine makes the file; the desktop app asks where to save
 // it, and a browser downloads it.
@@ -19,7 +19,7 @@ const FORMATS: readonly InvoiceFormat[] = ["pdf", "factur_x", "xrechnung"];
 /** The formats a document can be saved as, the one its contact takes first. Only an issued
  * invoice or credit note is an e-invoice. */
 export function formatsFor(view: InvoicePage): InvoiceFormat[] {
-  if (view.state === "draft" || !issuedKind(view.kind)) {
+  if (view.state === "draft" || (view.kind !== "invoice" && view.kind !== "credit_note")) {
     return ["pdf"];
   }
   const preferred = FORMATS.find((format) => format === view.documentFormat) ?? "pdf";
@@ -27,9 +27,10 @@ export function formatsFor(view: InvoicePage): InvoiceFormat[] {
 }
 
 /** Whether the business prints a kind of document: what it issues, and its expense claims. A
- * supplier's bill or credit is their paper, not the business's. */
+ * supplier's bill or credit is their paper, not the business's, and a repeating invoice's
+ * template is printed only as each invoice it makes. */
 export function printable(kind: InvoiceKind): boolean {
-  return kind === "invoice" || kind === "credit_note" || kind === "voucher";
+  return kind === "invoice" || kind === "credit_note" || kind === "quote" || kind === "voucher";
 }
 
 export function InvoiceFileMenu(props: {

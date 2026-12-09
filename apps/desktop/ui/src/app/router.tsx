@@ -21,6 +21,8 @@ import {
   readInvoicesSearch,
   SalesScreen,
 } from "../screens/business/InvoicesScreen";
+import { JobScreen } from "../screens/business/JobScreen";
+import { JobsScreen, readJobsSearch } from "../screens/business/JobsScreen";
 import { PaymentsScreen, readPaymentsSearch } from "../screens/business/PaymentsScreen";
 import { SettingsScreen } from "../screens/business/SettingsScreen";
 import { readTaxSearch, TaxScreen } from "../screens/business/TaxScreen";
@@ -283,6 +285,19 @@ const businessContactRoute = createRoute({
   path: "/business/contact/$id",
   component: ContactScreen,
 });
+/** Jobs: the work done for each customer, with what it earned less what it cost. */
+const businessJobsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/jobs",
+  validateSearch: readJobsSearch,
+  component: JobsScreen,
+});
+/** One job: its documents, its costs waiting to be charged on, and its figures. */
+const businessJobRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/business/job/$id",
+  component: JobScreen,
+});
 /** One business document: a draft written line by line, or one issued, as it stands. */
 const businessInvoiceRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -329,6 +344,8 @@ const routeTree = rootRoute.addChildren([
   businessPaymentsRoute,
   businessContactsRoute,
   businessContactRoute,
+  businessJobsRoute,
+  businessJobRoute,
   businessInvoiceRoute,
   businessTaxRoute,
   businessSettingsRoute,

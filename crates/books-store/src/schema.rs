@@ -28,6 +28,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (15, include_str!("migrations/0015_contacts.sql")),
     (16, include_str!("migrations/0016_documents.sql")),
     (17, include_str!("migrations/0017_templates.sql")),
+    (18, include_str!("migrations/0018_jobs.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -35,7 +36,8 @@ pub const SCHEMA_VERSION: i32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
 /// The tables whose rows make up the book, parents before children. Every write to one of
 /// them is recorded in the change history. A transaction names the contact it is with, so the
-/// contacts, and what they name, come before the ledger.
+/// contacts, and what they name, come before the ledger; a job belongs to its contact, and
+/// documents name jobs, so jobs sit between the two.
 pub const TRACKED_TABLES: &[&str] = &[
     "commodity",
     "book",
@@ -47,6 +49,7 @@ pub const TRACKED_TABLES: &[&str] = &[
     "terms",
     "series",
     "party",
+    "job",
     "txn",
     "split",
     "csv_layout",
@@ -245,6 +248,8 @@ fn subject_sql(table: &str, row: &str) -> String {
             format!("'invoice:' || {row}.invoice_id")
         }
         "allocation" => format!("'party:' || {row}.party_id"),
+        // A job is its contact's, as its allocations are.
+        "job" => format!("'party:' || {row}.party_id"),
         // A book's own template is known by what it sets, before and after it is replaced.
         "template" => format!("'template:' || {row}.kind"),
         _ => "NULL".to_owned(),
@@ -265,7 +270,7 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// series numbers one kind of thing. A document stays the kind it was made as, and its lines,
 /// tax, snapshot and sends are its own for life; a snapshot never changes. An allocation pairs
 /// the same two items of one contact in one account for life. A book's own template sets one
-/// kind of document for life.
+/// kind of document for life. A job is for one contact for life.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -312,6 +317,7 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("allocation", "debit_txn_id"),
     ("allocation", "credit_txn_id"),
     ("template", "kind"),
+    ("job", "party_id"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

@@ -216,6 +216,10 @@ typed_id!(
     /// Identifies a book's own template for one kind of printed document.
     TemplateId
 );
+typed_id!(
+    /// Identifies a job: a piece of work for a customer, or with a supplier.
+    JobId
+);
 
 #[cfg(test)]
 mod tests {

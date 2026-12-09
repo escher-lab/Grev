@@ -59,11 +59,11 @@ impl SeriesKind {
         })
     }
 
-    /// Whether the series numbers contacts, rather than documents.
+    /// Whether the series numbers contacts or jobs, rather than documents.
     const fn numbers_contacts(self) -> bool {
         matches!(
             self,
-            SeriesKind::Customer | SeriesKind::Supplier | SeriesKind::Employee
+            SeriesKind::Customer | SeriesKind::Supplier | SeriesKind::Employee | SeriesKind::Job
         )
     }
 }

@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, bills and payments are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, and payments are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -47,7 +47,10 @@ line as the payment of what a customer owes; and what is open can be aged. Invoi
 and expense claims are set as PDFs, in English or German, with the business's logo, and the copy
 sent is kept with the book. Invoices and credit notes can also be sent as e-invoices, Factur-X or
 XRechnung, which the official validators pass, and a supplier's e-invoice is entered as a bill
-line by line.
+line by line. Jobs gather a customer's documents and costs, with what each earned less what it
+cost, and a bill's cost can be charged on to the customer, at cost or with a markup. Quotes are
+issued, accepted or declined, and made into invoices, and an invoice can repeat, issued or left
+as a draft on each of its schedule's dates.
 
 ## How it is built
 
@@ -828,6 +831,43 @@ checked otherwise. Entering it records the payment with what it settles. A line 
 receivable or payable account without a contact asks for one, and "Record as a payment" opens the
 drawer with the line's date, amount and account.
 
+**Jobs.** A job is a piece of work for a customer, or with a supplier: its name, a number from
+the job series unless one is typed, the customer's own reference, a rate and notes. A document
+can name a job of its contact's, and each line can name one of its own; a line for a job typed
+with no price takes the job's rate. A credit note is for the job of the invoice it credits. The
+Jobs tab lists the jobs with what each has earned less what it has cost, before tax: its invoices
+less its credit notes, and the lines of bills and vouchers that name it, in the book's currency,
+saying how many documents in other currencies are left out. A job's page leads with those
+figures and the costs it has waiting to be charged on, then lists its documents, and "New invoice
+for this job" starts a draft for it. A closed job keeps everything that names it but takes
+nothing new; one that nothing names can be deleted.
+
+**Costs charged on.** A bill's or voucher's line can be charged on to a customer, and name one of
+their jobs. It then waits as a cost to charge on, and a draft invoice to that customer, in the
+same currency, offers "Add costs to charge on": each cost chosen becomes a line at what it cost,
+or with a markup, posted to the business's account for costs charged on, or else the customer's
+income account, or else the account the cost itself was posted to, and taxed as the customer
+is. The line names the cost it charges, so no cost is charged twice: deleting the draft, or
+taking the line off it, frees the cost again, and a bill whose cost an invoice charges on cannot
+be taken back to a draft.
+
+**Quotes.** A quote is written as an invoice is, with the last day it holds, and numbered from a
+series of its own when issued. It posts nothing and asks for nothing to be paid. It can be saved
+as a PDF and marked as sent, then marked as accepted or declined; once its day has passed it shows
+as expired, and can still be accepted if the customer agrees. "Make an invoice" copies an accepted
+quote into a draft invoice that names it, and makes another only once that one is deleted or
+cancelled. The Sales tab can list quotes alone, led by what waits for an answer, what has been
+accepted and not yet invoiced, and how many have expired.
+
+**Repeating invoices.** "Repeat" on an issued invoice copies it into a repeating invoice, the
+template each new one is made from, and sets its schedule as other schedules are set: from when,
+how often and until when. On each date the schedule issues an invoice from the template, or
+leaves one as a draft to look over, in the same step that moves the schedule on, so that Undo
+takes both back. One set to be made without asking is made when the book opens, which says so,
+with a way to undo it; others wait on the Schedules screen, which lists repeating invoices beside
+the other schedules and opens each one's template. A template's lines are changed on its own
+page, and each invoice takes them as they are on its date.
+
 **Elsewhere.** A receivable or payable account's register says who each row is with and what is
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
@@ -1348,6 +1388,18 @@ cargo run -p books-cli -- invoice-file ./my-book INV-2027-0004 --format xrechnun
 cargo run -p books-cli -- template ./my-book --save-built-in ./invoice-template.typ
 cargo run -p books-cli -- template ./my-book --use ./invoice-template.typ
 cargo run -p books-cli -- template ./my-book --built-in
+cargo run -p books-cli -- job ./my-book --add "Shop fit-out" --for "Harbor Lane Bakery" --reference BK-77 --rate 85
+cargo run -p books-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4502 --line "Shelving;2;60;Expenses:Materials;" --job J-0001 --charge-to "Harbor Lane Bakery" --enter
+cargo run -p books-cli -- costs ./my-book --for "Harbor Lane Bakery"
+cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --job J-0001 --line "Fitting;6;;Income:Services;SEA" --charge-costs --markup 10
+cargo run -p books-cli -- jobs ./my-book
+cargo run -p books-cli -- job ./my-book --show J-0001
+cargo run -p books-cli -- quote ./my-book --new --to "Harbor Lane Bakery" --valid-until 2027-02-05 --line "Shop sign;1;500;Income:Services;SEA" --issue
+cargo run -p books-cli -- quote ./my-book --accept Q-2027-0001
+cargo run -p books-cli -- quote ./my-book --invoice Q-2027-0001
+cargo run -p books-cli -- invoices ./my-book --kind quote
+cargo run -p books-cli -- invoice ./my-book --repeat INV-2027-0001 --every monthly --draft-each
+cargo run -p books-cli -- job ./my-book --close J-0001
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
@@ -1393,6 +1445,21 @@ each is kept and recorded as a PDF is, and anything its format needs that is mis
 set with; `--save` writes it to a file, `--save-built-in` writes the one Books comes with, `--use`
 sets documents with a Typst file once it has set a made-up invoice, and `--built-in` goes back.
 `business --logo` takes a PNG, JPEG, GIF or WebP picture for the head of each document.
+
+`job` takes `--add` a name `--for` a customer or supplier, or `--edit`, `--close`, `--reopen`,
+`--show` or `--delete` a job by its number or name, with `--number`, `--name`, `--reference`,
+`--rate` and `--notes`; `jobs` lists the jobs with their figures, `--for` one contact, and
+`--closed` ones too. `bill` and `voucher` take `--job` and `--charge-to`, which every line they
+are given takes, and `costs` lists what waits to be charged on, `--for` one customer or `--job`
+one job.
+`invoice --job` names the job a document is for, and `--charge-costs` adds every cost waiting
+for the customer to a new invoice, with `--markup` a percentage on each. `quote` writes, issues,
+shows, marks as sent and deletes quotes as `invoice` does invoices, with `--valid-until` for the
+last day one holds; `--accept`, `--decline` and `--invoice` take a quote's number. `invoice
+--repeat` makes an invoice repeat, or changes how a repeating invoice does: `--every` daily,
+weekly, monthly or yearly, `--interval`, from `--starts`, for `--times` or `--until` a date, each
+issued unless `--draft-each`, and made when the book opens unless `--ask`. `invoices --kind`
+lists one kind, quotes among them, and `--job` one job's documents.
 
 ### Notes
 

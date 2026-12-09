@@ -210,7 +210,11 @@ impl OpenBook {
     pub(crate) fn kind_of(&self, part: &RolePart) -> OpenItemKind {
         if let Some((_, kind)) = self.document_of(part.txn) {
             return match kind {
-                InvoiceKind::Invoice => OpenItemKind::Invoice,
+                // A quote and a template post nothing, so never hold an item; were one to,
+                // it would read as the invoice it stands for.
+                InvoiceKind::Invoice | InvoiceKind::Quote | InvoiceKind::Template => {
+                    OpenItemKind::Invoice
+                }
                 InvoiceKind::CreditNote => OpenItemKind::CreditNote,
                 InvoiceKind::Bill => OpenItemKind::Bill,
                 InvoiceKind::SupplierCredit => OpenItemKind::SupplierCredit,
@@ -728,8 +732,13 @@ impl App {
         let mut documents = Vec::new();
         for invoice in read.invoices_of_party(party.id)? {
             let kind = kind_of(&invoice)?;
+            // A template is listed with its schedule, not among the documents.
+            if kind == InvoiceKind::Template {
+                continue;
+            }
             let state = state_of(&invoice)?;
             let open = match (state, invoice.txn, invoice.account) {
+                (_, _, _) if !kind.posts() => 0,
                 (InvoiceState::Draft, _, _) => invoice.total.abs(),
                 (_, Some(txn), Some(account)) => {
                     book.open.get(&(txn, account)).copied().unwrap_or(0).abs()
@@ -737,10 +746,17 @@ impl App {
                 _ => 0,
             };
             let due = self.due_of(&invoice)?;
-            let owed = kind.credits().is_none();
-            let late = owed && state == InvoiceState::Issued && open > 0 && due < today;
+            // A quote is never owed, nor counted in sales: it expires after its date instead.
+            let posts = kind.posts();
+            let owed = kind.credits().is_none() && posts;
+            let late = if posts {
+                owed && state == InvoiceState::Issued && open > 0 && due < today
+            } else {
+                state == InvoiceState::Issued && invoice.due_date.is_some_and(|until| until < today)
+            };
             let held = index.commodity(invoice.currency)?;
-            if state != InvoiceState::Draft
+            if posts
+                && state != InvoiceState::Draft
                 && invoice.currency == currency.id
                 && invoice.date >= year.from
                 && invoice.date <= year.to
@@ -762,7 +778,11 @@ impl App {
                 number: invoice.number.clone(),
                 their_number: invoice.their_number.clone(),
                 date: invoice.date.to_string(),
-                due_date: (owed && state != InvoiceState::Draft).then(|| due.to_string()),
+                due_date: if posts {
+                    (owed && state != InvoiceState::Draft).then(|| due.to_string())
+                } else {
+                    invoice.due_date.map(|until| until.to_string())
+                },
                 contact: invoice.party.to_string(),
                 contact_name: party.name.clone(),
                 currency: CommodityView::from(held),

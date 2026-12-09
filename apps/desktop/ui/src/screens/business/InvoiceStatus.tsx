@@ -1,5 +1,6 @@
 // Where a business document stands, as an icon and a word, never by colour alone: a draft,
-// issued or entered, sent, overdue, settled or cancelled.
+// issued or entered, sent, overdue, settled or cancelled; for a quote, accepted, declined or
+// expired; and for a template, repeating.
 
 import { Icon, type IconName } from "../../components/Icon";
 import type { InvoiceKind, InvoiceState } from "../../engine";
@@ -12,11 +13,20 @@ export type DocumentStatus =
   | "sent"
   | "overdue"
   | "settled"
-  | "cancelled";
+  | "cancelled"
+  | "accepted"
+  | "declined"
+  | "expired"
+  | "repeating";
 
 /** Whether the business issues a kind of document, rather than enters it. */
 export function issuedKind(kind: InvoiceKind): boolean {
-  return kind === "invoice" || kind === "credit_note";
+  return kind === "invoice" || kind === "credit_note" || kind === "quote" || kind === "template";
+}
+
+/** Whether issuing or entering a kind posts to the books: a quote and a template never do. */
+export function posts(kind: InvoiceKind): boolean {
+  return kind !== "quote" && kind !== "template";
 }
 
 /** What a document's state, what is open on it and its due date make it. */
@@ -27,8 +37,18 @@ export function statusOf(document: {
   sent: boolean;
   open: string;
 }): DocumentStatus {
+  if (document.kind === "template") {
+    return "repeating";
+  }
   if (document.state === "draft") {
     return "draft";
+  }
+  if (document.kind === "quote") {
+    // A quote asks for nothing: it is answered, or runs out after the date it is good until.
+    if (document.state === "accepted" || document.state === "declined") {
+      return document.state;
+    }
+    return document.overdue ? "expired" : document.sent ? "sent" : "issued";
   }
   if (document.state === "cancelled") {
     return "cancelled";
@@ -53,6 +73,14 @@ const LOOKS: Record<DocumentStatus, { icon: IconName; word: MessageId; tone: str
   overdue: { icon: "warning", word: "invoice.status.overdue", tone: "status status-warning" },
   settled: { icon: "checkCircle", word: "invoice.status.settled", tone: "status status-positive" },
   cancelled: { icon: "close", word: "invoice.status.cancelled", tone: "status" },
+  accepted: {
+    icon: "checkCircle",
+    word: "invoice.status.accepted",
+    tone: "status status-positive",
+  },
+  declined: { icon: "close", word: "invoice.status.declined", tone: "status" },
+  expired: { icon: "warning", word: "invoice.status.expired", tone: "status status-warning" },
+  repeating: { icon: "repeat", word: "invoice.status.repeating", tone: "status" },
 };
 
 export function InvoiceStatus(props: { status: DocumentStatus }) {
@@ -70,6 +98,8 @@ export function InvoiceStatus(props: { status: DocumentStatus }) {
 export const KIND_WORDS: Record<InvoiceKind, MessageId> = {
   invoice: "invoice.kind.invoice",
   credit_note: "invoice.kind.credit_note",
+  quote: "invoice.kind.quote",
+  template: "invoice.kind.template",
   bill: "invoice.kind.bill",
   supplier_credit: "invoice.kind.supplier_credit",
   voucher: "invoice.kind.voucher",

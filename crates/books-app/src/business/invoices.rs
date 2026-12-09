@@ -4,20 +4,26 @@
 //! A draft keeps its lines' amounts and its totals whenever it is saved, worked out from the
 //! rates on its tax point as they stand then. Issuing works them out once more, and keeps them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use books_business::{Exact, Figures, Line, TaxPart, line_amount, work_out};
-use books_domain::{Amount, Date, InvoiceId, InvoiceLineId, PartyId, Rate, Rounding};
-use books_store::{InvoiceLineRow, InvoiceRow, PartyRow, TaxCodeRow, TaxRateRow, TaxRateValueRow};
+use books_domain::{
+    Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding,
+};
+use books_store::{
+    BusinessRow, InvoiceLineRow, InvoiceRow, JobRow, PartyRow, TaxCodeRow, TaxRateRow,
+    TaxRateValueRow,
+};
 
+use super::jobs::job_link;
 use super::{percent_or_zero, percent_text, tidy};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
-    CommodityView, ContactSummary, Created, InvoiceKind, InvoiceLineInput, InvoiceLink,
-    InvoicePage, InvoicePageLine, InvoicePageTax, InvoiceRef, InvoiceSentView, InvoiceSide,
-    InvoiceState, InvoiceSummary, InvoiceTaxCodeView, InvoiceTiles, InvoicesQuery, InvoicesView,
-    SaveInvoice,
+    CommodityView, ContactLink, ContactSummary, CostLink, CostToCharge, Created, InvoiceKind,
+    InvoiceLineInput, InvoiceLink, InvoicePage, InvoicePageLine, InvoicePageTax, InvoiceRef,
+    InvoiceSentView, InvoiceSide, InvoiceState, InvoiceSummary, InvoiceTaxCodeView, InvoiceTiles,
+    InvoicesQuery, InvoicesView, SaveInvoice,
 };
 use crate::app::{App, Done, commands};
 use crate::documents::summary as summary_of_document;
@@ -28,6 +34,8 @@ impl InvoiceKind {
         match self {
             InvoiceKind::Invoice => "invoice",
             InvoiceKind::CreditNote => "credit_note",
+            InvoiceKind::Quote => "quote",
+            InvoiceKind::Template => "template",
             InvoiceKind::Bill => "bill",
             InvoiceKind::SupplierCredit => "supplier_credit",
             InvoiceKind::Voucher => "voucher",
@@ -38,6 +46,8 @@ impl InvoiceKind {
         match code {
             "invoice" => Some(InvoiceKind::Invoice),
             "credit_note" => Some(InvoiceKind::CreditNote),
+            "quote" => Some(InvoiceKind::Quote),
+            "template" => Some(InvoiceKind::Template),
             "bill" => Some(InvoiceKind::Bill),
             "supplier_credit" => Some(InvoiceKind::SupplierCredit),
             "voucher" => Some(InvoiceKind::Voucher),
@@ -47,15 +57,29 @@ impl InvoiceKind {
 
     pub const fn side(self) -> InvoiceSide {
         match self {
-            InvoiceKind::Invoice | InvoiceKind::CreditNote => InvoiceSide::Sales,
+            InvoiceKind::Invoice
+            | InvoiceKind::CreditNote
+            | InvoiceKind::Quote
+            | InvoiceKind::Template => InvoiceSide::Sales,
             _ => InvoiceSide::Purchases,
         }
     }
 
-    /// The kinds on one side.
+    /// Whether issuing or entering it posts a transaction: a quote never does, and a template
+    /// is never issued itself.
+    pub const fn posts(self) -> bool {
+        !matches!(self, InvoiceKind::Quote | InvoiceKind::Template)
+    }
+
+    /// The kinds on one side, as their lists show them. A template is listed with its
+    /// schedule, not among the documents.
     pub(crate) fn of_side(side: InvoiceSide) -> &'static [InvoiceKind] {
         match side {
-            InvoiceSide::Sales => &[InvoiceKind::Invoice, InvoiceKind::CreditNote],
+            InvoiceSide::Sales => &[
+                InvoiceKind::Invoice,
+                InvoiceKind::CreditNote,
+                InvoiceKind::Quote,
+            ],
             InvoiceSide::Purchases => &[
                 InvoiceKind::Bill,
                 InvoiceKind::SupplierCredit,
@@ -67,17 +91,22 @@ impl InvoiceKind {
     /// The role a document's contact must have.
     pub(crate) const fn role(self) -> &'static str {
         match self {
-            InvoiceKind::Invoice | InvoiceKind::CreditNote => "customer",
+            InvoiceKind::Invoice
+            | InvoiceKind::CreditNote
+            | InvoiceKind::Quote
+            | InvoiceKind::Template => "customer",
             InvoiceKind::Bill | InvoiceKind::SupplierCredit => "supplier",
             InvoiceKind::Voucher => "employee",
         }
     }
 
-    /// The series its numbers come from.
+    /// The series its numbers come from. A template has none of its own: the invoices it
+    /// makes take theirs.
     pub(crate) const fn series(self) -> &'static str {
         match self {
-            InvoiceKind::Invoice => "invoice",
+            InvoiceKind::Invoice | InvoiceKind::Template => "invoice",
             InvoiceKind::CreditNote => "credit_note",
+            InvoiceKind::Quote => "quote",
             InvoiceKind::Bill | InvoiceKind::SupplierCredit => "bill",
             InvoiceKind::Voucher => "voucher",
         }
@@ -101,10 +130,14 @@ impl InvoiceKind {
     }
 
     /// The sign of its total in that account: a debit for an invoice and a supplier's credit,
-    /// a credit for a credit note, a bill and a voucher.
+    /// a credit for a credit note, a bill and a voucher. A quote and a template read as the
+    /// invoices they would be.
     pub(crate) const fn owed_sign(self) -> i64 {
         match self {
-            InvoiceKind::Invoice | InvoiceKind::SupplierCredit => 1,
+            InvoiceKind::Invoice
+            | InvoiceKind::SupplierCredit
+            | InvoiceKind::Quote
+            | InvoiceKind::Template => 1,
             _ => -1,
         }
     }
@@ -116,6 +149,8 @@ impl InvoiceState {
             InvoiceState::Draft => "draft",
             InvoiceState::Issued => "issued",
             InvoiceState::Cancelled => "cancelled",
+            InvoiceState::Accepted => "accepted",
+            InvoiceState::Declined => "declined",
         }
     }
 
@@ -124,6 +159,8 @@ impl InvoiceState {
             "draft" => Some(InvoiceState::Draft),
             "issued" => Some(InvoiceState::Issued),
             "cancelled" => Some(InvoiceState::Cancelled),
+            "accepted" => Some(InvoiceState::Accepted),
+            "declined" => Some(InvoiceState::Declined),
             _ => None,
         }
     }
@@ -149,7 +186,7 @@ pub(crate) fn state_of(invoice: &InvoiceRow) -> Result<InvoiceState, AppError> {
     })
 }
 
-fn corrupt(what: String) -> AppError {
+pub(crate) fn corrupt(what: String) -> AppError {
     AppError::Store(books_store::StoreError::Corrupt { what })
 }
 
@@ -200,8 +237,63 @@ pub(crate) fn money(minor: i64, scale: books_domain::Scale) -> String {
 }
 
 /// A stored exact figure as decimal text.
-fn exact_text((num, den): (i64, i64)) -> Result<String, AppError> {
+pub(crate) fn exact_text((num, den): (i64, i64)) -> Result<String, AppError> {
     Ok(Exact::new(num, den)?.to_decimal())
+}
+
+/// A fraction as an exact figure, in its lowest terms, where it can be written exactly in
+/// decimal places.
+fn exact_of(num: i128, den: i128) -> Option<Exact> {
+    if den <= 0 {
+        return None;
+    }
+    let divisor = i128::try_from(gcd(num.unsigned_abs(), den.unsigned_abs()))
+        .ok()?
+        .max(1);
+    let num = i64::try_from(num / divisor).ok()?;
+    let den = i64::try_from(den / divisor).ok()?;
+    Exact::new(num, den).ok()
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// What a cost is charged on at: its quantity and price, as fractions, and its unit.
+struct Charged {
+    quantity: (i64, i64),
+    price: (i64, i64),
+    unit: String,
+}
+
+/// A line's number, as error messages count them, from its place.
+fn line_number(place: usize) -> u32 {
+    u32::try_from(place + 1).unwrap_or(u32::MAX)
+}
+
+/// What a draft's lines are checked against.
+struct DraftContext<'a> {
+    id: InvoiceId,
+    kind: InvoiceKind,
+    party: &'a PartyRow,
+    currency: CommodityId,
+    /// The document's own job.
+    job: Option<&'a JobRow>,
+    /// The draft as it was, and its lines, when it is being changed.
+    existing: Option<&'a InvoiceRow>,
+    existing_lines: &'a [InvoiceLineRow],
+}
+
+impl DraftContext<'_> {
+    /// Whether the draft already named a job, itself or on a line, so that saving it again
+    /// keeps it even once the job is closed.
+    fn named(&self, job: JobId) -> bool {
+        self.existing.and_then(|found| found.job) == Some(job)
+            || self.existing_lines.iter().any(|line| line.job == Some(job))
+    }
 }
 
 /// The tax codes a document's lines are taxed under, in order of first use, each with its
@@ -257,6 +349,13 @@ impl App {
             }
             None => None,
         };
+        // A template is made by making an invoice repeat, never typed as one.
+        if kind == InvoiceKind::Template && existing.is_none() {
+            return Err(AppError::InvoiceKindWrong {
+                wanted: "an invoice made to repeat",
+                kind: kind.code(),
+            });
+        }
         let index = AccountIndex::load(read)?;
         let book = self.book()?;
         let today = self.local_today();
@@ -317,18 +416,44 @@ impl App {
             .prices_include_tax
             .unwrap_or(party.prices_include_tax);
         let scale = index.commodity(currency)?.scale;
-        let lines = match (&credits, request.lines.is_empty(), &existing) {
-            // A new credit given no lines takes those of what it credits.
+        let job = match (&credits, &existing, request.job.trim()) {
+            // A new credit is for the job of what it credits, open or closed, so that the job's
+            // income is what was invoiced less what was credited.
+            (Some(credited), None, "") => match credited.job {
+                Some(id) => read.job(id)?,
+                None => None,
+            },
+            _ => self.document_job(&request.job, &party, existing.as_ref(), credits.as_ref())?,
+        };
+        let existing_lines = match &existing {
+            Some(found) => read.invoice_lines(found.id)?,
+            None => Vec::new(),
+        };
+        let context = DraftContext {
+            id,
+            kind,
+            party: &party,
+            currency,
+            job: job.as_ref(),
+            existing: existing.as_ref(),
+            existing_lines: &existing_lines,
+        };
+        let mut lines = match (&credits, request.lines.is_empty(), &existing) {
+            // A new credit given no lines takes those of what it credits. A credit note
+            // charges no cost on: the invoice it credits did.
             (Some(credited), true, None) => read
                 .invoice_lines(credited.id)?
                 .into_iter()
                 .map(|line| InvoiceLineRow {
                     id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                    charges: None,
+                    charge_to: None,
                     ..line
                 })
                 .collect(),
-            _ => self.draft_lines(kind, &request.lines, &party, &index, scale)?,
+            _ => self.draft_lines(&context, &request.lines, &index, scale)?,
         };
+        self.add_costs(&context, &business, &request.costs, &mut lines, scale)?;
         let created_at = existing
             .as_ref()
             .map_or_else(|| self.environment.now(), |found| found.created_at);
@@ -369,6 +494,10 @@ impl App {
             rate: None,
             created_at,
             issued_at: None,
+            job: job.as_ref().map(|job| job.id),
+            quote: existing.as_ref().and_then(|found| found.quote),
+            schedule: existing.as_ref().and_then(|found| found.schedule),
+            repeat_issues: existing.as_ref().is_some_and(|found| found.repeat_issues),
         };
         let worked = self.work_out_document(&row, &lines)?;
         row.net = worked.figures.net;
@@ -414,10 +543,18 @@ impl App {
             .party(invoice.party)?
             .map(|party| party.name)
             .unwrap_or_default();
+        // A template goes with its schedule, which makes nothing without it.
+        let schedule = invoice
+            .schedule
+            .filter(|_| kind_of(&invoice).is_ok_and(|kind| kind == InvoiceKind::Template));
         let new = self.change(commands::INVOICE_DELETE, &name);
-        let committed = self
-            .store
-            .write(&new, |writer| writer.delete_invoice(invoice.id))?;
+        let committed = self.store.write(&new, |writer| {
+            writer.delete_invoice(invoice.id)?;
+            if let Some(schedule) = schedule {
+                writer.delete_schedule(schedule)?;
+            }
+            Ok::<_, AppError>(())
+        })?;
         Ok((
             crate::api::CommandResult::InvoiceDeleted(Created {
                 id: invoice.id.to_string(),
@@ -428,28 +565,47 @@ impl App {
     }
 
     /// A draft's lines as typed, checked, with their amounts. An account left out is the
-    /// contact's own for its side, where it has one.
+    /// contact's own for its side, where it has one. A line for a job with a rate, typed with
+    /// no price, takes the job's rate.
     fn draft_lines(
         &self,
-        kind: InvoiceKind,
+        context: &DraftContext<'_>,
         inputs: &[InvoiceLineInput],
-        party: &PartyRow,
         index: &AccountIndex,
         scale: books_domain::Scale,
     ) -> Result<Vec<InvoiceLineRow>, AppError> {
+        let kind = context.kind;
         let fallback = match kind.side() {
-            InvoiceSide::Sales => party.income_account,
-            InvoiceSide::Purchases => party.expense_account,
+            InvoiceSide::Sales => context.party.income_account,
+            InvoiceSide::Purchases => context.party.expense_account,
         };
-        let mut lines = Vec::with_capacity(inputs.len());
+        let mut lines: Vec<InvoiceLineRow> = Vec::with_capacity(inputs.len());
         for (place, input) in inputs.iter().enumerate() {
-            let number = u32::try_from(place + 1).unwrap_or(u32::MAX);
+            let number = line_number(place);
             let wrong = |why: &'static str| AppError::InvoiceLine { line: number, why };
             let quantity = match input.quantity.trim() {
                 "" => Exact::ONE,
                 text => Exact::parse(text).map_err(|_| wrong("quantity"))?,
             };
-            let price = Exact::parse(input.price.trim()).map_err(|_| wrong("price"))?;
+            let job = match input.job.trim() {
+                "" => None,
+                text => {
+                    let job = self.find_job(text)?;
+                    if !job.open && !context.named(job.id) {
+                        return Err(AppError::JobClosed {
+                            job: super::jobs::job_label(&job),
+                        });
+                    }
+                    Some(job)
+                }
+            };
+            let price = match input.price.trim() {
+                "" => match job.as_ref().or(context.job).and_then(|job| job.rate) {
+                    Some((num, den)) => Exact::new(num, den).map_err(|_| wrong("price"))?,
+                    None => return Err(wrong("price")),
+                },
+                text => Exact::parse(text).map_err(|_| wrong("price"))?,
+            };
             if price.is_negative() {
                 return Err(wrong("price"));
             }
@@ -486,6 +642,56 @@ impl App {
             {
                 return Err(wrong("period"));
             }
+            // A bill's or voucher's line may be a cost to charge on to a customer.
+            let charge_to = match input.charge_to.trim() {
+                "" => None,
+                text => {
+                    if !matches!(kind, InvoiceKind::Bill | InvoiceKind::Voucher) {
+                        return Err(wrong("charge"));
+                    }
+                    let customer = self.find_party(text)?;
+                    if !customer.customer {
+                        return Err(wrong("charge"));
+                    }
+                    Some(customer.id)
+                }
+            };
+            // An invoice's line may charge such a cost on, once.
+            let charges = match input.charges.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(text) => {
+                    let (_, cost) = self.cost_for(text, context, number)?;
+                    if lines.iter().any(|line| line.charges == Some(cost.id)) {
+                        return Err(wrong("cost"));
+                    }
+                    Some(cost.id)
+                }
+            };
+            // A line's job is its contact's. A bill's or voucher's may be a customer's too,
+            // whose cost it is: charged on, it goes to that customer.
+            if let Some(job) = &job {
+                let theirs = job.party == context.party.id;
+                let fits = match kind.side() {
+                    InvoiceSide::Sales => theirs,
+                    InvoiceSide::Purchases => {
+                        theirs || charge_to.is_none_or(|customer| customer == job.party)
+                    }
+                };
+                if !fits {
+                    let name = match charge_to {
+                        Some(customer) if !theirs => self
+                            .store
+                            .read()
+                            .party(customer)?
+                            .map_or_else(|| context.party.name.clone(), |party| party.name),
+                        _ => context.party.name.clone(),
+                    };
+                    return Err(AppError::JobContact {
+                        job: super::jobs::job_label(job),
+                        name,
+                    });
+                }
+            }
             let amount = line_amount(quantity, price, discount, scale.places())
                 .ok_or_else(|| wrong("figure"))?;
             let id = match &input.id {
@@ -509,9 +715,220 @@ impl App {
                 amount,
                 card: input.card && kind == InvoiceKind::Voucher,
                 receipt: None,
+                job: job.map(|job| job.id),
+                charge_to,
+                charges,
             });
         }
         Ok(lines)
+    }
+
+    /// The job a document is for, as typed: one of its contact's, and open unless the draft, or
+    /// what it credits, already named it.
+    fn document_job(
+        &self,
+        reference: &str,
+        party: &PartyRow,
+        existing: Option<&InvoiceRow>,
+        credits: Option<&InvoiceRow>,
+    ) -> Result<Option<JobRow>, AppError> {
+        let reference = reference.trim();
+        if reference.is_empty() {
+            return Ok(None);
+        }
+        let job = self.find_job(reference)?;
+        if job.party != party.id {
+            return Err(AppError::JobContact {
+                job: super::jobs::job_label(&job),
+                name: party.name.clone(),
+            });
+        }
+        let named = [existing, credits]
+            .into_iter()
+            .flatten()
+            .any(|found| found.job == Some(job.id));
+        if !job.open && !named {
+            return Err(AppError::JobClosed {
+                job: super::jobs::job_label(&job),
+            });
+        }
+        Ok(Some(job))
+    }
+
+    /// A cost an invoice's line would charge on, checked: a line of an entered bill or
+    /// voucher, to be charged on to this invoice's customer, in its currency, and charged by no
+    /// other invoice still standing.
+    fn cost_for(
+        &self,
+        reference: &str,
+        context: &DraftContext<'_>,
+        line: u32,
+    ) -> Result<(InvoiceRow, InvoiceLineRow), AppError> {
+        let wrong = || AppError::InvoiceLine { line, why: "cost" };
+        if context.kind != InvoiceKind::Invoice {
+            return Err(wrong());
+        }
+        let id: InvoiceLineId = reference.parse().map_err(|_| wrong())?;
+        let read = self.store.read();
+        let (bill, cost) = read.invoice_line(id)?.ok_or_else(wrong)?;
+        let bill = read.invoice(bill)?.ok_or_else(wrong)?;
+        if !matches!(kind_of(&bill)?, InvoiceKind::Bill | InvoiceKind::Voucher)
+            || state_of(&bill)? != InvoiceState::Issued
+            || cost.charge_to != Some(context.party.id)
+            || bill.currency != context.currency
+        {
+            return Err(wrong());
+        }
+        if let Some(charging) = read.charged_by(id)?
+            && charging.id != context.id
+        {
+            return Err(AppError::CostCharged {
+                number: charging.number.clone(),
+                draft: state_of(&charging)? == InvoiceState::Draft,
+            });
+        }
+        Ok((bill, cost))
+    }
+
+    /// Adds a line for each cost to charge on, after the lines typed: at its quantity and unit
+    /// and its price less any discount where that is exact and the bill's prices are without
+    /// tax, otherwise one of it at its net; with the markup added. It posts to the account for
+    /// costs charged on, or the customer's own, and is taxed as the customer is.
+    fn add_costs(
+        &self,
+        context: &DraftContext<'_>,
+        business: &BusinessRow,
+        costs: &[CostToCharge],
+        lines: &mut Vec<InvoiceLineRow>,
+        scale: books_domain::Scale,
+    ) -> Result<(), AppError> {
+        for cost in costs {
+            let number = line_number(lines.len());
+            let wrong = |why: &'static str| AppError::InvoiceLine { line: number, why };
+            let (bill, line) = self.cost_for(cost.line.trim(), context, number)?;
+            if lines.iter().any(|kept| kept.charges == Some(line.id)) {
+                return Err(wrong("cost"));
+            }
+            let markup = percent_or_zero(&cost.markup).map_err(|_| wrong("price"))?;
+            let Charged {
+                quantity,
+                price,
+                unit,
+            } = self.charge_price(&bill, &line, markup)?;
+            let quantity = Exact::new(quantity.0, quantity.1).map_err(|_| wrong("figure"))?;
+            let price = Exact::new(price.0, price.1).map_err(|_| wrong("figure"))?;
+            let amount = line_amount(quantity, price, Rate::ZERO, scale.places())
+                .ok_or_else(|| wrong("figure"))?;
+            let description = if line.description.is_empty() {
+                self.store
+                    .read()
+                    .party(bill.party)?
+                    .map(|supplier| supplier.name)
+                    .unwrap_or_default()
+            } else {
+                line.description.clone()
+            };
+            // The cost's job comes across where it is this customer's.
+            let job = match line.job {
+                Some(id) => self
+                    .store
+                    .read()
+                    .job(id)?
+                    .filter(|job| job.party == context.party.id)
+                    .map(|job| job.id),
+                None => None,
+            };
+            lines.push(InvoiceLineRow {
+                id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                position: i64::try_from(lines.len()).unwrap_or(i64::MAX),
+                description,
+                quantity: (quantity.numerator(), quantity.denominator()),
+                price: (price.numerator(), price.denominator()),
+                unit,
+                discount: (Rate::ZERO.numerator(), Rate::ZERO.denominator()),
+                // The business's account for costs charged on, else the customer's income
+                // account, else the cost's own, which charging it on at cost then evens out.
+                account: business
+                    .charge_account
+                    .or(context.party.income_account)
+                    .or(line.account),
+                tax_code: context.party.tax_code,
+                period_from: line.period_from,
+                period_to: line.period_to,
+                amount,
+                card: false,
+                receipt: None,
+                job,
+                charge_to: None,
+                charges: Some(line.id),
+            });
+        }
+        Ok(())
+    }
+
+    /// What a cost is charged on at, with a markup: its quantity, its price and its unit.
+    fn charge_price(
+        &self,
+        bill: &InvoiceRow,
+        line: &InvoiceLineRow,
+        markup: Rate,
+    ) -> Result<Charged, AppError> {
+        let up_num = i128::from(markup.numerator()) + i128::from(markup.denominator());
+        let up_den = i128::from(markup.denominator());
+        if !bill.prices_include_tax {
+            let (price_num, price_den) = line.price;
+            let (off_num, off_den) = line.discount;
+            let num = i128::from(price_num)
+                .checked_mul(i128::from(off_den) - i128::from(off_num))
+                .and_then(|num| num.checked_mul(up_num));
+            let den = i128::from(price_den)
+                .checked_mul(i128::from(off_den))
+                .and_then(|den| den.checked_mul(up_den));
+            if let (Some(num), Some(den)) = (num, den)
+                && let Some(price) = exact_of(num, den)
+            {
+                return Ok(Charged {
+                    quantity: line.quantity,
+                    price: (price.numerator(), price.denominator()),
+                    unit: line.unit.clone(),
+                });
+            }
+        }
+        let net = self.cost_net(bill, line)?;
+        let places = AccountIndex::load(self.store.read())?
+            .commodity(bill.currency)?
+            .scale
+            .places();
+        let figure = || books_business::FiguresError::TooLarge;
+        let num = i128::from(net).checked_mul(up_num).ok_or_else(figure)?;
+        let den = 10_i128
+            .checked_pow(u32::from(places))
+            .and_then(|power| power.checked_mul(up_den))
+            .ok_or_else(figure)?;
+        let price = exact_of(num, den).ok_or_else(figure)?;
+        Ok(Charged {
+            quantity: (1, 1),
+            price: (price.numerator(), price.denominator()),
+            unit: String::new(),
+        })
+    }
+
+    /// What a bill's or voucher's line cost, before tax: its amount, or where the bill's prices
+    /// include tax, its net.
+    pub(crate) fn cost_net(
+        &self,
+        bill: &InvoiceRow,
+        line: &InvoiceLineRow,
+    ) -> Result<i64, AppError> {
+        if !bill.prices_include_tax {
+            return Ok(line.amount);
+        }
+        let lines = self.store.read().invoice_lines(bill.id)?;
+        let place = lines
+            .iter()
+            .position(|one| one.id == line.id)
+            .ok_or_else(|| corrupt(format!("line {} is missing", line.id)))?;
+        Ok(self.work_out_document(bill, &lines)?.figures.nets[place])
     }
 
     /// Works out a document's figures from its lines and the rates on its tax point.
@@ -753,16 +1170,29 @@ impl App {
         let allocated = read.allocated_by_txn()?;
         let held = read.held_by_invoice()?;
         let sent = read.sent_invoices()?;
+        let invoiced = read.invoiced_quotes()?;
         let today = self.local_today();
         let words: Vec<String> = query
             .search
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let contact: Option<PartyId> = query
-            .contact
-            .as_deref()
-            .and_then(|text| text.trim().parse().ok());
+        let contact: Option<PartyId> = match query.contact.as_deref().map(str::trim) {
+            Some(text) if !text.is_empty() => Some(self.find_party(text)?.id),
+            _ => None,
+        };
+        let of_job: Option<HashSet<InvoiceId>> = match query.job.as_deref().map(str::trim) {
+            Some(text) if !text.is_empty() => {
+                let job = self.find_job(text)?;
+                Some(
+                    read.invoices_of_job(job.id)?
+                        .into_iter()
+                        .map(|invoice| invoice.id)
+                        .collect(),
+                )
+            }
+            _ => None,
+        };
         let soon = today
             .checked_add(jiff::Span::new().days(7))
             .unwrap_or(today);
@@ -774,6 +1204,9 @@ impl App {
             let state = state_of(&invoice)?;
             if query.state.is_some_and(|wanted| wanted != state)
                 || contact.is_some_and(|wanted| wanted != invoice.party)
+                || of_job
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(&invoice.id))
             {
                 continue;
             }
@@ -789,6 +1222,8 @@ impl App {
                 }
             }
             let open = match (state, invoice.txn) {
+                // A quote asks for nothing to be paid.
+                _ if !kind.posts() => 0,
                 (InvoiceState::Draft, _) => invoice.total.abs(),
                 (_, Some(txn)) => {
                     held.get(&invoice.id).copied().unwrap_or(0).abs()
@@ -797,11 +1232,35 @@ impl App {
                 _ => 0,
             };
             let due = self.due_of(&invoice)?;
-            // A credit is never due: what is left of one waits to be set against something.
-            let owed = kind.credits().is_none();
-            let overdue = owed && state == InvoiceState::Issued && open > 0 && due < today;
+            // A credit is never due: what is left of one waits to be set against something. A
+            // quote is never owed; it is good until its date, and expires after it.
+            let posts = kind.posts();
+            let owed = kind.credits().is_none() && posts;
+            let overdue = if posts {
+                owed && state == InvoiceState::Issued && open > 0 && due < today
+            } else {
+                state == InvoiceState::Issued && invoice.due_date.is_some_and(|until| until < today)
+            };
             let currency = index.commodity(invoice.currency)?;
-            if invoice.currency == base.id {
+            if !posts && invoice.currency == base.id {
+                // A quote is counted by where it stands: waiting for an answer, accepted and not
+                // yet invoiced, or expired.
+                let total = i128::from(invoice.total.abs());
+                match state {
+                    InvoiceState::Draft => tiles.drafts += 1,
+                    InvoiceState::Issued if overdue => tiles.expired_count += 1,
+                    InvoiceState::Issued => {
+                        tiles.waiting += total;
+                        tiles.waiting_count += 1;
+                    }
+                    InvoiceState::Accepted if !invoiced.contains(&invoice.id) => {
+                        tiles.to_invoice += total;
+                        tiles.to_invoice_count += 1;
+                    }
+                    _ => {}
+                }
+            }
+            if posts && invoice.currency == base.id {
                 // Credits count against what is owed.
                 let signed = if kind.credits().is_some() {
                     -open
@@ -823,7 +1282,7 @@ impl App {
                             tiles.to_reimburse += i128::from(signed);
                         }
                     }
-                    InvoiceState::Cancelled => {}
+                    InvoiceState::Cancelled | InvoiceState::Accepted | InvoiceState::Declined => {}
                 }
                 if state != InvoiceState::Draft
                     && (invoice.date.year(), invoice.date.month()) == month
@@ -843,7 +1302,11 @@ impl App {
                 number: invoice.number.clone(),
                 their_number: invoice.their_number.clone(),
                 date: invoice.date.to_string(),
-                due_date: (owed && state != InvoiceState::Draft).then(|| due.to_string()),
+                due_date: if posts {
+                    (owed && state != InvoiceState::Draft).then(|| due.to_string())
+                } else {
+                    invoice.due_date.map(|until| until.to_string())
+                },
                 contact: invoice.party.to_string(),
                 contact_name: name,
                 currency: CommodityView::from(currency),
@@ -865,6 +1328,11 @@ impl App {
                 drafts: tiles.drafts,
                 due_soon: text(tiles.due_soon),
                 to_reimburse: text(tiles.to_reimburse),
+                waiting: text(tiles.waiting),
+                waiting_count: tiles.waiting_count,
+                to_invoice: text(tiles.to_invoice),
+                to_invoice_count: tiles.to_invoice_count,
+                expired_count: tiles.expired_count,
             },
             invoices,
         })
@@ -884,6 +1352,10 @@ impl App {
         let scale = currency.scale;
         let lines = read.invoice_lines(invoice.id)?;
         let worked = self.work_out_document(&invoice, &lines)?;
+        let jobs: HashMap<JobId, JobRow> =
+            read.jobs()?.into_iter().map(|job| (job.id, job)).collect();
+        let job_of = |id: Option<JobId>| id.and_then(|id| jobs.get(&id)).map(job_link);
+        let link = |linked: &InvoiceRow| link_of(&index, linked);
         let code_view = |code: &TaxCodeRow| InvoiceTaxCodeView {
             id: code.id.to_string(),
             code: code.code.clone(),
@@ -891,6 +1363,41 @@ impl App {
         };
         let mut line_views = Vec::with_capacity(lines.len());
         for (place, line) in lines.iter().enumerate() {
+            let charge_to = match line.charge_to {
+                Some(id) => read.party(id)?.map(|customer| ContactLink {
+                    id: customer.id.to_string(),
+                    name: customer.name,
+                }),
+                None => None,
+            };
+            let charged_by = match line.charge_to {
+                Some(_) if state != InvoiceState::Draft => {
+                    read.charged_by(line.id)?.as_ref().map(link).transpose()?
+                }
+                _ => None,
+            };
+            let charges = match line.charges {
+                Some(id) => match read.invoice_line(id)? {
+                    Some((bill, cost)) => match read.invoice(bill)? {
+                        Some(bill) => {
+                            let supplier_name = read
+                                .party(bill.party)?
+                                .map(|supplier| supplier.name)
+                                .unwrap_or_default();
+                            let bill_scale = index.commodity(bill.currency)?.scale;
+                            Some(CostLink {
+                                line: cost.id.to_string(),
+                                net: money(self.cost_net(&bill, &cost)?, bill_scale),
+                                bill: link(&bill)?,
+                                supplier_name,
+                            })
+                        }
+                        None => None,
+                    },
+                    None => None,
+                },
+                None => None,
+            };
             line_views.push(InvoicePageLine {
                 id: line.id.to_string(),
                 description: line.description.clone(),
@@ -908,6 +1415,10 @@ impl App {
                 amount: money(line.amount, scale),
                 net: money(worked.figures.nets[place], scale),
                 card: line.card,
+                job: job_of(line.job),
+                charge_to,
+                charged_by,
+                charges,
             });
         }
         let percent = |rate: Rate| rate.to_percent(Rate::MAX_PERCENT_PLACES);
@@ -952,7 +1463,6 @@ impl App {
                 })
                 .collect::<Result<_, AppError>>()?
         };
-        let link = |linked: &InvoiceRow| link_of(&index, linked);
         let credits = match invoice.credits {
             Some(id) => read.invoice(id)?.as_ref().map(link).transpose()?,
             None => None,
@@ -976,18 +1486,58 @@ impl App {
         } else {
             (invoice.net, invoice.tax, invoice.rounding, invoice.total)
         };
+        let now = self.environment.now();
         let problems = if state == InvoiceState::Draft {
-            match self.plan_issue(&invoice, &lines, None, self.environment.now()) {
-                Ok(_) => Vec::new(),
+            let planned = match kind {
+                InvoiceKind::Quote => self.plan_quote(&invoice, &lines, now).map(|_| ()),
+                // A template's problems are those the invoices it makes would have.
+                InvoiceKind::Template => {
+                    let probe = InvoiceRow {
+                        kind: InvoiceKind::Invoice.code().to_owned(),
+                        ..invoice.clone()
+                    };
+                    self.plan_issue(&probe, &lines, None, now).map(|_| ())
+                }
+                _ => self.plan_issue(&invoice, &lines, None, now).map(|_| ()),
+            };
+            match planned {
+                Ok(()) => Vec::new(),
                 Err(error) => vec![error.report()],
             }
         } else {
             Vec::new()
         };
-        let open = if state == InvoiceState::Draft {
+        let open = if state == InvoiceState::Draft || !kind.posts() {
             0
         } else {
             self.open_on(&invoice)?
+        };
+        let quote = match invoice.quote {
+            Some(id) => read.invoice(id)?.as_ref().map(link).transpose()?,
+            None => None,
+        };
+        let invoiced_by = if kind == InvoiceKind::Quote {
+            read.invoices_from_quote(invoice.id)?
+                .iter()
+                .map(link)
+                .collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
+        let schedule = match invoice.schedule {
+            Some(id) => match read.schedule(id)? {
+                Some(row) => Some(self.schedule_view(&index, &row)?),
+                None => None,
+            },
+            None => None,
+        };
+        let costs_waiting = if kind == InvoiceKind::Invoice && state == InvoiceState::Draft {
+            read.costs_to_charge(Some(invoice.party))?
+                .iter()
+                .filter(|cost| cost.bill.currency == invoice.currency)
+                .count()
+        } else {
+            0
         };
         let settled_by = match (invoice.txn, invoice.account) {
             (Some(txn), Some(account)) if state != InvoiceState::Draft => {
@@ -1012,9 +1562,10 @@ impl App {
             contact: summary_of(&party),
             date: invoice.date.to_string(),
             supply_date: invoice.supply_date.map(|date| date.to_string()),
-            due_date: match kind.credits() {
-                None => Some(self.due_of(&invoice)?.to_string()),
-                Some(_) => None,
+            due_date: match (kind.credits(), kind) {
+                (None, InvoiceKind::Quote) => invoice.due_date.map(|until| until.to_string()),
+                (None, _) => Some(self.due_of(&invoice)?.to_string()),
+                (Some(_), _) => None,
             },
             due_typed: invoice.due_date.map(|date| date.to_string()),
             currency: CommodityView::from(&currency),
@@ -1067,6 +1618,17 @@ impl App {
             created_at: invoice.created_at.to_string(),
             issued_at: invoice.issued_at.map(|at| at.to_string()),
             problems,
+            job: job_of(invoice.job),
+            quote,
+            invoiced_by,
+            expired: kind == InvoiceKind::Quote
+                && state == InvoiceState::Issued
+                && invoice
+                    .due_date
+                    .is_some_and(|until| until < self.local_today()),
+            schedule,
+            repeat_issues: invoice.repeat_issues,
+            costs_waiting: u32::try_from(costs_waiting).unwrap_or(u32::MAX),
         })
     }
 }
@@ -1081,4 +1643,9 @@ struct TileSums {
     drafts: u32,
     due_soon: i128,
     to_reimburse: i128,
+    waiting: i128,
+    waiting_count: u32,
+    to_invoice: i128,
+    to_invoice_count: u32,
+    expired_count: u32,
 }

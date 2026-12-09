@@ -308,7 +308,7 @@ export function dayOf(date: string): number | null {
 }
 
 /** The same day next month, or the month's last where it is shorter. */
-function nextMonth(date: string): string {
+export function nextMonth(date: string): string {
   const [year = 2000, month = 1, day = 1] = date
     .split("-")
     .map((part) => Number.parseInt(part, 10));
@@ -316,4 +316,20 @@ function nextMonth(date: string): string {
   const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
   next.setUTCDate(Math.min(day, last));
   return next.toISOString().slice(0, 10);
+}
+
+/** What entering made of schedules that make invoices, in words: how many were issued, and
+ * how many wait as drafts. Nothing where none did. Each is a clause of a status line. */
+export function invoiceWords(
+  t: Translate,
+  entered: { invoices: number; drafts: number },
+): string[] {
+  const words: string[] = [];
+  if (entered.invoices > 0) {
+    words.push(t("schedules.invoicesIssued", { count: entered.invoices }));
+  }
+  if (entered.drafts > 0) {
+    words.push(t("schedules.invoicesDrafted", { count: entered.drafts }));
+  }
+  return words;
 }

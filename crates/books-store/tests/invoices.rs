@@ -200,6 +200,10 @@ impl Book {
             rate: None,
             created_at: self.now(),
             issued_at: None,
+            job: None,
+            quote: None,
+            schedule: None,
+            repeat_issues: false,
         }
     }
 
@@ -219,6 +223,9 @@ impl Book {
             amount,
             card: false,
             receipt: None,
+            job: None,
+            charge_to: None,
+            charges: None,
         }
     }
 }

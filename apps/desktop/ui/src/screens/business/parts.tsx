@@ -7,6 +7,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { AccountKind } from "../../engine";
+import { evaluateFigure } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 
 /** A drawer at the side of the window, holding one form. */
@@ -176,4 +177,19 @@ export function ActiveStatus(props: {
       {props.inactiveWords}
     </span>
   );
+}
+
+/**
+ * A figure as typed, as canonical decimal text with no needless noughts: a rate, a markup.
+ * Empty stays empty; null where it cannot be read.
+ */
+export function decimalOf(text: string, locale: string): string | null {
+  if (text.trim() === "") {
+    return "";
+  }
+  const evaluated = evaluateFigure(text, 10, locale);
+  if (evaluated === null) {
+    return null;
+  }
+  return evaluated.includes(".") ? evaluated.replace(/\.?0+$/, "") : evaluated;
 }

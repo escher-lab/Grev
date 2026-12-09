@@ -245,6 +245,8 @@ fn draft(
         memo: String::new(),
         credits: None,
         lines,
+        job: String::new(),
+        costs: Vec::new(),
     }
 }
 
@@ -722,6 +724,7 @@ fn a_voucher_owes_the_employee_all_but_what_went_on_the_company_card() {
             kind: None,
             state: None,
             contact: None,
+            job: None,
             search: String::new(),
         })
         .unwrap();
@@ -882,6 +885,7 @@ fn what_stops_an_issue_is_said_before_any_number_is_given() {
             kind: None,
             state: None,
             contact: None,
+            job: None,
             search: String::new(),
         })
         .unwrap()
@@ -940,6 +944,7 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             kind: None,
             state: None,
             contact: None,
+            job: None,
             search: String::new(),
         })
         .unwrap();
@@ -964,6 +969,7 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             kind: None,
             state: None,
             contact: None,
+            job: None,
             search: "2026-0001".into(),
         })
         .unwrap();

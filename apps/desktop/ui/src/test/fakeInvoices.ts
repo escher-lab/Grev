@@ -10,17 +10,22 @@ import type {
   CommodityView,
   ContactPageView,
   ContactSummary,
+  CostView,
   DocumentFormat,
   DocumentSummary,
   ErrorReport,
   InvoiceFormat,
   InvoiceKind,
   InvoiceLineInput,
+  InvoiceLink,
   InvoicePage,
   InvoiceSentView,
   InvoiceSide,
   InvoiceState,
   InvoiceSummary,
+  JobLink,
+  JobPage,
+  JobSummary,
   OpenItemKind,
   OpenItemView,
   Outcome,
@@ -72,8 +77,24 @@ interface Document {
   credits: string | null;
   lines: Line[];
   sends: InvoiceSentView[];
+  /** The job it is for, by id. */
+  job?: string | null;
+  /** For an invoice made from a quote, the quote, by id. */
+  quote?: string | null;
   /** An early-payment discount its terms give: so many percent off, if paid by a day. */
   discount?: { percent: number; until: string };
+}
+
+/** A job for a customer or supplier. */
+interface Job {
+  id: string;
+  contact: string;
+  number: string;
+  name: string;
+  reference: string;
+  rate: string;
+  notes: string;
+  open: boolean;
 }
 
 /** A payment recorded: the money that moved, and what it settled beyond it. */
@@ -143,7 +164,17 @@ function failure(code: string, details: Record<string, string> = {}): ErrorRepor
   return { code, message: code, details };
 }
 
-const SALES: InvoiceKind[] = ["invoice", "credit_note"];
+const SALES: InvoiceKind[] = ["invoice", "credit_note", "quote", "template"];
+
+/** Whether a kind posts to the books when issued: a quote and a template never do. */
+function posts(kind: InvoiceKind): boolean {
+  return kind !== "quote" && kind !== "template";
+}
+
+/** The kind of open item a document that posts makes. */
+function itemKind(kind: InvoiceKind): OpenItemKind {
+  return kind === "quote" || kind === "template" ? "invoice" : kind;
+}
 
 function sideOf(kind: InvoiceKind): InvoiceSide {
   return SALES.includes(kind) ? "sales" : "purchases";
@@ -155,6 +186,8 @@ function prefixOf(kind: InvoiceKind): string {
       return "INV";
     case "credit_note":
       return "CN";
+    case "quote":
+      return "Q";
     case "voucher":
       return "EXP";
     default:
@@ -200,6 +233,8 @@ export function fakeInvoices(
   account: (role: "receivable" | "payable") => AccountRef | null,
   options: {
     seeded: boolean;
+    /** Whether the bakery has a job, a cost waiting to be charged on and an issued quote. */
+    jobs?: boolean;
     /** Whether the bakery has paid the November invoice, with 50.00 over left on account,
      * and Northmill has been paid part of its bill. */
     payments?: boolean;
@@ -225,6 +260,8 @@ export function fakeInvoices(
     account: "",
     taxCode: "",
     card: false,
+    job: "",
+    chargeTo: "",
   });
   const seeds: Document[] = [
     {
@@ -301,6 +338,66 @@ export function fakeInvoices(
       sends: [],
     },
   ];
+  let jobs: Job[] = [];
+  if (options.seeded && options.jobs) {
+    jobs = [
+      {
+        id: "job-fitout",
+        contact: "contact-bakery",
+        number: "J-0001",
+        name: "Shop fit-out",
+        reference: "BK-77",
+        rate: "85",
+        notes: "",
+        open: true,
+      },
+    ];
+    seeds.push(
+      {
+        id: "doc-shelving",
+        kind: "bill",
+        state: "issued",
+        contact: "contact-mill",
+        date: "2027-01-12",
+        dueDate: "2027-02-11",
+        number: "BILL-2027-0002",
+        theirNumber: "NP-4502",
+        orderRef: "",
+        buyerRef: "",
+        notes: "",
+        memo: "",
+        pricesIncludeTax: false,
+        credits: null,
+        lines: [
+          {
+            ...line("Shelving", "2", "60"),
+            chargeTo: "contact-bakery",
+            job: "job-fitout",
+          },
+        ],
+        sends: [],
+      },
+      {
+        id: "doc-quote",
+        kind: "quote",
+        state: "issued",
+        contact: "contact-bakery",
+        date: "2027-01-06",
+        dueDate: "2027-02-05",
+        number: "Q-2027-0001",
+        theirNumber: "",
+        orderRef: "",
+        buyerRef: "",
+        notes: "",
+        memo: "",
+        pricesIncludeTax: false,
+        credits: null,
+        lines: [line("Shop sign", "1", "500")],
+        sends: [],
+        job: "job-fitout",
+      },
+    );
+  }
   const documents: Document[] = options.seeded ? seeds : [];
   const paying = options.seeded && options.payments === true;
   let payments: Payment[] = paying
@@ -399,7 +496,7 @@ export function fakeInvoices(
     transaction: `txn-${one.id}`,
     side: sideOf(one.kind),
     contact: one.contact,
-    kind: one.kind,
+    kind: itemKind(one.kind),
     invoice: one.id,
     number: one.number,
     description: "",
@@ -422,7 +519,7 @@ export function fakeInvoices(
     money: one.account,
   });
   const items = (): Item[] => [
-    ...documents.filter((one) => one.state !== "draft").map(documentItem),
+    ...documents.filter((one) => one.state !== "draft" && posts(one.kind)).map(documentItem),
     ...payments.map(paymentItem),
   ];
   /** What is set against an item, leaving out a payment being changed. */
@@ -435,13 +532,25 @@ export function fakeInvoices(
     item.amount - Math.sign(item.amount) * allocatedTo(item.transaction, except);
   /** What is still open on a document, as a positive figure; a draft's whole total. */
   const openOf = (document: Document) =>
-    document.state === "draft" ? totalOf(document) : Math.abs(openOfItem(documentItem(document)));
+    !posts(document.kind)
+      ? 0
+      : document.state === "draft"
+        ? totalOf(document)
+        : Math.abs(openOfItem(documentItem(document)));
 
-  const overdue = (document: Document) =>
-    !isCredit(document.kind) &&
+  /** A quote past the date it is good until, not yet answered. */
+  const expired = (document: Document) =>
+    document.kind === "quote" &&
     document.state === "issued" &&
-    openOf(document) > 0 &&
-    (document.dueDate ?? "") < TODAY;
+    document.dueDate !== null &&
+    document.dueDate < TODAY;
+  const overdue = (document: Document) =>
+    expired(document) ||
+    (posts(document.kind) &&
+      !isCredit(document.kind) &&
+      document.state === "issued" &&
+      openOf(document) > 0 &&
+      (document.dueDate ?? "") < TODAY);
   const nextNumber = (kind: InvoiceKind, date: string) => {
     const prefix = `${prefixOf(kind)}-${date.slice(0, 4)}-`;
     const given = documents.filter((one) => one.number.startsWith(prefix)).length;
@@ -494,6 +603,113 @@ export function fakeInvoices(
           : [];
       });
   };
+
+  // --- jobs and costs charged on -------------------------------------------------------
+
+  const linkOf = (other: Document): InvoiceLink => ({
+    id: other.id,
+    kind: other.kind,
+    state: other.state,
+    number: other.number,
+    date: other.date,
+    total: text(totalOf(other)),
+  });
+  const findJob = (reference: string) => {
+    const found = jobs.find((one) => one.id === reference || one.number === reference);
+    if (!found) {
+      throw failure("job.not_found", { reference });
+    }
+    return found;
+  };
+  const jobLink = (jobId: string | null | undefined): JobLink | null => {
+    const found = jobs.find((one) => one.id === jobId);
+    return found ? { id: found.id, number: found.number, name: found.name } : null;
+  };
+  /** The invoice whose line charges a cost on, if one does. */
+  const chargerOf = (lineId: string) =>
+    documents.find((one) => one.lines.some((other) => other.charges === lineId)) ?? null;
+  /** The bill a line is on. */
+  const billOf = (lineId: string) =>
+    documents.find((one) => one.lines.some((other) => other.id === lineId)) ?? null;
+  /** Costs on entered bills waiting to be charged on to a customer. */
+  const costsFor = (contact?: string): CostView[] =>
+    documents
+      .filter((one) => (one.kind === "bill" || one.kind === "voucher") && one.state === "issued")
+      .flatMap((bill) =>
+        bill.lines
+          .filter((one) => one.chargeTo !== "" && (!contact || one.chargeTo === contact))
+          .filter((one) => chargerOf(one.id) === null)
+          .map((one) => ({
+            line: one.id,
+            bill: linkOf(bill),
+            supplierName: contactOf(bill.contact).name,
+            contact: { id: one.chargeTo, name: contactOf(one.chargeTo).name },
+            job: jobLink(one.job),
+            description: one.description,
+            quantity: one.quantity === "" ? "1" : one.quantity,
+            unit: one.unit,
+            net: text(amountOf(one)),
+            currency: usd,
+          })),
+      );
+  /** Documents for a job: named on them, or on one of their lines. */
+  const documentsOf = (job: Job) =>
+    documents.filter(
+      (one) => one.job === job.id || one.lines.some((other) => other.job === job.id),
+    );
+  const figuresOf = (job: Job) => {
+    let income = 0;
+    let costs = 0;
+    for (const one of documentsOf(job).filter((other) => other.state === "issued")) {
+      for (const other of one.lines) {
+        if ((other.job === "" ? one.job : other.job) !== job.id) {
+          continue;
+        }
+        if (one.kind === "invoice") {
+          income += amountOf(other);
+        } else if (one.kind === "credit_note") {
+          income -= amountOf(other);
+        } else if (one.kind === "bill" || one.kind === "voucher") {
+          costs += amountOf(other);
+        }
+      }
+    }
+    return {
+      income: text(income),
+      costs: text(costs),
+      margin: text(income - costs),
+      otherCurrencies: 0,
+    };
+  };
+  const jobSummary = (job: Job): JobSummary => ({
+    id: job.id,
+    number: job.number,
+    name: job.name,
+    contact: job.contact,
+    contactName: contactOf(job.contact).name,
+    reference: job.reference,
+    rate: job.rate,
+    open: job.open,
+    figures: figuresOf(job),
+    costsWaiting: costsFor().filter((cost) => cost.job?.id === job.id).length,
+  });
+  const jobPage = (job: Job): JobPage => ({
+    id: job.id,
+    number: job.number,
+    name: job.name,
+    contact: contactOf(job.contact),
+    reference: job.reference,
+    rate: job.rate,
+    notes: job.notes,
+    open: job.open,
+    currency: usd,
+    figures: figuresOf(job),
+    documents: documentsOf(job)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((one) => summary(one)),
+    costsWaiting: costsFor().filter((cost) => cost.job?.id === job.id),
+    uses: documentsOf(job).length,
+  });
 
   const summary = (document: Document): InvoiceSummary => ({
     id: document.id,
@@ -561,21 +777,39 @@ export function fakeInvoices(
       buyerRef: document.buyerRef,
       notes: document.notes,
       memo: document.memo,
-      lines: document.lines.map((one) => ({
-        id: one.id,
-        description: one.description,
-        quantity: one.quantity === "" ? "1" : one.quantity,
-        price: one.price,
-        unit: one.unit,
-        discount: one.discount,
-        account: null,
-        taxCode: null,
-        periodFrom: null,
-        periodTo: null,
-        amount: text(amountOf(one)),
-        net: text(amountOf(one)),
-        card: one.card,
-      })),
+      lines: document.lines.map((one) => {
+        const charger = chargerOf(one.id);
+        const bill = one.charges ? billOf(one.charges) : null;
+        const cost = bill?.lines.find((other) => other.id === one.charges);
+        return {
+          id: one.id,
+          description: one.description,
+          quantity: one.quantity === "" ? "1" : one.quantity,
+          price: one.price,
+          unit: one.unit,
+          discount: one.discount,
+          account: null,
+          taxCode: null,
+          periodFrom: null,
+          periodTo: null,
+          amount: text(amountOf(one)),
+          net: text(amountOf(one)),
+          card: one.card,
+          job: jobLink(one.job),
+          chargeTo:
+            one.chargeTo === "" ? null : { id: one.chargeTo, name: contactOf(one.chargeTo).name },
+          chargedBy: charger ? linkOf(charger) : null,
+          charges:
+            bill && cost
+              ? {
+                  line: cost.id,
+                  bill: linkOf(bill),
+                  supplierName: contactOf(bill.contact).name,
+                  net: text(amountOf(cost)),
+                }
+              : null,
+        };
+      }),
       taxes: [],
       net: total,
       tax: "0.00",
@@ -596,6 +830,16 @@ export function fakeInvoices(
         document.state === "draft" && document.lines.length === 0
           ? [failure("invoice.no_lines")]
           : [],
+      job: jobLink(document.job),
+      quote: document.quote ? linkOf(find(document.quote)) : null,
+      invoicedBy: documents.filter((one) => one.quote === document.id).map(linkOf),
+      expired: expired(document),
+      schedule: null,
+      repeatIssues: false,
+      costsWaiting:
+        document.kind === "invoice" && document.state === "draft"
+          ? costsFor(document.contact).length
+          : 0,
     };
   };
 
@@ -634,9 +878,16 @@ export function fakeInvoices(
     }
     document.number = nextNumber(document.kind, document.date);
     document.state = "issued";
-    document.dueDate = document.dueDate ?? document.date;
+    // A quote is good until a date only where one is typed.
+    if (posts(document.kind)) {
+      document.dueDate = document.dueDate ?? document.date;
+    }
     const detail = `${document.number}, ${contactOf(document.contact).name}`;
-    action = { command: sales ? "invoice.issue" : "bill.post", detail, asks: false };
+    action = {
+      command: document.kind === "quote" ? "quote.issue" : sales ? "invoice.issue" : "bill.post",
+      detail,
+      asks: false,
+    };
     return { id: document.id, number: document.number, transaction: `txn-${document.id}` };
   };
 
@@ -1025,6 +1276,19 @@ export function fakeInvoices(
             credited && command.lines.length === 0 && !command.id
               ? credited.lines.map((one) => ({ ...one, id: id("line") }))
               : command.lines.map((one) => ({ ...one, id: one.id ?? id("line") }));
+          // Costs charged on come after the lines, at what they cost and the markup given.
+          for (const cost of command.costs) {
+            const found = costsFor(contact.id).find((one) => one.line === cost.line);
+            if (!found) {
+              throw failure("invoice.line", { line: String(lines.length + 1), why: "cost" });
+            }
+            const markup = cost.markup === "" ? 0 : Number(cost.markup);
+            lines.push({
+              ...line(found.description, "1", (Number(found.net) * (1 + markup / 100)).toFixed(2)),
+              charges: found.line,
+            });
+          }
+          const job = command.job === "" ? null : findJob(command.job).id;
           if (command.id) {
             const existing = find(command.id);
             if (existing.state !== "draft") {
@@ -1040,6 +1304,7 @@ export function fakeInvoices(
               memo: command.memo,
               pricesIncludeTax: command.pricesIncludeTax ?? existing.pricesIncludeTax,
               lines,
+              job,
             });
             action = { command: "invoice.save", detail: contact.name, asks: false };
             return { type: "invoiceSaved", id: existing.id };
@@ -1061,6 +1326,7 @@ export function fakeInvoices(
             credits: credited?.id ?? null,
             lines,
             sends: [],
+            job: job ?? credited?.job ?? null,
           };
           documents.push(document);
           action = { command: "invoice.save", detail: contact.name, asks: false };
@@ -1078,7 +1344,129 @@ export function fakeInvoices(
           return { type: "invoiceDeleted", id: document.id };
         }
         case "issueInvoice":
-          return { type: "invoiceIssued", ...issue(find(command.id), true) };
+        case "issueQuote": {
+          const document = find(command.id);
+          if (document.kind === "quote") {
+            const issued = issue(document, true);
+            return { type: "quoteIssued", id: issued.id, number: issued.number };
+          }
+          return { type: "invoiceIssued", ...issue(document, true) };
+        }
+        case "acceptQuote":
+        case "declineQuote": {
+          const quote = find(command.id);
+          if (quote.kind !== "quote") {
+            throw failure("invoice.kind", { kind: "a quote" });
+          }
+          if (quote.state !== "issued") {
+            throw failure("quote.not_open", { number: quote.number, state: quote.state });
+          }
+          const accepted = command.type === "acceptQuote";
+          quote.state = accepted ? "accepted" : "declined";
+          const detail = `${quote.number}, ${contactOf(quote.contact).name}`;
+          action = { command: accepted ? "quote.accept" : "quote.decline", detail, asks: false };
+          return accepted
+            ? { type: "quoteAccepted", id: quote.id }
+            : { type: "quoteDeclined", id: quote.id };
+        }
+        case "quoteToInvoice": {
+          const quote = find(command.id);
+          const live = documents.some((one) => one.quote === quote.id && one.state !== "cancelled");
+          if (quote.state !== "accepted" || live) {
+            throw failure("quote.not_open", {
+              number: quote.number,
+              state: live ? "invoiced" : quote.state,
+            });
+          }
+          const invoice: Document = {
+            ...quote,
+            id: id("doc"),
+            kind: "invoice",
+            state: "draft",
+            date: TODAY,
+            dueDate: null,
+            number: "",
+            lines: quote.lines.map((one) => ({ ...one, id: id("line") })),
+            sends: [],
+            quote: quote.id,
+          };
+          documents.push(invoice);
+          action = { command: "quote.convert", detail: quote.number, asks: false };
+          return { type: "quoteConverted", id: invoice.id };
+        }
+        case "repeatInvoice": {
+          const source = find(command.id);
+          if (source.kind !== "invoice" && source.kind !== "template") {
+            throw failure("invoice.kind", { kind: "an invoice" });
+          }
+          const template: Document =
+            source.kind === "template"
+              ? source
+              : {
+                  ...source,
+                  id: id("doc"),
+                  kind: "template",
+                  state: "draft",
+                  number: "",
+                  lines: source.lines.map((one) => ({ ...one, id: id("line") })),
+                  sends: [],
+                };
+          if (template !== source) {
+            documents.push(template);
+          }
+          action = {
+            command: "invoice.repeat",
+            detail: contactOf(source.contact).name,
+            asks: false,
+          };
+          return {
+            type: "invoiceRepeated",
+            schedule: `schedule-${template.id}`,
+            template: template.id,
+          };
+        }
+        case "saveJob": {
+          if (command.name.trim() === "") {
+            throw failure("job.name_required");
+          }
+          if (command.id) {
+            const job = findJob(command.id);
+            Object.assign(job, {
+              name: command.name.trim(),
+              number: command.number.trim() || job.number,
+              reference: command.reference,
+              rate: command.rate,
+              notes: command.notes,
+              open: command.open,
+            });
+            action = { command: "job.save", detail: `${job.number} ${job.name}`, asks: false };
+            return { type: "jobSaved", id: job.id };
+          }
+          const contact = contactOf(command.contact);
+          const job: Job = {
+            id: id("job"),
+            contact: contact.id,
+            number: command.number.trim() || `J-${String(jobs.length + 1).padStart(4, "0")}`,
+            name: command.name.trim(),
+            reference: command.reference,
+            rate: command.rate,
+            notes: command.notes,
+            open: command.open,
+          };
+          jobs = [...jobs, job];
+          action = { command: "job.save", detail: `${job.number} ${job.name}`, asks: false };
+          return { type: "jobSaved", id: job.id };
+        }
+        case "deleteJob": {
+          const job = findJob(command.id);
+          const uses = documentsOf(job).length;
+          if (uses > 0) {
+            throw failure("job.in_use", { job: `${job.number} ${job.name}`, uses: String(uses) });
+          }
+          jobs = jobs.filter((one) => one.id !== job.id);
+          action = { command: "job.delete", detail: `${job.number} ${job.name}`, asks: false };
+          return { type: "jobDeleted", id: job.id };
+        }
         case "postBill":
           return { type: "billPosted", ...issue(find(command.id), false) };
         case "markSent": {
@@ -1184,6 +1572,18 @@ export function fakeInvoices(
           if (allocatedTo(`txn-${document.id}`) > 0) {
             throw failure("bill.allocated", { number: document.number });
           }
+          const charging = documents.find(
+            (one) =>
+              one.kind === "invoice" &&
+              (one.state === "draft" || one.state === "issued") &&
+              one.lines.some((line) => document.lines.some((cost) => cost.id === line.charges)),
+          );
+          if (charging) {
+            throw failure("bill.charged", {
+              number: charging.number,
+              draft: String(charging.state === "draft"),
+            });
+          }
           document.state = "draft";
           return { type: "billReopened", id: document.id };
         }
@@ -1287,6 +1687,19 @@ export function fakeInvoices(
           const sum = (chosen: Document[]) =>
             text(chosen.reduce((all, one) => all + openOf(one), 0));
           const late = issued.filter(overdue);
+          const quotes = documents.filter((one) => one.kind === "quote");
+          const waiting = quotes.filter((one) => one.state === "issued" && !expired(one));
+          // An accepted quote waits to be invoiced until a draft or issued invoice names it.
+          const toInvoice = quotes.filter(
+            (one) =>
+              one.state === "accepted" &&
+              !documents.some(
+                (made) =>
+                  made.quote === one.id && (made.state === "draft" || made.state === "issued"),
+              ),
+          );
+          const totals = (chosen: Document[]) =>
+            text(chosen.reduce((all, one) => all + totalOf(one), 0));
           return {
             type: "invoices",
             side: query.side,
@@ -1301,7 +1714,10 @@ export function fakeInvoices(
                   .reduce((all, one) => all + totalOf(one), 0),
               ),
               drafts: documents.filter(
-                (one) => sideOf(one.kind) === query.side && one.state === "draft",
+                (one) =>
+                  sideOf(one.kind) === query.side &&
+                  (!query.kind || one.kind === query.kind) &&
+                  one.state === "draft",
               ).length,
               dueSoon: sum(
                 issued.filter(
@@ -1309,6 +1725,11 @@ export function fakeInvoices(
                 ),
               ),
               toReimburse: sum(issued.filter((one) => one.kind === "voucher")),
+              waiting: totals(waiting),
+              waitingCount: waiting.length,
+              toInvoice: totals(toInvoice),
+              toInvoiceCount: toInvoice.length,
+              expiredCount: quotes.filter(expired).length,
             },
             invoices: listed.map(summary),
           };
@@ -1348,14 +1769,15 @@ export function fakeInvoices(
           const document = find(query.id);
           const total = text(totalOf(document));
           const role = sideOf(document.kind) === "sales" ? "receivable" : "payable";
-          const owed = account(role);
+          // A quote posts nothing.
+          const owed = posts(document.kind) ? account(role) : null;
           return {
             type: "invoicePreview",
             id: document.id,
             kind: document.kind,
             number: nextNumber(document.kind, document.date),
             date: document.date,
-            dueDate: document.date,
+            dueDate: posts(document.kind) ? document.date : document.dueDate,
             total,
             currency: usd,
             posting: owed
@@ -1390,6 +1812,34 @@ export function fakeInvoices(
           return { type: "payments", ...paymentsView(query) };
         case "contactPage":
           return { type: "contactPage", ...contactPage(query.id) };
+        case "jobs": {
+          const words = query.search
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((word) => word !== "");
+          return {
+            type: "jobs",
+            currency: usd,
+            jobs: jobs
+              .filter((job) => !query.contact || job.contact === query.contact)
+              .filter((job) => query.closed || job.open)
+              .filter((job) => {
+                const haystack =
+                  `${job.number} ${job.name} ${job.reference} ${contactOf(job.contact).name}`.toLowerCase();
+                return words.every((word) => haystack.includes(word));
+              })
+              .map(jobSummary),
+          };
+        }
+        case "job":
+          return { type: "job", ...jobPage(findJob(query.id)) };
+        case "costsToCharge":
+          return {
+            type: "costsToCharge",
+            costs: costsFor(query.contact).filter(
+              (cost) => !query.job || cost.job?.id === query.job,
+            ),
+          };
         default:
           return null;
       }

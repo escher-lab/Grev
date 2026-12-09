@@ -588,6 +588,9 @@ export function fakeEngine(
     bakeryTakes?: DocumentFormat;
     /** Whether a supplier's e-invoice also waits for review. */
     einvoiceWaiting?: boolean;
+    /** Whether the bakery has a job, with a cost from Northmill waiting to be charged on, and an
+     * issued quote. */
+    jobs?: boolean;
     /** Holds each business document's file until it settles, as a real engine takes a moment
      * to make one. */
     fileWait?: Promise<void>;
@@ -612,6 +615,7 @@ export function fakeEngine(
     payments: options.payments === true,
     keepPicture: (file, mediaType) => documents.keepPicture(file, mediaType),
     bakeryTakes: options.bakeryTakes,
+    jobs: options.jobs === true,
   });
   if (options.receivable) {
     transactions = [
@@ -1000,7 +1004,7 @@ export function fakeEngine(
               redo: null,
             };
           }
-          return done({ type: "dueSchedulesEntered", count });
+          return done({ type: "dueSchedulesEntered", count, invoices: 0, drafts: 0 });
         }
         default: {
           const result =

@@ -1,6 +1,6 @@
-//! Business documents at a terminal: invoices and credit notes written, issued, credited,
-//! cancelled and marked as sent; bills, supplier credits and expense vouchers entered and
-//! reopened; and lists of each.
+//! Business documents at a terminal: invoices, credit notes and quotes written, issued,
+//! credited, cancelled and marked as sent, and invoices made to repeat; bills, supplier credits
+//! and expense vouchers entered and reopened; and lists of each.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -9,10 +9,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use books_app::App;
 use books_app::api::{
-    CancelInvoice, Command, CommandResult, InvoiceFileQuery, InvoiceFormat, InvoiceKind,
-    InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery,
-    InvoicesView, IssueInvoice, IssuePreview, MarkSent, SaveInvoice, SaveInvoiceFile, SetTemplate,
-    TemplateFile, TemplateKind, TemplateQuery, TemplateView,
+    CancelInvoice, Command, CommandResult, CostToCharge, CostsQuery, Frequency, InvoiceFileQuery,
+    InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide,
+    InvoiceState, InvoicesQuery, InvoicesView, IssueInvoice, IssuePreview, MarkSent, Outcome,
+    RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile, ScheduleEntryKind, SetTemplate,
+    TemplateFile, TemplateKind, TemplateQuery, TemplateView, WeekendRule,
 };
 use serde::Serialize;
 
@@ -46,6 +47,35 @@ pub(crate) struct DocumentArguments<'a> {
     pub reopen: Option<&'a str>,
     pub note: Option<&'a str>,
     pub rate: Option<&'a str>,
+    /// The job: an invoice's or quote's own, or each line's of a bill or voucher, which may
+    /// be a customer's job whose cost it is.
+    pub job: Option<&'a str>,
+    /// For a bill or voucher: the customer each line's cost is to be charged on to.
+    pub charge_to: Option<&'a str>,
+    /// For a new invoice: add every cost waiting to be charged on to its customer.
+    pub charge_costs: bool,
+    /// The markup on costs charged on, as a percentage.
+    pub markup: Option<&'a str>,
+    /// For an invoice: make it repeat.
+    pub repeat: Option<RepeatArguments<'a>>,
+}
+
+/// How `--repeat` makes an invoice repeat.
+#[derive(Default)]
+pub(crate) struct RepeatArguments<'a> {
+    /// The invoice, or repeating invoice, to repeat; empty with --new for the new draft.
+    pub invoice: &'a str,
+    /// daily, weekly, monthly or yearly; monthly when left out.
+    pub every: Option<&'a str>,
+    pub interval: Option<u16>,
+    /// The first date one is made on; one period after the invoice's own date when left out.
+    pub starts: Option<&'a str>,
+    pub times: Option<u32>,
+    pub until: Option<&'a str>,
+    /// Leave each as a draft to look over, rather than issuing it.
+    pub draft_each: bool,
+    /// Make each only when entered from the schedules, rather than when the book opens.
+    pub ask: bool,
 }
 
 /// A line as typed: `description;quantity;price;account;tax code`, and for a voucher `;card`
@@ -70,6 +100,9 @@ fn line_of(text: &str) -> Result<InvoiceLineInput, Failure> {
         period_from: None,
         period_to: None,
         card: part(5).eq_ignore_ascii_case("card"),
+        job: String::new(),
+        charge_to: String::new(),
+        charges: None,
     })
 }
 
@@ -82,7 +115,8 @@ pub(crate) fn document(
     given: &DocumentArguments<'_>,
 ) -> Result<(), Failure> {
     let mut app = open(dir)?;
-    let sales = family == InvoiceKind::Invoice;
+    let sales = family.side() == InvoiceSide::Sales;
+    let purchases = !sales;
     if let Some(reference) = given.show {
         let page = app.invoice_view(&InvoiceRef {
             id: reference.to_owned(),
@@ -129,11 +163,34 @@ pub(crate) fn document(
             (InvoiceKind::Bill, true) => InvoiceKind::SupplierCredit,
             (family, _) => family,
         };
-        let lines = given
+        let mut lines = given
             .lines
             .iter()
             .map(|line| line_of(line))
             .collect::<Result<Vec<_>, _>>()?;
+        // A bill's or voucher's lines carry the job and the customer to charge on to; an
+        // invoice or quote names its job itself.
+        if purchases {
+            for line in &mut lines {
+                given.job.unwrap_or_default().clone_into(&mut line.job);
+                given
+                    .charge_to
+                    .unwrap_or_default()
+                    .clone_into(&mut line.charge_to);
+            }
+        } else if given.charge_to.is_some() {
+            return Err(usage(
+                "only a bill's or voucher's lines are charged on: give --charge-to to `books bill` or `books voucher`",
+            ));
+        }
+        let costs = if given.charge_costs {
+            if kind != InvoiceKind::Invoice {
+                return Err(usage("costs are charged on with an invoice"));
+            }
+            costs_for(&app, contact, given.currency, given.markup)?
+        } else {
+            Vec::new()
+        };
         let outcome = app.dispatch(Command::SaveInvoice(Box::new(SaveInvoice {
             id: None,
             kind,
@@ -151,31 +208,58 @@ pub(crate) fn document(
             memo: String::new(),
             credits: None,
             lines,
+            job: if purchases {
+                String::new()
+            } else {
+                given.job.unwrap_or_default().to_owned()
+            },
+            costs,
         })))?;
         let CommandResult::InvoiceSaved(made) = &outcome.result else {
             print(json, &outcome, || render_outcome(&outcome));
             return Ok(());
         };
-        if given.post.is_none() {
+        let made = made.id.clone();
+        if given.post.is_none() && given.repeat.is_none() {
             print(json, &outcome, || {
                 format!(
-                    "{}Its id is {}; post it with --{} {}.\n",
+                    "{}Its id is {made}; post it with --{} {made}.\n",
                     render_outcome(&outcome),
-                    made.id,
                     if sales { "issue" } else { "enter" },
-                    made.id
                 )
             });
             return Ok(());
         }
-        return post(&mut app, json, sales, &made.id, given.rate);
+        // Issued at once, or made to repeat, or both: what each step did is said in turn.
+        let mut said = render_outcome(&outcome);
+        let mut last = outcome;
+        if given.post.is_some() {
+            last = posted(&mut app, sales, &made, given.rate)?;
+            said.push_str(&render_outcome(&last));
+        }
+        if let Some(repeating) = &given.repeat {
+            last = repeat(&mut app, &made, repeating)?;
+            said.push_str(&render_outcome(&last));
+        }
+        print(json, &last, || said);
+        return Ok(());
+    }
+    if let Some(repeating) = &given.repeat {
+        if repeating.invoice.is_empty() {
+            return Err(usage(
+                "say which invoice to repeat: --repeat <number or id>, or --new to write one",
+            ));
+        }
+        let outcome = repeat(&mut app, repeating.invoice, repeating)?;
+        print(json, &outcome, || render_outcome(&outcome));
+        return Ok(());
     }
     match given.post {
         Some(reference) if !reference.is_empty() => {
             post(&mut app, json, sales, reference, given.rate)
         }
         _ => Err(usage(
-            "say what to do: --new, --show, --preview, --issue or --enter, --delete, --mark-sent or --reopen",
+            "say what to do: --new, --show, --preview, --issue or --enter, --delete, --mark-sent, --reopen or --repeat",
         )),
     }
 }
@@ -187,17 +271,115 @@ fn post(
     reference: &str,
     rate: Option<&str>,
 ) -> Result<(), Failure> {
+    let outcome = posted(app, sales, reference, rate)?;
+    print(json, &outcome, || render_outcome(&outcome));
+    Ok(())
+}
+
+/// Issues or enters a draft.
+fn posted(
+    app: &mut App,
+    sales: bool,
+    reference: &str,
+    rate: Option<&str>,
+) -> Result<Outcome, Failure> {
     let request = IssueInvoice {
         id: reference.to_owned(),
         rate: rate.map(str::to_owned),
     };
-    let outcome = app.dispatch(if sales {
+    Ok(app.dispatch(if sales {
         Command::IssueInvoice(request)
     } else {
         Command::PostBill(request)
+    })?)
+}
+
+/// Makes an invoice repeat, or changes how a repeating invoice repeats. A monthly one falls on
+/// the day of the month of its first date.
+fn repeat(app: &mut App, reference: &str, given: &RepeatArguments<'_>) -> Result<Outcome, Failure> {
+    let every = match given.every.map(str::trim).unwrap_or("monthly") {
+        "daily" | "day" => Frequency::Daily,
+        "weekly" | "week" => Frequency::Weekly,
+        "monthly" | "month" => Frequency::Monthly,
+        "yearly" | "year" | "annually" => Frequency::Yearly,
+        other => {
+            return Err(usage(format!(
+                "`{other}` is not how often: say daily, weekly, monthly or yearly"
+            )));
+        }
+    };
+    let page = app.invoice_view(&InvoiceRef {
+        id: reference.to_owned(),
     })?;
-    print(json, &outcome, || render_outcome(&outcome));
-    Ok(())
+    // The day it falls on each month: the first date's, or else the invoice's own, which a
+    // template keeps as its schedule's start.
+    let day_of = |date: &str| date.get(8..10).and_then(|day| day.parse::<u8>().ok());
+    let month_day = match given.starts {
+        Some(starts) => day_of(starts.trim()),
+        None => day_of(&page.date),
+    };
+    let request = RepeatInvoice {
+        id: page.id.clone(),
+        starts_on: given.starts.unwrap_or_default().trim().to_owned(),
+        repeat: RepeatView {
+            every,
+            interval: given.interval.unwrap_or(1).max(1),
+            month_day: (every == Frequency::Monthly).then_some(month_day).flatten(),
+            weekend: WeekendRule::Keep,
+            times: given.times,
+            ends_on: given.until.map(|until| until.trim().to_owned()),
+        },
+        issue: !given.draft_each,
+        entry: if given.ask {
+            ScheduleEntryKind::Ask
+        } else {
+            ScheduleEntryKind::Automatic
+        },
+        days_ahead: 0,
+        enabled: true,
+    };
+    Ok(app.dispatch(Command::RepeatInvoice(request))?)
+}
+
+/// The costs waiting to be charged on to a customer, in one currency: the one given, or the
+/// only one they wait in.
+fn costs_for(
+    app: &App,
+    contact: &str,
+    currency: Option<&str>,
+    markup: Option<&str>,
+) -> Result<Vec<CostToCharge>, Failure> {
+    let view = app.costs_view(&CostsQuery {
+        contact: Some(contact.to_owned()),
+        job: None,
+        currency: currency.map(str::to_owned),
+    })?;
+    let mut codes: Vec<&str> = view
+        .costs
+        .iter()
+        .map(|cost| cost.currency.code.as_str())
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    if codes.len() > 1 {
+        return Err(usage(format!(
+            "costs wait to be charged on in {}; say which with --currency",
+            codes.join(" and ")
+        )));
+    }
+    if view.costs.is_empty() {
+        return Err(usage(format!(
+            "no costs wait to be charged on to `{contact}`"
+        )));
+    }
+    Ok(view
+        .costs
+        .into_iter()
+        .map(|cost| CostToCharge {
+            line: cost.line,
+            markup: markup.unwrap_or_default().to_owned(),
+        })
+        .collect())
 }
 
 /// Writes a draft credit note of an issued invoice, with its lines, and issues it if asked.
@@ -234,6 +416,8 @@ pub(crate) fn credit(
         memo: String::new(),
         credits: Some(credited.id.clone()),
         lines: Vec::new(),
+        job: String::new(),
+        costs: Vec::new(),
     })))?;
     let CommandResult::InvoiceSaved(made) = &outcome.result else {
         print(json, &outcome, || render_outcome(&outcome));
@@ -274,65 +458,107 @@ pub(crate) fn cancel(
     Ok(())
 }
 
-/// Lists the documents of one side.
-pub(crate) fn invoices(
-    dir: &Path,
-    json: bool,
-    purchases: bool,
-    state: Option<&str>,
-    contact: Option<&str>,
-    search: Option<&str>,
-) -> Result<(), Failure> {
+/// What `books invoices` was given.
+#[derive(Default)]
+pub(crate) struct ListArguments<'a> {
+    pub purchases: bool,
+    pub kind: Option<&'a str>,
+    pub state: Option<&'a str>,
+    pub contact: Option<&'a str>,
+    pub job: Option<&'a str>,
+    pub search: Option<&'a str>,
+}
+
+/// Lists the documents of one side, or of one kind.
+pub(crate) fn invoices(dir: &Path, json: bool, given: &ListArguments<'_>) -> Result<(), Failure> {
     let app = open(dir)?;
-    let state = match state {
+    let state = match given.state {
         None => None,
         Some("draft") => Some(InvoiceState::Draft),
         Some("issued" | "entered") => Some(InvoiceState::Issued),
         Some("cancelled") => Some(InvoiceState::Cancelled),
+        Some("accepted") => Some(InvoiceState::Accepted),
+        Some("declined") => Some(InvoiceState::Declined),
         Some(other) => {
             return Err(usage(format!(
-                "`{other}` is not a state: say draft, issued, entered or cancelled"
+                "`{other}` is not a state: say draft, issued, entered, cancelled, accepted or declined"
             )));
         }
     };
+    let kind = match given.kind.map(str::trim) {
+        None => None,
+        Some("invoice" | "invoices") => Some(InvoiceKind::Invoice),
+        Some("credit-note" | "credit-notes") => Some(InvoiceKind::CreditNote),
+        Some("quote" | "quotes") => Some(InvoiceKind::Quote),
+        Some("bill" | "bills") => Some(InvoiceKind::Bill),
+        Some("supplier-credit" | "supplier-credits") => Some(InvoiceKind::SupplierCredit),
+        Some("voucher" | "vouchers") => Some(InvoiceKind::Voucher),
+        Some(other) => {
+            return Err(usage(format!(
+                "`{other}` is not a kind: say invoice, credit-note, quote, bill, supplier-credit or voucher"
+            )));
+        }
+    };
+    let side = match kind {
+        Some(kind) => kind.side(),
+        None if given.purchases => InvoiceSide::Purchases,
+        None => InvoiceSide::Sales,
+    };
     let view = app.invoices_view(&InvoicesQuery {
-        side: if purchases {
-            InvoiceSide::Purchases
-        } else {
-            InvoiceSide::Sales
-        },
-        kind: None,
+        side,
+        kind,
         state,
-        contact: contact.map(str::to_owned),
-        search: search.unwrap_or_default().to_owned(),
+        contact: given.contact.map(str::to_owned),
+        job: given.job.map(str::to_owned),
+        search: given.search.unwrap_or_default().to_owned(),
     })?;
-    print(json, &view, || render_list(&view));
+    print(json, &view, || render_list(&view, kind));
     Ok(())
 }
 
-fn kind_words(kind: InvoiceKind) -> &'static str {
+pub(crate) fn kind_words(kind: InvoiceKind) -> &'static str {
     match kind {
         InvoiceKind::Invoice => "Invoice",
         InvoiceKind::CreditNote => "Credit note",
+        InvoiceKind::Quote => "Quote",
+        InvoiceKind::Template => "Repeating invoice",
         InvoiceKind::Bill => "Bill",
         InvoiceKind::SupplierCredit => "Supplier's credit",
         InvoiceKind::Voucher => "Expense voucher",
     }
 }
 
-fn state_words(kind: InvoiceKind, state: InvoiceState) -> &'static str {
+pub(crate) fn state_words(kind: InvoiceKind, state: InvoiceState) -> &'static str {
     match (state, kind) {
+        (InvoiceState::Draft, InvoiceKind::Template) => "Repeating",
         (InvoiceState::Draft, _) => "Draft",
-        (InvoiceState::Issued, InvoiceKind::Invoice | InvoiceKind::CreditNote) => "Issued",
+        (
+            InvoiceState::Issued,
+            InvoiceKind::Invoice | InvoiceKind::CreditNote | InvoiceKind::Quote,
+        ) => "Issued",
         (InvoiceState::Issued, _) => "Entered",
         (InvoiceState::Cancelled, _) => "Cancelled",
+        (InvoiceState::Accepted, _) => "Accepted",
+        (InvoiceState::Declined, _) => "Declined",
     }
 }
 
-fn render_list(view: &InvoicesView) -> String {
+/// The list, under what is owed; quotes alone, which ask for nothing to be paid, under where
+/// they stand.
+fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
     let code = &view.currency.code;
     let tiles = &view.tiles;
+    let quotes = kind == Some(InvoiceKind::Quote);
     let mut out = match view.side {
+        _ if quotes => format!(
+            "Waiting for an answer {} {code} on {}; accepted, not yet invoiced {} on {}; expired {}; drafts {}.\n\n",
+            tiles.waiting,
+            tiles.waiting_count,
+            tiles.to_invoice,
+            tiles.to_invoice_count,
+            tiles.expired_count,
+            tiles.drafts
+        ),
         InvoiceSide::Sales => format!(
             "Owed to you {} {code}; overdue {} on {}; issued this month {}; drafts {}.\n\n",
             tiles.open, tiles.overdue, tiles.overdue_count, tiles.this_month, tiles.drafts
@@ -355,10 +581,20 @@ fn render_list(view: &InvoicesView) -> String {
     .max(4);
     let total = widest(view.invoices.iter().map(|invoice| invoice.total.as_str())).max(5);
     let open = widest(view.invoices.iter().map(|invoice| invoice.open.as_str())).max(4);
+    // Quotes alone have nothing open on them, and their date is the last day each holds.
+    let open_head = if quotes {
+        String::new()
+    } else {
+        format!("  {:>open$}", "Open")
+    };
     let _ = writeln!(
         out,
-        "{:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}  {:>open$}  State",
-        "Number", "Date", "With", "Due", "Total", "Open"
+        "{:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_head}  State",
+        "Number",
+        "Date",
+        "With",
+        if quotes { "Until" } else { "Due" },
+        "Total",
     );
     for invoice in &view.invoices {
         let number_text = if invoice.number.is_empty() {
@@ -368,20 +604,30 @@ fn render_list(view: &InvoicesView) -> String {
         };
         let mut state = state_words(invoice.kind, invoice.state).to_owned();
         if invoice.overdue {
-            state.push_str(", overdue");
+            // A quote past the date it holds until has expired; anything else is overdue.
+            state.push_str(if invoice.kind == InvoiceKind::Quote {
+                ", expired"
+            } else {
+                ", overdue"
+            });
         }
         if invoice.sent {
             state.push_str(", sent");
         }
-        // A draft is owed nothing until it is issued.
-        let open_text = if invoice.state == InvoiceState::Draft {
+        // A draft is owed nothing until it is issued, and a quote nothing at all.
+        let open_text = if invoice.state == InvoiceState::Draft || !invoice.kind.posts() {
             "-"
         } else {
             invoice.open.as_str()
         };
+        let open_cell = if quotes {
+            String::new()
+        } else {
+            format!("  {open_text:>open$}")
+        };
         let _ = writeln!(
             out,
-            "{number_text:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}  {open_text:>open$}  {state}",
+            "{number_text:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_cell}  {state}",
             invoice.date,
             invoice.contact_name,
             invoice.due_date.as_deref().unwrap_or("-"),

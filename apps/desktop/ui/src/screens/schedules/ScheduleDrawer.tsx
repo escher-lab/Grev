@@ -2,31 +2,18 @@
 // how it repeats, and how its dates are entered. Its next dates are shown as the pattern
 // is set, so a schedule can be tried before it is saved.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
-import type { AccountView, CommodityView, Frequency, WeekendRule } from "../../engine";
+import type { AccountView, CommodityView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
-import { canonical, formatDate } from "../../format/entry";
-import { describeError, type MessageId, useT } from "../../i18n";
-import { useDebounced } from "../register/data";
-import {
-  blankRow,
-  type DraftRow,
-  dayOf,
-  type Ends,
-  isSimple,
-  repeatOf,
-  type ScheduleDraft,
-  toInput,
-} from "./draft";
-
-const FREQUENCIES: readonly Frequency[] = ["once", "daily", "weekly", "monthly", "yearly"];
-const WEEKENDS: readonly WeekendRule[] = ["keep", "before", "after"];
-const ENDS: readonly Ends[] = ["never", "after", "on"];
+import { canonical } from "../../format/entry";
+import { describeError, useT } from "../../i18n";
+import { blankRow, type DraftRow, isSimple, type ScheduleDraft, toInput } from "./draft";
+import { NextDates, RepeatFields } from "./RepeatFields";
 
 export function ScheduleDrawer(props: {
   draft: ScheduleDraft | null;
@@ -71,14 +58,6 @@ function ScheduleForm(props: {
   const ids = {
     description: useId(),
     amount: useId(),
-    starts: useId(),
-    every: useId(),
-    interval: useId(),
-    monthDay: useId(),
-    weekend: useId(),
-    ends: useId(),
-    times: useId(),
-    endsOn: useId(),
     entry: useId(),
     daysAhead: useId(),
   };
@@ -113,27 +92,6 @@ function ScheduleForm(props: {
     (account) =>
       !account.placeholder && !account.hidden && account.commodity.code === draft.currency,
   );
-
-  // A schedule being changed shows the dates it has still to come, not those already done.
-  const repeat = repeatOf(draft);
-  const tried = useDebounced(
-    repeat ? JSON.stringify({ repeat, startsOn: draft.startsOn, schedule: draft.id }) : "",
-    250,
-  );
-  const dates = useQuery({
-    queryKey: keys.scheduleDates(tried),
-    queryFn: () => {
-      const { repeat: pattern, startsOn, schedule } = JSON.parse(tried);
-      return engine.scheduleDates({
-        startsOn,
-        repeat: pattern,
-        count: 5,
-        ...(schedule ? { schedule } : {}),
-      });
-    },
-    enabled: tried !== "",
-    retry: false,
-  });
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -192,8 +150,6 @@ function ScheduleForm(props: {
   }
 
   const simple = isSimple(draft);
-  const unit = draft.every === "once" ? null : (`schedule.unit.${draft.every}` as MessageId);
-  const interval = Number.parseInt(draft.interval, 10) || 1;
 
   return (
     <>
@@ -255,148 +211,8 @@ function ScheduleForm(props: {
           </div>
         )}
 
-        <div className="schedule-pattern">
-          <div className="field">
-            <label htmlFor={ids.starts}>{t("schedule.starts")}</label>
-            <input
-              id={ids.starts}
-              type="date"
-              value={draft.startsOn}
-              onChange={(event) => {
-                const startsOn = event.target.value;
-                setDraft((current) => ({
-                  ...current,
-                  startsOn,
-                  // The day of the month follows the first date, unless set apart from it.
-                  monthDay:
-                    current.monthDay === dayOf(current.startsOn)
-                      ? dayOf(startsOn)
-                      : current.monthDay,
-                }));
-              }}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={ids.every}>{t("schedule.every")}</label>
-            <select
-              id={ids.every}
-              value={draft.every}
-              onChange={(event) => change({ every: event.target.value as Frequency })}
-            >
-              {FREQUENCIES.map((every) => (
-                <option key={every} value={every}>
-                  {t(`schedule.every.${every}` as const)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {unit && (
-            <div className="field">
-              <label htmlFor={ids.interval}>{t("schedule.interval")}</label>
-              <span className="schedule-interval">
-                <input
-                  id={ids.interval}
-                  type="number"
-                  min={1}
-                  max={999}
-                  value={draft.interval}
-                  aria-describedby={`${ids.interval}-unit`}
-                  onChange={(event) => change({ interval: event.target.value })}
-                />
-                <span id={`${ids.interval}-unit`}>{t(unit, { count: interval })}</span>
-              </span>
-            </div>
-          )}
-          {draft.every === "monthly" && (
-            <div className="field">
-              <label htmlFor={ids.monthDay}>{t("schedule.monthDay")}</label>
-              <select
-                id={ids.monthDay}
-                value={draft.monthDay === null ? "last" : String(draft.monthDay)}
-                onChange={(event) =>
-                  change({
-                    monthDay: event.target.value === "last" ? null : Number(event.target.value),
-                  })
-                }
-              >
-                {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
-                  <option key={day} value={day}>
-                    {t("schedule.monthDay.day", { day })}
-                  </option>
-                ))}
-                <option value="last">{t("schedule.monthDay.last")}</option>
-              </select>
-            </div>
-          )}
-          {draft.every !== "once" && (
-            <div className="field">
-              <label htmlFor={ids.weekend}>{t("schedule.weekend")}</label>
-              <select
-                id={ids.weekend}
-                value={draft.weekend}
-                onChange={(event) => change({ weekend: event.target.value as WeekendRule })}
-              >
-                {WEEKENDS.map((weekend) => (
-                  <option key={weekend} value={weekend}>
-                    {t(`schedule.weekend.${weekend}` as const)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {draft.every !== "once" && (
-            <div className="field">
-              <label htmlFor={ids.ends}>{t("schedule.ends")}</label>
-              <select
-                id={ids.ends}
-                value={draft.ends}
-                onChange={(event) => change({ ends: event.target.value as Ends })}
-              >
-                {ENDS.map((ends) => (
-                  <option key={ends} value={ends}>
-                    {t(`schedule.ends.${ends}` as const)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {draft.every !== "once" && draft.ends === "after" && (
-            <div className="field">
-              <label htmlFor={ids.times}>{t("schedule.times")}</label>
-              <input
-                id={ids.times}
-                type="number"
-                min={1}
-                value={draft.times}
-                onChange={(event) => change({ times: event.target.value })}
-              />
-            </div>
-          )}
-          {draft.every !== "once" && draft.ends === "on" && (
-            <div className="field">
-              <label htmlFor={ids.endsOn}>{t("schedule.endsOn")}</label>
-              <input
-                id={ids.endsOn}
-                type="date"
-                value={draft.endsOn}
-                onChange={(event) => change({ endsOn: event.target.value })}
-              />
-            </div>
-          )}
-        </div>
-
-        <section className="schedule-dates" aria-labelledby={`${formId}-next`}>
-          <h3 id={`${formId}-next`}>{t("schedule.next")}</h3>
-          {dates.isError ? (
-            <p className="field-error">{describeError(t, dates.error)}</p>
-          ) : dates.data && dates.data.dates.length === 0 ? (
-            <p className="muted">{t("schedule.next.none")}</p>
-          ) : (
-            <p role="status">
-              {(dates.data?.dates ?? []).map((date) => formatDate(date, locale)).join(" · ")}
-            </p>
-          )}
-        </section>
+        <RepeatFields draft={draft} onDraft={setDraft} />
+        <NextDates draft={draft} />
 
         <div className="schedule-pattern">
           <div className="field">

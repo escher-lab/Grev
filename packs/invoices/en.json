@@ -2,31 +2,36 @@
   "format": 1,
   "language": "en",
   "name": "English",
-  "note": "The words Books prints on invoices, credit notes and expense claims written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
+  "note": "The words Books prints on invoices, credit notes, quotes and expense claims written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
   "titles": {
     "invoice": "Invoice",
     "credit_note": "Credit note",
+    "quote": "Quote",
     "voucher": "Expense claim"
   },
   "drafts": {
     "invoice": "Draft invoice",
     "credit_note": "Draft credit note",
+    "quote": "Draft quote",
     "voucher": "Draft expense claim"
   },
   "numbers": {
     "invoice": "Invoice number",
     "credit_note": "Credit note number",
+    "quote": "Quote number",
     "voucher": "Claim number"
   },
   "dates": {
     "invoice": "Invoice date",
     "credit_note": "Date",
+    "quote": "Date",
     "voucher": "Date"
   },
   "words": {
     "draft": "Draft",
     "supply_date": "Date of supply",
     "due_date": "Due date",
+    "valid_until": "Valid until",
     "customer_number": "Customer number",
     "employee_number": "Employee number",
     "order": "Your order",

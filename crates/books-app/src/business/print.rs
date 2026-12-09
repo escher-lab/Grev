@@ -104,6 +104,7 @@ pub(crate) struct WordsPack {
 struct ByKind {
     invoice: String,
     credit_note: String,
+    quote: String,
     voucher: String,
 }
 
@@ -111,6 +112,7 @@ impl ByKind {
     fn of(&self, kind: InvoiceKind) -> &str {
         match kind {
             InvoiceKind::CreditNote => &self.credit_note,
+            InvoiceKind::Quote => &self.quote,
             InvoiceKind::Voucher => &self.voucher,
             _ => &self.invoice,
         }
@@ -123,6 +125,7 @@ struct Words {
     draft: String,
     supply_date: String,
     due_date: String,
+    valid_until: String,
     customer_number: String,
     employee_number: String,
     order: String,
@@ -394,8 +397,8 @@ impl App {
     }
 
     /// What a document says on paper, and the business's logo for it. Only what the business
-    /// issues, and its employees' expense claims, are printed: a supplier's bill is their
-    /// paper, not the business's.
+    /// issues, quotes among them, and its employees' expense claims, are printed: a supplier's
+    /// bill is their paper, not the business's.
     pub(crate) fn invoice_print(
         &self,
         invoice: &InvoiceRow,
@@ -403,10 +406,13 @@ impl App {
         let kind = kind_of(invoice)?;
         if !matches!(
             kind,
-            InvoiceKind::Invoice | InvoiceKind::CreditNote | InvoiceKind::Voucher
+            InvoiceKind::Invoice
+                | InvoiceKind::CreditNote
+                | InvoiceKind::Quote
+                | InvoiceKind::Voucher
         ) {
             return Err(AppError::InvoiceKindWrong {
-                wanted: "an invoice, a credit note or an expense voucher",
+                wanted: "an invoice, a credit note, a quote or an expense voucher",
                 kind: kind.code(),
             });
         }
@@ -521,6 +527,12 @@ impl App {
             && due > invoice.date
         {
             fact(&pack.words.due_date, date(due));
+        }
+        // A quote is good until the date it names.
+        if kind == InvoiceKind::Quote
+            && let Some(until) = invoice.due_date
+        {
+            fact(&pack.words.valid_until, date(until));
         }
         fact(
             if kind == InvoiceKind::Voucher {
@@ -684,8 +696,8 @@ impl App {
             strong: true,
         });
 
-        // What is still open, in the document's own currency.
-        let open = if draft {
+        // What is still open, in the document's own currency. A quote asks for nothing yet.
+        let open = if draft || kind == InvoiceKind::Quote {
             total.abs()
         } else {
             self.open_in_its_currency(invoice)?
@@ -795,6 +807,7 @@ impl App {
                 }
                 payment.push(pack.sentences.credited.clone());
             }
+            InvoiceKind::Quote => {}
             _ => {
                 if !draft && open > 0 {
                     payment.push(fill(
@@ -962,9 +975,16 @@ impl App {
                 .document(&print, template.as_deref(), logo.as_ref())
                 .map_err(failed)?,
             InvoiceFormat::FacturX | InvoiceFormat::Xrechnung => {
-                // An e-invoice is the issued document's: a draft has no number to send.
+                // An e-invoice is the issued document's: a draft has no number to send, and a
+                // quote asks for no payment.
                 if state_of(invoice)? == InvoiceState::Draft {
                     return Err(AppError::InvoiceNotIssued);
+                }
+                if kind_of(invoice)? == InvoiceKind::Quote {
+                    return Err(AppError::InvoiceKindWrong {
+                        wanted: "an invoice or credit note",
+                        kind: InvoiceKind::Quote.code(),
+                    });
                 }
                 let profile = if format == InvoiceFormat::FacturX {
                     Profile::FacturX
@@ -1031,9 +1051,9 @@ impl App {
     ) -> Result<Done, AppError> {
         let invoice = self.find_invoice(&request.id)?;
         let kind = kind_of(&invoice)?;
-        if kind.side() != InvoiceSide::Sales {
+        if kind.side() != InvoiceSide::Sales || kind == InvoiceKind::Template {
             return Err(AppError::InvoiceKindWrong {
-                wanted: "an invoice or credit note",
+                wanted: "an invoice, a credit note or a quote",
                 kind: kind.code(),
             });
         }
@@ -1051,10 +1071,11 @@ impl App {
                 self.store.originals().keep(&hash, media_type, &bytes)?;
                 Some(DocumentRow {
                     id: DocumentId::from_uuid(self.environment.new_uuid()),
-                    kind: if kind == InvoiceKind::CreditNote {
-                        StoredKind::CreditNote
-                    } else {
-                        StoredKind::Invoice
+                    kind: match kind {
+                        InvoiceKind::CreditNote => StoredKind::CreditNote,
+                        // A quote sent is kept as what it is: no invoice yet.
+                        InvoiceKind::Quote => StoredKind::Other,
+                        _ => StoredKind::Invoice,
                     },
                     state: DocumentState::Filed,
                     title: String::new(),

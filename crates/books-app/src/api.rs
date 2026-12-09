@@ -191,6 +191,21 @@ pub enum Command {
     Allocate(Allocate),
     /// Takes allocations apart, so what they paired is open again.
     Unallocate(Unallocate),
+    /// Make a job, or change one.
+    SaveJob(SaveJob),
+    /// Remove a job that nothing names.
+    DeleteJob(JobRef),
+    /// Give a draft quote its number, as it is sent. A quote posts nothing.
+    IssueQuote(InvoiceRef),
+    /// Record that the customer accepted a quote sent.
+    AcceptQuote(InvoiceRef),
+    /// Record that the customer declined a quote sent.
+    DeclineQuote(InvoiceRef),
+    /// Make a draft invoice from an accepted quote, naming it.
+    QuoteToInvoice(InvoiceRef),
+    /// Make an invoice repeat, from a template of it and a schedule; or change how a
+    /// template's invoices repeat.
+    RepeatInvoice(RepeatInvoice),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest action even where it recorded something going out, which plain
@@ -390,9 +405,9 @@ pub enum CommandResult {
     ScheduleCreated(Created),
     ScheduleEdited(Created),
     ScheduleDeleted(Created),
-    ScheduledEntered(Counted),
+    ScheduledEntered(EnteredSchedules),
     ScheduledSkipped(Counted),
-    DueSchedulesEntered(Counted),
+    DueSchedulesEntered(EnteredSchedules),
     BudgetCreated(Created),
     BudgetEdited(Created),
     BudgetDeleted(Created),
@@ -461,6 +476,14 @@ pub enum CommandResult {
     PaymentEdited(Created),
     Allocated(Counted),
     Unallocated(Counted),
+    JobSaved(Created),
+    JobDeleted(Created),
+    QuoteIssued(IssuedQuote),
+    QuoteAccepted(Created),
+    QuoteDeclined(Created),
+    /// The draft invoice made from the quote.
+    QuoteConverted(Created),
+    InvoiceRepeated(RepeatedInvoice),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -472,6 +495,16 @@ pub enum CommandResult {
 #[serde(rename_all = "camelCase")]
 pub struct Counted {
     pub count: u32,
+}
+
+/// Schedules' dates entered: how many in all, and of those that make invoices, how many were
+/// issued and how many were left as drafts.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EnteredSchedules {
+    pub count: u32,
+    pub invoices: u32,
+    pub drafts: u32,
 }
 
 /// The record a command created or changed.
@@ -641,6 +674,13 @@ pub enum Query {
     Ageing(AgeingQuery),
     ContactPage(ContactRef),
     Payments(PaymentsQuery),
+    /// Jobs, with what each has earned and cost.
+    Jobs(JobsQuery),
+    /// One job: its documents, the costs waiting to be charged on, and what it has earned less
+    /// what it has cost.
+    Job(JobRef),
+    /// The costs of bills and vouchers waiting to be charged on to customers.
+    CostsToCharge(CostsQuery),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -773,6 +813,9 @@ pub enum Answer {
     Ageing(AgeingView),
     ContactPage(Box<ContactPageView>),
     Payments(PaymentsView),
+    Jobs(JobsView),
+    Job(Box<JobPage>),
+    CostsToCharge(CostsView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2432,8 +2475,24 @@ pub struct ScheduleView {
     pub entry: ScheduleEntryKind,
     pub days_ahead: u16,
     pub enabled: bool,
-    /// What it moves: its debits added up, in the currency.
+    /// What it moves: its debits added up, in the currency. For one that makes invoices, the
+    /// template's total.
     pub amount: String,
+    /// For a schedule that makes invoices rather than transactions: from which template, for
+    /// whom, and whether each is issued.
+    pub invoice: Option<ScheduleInvoice>,
+}
+
+/// What a schedule that makes invoices makes them from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleInvoice {
+    /// The template, by id.
+    pub template: String,
+    pub contact: String,
+    pub contact_name: String,
+    /// Whether each invoice is issued at once, rather than left as a draft.
+    pub issues: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -7549,13 +7608,16 @@ pub struct SeriesListView {
 // expense vouchers entered
 // ---------------------------------------------------------------------------------------
 
-/// What a business document is. The business issues invoices and credit notes, and enters
-/// the bills and credits its suppliers send and the expense vouchers its employees hand in.
+/// What a business document is. The business issues invoices, credit notes and quotes, and
+/// enters the bills and credits its suppliers send and the expense vouchers its employees hand
+/// in. A template is the invoice a schedule repeats: never issued itself.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum InvoiceKind {
     Invoice,
     CreditNote,
+    Quote,
+    Template,
     Bill,
     SupplierCredit,
     Voucher,
@@ -7567,10 +7629,15 @@ pub enum InvoiceKind {
 pub enum InvoiceState {
     /// Being written: changed freely, numbered and posted only when issued.
     Draft,
-    /// Issued, or for a bill entered: numbered, posted, and its figures fixed.
+    /// Issued, or for a bill entered: numbered, posted, and its figures fixed. A quote issued
+    /// has been sent, and posts nothing.
     Issued,
     /// An invoice credited in full by a credit note.
     Cancelled,
+    /// A quote the customer accepted.
+    Accepted,
+    /// A quote the customer declined.
+    Declined,
 }
 
 /// Which documents: those the business issues, or those it enters.
@@ -7620,6 +7687,28 @@ pub struct InvoiceLineInput {
     /// A voucher's line paid with the employee's company card.
     #[serde(default)]
     pub card: bool,
+    /// The job it is for, by id or number; empty for none, or the document's own.
+    #[serde(default)]
+    pub job: String,
+    /// For a bill's or voucher's line: the customer to charge it on to, by id, number or name;
+    /// empty for none.
+    #[serde(default)]
+    pub charge_to: String,
+    /// For an invoice's line: the line of a bill or voucher whose cost it charges on, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub charges: Option<String>,
+}
+
+/// A cost waiting to be charged on, added to a draft invoice as a line of its own.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostToCharge {
+    /// The bill's or voucher's line, by id.
+    pub line: String,
+    /// A percentage added to the cost, such as `15`; empty to charge it at cost.
+    #[serde(default)]
+    pub markup: String,
 }
 
 /// A draft, new or changed. A change replaces the draft's details and lines; lines are matched
@@ -7642,7 +7731,8 @@ pub struct SaveInvoice {
     #[serde(default)]
     #[ts(optional)]
     pub supply_date: Option<String>,
-    /// When payment is due, where it is not what the terms say.
+    /// When payment is due, where it is not what the terms say. For a quote, the date it is
+    /// good until; left out, it does not expire.
     #[serde(default)]
     #[ts(optional)]
     pub due_date: Option<String>,
@@ -7679,8 +7769,15 @@ pub struct SaveInvoice {
     #[serde(default)]
     #[ts(optional)]
     pub credits: Option<String>,
+    /// The job it is for, by id or number; empty for none. It must be the contact's.
+    #[serde(default)]
+    pub job: String,
     #[serde(default)]
     pub lines: Vec<InvoiceLineInput>,
+    /// For an invoice: costs waiting to be charged on to its customer, each added after the
+    /// lines as a line of its own.
+    #[serde(default)]
+    pub costs: Vec<CostToCharge>,
 }
 
 /// A document, by id or by its number.
@@ -7746,10 +7843,14 @@ pub struct InvoicesQuery {
     #[serde(default)]
     #[ts(optional)]
     pub state: Option<InvoiceState>,
-    /// Only those with one contact, by id.
+    /// Only those with one contact: an id, one of its numbers, or its name.
     #[serde(default)]
     #[ts(optional)]
     pub contact: Option<String>,
+    /// Only those for one job, by id or number: named on the document or on any of its lines.
+    #[serde(default)]
+    #[ts(optional)]
+    pub job: Option<String>,
     /// Words to find in the number, the contact's name or the notes.
     #[serde(default)]
     pub search: String,
@@ -7766,7 +7867,8 @@ pub struct InvoiceSummary {
     pub number: String,
     pub their_number: String,
     pub date: String,
-    /// When payment is due, once issued; never for a credit, which is not owed.
+    /// When payment is due, once issued; never for a credit, which is not owed. For a quote,
+    /// the date it is good until, where it has one.
     pub due_date: Option<String>,
     pub contact: String,
     pub contact_name: String,
@@ -7775,7 +7877,8 @@ pub struct InvoiceSummary {
     pub total: String,
     /// What is still to be paid or credited on it, as decimal text.
     pub open: String,
-    /// Due before today, and something still open.
+    /// Due before today, and something still open. For a quote: sent, and past the date it
+    /// is good until, so expired.
     pub overdue: bool,
     /// Whether it has gone out.
     pub sent: bool,
@@ -7793,12 +7896,21 @@ pub struct InvoiceTiles {
     pub overdue_count: u32,
     /// What was issued or entered this month.
     pub this_month: String,
-    /// Drafts waiting.
+    /// Drafts waiting, quotes among them.
     pub drafts: u32,
     /// For purchases: what falls due within seven days.
     pub due_soon: String,
     /// For purchases: what is owed to employees for their vouchers.
     pub to_reimburse: String,
+    /// For quotes: what is issued and still good, waiting for the customer's answer, and on how
+    /// many quotes.
+    pub waiting: String,
+    pub waiting_count: u32,
+    /// For quotes: what has been accepted and not yet made into an invoice, and on how many.
+    pub to_invoice: String,
+    pub to_invoice_count: u32,
+    /// For quotes: how many passed the day they hold until with no answer.
+    pub expired_count: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -7830,6 +7942,34 @@ pub struct InvoicePageLine {
     /// Its amount without tax.
     pub net: String,
     pub card: bool,
+    /// The job it names itself.
+    pub job: Option<JobLink>,
+    /// For a bill's or voucher's line: the customer it is charged on to.
+    pub charge_to: Option<ContactLink>,
+    /// For such a line: the invoice that charges it on, once one does.
+    pub charged_by: Option<InvoiceLink>,
+    /// For an invoice's line: the cost it charges on.
+    pub charges: Option<CostLink>,
+}
+
+/// A contact named on another page.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactLink {
+    pub id: String,
+    pub name: String,
+}
+
+/// The line of a bill or voucher an invoice's line charges on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostLink {
+    /// The line, by id.
+    pub line: String,
+    pub bill: InvoiceLink,
+    pub supplier_name: String,
+    /// What it cost, before tax.
+    pub net: String,
 }
 
 /// A tax code as a document's line names it.
@@ -7939,6 +8079,22 @@ pub struct InvoicePage {
     /// For a draft: whatever would stop it being issued now, such as a line with no price or
     /// a rate with no value on its tax point. Empty when it can be.
     pub problems: Vec<ErrorReport>,
+    /// The job it is for.
+    pub job: Option<JobLink>,
+    /// For an invoice: the quote it was made from.
+    pub quote: Option<InvoiceLink>,
+    /// For a quote: the invoices made from it.
+    pub invoiced_by: Vec<InvoiceLink>,
+    /// For a quote: sent, and past the date it is good until.
+    pub expired: bool,
+    /// For a template: the schedule that makes invoices from it.
+    pub schedule: Option<ScheduleView>,
+    /// For a template: whether the invoices it makes are issued at once, rather than left as
+    /// drafts.
+    pub repeat_issues: bool,
+    /// For a draft invoice: how many costs wait to be charged on to its customer, in its
+    /// currency.
+    pub costs_waiting: u32,
 }
 
 /// One part of the transaction issuing a document would post.
@@ -7987,6 +8143,216 @@ pub struct HeldBy {
     pub invoice: String,
     pub kind: InvoiceKind,
     pub number: String,
+}
+
+// ---------------------------------------------------------------------------------------
+// Jobs, costs charged on, quotes and repeating invoices
+// ---------------------------------------------------------------------------------------
+
+/// A job named on another page.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobLink {
+    pub id: String,
+    pub number: String,
+    pub name: String,
+}
+
+/// A job, new or changed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveJob {
+    /// The job to change; leave out for a new one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    /// The customer or supplier it is for: an id, one of its numbers, or its name. A job is
+    /// for one contact for life.
+    pub contact: String,
+    /// Its number; empty for the next the job series gives.
+    #[serde(default)]
+    pub number: String,
+    pub name: String,
+    /// The customer's own reference for it, such as their project number.
+    #[serde(default)]
+    pub reference: String,
+    /// What an hour, or whatever its lines count, is charged at, as decimal text; empty for
+    /// none. A line for the job typed with no price takes it.
+    #[serde(default)]
+    pub rate: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Whether new documents and costs may name it.
+    pub open: bool,
+}
+
+/// A job, by id or by its number.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobRef {
+    pub id: String,
+}
+
+/// Which jobs to list.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobsQuery {
+    /// Only one contact's: an id, one of its numbers, or its name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// Closed jobs too.
+    #[serde(default)]
+    pub closed: bool,
+    /// Words to find in the number, the name, the reference or the contact's name.
+    #[serde(default)]
+    pub search: String,
+}
+
+/// What a job has earned and cost, in the book's currency: the nets of the lines for it on
+/// invoices issued, less credit notes, and on bills and vouchers entered, less suppliers'
+/// credits. Documents in other currencies are counted apart.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobFigures {
+    pub income: String,
+    pub costs: String,
+    /// Income less costs.
+    pub margin: String,
+    /// How many of its documents are in another currency, and so not in these figures.
+    pub other_currencies: u32,
+}
+
+/// A job in a list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSummary {
+    pub id: String,
+    pub number: String,
+    pub name: String,
+    pub contact: String,
+    pub contact_name: String,
+    pub reference: String,
+    /// As decimal text, in the contact's currency; empty for none.
+    pub rate: String,
+    pub open: bool,
+    pub figures: JobFigures,
+    /// How many of its costs wait to be charged on.
+    pub costs_waiting: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobsView {
+    /// The book's currency, which the figures are in.
+    pub currency: CommodityView,
+    pub jobs: Vec<JobSummary>,
+}
+
+/// One job, whole.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobPage {
+    pub id: String,
+    pub number: String,
+    pub name: String,
+    pub contact: ContactSummary,
+    pub reference: String,
+    pub rate: String,
+    pub notes: String,
+    pub open: bool,
+    /// The book's currency, which the figures are in.
+    pub currency: CommodityView,
+    pub figures: JobFigures,
+    /// Its documents, newest first: those it is named on, and those with a line for it.
+    pub documents: Vec<InvoiceSummary>,
+    /// Its costs waiting to be charged on.
+    pub costs_waiting: Vec<CostView>,
+    /// How many documents and lines name it: one that something names cannot be deleted.
+    pub uses: u32,
+}
+
+/// Which costs waiting to be charged on to list.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostsQuery {
+    /// Only those to charge on to one customer, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// Only those for one job, by id.
+    #[serde(default)]
+    #[ts(optional)]
+    pub job: Option<String>,
+    /// Only those in one currency, by code.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+}
+
+/// A line of an entered bill or voucher waiting to be charged on.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostView {
+    /// The line, by id.
+    pub line: String,
+    pub bill: InvoiceLink,
+    pub supplier_name: String,
+    /// The customer it is to be charged on to.
+    pub contact: ContactLink,
+    pub job: Option<JobLink>,
+    pub description: String,
+    pub quantity: String,
+    pub unit: String,
+    /// What it cost, before tax, as decimal text in its currency.
+    pub net: String,
+    pub currency: CommodityView,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CostsView {
+    pub costs: Vec<CostView>,
+}
+
+/// A quote given its number.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedQuote {
+    pub id: String,
+    pub number: String,
+}
+
+/// Makes an invoice repeat: a template of it, which a schedule makes an invoice from on each
+/// of its dates. Given a template instead, it changes how that template's invoices repeat.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatInvoice {
+    /// The invoice to repeat, a draft or an issued one, or a template, by id or number.
+    pub id: String,
+    /// The first date an invoice is made on, as YYYY-MM-DD. Empty for one period after the
+    /// invoice's own date, or for a template, where its schedule starts.
+    #[serde(default)]
+    pub starts_on: String,
+    pub repeat: RepeatView,
+    /// Whether each invoice is issued at once, or left as a draft to look over first.
+    pub issue: bool,
+    /// Whether each is made when it falls due without asking, when the book opens, or only
+    /// when entered from the Schedules screen.
+    pub entry: ScheduleEntryKind,
+    /// How many days before its date each falls due.
+    #[serde(default)]
+    pub days_ahead: u16,
+    /// Whether it is on.
+    pub enabled: bool,
+}
+
+/// An invoice made to repeat: its schedule and its template.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatedInvoice {
+    pub schedule: String,
+    pub template: String,
 }
 
 // ---------------------------------------------------------------------------------------

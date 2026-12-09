@@ -147,6 +147,8 @@ export function fakeBusiness(
     keepPicture?: (file: DocumentFile, mediaType: string) => string;
     /** What the bakery takes its documents as; PDF where not said. */
     bakeryTakes?: DocumentFormat;
+    /** Whether the bakery has a job, a cost waiting to be charged on and an issued quote. */
+    jobs?: boolean;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -390,6 +392,7 @@ export function fakeBusiness(
     {
       seeded: setUp,
       payments: options.payments === true,
+      jobs: options.jobs === true,
       formatOf: (contactId) =>
         contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
     },

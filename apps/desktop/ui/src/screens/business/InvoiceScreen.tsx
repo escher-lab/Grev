@@ -2,11 +2,21 @@
 // keyboard as the register is: Tab between fields, and Enter saves the draft and, on its last
 // line, starts the next. Its totals and its tax by code stand at its foot, as the engine worked
 // them out when it was last saved. An issued document is read only, with what can still be
-// done with it: marked as sent, credited, cancelled, or for a bill, taken back to a draft.
+// done with it: marked as sent, credited, cancelled, repeated, or for a bill, taken back to a
+// draft. A quote is answered, accepted or declined, and an accepted one made into an invoice. A
+// repeating invoice's template is written as a draft is, with how it repeats beside it.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
@@ -15,12 +25,15 @@ import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type {
   AccountKind,
   CommodityView,
+  CostToCharge,
   InvoiceKind,
   InvoiceLineInput,
   InvoicePage,
   InvoicePageLine,
   InvoiceSentView,
+  JobSummary,
   PaymentKind,
+  ScheduleView,
   SettledView,
 } from "../../engine";
 import { toEngineError } from "../../engine";
@@ -28,11 +41,14 @@ import { formatDecimal, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
+import { describeRepeat } from "../schedules/draft";
+import { CostsDrawer } from "./CostsDrawer";
 import { InvoiceFileMenu, printable } from "./InvoiceFileMenu";
-import { InvoiceStatus, issuedKind, KIND_WORDS, statusOf } from "./InvoiceStatus";
+import { InvoiceStatus, issuedKind, KIND_WORDS, posts, statusOf } from "./InvoiceStatus";
 import { IssueDrawer } from "./IssueDrawer";
 import { ItemLink, itemName } from "./openItems";
 import { PaymentDrawer, type PaymentStart } from "./PaymentDrawer";
+import { RepeatDrawer } from "./RepeatDrawer";
 
 const route = getRouteApi("/business/invoice/$id");
 
@@ -53,10 +69,18 @@ export function InvoiceScreen() {
     <main className="main">
       <div ref={pageRef} className="page business-page invoice-page">
         <ProblemBanner />
-        <Link to={sales ? "/business" : "/business/purchases"} className="back-link">
-          <Icon name="chevronLeft" />
-          {t(sales ? "invoice.back.sales" : "invoice.back.purchases")}
-        </Link>
+        {view?.kind === "template" ? (
+          // A repeating invoice is listed with its schedule.
+          <Link to="/schedules" className="back-link">
+            <Icon name="chevronLeft" />
+            {t("invoice.back.schedules")}
+          </Link>
+        ) : (
+          <Link to={sales ? "/business" : "/business/purchases"} className="back-link">
+            <Icon name="chevronLeft" />
+            {t(sales ? "invoice.back.sales" : "invoice.back.purchases")}
+          </Link>
+        )}
         <p className="register-note" role="status">
           {announcement}
         </p>
@@ -94,6 +118,20 @@ export function InvoiceScreen() {
   );
 }
 
+/** Jobs grouped by whom they are for, in the order they come. */
+function byContact(jobs: readonly JobSummary[]): [string, JobSummary[]][] {
+  const groups = new Map<string, JobSummary[]>();
+  for (const job of jobs) {
+    groups.set(job.contactName, [...(groups.get(job.contactName) ?? []), job]);
+  }
+  return [...groups.entries()];
+}
+
+/** A job as it is named in a list: its number and name, or its name alone. */
+function jobLabel(job: { number: string; name: string }): string {
+  return job.number === "" ? job.name : `${job.number} ${job.name}`;
+}
+
 /** A credit note or a supplier's credit: never due, only set against what it credits. */
 function isCredit(kind: InvoiceKind): boolean {
   return kind === "credit_note" || kind === "supplier_credit";
@@ -104,6 +142,9 @@ function isCredit(kind: InvoiceKind): boolean {
 const PAYING_KIND: Record<InvoiceKind, PaymentKind> = {
   invoice: "received",
   credit_note: "refund_to_them",
+  // A quote and a template ask for nothing to be paid; these are never offered.
+  quote: "received",
+  template: "received",
   bill: "paid",
   supplier_credit: "refund_from_them",
   voucher: "paid",
@@ -122,6 +163,7 @@ function versionOf(view: InvoicePage): string {
     view.notes,
     view.memo,
     view.pricesIncludeTax,
+    view.job,
     view.lines,
     view.total,
   ]);
@@ -138,6 +180,12 @@ interface LineDraft {
   account: string;
   taxCode: string;
   card: boolean;
+  /** The line's own job, by id; empty for the document's. */
+  job: string;
+  /** For a bill's or voucher's line, the customer it is charged on to, by id. */
+  chargeTo: string;
+  /** For an invoice's line, the cost it charges on, by its line's id. */
+  charges?: string;
 }
 
 const BLANK_LINE: LineDraft = {
@@ -149,6 +197,8 @@ const BLANK_LINE: LineDraft = {
   account: "",
   taxCode: "",
   card: false,
+  job: "",
+  chargeTo: "",
 };
 
 /** Canonical decimal text written the reader's way, without grouping. */
@@ -198,6 +248,9 @@ function draftOf(line: InvoicePageLine, scale: number, locale: string): LineDraf
     account: line.account?.path ?? "",
     taxCode: line.taxCode?.code ?? "",
     card: line.card,
+    job: line.job?.id ?? "",
+    chargeTo: line.chargeTo?.id ?? "",
+    ...(line.charges ? { charges: line.charges.line } : {}),
   };
 }
 
@@ -226,8 +279,27 @@ function DraftDocument(props: {
     notes: useId(),
     memo: useId(),
     accounts: useId(),
+    job: useId(),
   };
+  const template = view.kind === "template";
+  const quote = view.kind === "quote";
+  // A bill's or voucher's line may be charged on to a customer, and for one of their jobs.
+  const charging = view.kind === "bill" || view.kind === "voucher";
   const terms = useQuery({ queryKey: keys.terms, queryFn: () => engine.terms() });
+  const contactJobs = useQuery({
+    queryKey: keys.jobs(view.contact.id, true, ""),
+    queryFn: () => engine.jobs({ contact: view.contact.id, closed: true, search: "" }),
+  });
+  const openJobs = useQuery({
+    queryKey: keys.jobs("", false, ""),
+    queryFn: () => engine.jobs({ closed: false, search: "" }),
+    enabled: charging,
+  });
+  const customers = useQuery({
+    queryKey: keys.contacts("customer", "", false),
+    queryFn: () => engine.contacts({ role: "customer", search: "", inactive: false }),
+    enabled: charging,
+  });
   const codes = useQuery({ queryKey: keys.taxCodes(""), queryFn: () => engine.taxCodes({}) });
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
   const [fields, setFields] = useState({
@@ -243,6 +315,7 @@ function DraftDocument(props: {
     notes: view.notes,
     memo: view.memo,
     pricesIncludeTax: view.pricesIncludeTax,
+    job: view.job?.id ?? "",
   });
   const startingLines = view.lines.map((line) => draftOf(line, view.currency.scale, locale));
   if (startingLines.length === 0) {
@@ -254,6 +327,8 @@ function DraftDocument(props: {
   const [busy, setBusy] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [repeating, setRepeating] = useState(false);
+  const [addingCosts, setAddingCosts] = useState(false);
   const firstCells = useRef<(HTMLInputElement | null)[]>([]);
 
   // The cursor goes where the person was going: the line after the one they saved, and a new
@@ -280,6 +355,36 @@ function DraftDocument(props: {
   const offeredCodes = (codes.data?.codes ?? []).filter(
     (code) => code.code.active && (sales ? code.code.sales : code.code.purchases),
   );
+  // The contact's jobs, open ones and the one the draft names; a closed one says so.
+  const documentJobs = (contactJobs.data?.jobs ?? []).filter(
+    (job) => job.open || job.id === fields.job,
+  );
+  /** The jobs a bill's line may name: the supplier's own and those of the customer it is
+   * charged on to, else any open one; with the one it names already. */
+  const lineJobs = (line: LineDraft, saved: InvoicePageLine | undefined): JobSummary[] => {
+    const offered = (openJobs.data?.jobs ?? []).filter(
+      (job) =>
+        line.chargeTo === "" || job.contact === line.chargeTo || job.contact === view.contact.id,
+    );
+    if (saved?.job && saved.job.id === line.job && !offered.some((job) => job.id === line.job)) {
+      return [
+        ...offered,
+        {
+          id: saved.job.id,
+          number: saved.job.number,
+          name: saved.job.name,
+          contact: line.chargeTo,
+          contactName: saved.chargeTo?.name ?? view.contact.name,
+          reference: "",
+          rate: "",
+          open: false,
+          figures: { income: "", costs: "", margin: "", otherCurrencies: 0 },
+          costsWaiting: 0,
+        },
+      ];
+    }
+    return offered;
+  };
 
   const change = (patch: Partial<typeof fields>) => {
     setFields((current) => ({ ...current, ...patch }));
@@ -323,6 +428,9 @@ function DraftDocument(props: {
         account: line.account,
         taxCode: line.taxCode,
         card: line.card,
+        job: line.job,
+        chargeTo: line.chargeTo,
+        ...(line.charges ? { charges: line.charges } : {}),
       });
     }
     return result;
@@ -330,14 +438,33 @@ function DraftDocument(props: {
 
   /** Saves the draft; `next` is the line to put the cursor on once it is back. */
   async function save(next: number | null): Promise<boolean> {
+    const stopped = await send([]);
+    if (stopped !== null) {
+      setProblem(stopped);
+      return false;
+    }
+    props.onSaved(t(template ? "template.saved" : "invoice.saved"), next);
+    return true;
+  }
+
+  /** Saves the draft with costs to charge on added as lines; gives back what stopped it. */
+  async function addCosts(costs: CostToCharge[]): Promise<unknown> {
+    const stopped = await send(costs);
+    if (stopped === null) {
+      props.onSaved(t("costs.added", { count: costs.length }), null);
+    }
+    return stopped;
+  }
+
+  /** Sends the draft as it stands, with any costs to add; gives back what stopped it, or null. */
+  async function send(costs: CostToCharge[]): Promise<unknown> {
     const lineInputs = inputs();
     if (!Array.isArray(lineInputs)) {
-      setProblem({
+      return {
         code: "invoice.line",
         message: "a line cannot be read",
         details: { line: String(lineInputs.line), why: lineInputs.why },
-      });
-      return false;
+      };
     }
     setProblem(null);
     setBusy(true);
@@ -358,15 +485,15 @@ function DraftDocument(props: {
         buyerRef: fields.buyerRef,
         notes: fields.notes,
         memo: fields.memo,
+        job: fields.job,
         lines: lineInputs,
+        costs,
       });
       await queryClient.invalidateQueries({ queryKey: keys.book });
       setDirty(false);
-      props.onSaved(t("invoice.saved"), next);
-      return true;
+      return null;
     } catch (error) {
-      setProblem(error);
-      return false;
+      return error;
     } finally {
       setBusy(false);
     }
@@ -379,12 +506,22 @@ function DraftDocument(props: {
     setIssuing(true);
   }
 
+  /** Changing how a template repeats keeps its lines as typed, so they are saved first. */
+  async function startRepeat() {
+    if (dirty && !(await save(null))) {
+      return;
+    }
+    setRepeating(true);
+  }
+
   async function remove() {
     setDeleting(false);
     try {
       await engine.dispatch({ type: "deleteInvoice", id: view.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
-      await navigate({ to: sales ? "/business" : "/business/purchases" });
+      await navigate({
+        to: template ? "/schedules" : sales ? "/business" : "/business/purchases",
+      });
     } catch (error) {
       setProblem(error);
     }
@@ -421,6 +558,14 @@ function DraftDocument(props: {
               </Link>
             </p>
           )}
+          {view.quote && (
+            <p>
+              {t("invoice.fromQuote")}{" "}
+              <Link to="/business/invoice/$id" params={{ id: view.quote.id }}>
+                {view.quote.number}
+              </Link>
+            </p>
+          )}
           {view.document && (
             <p>
               {t("invoice.enteredFrom")}{" "}
@@ -431,7 +576,7 @@ function DraftDocument(props: {
           )}
         </div>
         <div className="page-actions">
-          <InvoiceStatus status="draft" />
+          <InvoiceStatus status={template ? "repeating" : "draft"} />
           {printable(view.kind) && (
             <InvoiceFileMenu
               view={view}
@@ -441,17 +586,33 @@ function DraftDocument(props: {
               onProblem={setProblem}
             />
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() => void startIssue()}
-          >
-            <Icon name="check" />
-            {t(sales ? "invoice.issue" : "invoice.enter")}
-          </button>
+          {template ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() => void startRepeat()}
+            >
+              <Icon name="repeat" />
+              {t("template.change")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() => void startIssue()}
+            >
+              <Icon name="check" />
+              {t(sales ? "invoice.issue" : "invoice.enter")}
+            </button>
+          )}
         </div>
       </div>
+
+      {template && view.schedule && (
+        <TemplateFacts schedule={view.schedule} issues={view.repeatIssues} />
+      )}
 
       {view.problems.length > 0 && !dirty && (
         <div className="banner banner-warning" role="status">
@@ -472,29 +633,34 @@ function DraftDocument(props: {
         }}
       >
         <div className="invoice-fields">
-          <div className="field">
-            <label htmlFor={ids.date}>{t("invoice.date")}</label>
-            <input
-              id={ids.date}
-              type="date"
-              required
-              value={fields.date}
-              onChange={(event) => change({ date: event.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={ids.supply}>{t("invoice.supplyDate")}</label>
-            <input
-              id={ids.supply}
-              type="date"
-              aria-describedby={`${ids.supply}-hint`}
-              value={fields.supplyDate}
-              onChange={(event) => change({ supplyDate: event.target.value })}
-            />
-            <span id={`${ids.supply}-hint`} className="field-hint">
-              {t("invoice.supplyDate.hint")}
-            </span>
-          </div>
+          {/* Each invoice a template makes is dated by its schedule. */}
+          {!template && (
+            <>
+              <div className="field">
+                <label htmlFor={ids.date}>{t("invoice.date")}</label>
+                <input
+                  id={ids.date}
+                  type="date"
+                  required
+                  value={fields.date}
+                  onChange={(event) => change({ date: event.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={ids.supply}>{t("invoice.supplyDate")}</label>
+                <input
+                  id={ids.supply}
+                  type="date"
+                  aria-describedby={`${ids.supply}-hint`}
+                  value={fields.supplyDate}
+                  onChange={(event) => change({ supplyDate: event.target.value })}
+                />
+                <span id={`${ids.supply}-hint`} className="field-hint">
+                  {t("invoice.supplyDate.hint")}
+                </span>
+              </div>
+            </>
+          )}
           {/* A credit is never due, so it has no terms. */}
           {!isCredit(view.kind) && (
             <>
@@ -503,7 +669,14 @@ function DraftDocument(props: {
                 <select
                   id={ids.terms}
                   value={fields.terms}
-                  onChange={(event) => change({ terms: event.target.value, dueDate: "" })}
+                  onChange={(event) =>
+                    // How long a quote holds is not something its terms decide.
+                    change(
+                      quote
+                        ? { terms: event.target.value }
+                        : { terms: event.target.value, dueDate: "" },
+                    )
+                  }
                 >
                   <option value="">{t("invoice.terms.none")}</option>
                   {(terms.data?.terms ?? [])
@@ -515,21 +688,41 @@ function DraftDocument(props: {
                     ))}
                 </select>
               </div>
-              <div className="field">
-                <label htmlFor={ids.due}>{t("invoice.dueDate")}</label>
-                <input
-                  id={ids.due}
-                  type="date"
-                  aria-describedby={`${ids.due}-hint`}
-                  value={fields.dueDate}
-                  onChange={(event) => change({ dueDate: event.target.value })}
-                />
-                <span id={`${ids.due}-hint`} className="field-hint">
-                  {!dirty && fields.dueDate === "" && view.dueDate
-                    ? t("invoice.dueDate.byTerms", { date: formatDate(view.dueDate, locale) })
-                    : t("invoice.dueDate.hint")}
-                </span>
-              </div>
+              {quote ? (
+                <div className="field">
+                  <label htmlFor={ids.due}>{t("invoice.validUntil")}</label>
+                  <input
+                    id={ids.due}
+                    type="date"
+                    aria-describedby={`${ids.due}-hint`}
+                    value={fields.dueDate}
+                    onChange={(event) => change({ dueDate: event.target.value })}
+                  />
+                  <span id={`${ids.due}-hint`} className="field-hint">
+                    {t("invoice.validUntil.hint")}
+                  </span>
+                </div>
+              ) : (
+                !template && (
+                  <div className="field">
+                    <label htmlFor={ids.due}>{t("invoice.dueDate")}</label>
+                    <input
+                      id={ids.due}
+                      type="date"
+                      aria-describedby={`${ids.due}-hint`}
+                      value={fields.dueDate}
+                      onChange={(event) => change({ dueDate: event.target.value })}
+                    />
+                    <span id={`${ids.due}-hint`} className="field-hint">
+                      {!dirty && fields.dueDate === "" && view.dueDate
+                        ? t("invoice.dueDate.byTerms", {
+                            date: formatDate(view.dueDate, locale),
+                          })
+                        : t("invoice.dueDate.hint")}
+                    </span>
+                  </div>
+                )
+              )}
             </>
           )}
           {sales ? (
@@ -572,6 +765,28 @@ function DraftDocument(props: {
               </div>
             )
           )}
+          {(documentJobs.length > 0 || fields.job !== "") && (
+            <div className="field">
+              <label htmlFor={ids.job}>{t("invoice.job")}</label>
+              <select
+                id={ids.job}
+                value={fields.job}
+                onChange={(event) => change({ job: event.target.value })}
+              >
+                <option value="">{t("invoice.job.none")}</option>
+                {documentJobs.map((job) => (
+                  <option key={job.id} value={job.id}>
+                    {job.open ? jobLabel(job) : t("invoice.job.closed", { job: jobLabel(job) })}
+                  </option>
+                ))}
+                {view.job &&
+                  view.job.id === fields.job &&
+                  !documentJobs.some((job) => job.id === fields.job) && (
+                    <option value={view.job.id}>{jobLabel(view.job)}</option>
+                  )}
+              </select>
+            </div>
+          )}
         </div>
         <label className="check">
           <input
@@ -608,6 +823,12 @@ function DraftDocument(props: {
                   </th>
                   <th scope="col">{t("invoice.line.account")}</th>
                   <th scope="col">{t("invoice.line.taxCode")}</th>
+                  {charging && (
+                    <>
+                      <th scope="col">{t("invoice.line.chargeTo")}</th>
+                      <th scope="col">{t("invoice.line.job")}</th>
+                    </>
+                  )}
                   {view.kind === "voucher" && <th scope="col">{t("invoice.line.card")}</th>}
                   <th scope="col" className="num">
                     {t("invoice.line.amount")}
@@ -641,6 +862,9 @@ function DraftDocument(props: {
                           }
                           onKeyDown={onLineKey(index)}
                         />
+                        {saved && (
+                          <LineNotes line={saved} documentJob={fields.job} inFields={charging} />
+                        )}
                       </td>
                       <td className="num">
                         <input
@@ -705,6 +929,7 @@ function DraftDocument(props: {
                       </td>
                       <td>
                         <select
+                          className="invoice-code"
                           aria-label={cell(index, "invoice.line.taxCode")}
                           value={line.taxCode}
                           onChange={(event) => changeLine(index, { taxCode: event.target.value })}
@@ -722,6 +947,65 @@ function DraftDocument(props: {
                             )}
                         </select>
                       </td>
+                      {charging && (
+                        <>
+                          <td>
+                            <select
+                              className="invoice-contact-choice"
+                              aria-label={cell(index, "invoice.line.chargeTo")}
+                              value={line.chargeTo}
+                              onChange={(event) => {
+                                const chargeTo = event.target.value;
+                                // A line charged on keeps a job only if it is that customer's.
+                                const job = (openJobs.data?.jobs ?? []).find(
+                                  (one) => one.id === line.job,
+                                );
+                                const keeps =
+                                  !job ||
+                                  chargeTo === "" ||
+                                  job.contact === chargeTo ||
+                                  job.contact === view.contact.id;
+                                changeLine(index, { chargeTo, job: keeps ? line.job : "" });
+                              }}
+                              onKeyDown={onLineKey(index)}
+                            >
+                              <option value="">{t("invoice.line.chargeTo.none")}</option>
+                              {(customers.data?.contacts ?? []).map((customer) => (
+                                <option key={customer.id} value={customer.id}>
+                                  {customer.name}
+                                </option>
+                              ))}
+                              {saved?.chargeTo &&
+                                saved.chargeTo.id === line.chargeTo &&
+                                !(customers.data?.contacts ?? []).some(
+                                  (customer) => customer.id === line.chargeTo,
+                                ) && (
+                                  <option value={saved.chargeTo.id}>{saved.chargeTo.name}</option>
+                                )}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="invoice-job-choice"
+                              aria-label={cell(index, "invoice.line.job")}
+                              value={line.job}
+                              onChange={(event) => changeLine(index, { job: event.target.value })}
+                              onKeyDown={onLineKey(index)}
+                            >
+                              <option value="">{t("invoice.line.job.none")}</option>
+                              {byContact(lineJobs(line, saved)).map(([name, jobs]) => (
+                                <optgroup key={name} label={name}>
+                                  {jobs.map((job) => (
+                                    <option key={job.id} value={job.id}>
+                                      {jobLabel(job)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </td>
+                        </>
+                      )}
                       {view.kind === "voucher" && (
                         <td>
                           <input
@@ -760,17 +1044,25 @@ function DraftDocument(props: {
               </tbody>
             </table>
           </div>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setLines((current) => [...current, { ...BLANK_LINE }]);
-              setTimeout(() => firstCells.current[lines.length]?.focus(), 0);
-            }}
-          >
-            <Icon name="plus" />
-            {t("invoice.line.add")}
-          </button>
+          <div className="invoice-line-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setLines((current) => [...current, { ...BLANK_LINE }]);
+                setTimeout(() => firstCells.current[lines.length]?.focus(), 0);
+              }}
+            >
+              <Icon name="plus" />
+              {t("invoice.line.add")}
+            </button>
+            {view.kind === "invoice" && view.costsWaiting > 0 && (
+              <button type="button" className="btn" onClick={() => setAddingCosts(true)}>
+                <Icon name="job" />
+                {t("invoice.costs", { count: view.costsWaiting })}
+              </button>
+            )}
+          </div>
         </section>
 
         <Totals view={view} stale={dirty} scale={scale} />
@@ -823,7 +1115,7 @@ function DraftDocument(props: {
           ) : (
             <button type="button" className="btn btn-danger" onClick={() => setDeleting(true)}>
               <Icon name="trash" />
-              {t("invoice.delete")}
+              {t(template ? "template.delete" : "invoice.delete")}
             </button>
           )}
         </div>
@@ -836,15 +1128,112 @@ function DraftDocument(props: {
       />
       <ConfirmDialog
         isOpen={deleting}
-        title={t("invoice.delete.title")}
-        body={t("invoice.delete.body")}
-        confirmLabel={t("invoice.delete")}
+        title={t(template ? "template.delete.title" : "invoice.delete.title")}
+        body={t(template ? "template.delete.body" : "invoice.delete.body")}
+        confirmLabel={t(template ? "template.delete" : "invoice.delete")}
         cancelLabel={t("business.cancel")}
         onConfirm={() => void remove()}
         onCancel={() => setDeleting(false)}
       />
+      <CostsDrawer
+        view={addingCosts ? view : null}
+        onClose={() => setAddingCosts(false)}
+        onAdd={addCosts}
+      />
+      <RepeatDrawer
+        view={repeating ? view : null}
+        onClose={() => setRepeating(false)}
+        onDone={(text) => props.onSaved(text, null)}
+      />
     </>
   );
+}
+
+/** How a repeating invoice repeats: the pattern, the next date, and what each invoice is. */
+function TemplateFacts(props: { schedule: ScheduleView; issues: boolean }) {
+  const t = useT();
+  const locale = readerLocale();
+  const { schedule } = props;
+  return (
+    <>
+      {!schedule.enabled && (
+        <div className="banner banner-warning" role="status">
+          <Icon name="pause" />
+          <span>{t("template.off")}</span>
+        </div>
+      )}
+      <dl className="business-facts invoice-facts">
+        <dt>{t("template.repeats")}</dt>
+        <dd>{describeRepeat(t, schedule.repeat, locale)}</dd>
+        <dt>{t("template.next")}</dt>
+        <dd>{schedule.next ? formatDate(schedule.next, locale) : t("template.next.none")}</dd>
+        <dt>{t("template.each")}</dt>
+        <dd>{t(props.issues ? "repeatInvoice.issue.yes" : "repeatInvoice.issue.no")}</dd>
+        <dt>{t("template.entry")}</dt>
+        <dd>
+          {t(schedule.entry === "automatic" ? "template.entry.automatic" : "template.entry.ask")}
+        </dd>
+        <dt>{t("template.made")}</dt>
+        <dd>{schedule.done.toLocaleString(locale)}</dd>
+      </dl>
+      <p className="field-hint">{t("template.hint")}</p>
+    </>
+  );
+}
+
+/**
+ * What a line says beyond its figures: the cost it charges on, who a bill's line is charged on
+ * to and by which invoice, and its own job where that is not the document's. A draft's own
+ * fields already show the last two for a bill.
+ */
+function LineNotes(props: {
+  line: InvoicePageLine;
+  documentJob: string;
+  /** The line's own fields show who it is charged on to and its job. */
+  inFields?: boolean;
+}) {
+  const t = useT();
+  const { line } = props;
+  const notes: ReactNode[] = [];
+  if (line.charges) {
+    notes.push(
+      <span key="charges" className="invoice-kind">
+        {t("invoice.line.chargesCost", { supplier: line.charges.supplierName })}{" "}
+        <Link to="/business/invoice/$id" params={{ id: line.charges.bill.id }}>
+          {line.charges.bill.number}
+        </Link>
+      </span>,
+    );
+  }
+  if (line.chargeTo && !props.inFields) {
+    notes.push(
+      line.chargedBy ? (
+        <span key="charged" className="invoice-kind">
+          {t("invoice.line.chargedOnBy", { name: line.chargeTo.name })}{" "}
+          <Link to="/business/invoice/$id" params={{ id: line.chargedBy.id }}>
+            {line.chargedBy.number === ""
+              ? t("invoice.line.chargedOnDraft")
+              : line.chargedBy.number}
+          </Link>
+        </span>
+      ) : (
+        <span key="charged" className="invoice-kind">
+          {t("invoice.line.chargedOn", { name: line.chargeTo.name })}
+        </span>
+      ),
+    );
+  }
+  if (line.job && line.job.id !== props.documentJob && !props.inFields) {
+    notes.push(
+      <span key="job" className="invoice-kind">
+        {t("invoice.line.ownJob")}{" "}
+        <Link to="/business/job/$id" params={{ id: line.job.id }}>
+          {jobLabel(line.job)}
+        </Link>
+      </span>,
+    );
+  }
+  return notes.length === 0 ? null : notes;
 }
 
 /** A problem with what was typed, in words, brought into view. */
@@ -916,7 +1305,7 @@ function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
               <Figure amount={view.total} commodity={currency} withSymbol />
             </td>
           </tr>
-          {view.state !== "draft" && (
+          {view.state !== "draft" && posts(view.kind) && (
             <tr>
               <th scope="row">{t("invoice.open")}</th>
               <td className="num">
@@ -945,18 +1334,27 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
   const [problem, setProblem] = useState<unknown>(null);
   const [paying, setPaying] = useState<PaymentStart | null>(null);
   const [takingApart, setTakingApart] = useState<SettledView | null>(null);
+  const [repeating, setRepeating] = useState(false);
+  const quote = view.kind === "quote";
+  // An accepted quote is made into one invoice at a time: another only once that one is gone.
+  const invoiced = view.invoicedBy.some(
+    (made) => made.state === "draft" || made.state === "issued",
+  );
   const status = statusOf({
     kind: view.kind,
     state: view.state,
-    overdue:
-      view.state === "issued" &&
-      Number(view.open) > 0 &&
-      view.dueDate !== null &&
-      view.dueDate < today(),
+    overdue: quote
+      ? view.expired
+      : view.state === "issued" &&
+        Number(view.open) > 0 &&
+        view.dueDate !== null &&
+        view.dueDate < today(),
     sent: view.sends.length > 0,
     open: view.open,
   });
   const untouched = view.open === view.total.replace("-", "");
+  // A bill whose costs an invoice charges on stays as it was entered.
+  const charged = view.lines.some((line) => line.chargedBy !== null);
 
   async function act(command: Parameters<typeof engine.dispatch>[0], done: string) {
     setAsking(null);
@@ -983,10 +1381,27 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         buyerRef: view.buyerRef,
         notes: "",
         memo: "",
+        job: "",
         lines: [],
+        costs: [],
       });
       await queryClient.invalidateQueries({ queryKey: keys.book });
       if (outcome.result.type === "invoiceSaved") {
+        await navigate({ to: "/business/invoice/$id", params: { id: outcome.result.id } });
+      }
+    } catch (error) {
+      setProblem(error);
+    }
+  }
+
+  /** Makes a draft invoice from the accepted quote, and opens it. */
+  async function makeInvoice() {
+    setProblem(null);
+    try {
+      const outcome = await engine.dispatch({ type: "quoteToInvoice", id: view.id });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      if (outcome.result.type === "quoteConverted") {
+        props.onDone(t("quote.invoice.done", { number: view.number }));
         await navigate({ to: "/business/invoice/$id", params: { id: outcome.result.id } });
       }
     } catch (error) {
@@ -1013,6 +1428,27 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         </div>
         <div className="page-actions">
           <InvoiceStatus status={status} />
+          {quote && view.state === "issued" && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() =>
+                void act(
+                  { type: "acceptQuote", id: view.id },
+                  t("quote.accept.done", { number: view.number }),
+                )
+              }
+            >
+              <Icon name="checkCircle" />
+              {t("quote.accept")}
+            </button>
+          )}
+          {quote && view.state === "accepted" && !invoiced && (
+            <button type="button" className="btn btn-primary" onClick={() => void makeInvoice()}>
+              <Icon name="document" />
+              {t("quote.invoice")}
+            </button>
+          )}
           {payable && view.transaction !== null && (
             <button
               type="button"
@@ -1043,6 +1479,27 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
               {t("invoice.markSent")}
             </button>
           )}
+          {quote && view.state === "issued" && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                void act(
+                  { type: "declineQuote", id: view.id },
+                  t("quote.decline.done", { number: view.number }),
+                )
+              }
+            >
+              <Icon name="close" />
+              {t("quote.decline")}
+            </button>
+          )}
+          {view.kind === "invoice" && view.state === "issued" && (
+            <button type="button" className="btn" onClick={() => setRepeating(true)}>
+              <Icon name="repeat" />
+              {t("invoice.repeat")}
+            </button>
+          )}
           {canCredit && (
             <button type="button" className="btn" onClick={() => void credit()}>
               <Icon name="undo" />
@@ -1055,7 +1512,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
               {t("invoice.cancel")}
             </button>
           )}
-          {!sales && view.state === "issued" && untouched && (
+          {!sales && view.state === "issued" && untouched && !charged && (
             <button type="button" className="btn" onClick={() => setAsking("reopen")}>
               <Icon name="edit" />
               {t("invoice.reopen")}
@@ -1064,6 +1521,12 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         </div>
       </div>
       <ProblemShown problem={problem} />
+      {quote && view.state === "issued" && view.expired && view.dueDate && (
+        <div className="banner banner-warning" role="status">
+          <Icon name="warning" />
+          <span>{t("quote.expired", { date: formatDate(view.dueDate, locale) })}</span>
+        </div>
+      )}
       <dl className="business-facts invoice-facts">
         <dt>{t("invoice.date")}</dt>
         <dd>{formatDate(view.date, locale)}</dd>
@@ -1075,7 +1538,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         )}
         {view.dueDate && (
           <>
-            <dt>{t("invoice.dueDate")}</dt>
+            <dt>{t(quote ? "invoice.validUntil" : "invoice.dueDate")}</dt>
             <dd>{formatDate(view.dueDate, locale)}</dd>
           </>
         )}
@@ -1101,6 +1564,41 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
           <>
             <dt>{t("invoice.buyerRef")}</dt>
             <dd>{view.buyerRef}</dd>
+          </>
+        )}
+        {view.job && (
+          <>
+            <dt>{t("invoice.job")}</dt>
+            <dd>
+              <Link to="/business/job/$id" params={{ id: view.job.id }}>
+                {jobLabel(view.job)}
+              </Link>
+            </dd>
+          </>
+        )}
+        {view.quote && (
+          <>
+            <dt>{t("invoice.fromQuote")}</dt>
+            <dd>
+              <Link to="/business/invoice/$id" params={{ id: view.quote.id }}>
+                {view.quote.number}
+              </Link>
+            </dd>
+          </>
+        )}
+        {view.invoicedBy.length > 0 && (
+          <>
+            <dt>{t("invoice.invoicedBy")}</dt>
+            <dd>
+              {view.invoicedBy.map((made, index) => (
+                <span key={made.id}>
+                  {index > 0 && ", "}
+                  <Link to="/business/invoice/$id" params={{ id: made.id }}>
+                    {made.number === "" ? t("invoice.status.draft") : made.number}
+                  </Link>
+                </span>
+              ))}
+            </dd>
           </>
         )}
         {view.credits && (
@@ -1186,6 +1684,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
                 <td>
                   {line.description}
                   {line.card && <span className="invoice-kind">{t("invoice.line.card")}</span>}
+                  <LineNotes line={line} documentJob={view.job?.id ?? ""} />
                 </td>
                 <td className="num">
                   {shown(line.quantity, locale)} {line.unit}
@@ -1208,7 +1707,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
       <Totals view={view} stale={false} scale={view.currency.scale} />
       {view.notes !== "" && <p className="invoice-notes">{view.notes}</p>}
 
-      {view.state !== "draft" && (
+      {view.state !== "draft" && posts(view.kind) && (
         <section className="settled-by" aria-labelledby="invoice-settled-by">
           <h2 id="invoice-settled-by">{t("invoice.settledBy")}</h2>
           {view.settledBy.length === 0 ? (
@@ -1266,6 +1765,14 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
       )}
 
       <PaymentDrawer start={paying} onClose={() => setPaying(null)} onDone={props.onDone} />
+      <RepeatDrawer
+        view={repeating ? view : null}
+        onClose={() => setRepeating(false)}
+        onDone={(text, template) => {
+          props.onDone(text);
+          void navigate({ to: "/business/invoice/$id", params: { id: template } });
+        }}
+      />
       <ConfirmDialog
         isOpen={takingApart !== null}
         title={t("invoice.takeApart.title", {

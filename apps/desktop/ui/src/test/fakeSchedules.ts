@@ -67,6 +67,7 @@ export function fakeSchedules(
     daysAhead: 0,
     enabled: true,
     amount,
+    invoice: null,
   });
   let made = 2;
   let schedules: ScheduleView[] = [
@@ -120,6 +121,7 @@ export function fakeSchedules(
       daysAhead: input.daysAhead,
       enabled: input.enabled,
       amount: moved.toFixed(2),
+      invoice: null,
     };
   };
 
@@ -157,7 +159,7 @@ export function fakeSchedules(
             moveOn(item.schedule);
           }
           return command.type === "enterScheduled"
-            ? { type: "scheduledEntered", count: command.items.length }
+            ? { type: "scheduledEntered", count: command.items.length, invoices: 0, drafts: 0 }
             : { type: "scheduledSkipped", count: command.items.length };
         default:
           return null;

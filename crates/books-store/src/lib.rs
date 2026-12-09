@@ -19,6 +19,7 @@ mod changes;
 mod documents;
 mod error;
 mod invoices;
+mod jobs;
 mod keeping;
 mod open_items;
 mod originals;
@@ -47,9 +48,10 @@ pub use documents::{
 };
 pub use error::StoreError;
 pub use invoices::{
-    AllocationRow, Holder, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
-    InvoiceTaxRow,
+    AllocationRow, CostRow, Holder, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
+    InvoiceTaxRow, JobLineRow,
 };
+pub use jobs::JobRow;
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
 pub use open_items::{PostedRow, RolePart};
 pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};

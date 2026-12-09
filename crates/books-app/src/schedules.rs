@@ -1,5 +1,9 @@
-//! Schedules: transactions that repeat. Making and changing them, entering or skipping their
-//! dates, and what is due.
+//! Schedules: transactions that repeat, and invoices. Making and changing them, entering or
+//! skipping their dates, and what is due.
+//!
+//! A schedule that makes invoices has no splits of its own: a template names it, and each of
+//! its dates makes an invoice from the template, issued or left as a draft, in the change set
+//! that moves the schedule on.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -9,7 +13,7 @@ use books_domain::{
     Amount, CommodityId, Date, MonthDay, ReconcileState, Recurrence, Repeat, ScheduleId,
     ScheduleSplitId, Split, SplitId, Transaction, TransactionId, Weekend,
 };
-use books_store::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
+use books_store::{InvoiceLineRow, InvoiceRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -17,12 +21,13 @@ use uuid::Uuid;
 use crate::accounts::AccountIndex;
 use crate::actions::{parse_date, tidy, validate};
 use crate::api::{
-    CommandResult, CommodityView, Counted, Created, DueDate, EditSchedule, Frequency, RepeatView,
-    ScheduleDatesQuery, ScheduleDatesView, ScheduleDay, ScheduleEntryKind, ScheduleInput,
-    ScheduleRef, ScheduleSplitView, ScheduleView, ScheduledDate, ScheduledDates, SchedulesView,
-    WeekendRule,
+    CommandResult, CommodityView, Counted, Created, DueDate, EditSchedule, EnteredSchedules,
+    Frequency, RepeatView, ScheduleDatesQuery, ScheduleDatesView, ScheduleDay, ScheduleEntryKind,
+    ScheduleInput, ScheduleInvoice, ScheduleRef, ScheduleSplitView, ScheduleView, ScheduledDate,
+    ScheduledDates, SchedulesView, WeekendRule,
 };
 use crate::app::{App, Done, commands};
+use crate::business::{IssuePlan, Taken, write_issue};
 use crate::error::AppError;
 
 /// The most dates of one schedule entered or listed at once. A daily schedule left for
@@ -45,7 +50,7 @@ impl App {
         let mut upcoming = 0_u32;
         let mut active = 0_u32;
         for row in &rows {
-            schedules.push(schedule_view(&index, row)?);
+            schedules.push(self.schedule_view(&index, row)?);
             if !row.enabled || row.next().is_none() {
                 continue;
             }
@@ -129,7 +134,31 @@ impl App {
     pub(crate) fn edit_schedule(&mut self, request: &EditSchedule) -> Result<Done, AppError> {
         let id: ScheduleId = request.id.trim().parse()?;
         let existing = self.stored_schedule(id)?;
-        let row = self.schedule_row(id, &request.schedule, Some(&existing))?;
+        // A schedule that makes invoices has no splits: only when, and how, it makes them
+        // changes here.
+        let row = if self.store.read().template_of_schedule(id)?.is_some() {
+            let input = &request.schedule;
+            let recurrence = recurrence_of(&input.starts_on, &input.repeat)?;
+            let description = input.description.trim();
+            ScheduleRow {
+                description: if description.is_empty() {
+                    existing.description.clone()
+                } else {
+                    description.to_owned()
+                },
+                done: carried(&existing, &recurrence),
+                recurrence,
+                entry: match input.entry {
+                    ScheduleEntryKind::Automatic => ScheduleEntry::Automatic,
+                    ScheduleEntryKind::Ask => ScheduleEntry::Ask,
+                },
+                days_ahead: input.days_ahead.min(366),
+                enabled: input.enabled,
+                ..existing.clone()
+            }
+        } else {
+            self.schedule_row(id, &request.schedule, Some(&existing))?
+        };
         let new = self.change(commands::SCHEDULE_EDIT, &row.description);
         let committed = self
             .store
@@ -144,10 +173,15 @@ impl App {
     pub(crate) fn delete_schedule(&mut self, request: &ScheduleRef) -> Result<Done, AppError> {
         let id: ScheduleId = request.id.trim().parse()?;
         let existing = self.stored_schedule(id)?;
+        // A template goes with its schedule; the invoices it made stay.
+        let template = self.store.read().template_of_schedule(id)?;
         let new = self.change(commands::SCHEDULE_DELETE, &existing.description);
-        let committed = self
-            .store
-            .write(&new, |writer| writer.delete_schedule(id))?;
+        let committed = self.store.write(&new, |writer| {
+            if let Some(template) = &template {
+                writer.delete_invoice(template.id)?;
+            }
+            writer.delete_schedule(id)
+        })?;
         Ok((
             CommandResult::ScheduleDeleted(Created { id: id.to_string() }),
             committed.change_set,
@@ -156,20 +190,18 @@ impl App {
     }
 
     pub(crate) fn enter_scheduled(&mut self, request: &ScheduledDates) -> Result<Done, AppError> {
-        let count = self.settle(&request.items, Settle::Enter)?;
-        Ok((
-            CommandResult::ScheduledEntered(Counted { count: count.0 }),
-            count.1,
-            count.2,
-        ))
+        let (entered, change_set, tables) = self.settle(&request.items, Settle::Enter)?;
+        Ok((CommandResult::ScheduledEntered(entered), change_set, tables))
     }
 
     pub(crate) fn skip_scheduled(&mut self, request: &ScheduledDates) -> Result<Done, AppError> {
-        let count = self.settle(&request.items, Settle::Skip)?;
+        let (entered, change_set, tables) = self.settle(&request.items, Settle::Skip)?;
         Ok((
-            CommandResult::ScheduledSkipped(Counted { count: count.0 }),
-            count.1,
-            count.2,
+            CommandResult::ScheduledSkipped(Counted {
+                count: entered.count,
+            }),
+            change_set,
+            tables,
         ))
     }
 
@@ -192,33 +224,47 @@ impl App {
         }
         if items.is_empty() {
             return Ok((
-                CommandResult::DueSchedulesEntered(Counted { count: 0 }),
+                CommandResult::DueSchedulesEntered(EnteredSchedules::default()),
                 None,
                 Vec::new(),
             ));
         }
-        let (count, change_set, tables) = self.settle(&items, Settle::EnterDue)?;
+        let (entered, change_set, tables) = self.settle(&items, Settle::EnterDue)?;
         Ok((
-            CommandResult::DueSchedulesEntered(Counted { count }),
+            CommandResult::DueSchedulesEntered(entered),
             change_set,
             tables,
         ))
     }
 
-    /// Enters or skips dates, each the next of its schedule, in one change set.
+    /// Enters or skips dates, each the next of its schedule, in one change set. A date of a
+    /// schedule that makes invoices makes one from its template: issued where the template
+    /// says so and it can be, and otherwise left as a draft.
     fn settle(
         &mut self,
         items: &[ScheduledDate],
         how: Settle,
-    ) -> Result<(u32, Option<books_store::ChangeSetRecord>, Vec<String>), AppError> {
+    ) -> Result<
+        (
+            EnteredSchedules,
+            Option<books_store::ChangeSetRecord>,
+            Vec<String>,
+        ),
+        AppError,
+    > {
         let index = AccountIndex::load(self.store.read())?;
+        let now = self.environment.now();
         let mut schedules: HashMap<ScheduleId, ScheduleRow> = HashMap::new();
+        let mut templates: HashMap<ScheduleId, Option<InvoiceRow>> = HashMap::new();
         let mut order: Vec<ScheduleId> = Vec::new();
         let mut transactions = Vec::new();
+        let mut invoices: Vec<(InvoiceRow, Vec<InvoiceLineRow>, Option<IssuePlan>)> = Vec::new();
+        let mut taken: Vec<Taken> = Vec::new();
         for item in items {
             let id: ScheduleId = item.schedule.trim().parse()?;
             if let Entry::Vacant(vacant) = schedules.entry(id) {
                 vacant.insert(self.stored_schedule(id)?);
+                templates.insert(id, self.store.read().template_of_schedule(id)?);
                 order.push(id);
             }
             let Some(schedule) = schedules.get_mut(&id) else {
@@ -238,13 +284,53 @@ impl App {
                 });
             }
             if how != Settle::Skip {
-                let amounts = self.amounts_for(&index, schedule, item.amounts.as_deref())?;
-                transactions.push(self.scheduled_transaction(&index, schedule, date, &amounts)?);
+                match templates.get(&id).and_then(Option::as_ref) {
+                    Some(template) => {
+                        // An invoice's amounts come from its template's lines, never typed here.
+                        if item.amounts.is_some() {
+                            return Err(AppError::ScheduleAmounts {
+                                description: schedule.description.clone(),
+                                expected: 0,
+                            });
+                        }
+                        let (draft, lines) = self.invoice_from_template(template, date)?;
+                        let plan = if template.repeat_issues {
+                            match self.plan_issue_taking(&draft, &lines, None, now, None, &taken) {
+                                Ok(plan) => {
+                                    taken.extend(Taken::of(&plan.invoice));
+                                    Some(plan)
+                                }
+                                // What the store cannot read stops everything; what the invoice
+                                // lacks leaves it as a draft, to be put right and issued.
+                                Err(AppError::Store(error)) => return Err(AppError::Store(error)),
+                                Err(_) => None,
+                            }
+                        } else {
+                            None
+                        };
+                        invoices.push((draft, lines, plan));
+                    }
+                    None => {
+                        let amounts =
+                            self.amounts_for(&index, schedule, item.amounts.as_deref())?;
+                        transactions
+                            .push(self.scheduled_transaction(&index, schedule, date, &amounts)?);
+                    }
+                }
             }
             schedule.done += 1;
         }
 
         let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        let issued = invoices
+            .iter()
+            .filter(|(_, _, plan)| plan.is_some())
+            .count();
+        let entered = EnteredSchedules {
+            count,
+            invoices: u32::try_from(issued).unwrap_or(u32::MAX),
+            drafts: u32::try_from(invoices.len() - issued).unwrap_or(u32::MAX),
+        };
         let detail = match (how, items.len(), order.as_slice()) {
             // Dates entered because they fell due are counted, however few they are.
             (Settle::EnterDue, _, _) => count.to_string(),
@@ -264,12 +350,21 @@ impl App {
             for transaction in &transactions {
                 writer.insert_transaction(transaction, entered_at)?;
             }
+            // Each invoice is written as a draft with its lines, then issued, so that undo
+            // takes the issue back before the draft.
+            for (draft, lines, plan) in &invoices {
+                writer.insert_invoice(draft)?;
+                writer.put_invoice_lines(draft.id, lines)?;
+                if let Some(plan) = plan {
+                    write_issue(writer, plan, entered_at)?;
+                }
+            }
             for id in &order {
                 writer.advance_schedule(*id, &schedules[id])?;
             }
             Ok::<_, AppError>(())
         })?;
-        Ok((count, committed.change_set, committed.tables))
+        Ok((entered, committed.change_set, committed.tables))
     }
 
     /// The amounts to enter a date with: those given, or the schedule's own.
@@ -427,7 +522,7 @@ impl App {
         Ok(row)
     }
 
-    fn stored_schedule(&self, id: ScheduleId) -> Result<ScheduleRow, AppError> {
+    pub(crate) fn stored_schedule(&self, id: ScheduleId) -> Result<ScheduleRow, AppError> {
         self.store
             .read()
             .schedule(id)?
@@ -477,7 +572,7 @@ fn dates_from(row: &ScheduleRow) -> impl Iterator<Item = Date> + '_ {
 
 /// How many of a changed schedule's dates count as done: every one up to the last date the
 /// old one had entered or skipped.
-fn carried(old: &ScheduleRow, new: &Recurrence) -> u32 {
+pub(crate) fn carried(old: &ScheduleRow, new: &Recurrence) -> u32 {
     if old.done == 0 {
         return 0;
     }
@@ -549,44 +644,70 @@ pub(crate) fn repeat_view(recurrence: &Recurrence) -> RepeatView {
     }
 }
 
-fn schedule_view(index: &AccountIndex, row: &ScheduleRow) -> Result<ScheduleView, AppError> {
-    let commodity = index.commodity(row.currency)?;
-    let scale = commodity.scale;
-    let moved = row
-        .splits
-        .iter()
-        .filter(|split| split.amount.minor() > 0)
-        .fold(0_i64, |sum, split| sum.saturating_add(split.amount.minor()));
-    let mut splits = Vec::with_capacity(row.splits.len());
-    for split in &row.splits {
-        splits.push(ScheduleSplitView {
-            id: split.id.to_string(),
-            account: index.account_ref(split.account)?,
-            amount: split.amount.to_decimal(scale),
-            memo: split.memo.clone(),
-        });
+impl App {
+    /// A schedule as the screens show it. One that makes invoices shows its template's total
+    /// and contact.
+    pub(crate) fn schedule_view(
+        &self,
+        index: &AccountIndex,
+        row: &ScheduleRow,
+    ) -> Result<ScheduleView, AppError> {
+        let commodity = index.commodity(row.currency)?;
+        let scale = commodity.scale;
+        let read = self.store.read();
+        let template = read.template_of_schedule(row.id)?;
+        let moved = match &template {
+            Some(template) => template.total,
+            None => row
+                .splits
+                .iter()
+                .filter(|split| split.amount.minor() > 0)
+                .fold(0_i64, |sum, split| sum.saturating_add(split.amount.minor())),
+        };
+        let invoice = match &template {
+            Some(template) => Some(ScheduleInvoice {
+                template: template.id.to_string(),
+                contact: template.party.to_string(),
+                contact_name: read
+                    .party(template.party)?
+                    .map(|party| party.name)
+                    .unwrap_or_default(),
+                issues: template.repeat_issues,
+            }),
+            None => None,
+        };
+        let mut splits = Vec::with_capacity(row.splits.len());
+        for split in &row.splits {
+            splits.push(ScheduleSplitView {
+                id: split.id.to_string(),
+                account: index.account_ref(split.account)?,
+                amount: split.amount.to_decimal(scale),
+                memo: split.memo.clone(),
+            });
+        }
+        Ok(ScheduleView {
+            id: row.id.to_string(),
+            description: row.description.clone(),
+            number: row.number.clone(),
+            notes: row.notes.clone(),
+            currency: CommodityView::from(commodity),
+            splits,
+            starts_on: row.recurrence.start().to_string(),
+            repeat: repeat_view(&row.recurrence),
+            next: row.next().map(|date| date.to_string()),
+            done: row.done,
+            times_left: match row.recurrence.end() {
+                End::After(times) => Some(times.saturating_sub(row.done)),
+                _ => None,
+            },
+            entry: match row.entry {
+                ScheduleEntry::Automatic => ScheduleEntryKind::Automatic,
+                ScheduleEntry::Ask => ScheduleEntryKind::Ask,
+            },
+            days_ahead: row.days_ahead,
+            enabled: row.enabled,
+            amount: Amount::from_minor(moved).to_decimal(scale),
+            invoice,
+        })
     }
-    Ok(ScheduleView {
-        id: row.id.to_string(),
-        description: row.description.clone(),
-        number: row.number.clone(),
-        notes: row.notes.clone(),
-        currency: CommodityView::from(commodity),
-        splits,
-        starts_on: row.recurrence.start().to_string(),
-        repeat: repeat_view(&row.recurrence),
-        next: row.next().map(|date| date.to_string()),
-        done: row.done,
-        times_left: match row.recurrence.end() {
-            End::After(times) => Some(times.saturating_sub(row.done)),
-            _ => None,
-        },
-        entry: match row.entry {
-            ScheduleEntry::Automatic => ScheduleEntryKind::Automatic,
-            ScheduleEntry::Ask => ScheduleEntryKind::Ask,
-        },
-        days_ahead: row.days_ahead,
-        enabled: row.enabled,
-        amount: Amount::from_minor(moved).to_decimal(scale),
-    })
 }
