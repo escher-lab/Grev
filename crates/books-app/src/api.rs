@@ -5938,8 +5938,26 @@ pub struct DocumentReviewView {
     pub candidates: Vec<ReviewCandidate>,
     /// A transaction to enter for it, where none is it.
     pub draft: Option<DraftView>,
+    /// The lines its e-invoice gives a bill entered from it, each with the tax code of its
+    /// category and rate; empty where a bill would be one line of its total.
+    pub bill_lines: Vec<BillLineView>,
     /// What is still to be given before it can be dealt with: field names, and `accounts`.
     pub missing: Vec<String>,
+}
+
+/// A line of a bill as a supplier's e-invoice gives it. Figures are decimal text with a point.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BillLineView {
+    pub description: String,
+    pub quantity: String,
+    /// What is counted, in Books' words, such as `hour`; empty for pieces of nothing in
+    /// particular.
+    pub unit: String,
+    pub price: String,
+    pub amount: String,
+    /// The tax code it is under, by its code; none where it is taxed under none.
+    pub tax_code: Option<String>,
 }
 
 /// The fields a document's review shows.
@@ -7914,6 +7932,8 @@ pub struct InvoicePage {
     /// The document a bill was entered from.
     pub document: Option<DocumentSummary>,
     pub sends: Vec<InvoiceSentView>,
+    /// What the contact takes their documents as: the format to offer first.
+    pub document_format: DocumentFormat,
     pub created_at: String,
     pub issued_at: Option<String>,
     /// For a draft: whatever would stop it being issued now, such as a line with no price or
@@ -7980,25 +8000,35 @@ pub struct HeldBy {
 pub enum InvoiceFormat {
     /// A PDF to print or send; once the document is issued, PDF/A-3b, made to be kept.
     Pdf,
+    /// Factur-X, which Germany calls ZUGFeRD, at its EN 16931 level: the PDF/A-3b with the
+    /// invoice attached as data. An issued invoice or credit note only.
+    FacturX,
+    /// XRechnung 3.0 in CII: the invoice as data alone, as German public bodies take it. An
+    /// issued invoice or credit note only.
+    Xrechnung,
 }
 
 impl InvoiceFormat {
     /// The code a send records it under.
-    pub fn code(self) -> &'static str {
+    pub const fn code(self) -> &'static str {
         match self {
             InvoiceFormat::Pdf => "pdf",
+            InvoiceFormat::FacturX => "factur_x",
+            InvoiceFormat::Xrechnung => "xrechnung",
         }
     }
 
-    pub fn media_type(self) -> &'static str {
+    pub const fn media_type(self) -> &'static str {
         match self {
-            InvoiceFormat::Pdf => "application/pdf",
+            InvoiceFormat::Pdf | InvoiceFormat::FacturX => "application/pdf",
+            InvoiceFormat::Xrechnung => "application/xml",
         }
     }
 
-    pub fn extension(self) -> &'static str {
+    pub const fn extension(self) -> &'static str {
         match self {
-            InvoiceFormat::Pdf => "pdf",
+            InvoiceFormat::Pdf | InvoiceFormat::FacturX => "pdf",
+            InvoiceFormat::Xrechnung => "xml",
         }
     }
 }

@@ -1,7 +1,9 @@
 // Saving a business document as a file. The file of an issued invoice or credit note is the copy
 // that goes to the customer: the book keeps it as the one sent, and undo asks before taking that
-// back. A draft's file, marked as a draft, and an expense claim's are only saved. The engine makes
-// the file; the desktop app asks where to save it, and a browser downloads it.
+// back. A draft's file, marked as a draft, and an expense claim's are only saved. An issued
+// invoice or credit note can also be saved as an e-invoice, Factur-X or XRechnung, and the format
+// the contact takes comes first. The engine makes the file; the desktop app asks where to save
+// it, and a browser downloads it.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,7 +14,17 @@ import type { InvoiceFormat, InvoiceKind, InvoicePage } from "../../engine";
 import { useT } from "../../i18n";
 import { issuedKind } from "./InvoiceStatus";
 
-const FORMATS: readonly InvoiceFormat[] = ["pdf"];
+const FORMATS: readonly InvoiceFormat[] = ["pdf", "factur_x", "xrechnung"];
+
+/** The formats a document can be saved as, the one its contact takes first. Only an issued
+ * invoice or credit note is an e-invoice. */
+export function formatsFor(view: InvoicePage): InvoiceFormat[] {
+  if (view.state === "draft" || !issuedKind(view.kind)) {
+    return ["pdf"];
+  }
+  const preferred = FORMATS.find((format) => format === view.documentFormat) ?? "pdf";
+  return [preferred, ...FORMATS.filter((format) => format !== preferred)];
+}
 
 /** Whether the business prints a kind of document: what it issues, and its expense claims. A
  * supplier's bill or credit is their paper, not the business's. */
@@ -65,7 +77,9 @@ export function InvoiceFileMenu(props: {
 
   return (
     <MenuTrigger>
-      <Button className="btn" isDisabled={busy}>
+      {/* Pending rather than disabled while the file is made, so the menu gives focus back to
+          the button, and keyboard users keep their place. */}
+      <Button className="btn" isPending={busy}>
         <Icon name="export" />
         {busy ? t("invoiceFile.making") : t("invoiceFile.button")}
       </Button>
@@ -75,7 +89,7 @@ export function InvoiceFileMenu(props: {
           aria-label={t("invoiceFile.menu")}
           onAction={(format) => void save(format as InvoiceFormat)}
         >
-          {FORMATS.map((format) => (
+          {formatsFor(view).map((format) => (
             <MenuItem
               key={format}
               id={format}
@@ -85,13 +99,15 @@ export function InvoiceFileMenu(props: {
               <span className="menu-item-text">
                 <Text slot="label">{t(`invoiceFile.${format}`)}</Text>
                 <Text slot="description" className="menu-item-hint">
-                  {t(
-                    record
-                      ? "invoiceFile.hint.kept"
-                      : view.state === "draft"
-                        ? "invoiceFile.hint.draft"
-                        : "invoiceFile.hint.saved",
-                  )}
+                  {record && format === view.documentFormat && format !== "pdf"
+                    ? t("invoiceFile.hint.preferred", { name: view.contact.name })
+                    : t(
+                        record
+                          ? "invoiceFile.hint.kept"
+                          : view.state === "draft"
+                            ? "invoiceFile.hint.draft"
+                            : "invoiceFile.hint.saved",
+                      )}
                 </Text>
               </span>
             </MenuItem>

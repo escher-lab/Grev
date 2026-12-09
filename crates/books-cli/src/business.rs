@@ -28,6 +28,7 @@ fn usage(what: impl Into<String>) -> Failure {
 #[derive(Default)]
 pub(crate) struct BusinessArguments<'a> {
     pub name: Option<&'a str>,
+    pub contact: Option<&'a str>,
     pub address: Option<&'a str>,
     pub postcode: Option<&'a str>,
     pub city: Option<&'a str>,
@@ -48,6 +49,7 @@ impl BusinessArguments<'_> {
     fn any(&self) -> bool {
         [
             self.name,
+            self.contact,
             self.address,
             self.postcode,
             self.city,
@@ -79,6 +81,7 @@ pub(crate) fn business(
         let set = |value: Option<&str>, kept: &str| value.unwrap_or(kept).to_owned();
         let mut details = BusinessDetailsInput {
             name: set(given.name, &current.name),
+            contact: set(given.contact, &current.contact),
             email: set(given.email, &current.email),
             phone: set(given.phone, &current.phone),
             vat_id: set(given.vat_id, &current.vat_id),
@@ -140,6 +143,7 @@ fn render_business(view: &BusinessView) -> String {
         let _ = writeln!(out, "{place}");
     }
     for (label, value) in [
+        ("Contact", &details.contact),
         ("Email", &details.email),
         ("Phone", &details.phone),
         ("VAT id", &details.vat_id),
@@ -269,6 +273,8 @@ pub(crate) struct ContactArguments<'a> {
     pub language: Option<&'a str>,
     pub format: Option<&'a str>,
     pub card_account: Option<&'a str>,
+    pub reference: Option<&'a str>,
+    pub endpoint: Option<&'a str>,
     pub active: Option<bool>,
 }
 
@@ -319,6 +325,24 @@ fn find_terms(app: &App, reference: &str) -> Result<String, Failure> {
         .find(|terms| terms.id == wanted || terms.terms.name.eq_ignore_ascii_case(wanted))
         .map(|terms| terms.id.clone())
         .ok_or_else(|| usage(format!("no terms are called `{wanted}`")))
+}
+
+/// Where a contact's e-invoices go, given as a scheme and an id, such as `0204:991-12345-67`;
+/// nothing clears it.
+fn endpoint_of(text: &str) -> Result<(String, String), Failure> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok((String::new(), String::new()));
+    }
+    match text.split_once(':') {
+        Some((scheme, id)) if !scheme.trim().is_empty() && !id.trim().is_empty() => {
+            Ok((scheme.trim().to_uppercase(), id.trim().to_owned()))
+        }
+        _ => Err(usage(format!(
+            "`{text}` is not an e-invoice address: give its scheme and id, such as \
+             0204:991-12345-67 for a Leitweg-ID or EM:invoices@example.com for an email address"
+        ))),
+    }
 }
 
 fn format_of(text: &str) -> Result<DocumentFormat, Failure> {
@@ -408,6 +432,10 @@ pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments<'_>) -> R
     set(&mut input.exempt_certificate, given.certificate);
     set(&mut input.language, given.language);
     set(&mut input.card_account, given.card_account);
+    set(&mut input.buyer_reference, given.reference);
+    if let Some(endpoint) = given.endpoint {
+        (input.endpoint_scheme, input.endpoint_id) = endpoint_of(endpoint)?;
+    }
     if let Some(terms) = given.terms {
         input.terms = find_terms(&app, terms)?;
     }
@@ -525,6 +553,23 @@ fn render_contact(view: &ContactView) -> String {
         ("Discount", contact.discount.clone()),
         ("Credit limit", contact.credit_limit.clone()),
         ("Language", contact.language.clone()),
+        ("Reference", contact.buyer_reference.clone()),
+        (
+            "E-invoices to",
+            if contact.endpoint_id.is_empty() {
+                String::new()
+            } else {
+                format!("{}:{}", contact.endpoint_scheme, contact.endpoint_id)
+            },
+        ),
+        (
+            "Sent as",
+            match contact.document_format {
+                DocumentFormat::Pdf => String::new(),
+                DocumentFormat::FacturX => "Factur-X".to_owned(),
+                DocumentFormat::Xrechnung => "XRechnung".to_owned(),
+            },
+        ),
     ] {
         if !value.is_empty() {
             let _ = writeln!(out, "{label:<14}{value}");

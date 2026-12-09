@@ -35,6 +35,7 @@ use crate::api::{
     ReviewStatus,
 };
 use crate::app::{App, Done, commands};
+use crate::business::ToldFigures;
 use crate::documents::{Details, display_title, linked_transaction};
 use crate::error::AppError;
 use crate::learn::{self, Learner};
@@ -613,6 +614,16 @@ impl App {
             }),
             None => None,
         };
+        let bill_lines = self.bill_lines_view(
+            &row,
+            &ToldFigures {
+                kind: told.kind,
+                issued_on: told.issued_on.value,
+                currency: told.currency,
+                total: told.total.value,
+                tax: told.tax.value,
+            },
+        )?;
         Ok(DocumentReviewView {
             id: row.id.to_string(),
             status: proposal.status,
@@ -621,6 +632,7 @@ impl App {
             currency,
             candidates,
             draft,
+            bill_lines,
             missing: proposal
                 .missing
                 .iter()

@@ -1340,6 +1340,8 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
 /** The words for each kind of file a document goes out as. */
 const FORMAT_WORDS: Record<string, MessageId> = {
   pdf: "invoice.sent.format.pdf",
+  factur_x: "invoice.sent.format.factur_x",
+  xrechnung: "invoice.sent.format.xrechnung",
 };
 
 /** One time the document went out: marked as sent, or saved as a file with the copy kept. */

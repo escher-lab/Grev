@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine, SCANS_FOLDER } from "../../test/fakeEngine";
 
-async function openDocuments() {
-  const fake = fakeEngine();
+async function openDocuments(options: Parameters<typeof fakeEngine>[0] = {}) {
+  const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: /^Documents/ }));
@@ -188,6 +188,46 @@ describe("reviewing documents", () => {
       }),
     );
     expect(await screen.findByText("Linked “Corner Grocer”")).toBeVisible();
+  });
+
+  it("enters a supplier's e-invoice as a bill of its own lines, each with its tax code", async () => {
+    const { user, dispatched } = await openDocuments({ einvoiceWaiting: true });
+
+    await user.click(await lineFor("Papier Nord"));
+    const proposal = await screen.findByRole("form", { name: "Papier Nord (made up)" });
+    await user.click(
+      within(proposal).getByRole("radio", { name: "Enter it as a supplier’s bill" }),
+    );
+
+    // The e-invoice's lines are entered as they are, so no tax code is asked for.
+    expect(
+      within(proposal).getByText(
+        "Its e-invoice gives 3 lines, entered as they are, each with the tax code of its rate:",
+      ),
+    ).toBeVisible();
+    const lines = within(proposal).getByRole("table", {
+      name: "The bill’s lines, from the e-invoice",
+    });
+    const rows = within(lines).getAllByRole("row");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "DescriptionQuantityAmountTax code",
+      "Copy paper, ream2085.00DE19",
+      "Binding112.00DE7",
+      "Delivery15.00None",
+    ]);
+    expect(within(proposal).queryByRole("combobox", { name: "Tax on it" })).toBeNull();
+
+    await user.click(within(proposal).getByRole("button", { name: "Enter the bill" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({
+          type: "confirmDocument",
+          id: "d-einvoice",
+          action: { type: "bill", supplier: "", account: "Expenses:Groceries", taxCode: "" },
+        }),
+      ),
+    );
+    expect(await screen.findByText("Entered “Papier Nord (made up)” as a bill")).toBeVisible();
   });
 
   it("enters a new transaction between the accounts it learned", async () => {

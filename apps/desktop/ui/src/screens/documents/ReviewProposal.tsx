@@ -2,8 +2,9 @@
 // found, what an e-invoice's own data says, or what the person gave, and where that came from;
 // focusing one lights its box on the page. Below come the transactions it may be, the likeliest
 // first, a new one to enter between two accounts, and, for a supplier's invoice once the
-// business is set up, a bill to enter for it. Nothing is entered or linked until the person
-// says so.
+// business is set up, a bill to enter for it: an e-invoice's lines as they are, each with the tax
+// code of its rate, or else one line under the tax code chosen. Nothing is entered or linked
+// until the person says so.
 
 import { useQuery } from "@tanstack/react-query";
 import { type MutableRefObject, useEffect, useId, useState } from "react";
@@ -11,6 +12,7 @@ import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type {
   AccountView,
+  BillLineView,
   CommodityView,
   ConfirmAction,
   ConfirmedFields,
@@ -29,6 +31,45 @@ import { Combobox } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { KINDS } from "./data";
 import { FIELD_LABELS, KIND_NAMES, ReviewMark, readingReason } from "./words";
+
+/** The lines a supplier's e-invoice gives the bill, each with the tax code of its rate. */
+function BillLines(props: { lines: readonly BillLineView[]; locale: string; t: Translate }) {
+  const { lines, locale, t } = props;
+  return (
+    <div className="review-bill-lines">
+      <p className="field-hint">{t("review.bill.lines", { count: lines.length })}</p>
+      <div className="table-scroll">
+        <table className="table">
+          <caption className="sr-only">{t("review.bill.linesCaption")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("review.bill.description")}</th>
+              <th scope="col" className="num">
+                {t("review.bill.quantity")}
+              </th>
+              <th scope="col" className="num">
+                {t("review.bill.amount")}
+              </th>
+              <th scope="col">{t("review.bill.lineTax")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((line, place) => (
+              // Lines have no id of their own until the bill is entered.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the e-invoice's order is theirs
+              <tr key={place}>
+                <td>{line.description}</td>
+                <td className="num">{formatDecimal(line.quantity, locale).text}</td>
+                <td className="num">{formatDecimal(line.amount, locale).text}</td>
+                <td>{line.taxCode ?? t("review.bill.noCode")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 /** What the review around the form can ask of it: to confirm it as it stands, or to file. */
 export interface ProposalHandle {
@@ -403,23 +444,27 @@ export function ReviewProposal(props: {
               accounts={props.accounts}
               onPick={(other) => change({ other })}
             />
-            <div className="field">
-              <label htmlFor={id("taxCode")}>{t("review.bill.taxCode")}</label>
-              <select
-                id={id("taxCode")}
-                value={form.taxCode}
-                onChange={(event) => change({ taxCode: event.target.value })}
-              >
-                <option value="">{t("review.bill.noTax")}</option>
-                {(codes.data?.codes ?? [])
-                  .filter((code) => code.code.active && code.code.purchases)
-                  .map((code) => (
-                    <option key={code.id} value={code.code.code}>
-                      {code.code.code} · {code.code.name}
-                    </option>
-                  ))}
-              </select>
-            </div>
+            {review.billLines.length > 0 ? (
+              <BillLines lines={review.billLines} locale={locale} t={t} />
+            ) : (
+              <div className="field">
+                <label htmlFor={id("taxCode")}>{t("review.bill.taxCode")}</label>
+                <select
+                  id={id("taxCode")}
+                  value={form.taxCode}
+                  onChange={(event) => change({ taxCode: event.target.value })}
+                >
+                  <option value="">{t("review.bill.noTax")}</option>
+                  {(codes.data?.codes ?? [])
+                    .filter((code) => code.code.active && code.code.purchases)
+                    .map((code) => (
+                      <option key={code.id} value={code.code.code}>
+                        {code.code.code} · {code.code.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
 

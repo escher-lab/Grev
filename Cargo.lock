@@ -674,6 +674,8 @@ name = "books-print"
 version = "0.0.0"
 dependencies = [
  "books-app",
+ "books-docs",
+ "books-reader",
  "comemo",
  "rust_xlsxwriter",
  "serde",

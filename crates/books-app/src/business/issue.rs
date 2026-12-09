@@ -20,6 +20,7 @@ use books_store::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::einvoice::profile_of;
 use super::invoices::{has_role, kind_of, money, state_of};
 use crate::accounts::AccountIndex;
 use crate::actions::{parse_date, validate};
@@ -76,6 +77,13 @@ pub(crate) struct SideSnapshot {
     pub(crate) number: String,
     /// The language the document is written in: the contact's, or else the business's.
     pub(crate) language: String,
+    /// Where the contact has goods delivered, where that is somewhere of its own: the street
+    /// lines, postcode, town, region and country. The business's side leaves it empty.
+    pub(crate) delivery_lines: String,
+    pub(crate) delivery_postcode: String,
+    pub(crate) delivery_city: String,
+    pub(crate) delivery_region: String,
+    pub(crate) delivery_country: String,
 }
 
 impl SideSnapshot {
@@ -102,6 +110,7 @@ impl SideSnapshot {
             payment_words: business.payment_words.clone(),
             number: String::new(),
             language: business.language.clone(),
+            ..SideSnapshot::default()
         }
     }
 
@@ -138,6 +147,11 @@ impl SideSnapshot {
             payment_words: String::new(),
             number: number.unwrap_or_default(),
             language,
+            delivery_lines: party.delivery.lines.clone(),
+            delivery_postcode: party.delivery.postcode.clone(),
+            delivery_city: party.delivery.city.clone(),
+            delivery_region: party.delivery.region.clone(),
+            delivery_country: party.delivery.country.clone(),
         }
     }
 }
@@ -297,6 +311,14 @@ impl App {
                     currency: currency.code.clone(),
                 })?,
         };
+
+        // For a contact who takes e-invoices, everything their format needs, before a number
+        // goes to a document that could not be sent.
+        if matches!(kind, InvoiceKind::Invoice | InvoiceKind::CreditNote)
+            && let Some(profile) = profile_of(party.document_format.trim())
+        {
+            self.einvoice_of(invoice, lines, Some(&party), profile)?;
+        }
 
         // Its number: kept, for a bill taken back to a draft and entered again; otherwise one
         // more than the highest its series has given this year, or the series' first.

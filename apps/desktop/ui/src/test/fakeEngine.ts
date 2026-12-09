@@ -18,6 +18,7 @@ import type {
   CommodityView,
   ContactSummary,
   CurrencyChoice,
+  DocumentFormat,
   ErrorReport,
   HistoryView,
   ImportOutcome,
@@ -583,6 +584,13 @@ export function fakeEngine(
     payments?: boolean;
     /** Whether the chart has a receivable account, with the bakery's invoice and payment. */
     receivable?: boolean;
+    /** What the bakery takes its documents as; PDF where not said. */
+    bakeryTakes?: DocumentFormat;
+    /** Whether a supplier's e-invoice also waits for review. */
+    einvoiceWaiting?: boolean;
+    /** Holds each business document's file until it settles, as a real engine takes a moment
+     * to make one. */
+    fileWait?: Promise<void>;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -597,12 +605,13 @@ export function fakeEngine(
   );
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
-  const documents = fakeDocuments(USD);
+  const documents = fakeDocuments(USD, { einvoice: options.einvoiceWaiting === true });
   const invest = fakeInvest(USD, EUR);
   const business = fakeBusiness(USD, {
     setUp: options.business !== false,
     payments: options.payments === true,
     keepPicture: (file, mediaType) => documents.keepPicture(file, mediaType),
+    bakeryTakes: options.bakeryTakes,
   });
   if (options.receivable) {
     transactions = [
@@ -786,14 +795,19 @@ export function fakeEngine(
       return `${SAVE_FOLDER}\\${name}.${query.format}`;
     },
     saveInvoiceFile: async (id, format, name, label, record) => {
+      await options.fileWait;
+      // As the desktop app does: an e-invoice is made before the place is asked for, so what it
+      // still needs is said first. Then the place is chosen, the copy kept, and every window
+      // hears of the change.
+      if (format !== "pdf") {
+        await transport.query({ type: "invoiceFile", id, format });
+      }
       savedInvoices.push({ id, format, name, label, record });
-      // As the desktop app does: the place is chosen first, then the copy is kept, and every
-      // window hears of the change.
       if (record) {
         await transport.dispatch({ type: "saveInvoiceFile", id, format });
         announceChange();
       }
-      return `${SAVE_FOLDER}\\${name}.pdf`;
+      return `${SAVE_FOLDER}\\${name}.${format === "xrechnung" ? "xml" : "pdf"}`;
     },
     saveTemplateFile: async (kind, builtIn, name, label) => {
       savedTemplates.push({ kind, builtIn, name, label });

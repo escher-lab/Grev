@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices and their PDFs, bills and payments are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, bills and payments are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -45,7 +45,9 @@ what they settle, with early-payment discounts, small differences written off an
 currencies; credits are applied; each contact has a page of their own; the inbox proposes a bank
 line as the payment of what a customer owes; and what is open can be aged. Invoices, credit notes
 and expense claims are set as PDFs, in English or German, with the business's logo, and the copy
-sent is kept with the book.
+sent is kept with the book. Invoices and credit notes can also be sent as e-invoices, Factur-X or
+XRechnung, which the official validators pass, and a supplier's e-invoice is entered as a bill
+line by line.
 
 ## How it is built
 
@@ -56,7 +58,7 @@ sent is kept with the book.
 | Command line        | `crates/books-cli`       | The same commands and queries from a terminal                                                                        |
 | Application service | `crates/books-app`       | The one entry point: run a command, answer a query                                                                   |
 | Import              | `crates/books-import`    | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
-| Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly, and the cache of it all. No native code              |
+| Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly and written, and the cache of it all. No native code  |
 | Reading             | `crates/books-reader`    | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
 | Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
 | Business            | `crates/books-business`  | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
@@ -165,8 +167,11 @@ Documents are read in the background, on this computer, as soon as they arrive:
   Windows' HEIF extension is installed) are turned the way the camera says and read by text
   recognition.
 - **E-invoices** are read exactly, not guessed: CII (Factur-X, ZUGFeRD, XRechnung) and UBL
-  (XRechnung, Peppol BIS), on their own or inside a PDF. All 86 files of the XRechnung test
-  suite read with their number, date, currency, seller, total and amount due.
+  (XRechnung, Peppol BIS), on their own or inside a PDF. They are read in full: both parties
+  with their addresses, tax ids and electronic addresses, where goods went, references, terms
+  and how to pay, and each line's quantity, unit, price, period, tax category and rate. All 86
+  files of the XRechnung test suite read, and reading them again once the reader had learned
+  all this lost and changed nothing it had read before.
 
 Each page is drawn for the viewer and the first made into a thumbnail. A page drawn from a
 PDF is kept as a PNG with nothing it does not need, as grey where it is grey, which most
@@ -746,6 +751,32 @@ document, and the template documents are set with: the one Books comes with, whi
 to a file to start from, or a book's own Typst file, tried on a made-up invoice before the book
 keeps it and refused with Typst's own message when it fails. "Use the built-in template" goes back.
 
+**E-invoices.** "Save as" also writes an issued invoice or credit note as an e-invoice, in the
+European standard's CII syntax: Factur-X, the same as ZUGFeRD, a PDF/A-3b of the paper with its
+data inside, at the EN 16931 profile; or XRechnung 3.0, the data alone, as German public bodies
+take it. The format a contact takes comes first. The data is the document's own, as kept when it
+was issued, with tax codes of one category and rate added together as the standard asks, so it
+says exactly what the paper says. Typst sets the PDF and attaches the data, and Factur-X's own
+description of it, which Typst cannot write, is added to the file's metadata as an update at its
+end. A draft has no number, so it is never written as an e-invoice.
+
+What each format needs is checked, and anything missing is named: the business's contact and
+phone, the customer's reference (such as a Leitweg-ID) and electronic address, how to pay, a tax
+code's category or the reason for an exemption. A tax code with no category in e-invoices, such as
+US sales tax, cannot be sent as one, and lines outside the scope of VAT cannot share one with any
+other. For a contact who takes e-invoices this is checked before the number is given, so that no
+number goes to an invoice that cannot be sent. An issued document keeps the details it was issued
+with, so a detail given later reaches only documents issued after it; an invoice issued without
+one is cancelled and issued again to go out this way.
+
+Before a file is handed over, Books reads it back with its own reader, and it must say all it was
+given. Both formats pass the official checks, run on this computer on twelve made-up documents that
+cover every sales code in the German pack, for a public body and for firms, with prices including
+tax, an early-payment discount, a credit note and a cancellation: KoSIT's validator 1.6.3, with the
+XRechnung 3.0.2 configuration of 31 August 2026, accepts every XRechnung file, and Mustang 2.26.0
+finds every Factur-X file valid, as PDF/A-3b and as EN 16931 data, and one more for a sale outside
+the scope of VAT. Neither validator is part of Books, nor run by it.
+
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
 month and what is to be paid back to employees. They are written as invoices are, a bill with the supplier's own number, and
@@ -756,9 +787,13 @@ company card are taken from the card's account rather than owed to the employee.
 can be taken back to a draft and changed while nothing is set against it. It keeps its number, so
 it is entered again rather than deleted.
 
-A supplier's invoice waiting in Documents can be entered as a bill from its review: the supplier is
-found by name, or made, and the bill is one line of the document's total, with its tax when a tax
-code is chosen. The document then stays with the bill, a draft taken back included: it cannot be
+A supplier's invoice waiting in Documents can be entered as a bill from its review. The supplier is
+found by the VAT id its e-invoice gives, then by name, or made with what the e-invoice says of
+them: their address, tax ids, electronic address and bank. An e-invoice's lines come across
+exactly, each with the tax code of its category and its rate on the bill's date, wherever the book
+has such codes and the lines come to what the document says; review lists them before the bill is
+entered. Any other document is one line of its total, with its tax when a tax code is chosen.
+The document then stays with the bill, a draft taken back included: it cannot be
 sent back to review, unlinked, replaced or deleted, its page names the bill, and the bill's page
 links back to it.
 
@@ -1306,6 +1341,10 @@ cargo run -p books-cli -- ageing ./my-book --on 2027-03-31
 cargo run -p books-cli -- business ./my-book --logo ./logo.png
 cargo run -p books-cli -- invoice-file ./my-book INV-2027-0001 --out INV-2027-0001.pdf
 cargo run -p books-cli -- invoice-file ./my-book INV-2027-0002 --out look.pdf --preview
+cargo run -p books-cli -- business ./my-book --contact "Robin Vale" --phone "+1 206 555 0100"
+cargo run -p books-cli -- contact ./my-book --edit C-0002 --format xrechnung --reference 991-12345-67 --endpoint 0204:991-12345-67
+cargo run -p books-cli -- invoice-file ./my-book INV-2027-0003 --format factur-x --out INV-2027-0003.pdf
+cargo run -p books-cli -- invoice-file ./my-book INV-2027-0004 --format xrechnung --out INV-2027-0004.xml
 cargo run -p books-cli -- template ./my-book --save-built-in ./invoice-template.typ
 cargo run -p books-cli -- template ./my-book --use ./invoice-template.typ
 cargo run -p books-cli -- template ./my-book --built-in
@@ -1315,7 +1354,11 @@ cargo run -p books-cli -- template ./my-book --built-in
 of its numbers, with `--roles` (customer, supplier, employee, separated by commas), `--number`,
 the address and contact details, `--currency`, `--terms` by name, `--tax-code`, `--exempt` and
 `--certificate` for a customer exempt from sales tax, `--language`, `--format` (pdf, factur-x
-or xrechnung), and `--card-account` for an employee's company card. `tax-pack` with no pack lists
+or xrechnung), `--reference` for the reference they ask for on every invoice, such as a
+Leitweg-ID, `--endpoint` for where their e-invoices go, as a scheme and an id
+(`0204:991-12345-67` for a Leitweg-ID, `EM:invoices@example.com` for an email address), and
+`--card-account` for an employee's company card. `business --contact` names the person to ask
+about invoices, whom XRechnung names. `tax-pack` with no pack lists
 what each holds; `--states` names what to install from it. `import-tax-rates` takes `--from` for a
 file that does not say when its rates take effect, `--only` to bring in some codes, and
 `--sales-account` for the new rates' tax.
@@ -1343,7 +1386,10 @@ of days past due, or `--by-date` since issued.
 
 `invoice-file` sets a document as a PDF at `--out`. An issued invoice's or credit note's file is
 kept with the book as the copy sent, and the send recorded, unless `--preview` says only to write
-it; a draft's or an expense claim's is only written. `template` says which template documents are
+it; a draft's or an expense claim's is only written. `--format factur-x` writes an issued invoice or
+credit note as Factur-X, a PDF with its data inside, and `--format xrechnung` as XRechnung's XML;
+each is kept and recorded as a PDF is, and anything its format needs that is missing is named.
+`template` says which template documents are
 set with; `--save` writes it to a file, `--save-built-in` writes the one Books comes with, `--use`
 sets documents with a Typst file once it has set a made-up invoice, and `--built-in` goes back.
 `business --logo` takes a PNG, JPEG, GIF or WebP picture for the head of each document.

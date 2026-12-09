@@ -11,10 +11,11 @@
 //!
 //! Business documents (invoices, credit notes, expense claims) come here as an
 //! [`InvoicePrint`] and leave as PDF/A-3b, set with the book's own template where it keeps
-//! one.
+//! one. An invoice can also leave as a Factur-X: the same PDF with its data attached.
 
 mod csv;
 mod document;
+mod facturx;
 mod measure;
 mod pdf;
 mod xlsx;
@@ -66,6 +67,16 @@ impl PrintReports for Printer {
         logo: Option<&Picture>,
     ) -> Result<Vec<u8>, PrintFailure> {
         document::set(&self.typesetter, print, template, logo)
+    }
+
+    fn factur_x(
+        &self,
+        print: &InvoicePrint,
+        template: Option<&str>,
+        logo: Option<&Picture>,
+        xml: &[u8],
+    ) -> Result<Vec<u8>, PrintFailure> {
+        document::set_factur_x(&self.typesetter, print, template, logo, xml)
     }
 
     fn template(&self, kind: TemplateKind) -> Option<String> {

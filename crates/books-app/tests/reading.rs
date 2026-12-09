@@ -79,6 +79,7 @@ impl ReadFiles for Stand {
                     name: Some("Jardins Rousseau SARL".into()),
                     vat_id: None,
                     country: Some("FR".into()),
+                    ..Party::default()
                 },
                 buyer: Party::default(),
                 net: Some("180.00".into()),
@@ -88,6 +89,7 @@ impl ReadFiles for Stand {
                 taxes: Vec::new(),
                 payment: Payment::default(),
                 lines: Vec::new(),
+                ..Invoice::default()
             };
             let reading = Reading {
                 pages: Vec::new(),

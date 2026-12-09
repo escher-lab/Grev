@@ -11,6 +11,7 @@ import type {
   ContactInput,
   ContactSummary,
   DocumentFile,
+  DocumentFormat,
   ErrorReport,
   Outcome,
   Query,
@@ -144,6 +145,8 @@ export function fakeBusiness(
     payments?: boolean;
     /** Keeps a picture as a filed document, as a logo given as a file is kept; returns its id. */
     keepPicture?: (file: DocumentFile, mediaType: string) => string;
+    /** What the bakery takes its documents as; PDF where not said. */
+    bakeryTakes?: DocumentFormat;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -209,6 +212,7 @@ export function fakeBusiness(
             customerNumber: "C-0001",
             email: "orders@example.com",
             address: { ...BLANK_ADDRESS, city: "Seattle", country: "US" },
+            documentFormat: options.bakeryTakes ?? "pdf",
           }),
         },
         {
@@ -383,7 +387,12 @@ export function fakeBusiness(
     usd,
     () => contacts.map(summary),
     (role) => (role === "receivable" ? (receivable[0] ?? null) : (payable[0] ?? null)),
-    { seeded: setUp, payments: options.payments === true },
+    {
+      seeded: setUp,
+      payments: options.payments === true,
+      formatOf: (contactId) =>
+        contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
+    },
   );
 
   return {

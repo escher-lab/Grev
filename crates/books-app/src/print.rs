@@ -40,6 +40,20 @@ pub trait PrintReports: Send + Sync {
         Err(PrintFailure::new("documents cannot be set here"))
     }
 
+    /// An invoice or credit note set as a Factur-X: the PDF/A-3b [`Self::document`] sets, with
+    /// `xml`, the invoice as data in CII, attached as `factur-x.xml` and named in the file's
+    /// metadata. A printer that sets no documents refuses.
+    fn factur_x(
+        &self,
+        print: &InvoicePrint,
+        template: Option<&str>,
+        logo: Option<&Picture>,
+        xml: &[u8],
+    ) -> Result<Vec<u8>, PrintFailure> {
+        let _ = (print, template, logo, xml);
+        Err(PrintFailure::new("documents cannot be set here"))
+    }
+
     /// The template this printer sets a kind of document with, as Typst's text; none where it
     /// sets no documents.
     fn template(&self, kind: TemplateKind) -> Option<String> {

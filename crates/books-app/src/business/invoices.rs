@@ -1063,6 +1063,7 @@ impl App {
                     })
                 })
                 .collect::<Result<_, _>>()?,
+            document_format: crate::api::DocumentFormat::from_code(&party.document_format),
             created_at: invoice.created_at.to_string(),
             issued_at: invoice.issued_at.map(|at| at.to_string()),
             problems,

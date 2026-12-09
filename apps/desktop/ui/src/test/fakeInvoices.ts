@@ -10,8 +10,10 @@ import type {
   CommodityView,
   ContactPageView,
   ContactSummary,
+  DocumentFormat,
   DocumentSummary,
   ErrorReport,
+  InvoiceFormat,
   InvoiceKind,
   InvoiceLineInput,
   InvoicePage,
@@ -36,6 +38,13 @@ import type {
   Reversible,
   SettledView,
 } from "../engine";
+
+/** What a file of each format is called and served as, as the engine names them. */
+const FILES: Record<InvoiceFormat, { extension: string; mediaType: string }> = {
+  pdf: { extension: "pdf", mediaType: "application/pdf" },
+  factur_x: { extension: "pdf", mediaType: "application/pdf" },
+  xrechnung: { extension: "xml", mediaType: "application/xml" },
+};
 
 /** The day the stand-in counts from. */
 const TODAY = "2027-01-15";
@@ -194,6 +203,8 @@ export function fakeInvoices(
     /** Whether the bakery has paid the November invoice, with 50.00 over left on account,
      * and Northmill has been paid part of its bill. */
     payments?: boolean;
+    /** What a contact takes their documents as; PDF where not said. */
+    formatOf?: (contactId: string) => DocumentFormat;
   },
 ): FakeInvoices {
   let made = 0;
@@ -577,6 +588,7 @@ export function fakeInvoices(
       account: document.state === "draft" ? null : account(role),
       document: null,
       sends: document.sends.map((one) => ({ ...one })),
+      documentFormat: options.formatOf?.(document.contact) ?? "pdf",
       createdAt: `${document.date}T09:00:00Z`,
       issuedAt: document.state === "draft" ? null : `${document.date}T09:00:00Z`,
       settledBy: document.state === "draft" ? [] : settledFor(`txn-${document.id}`),
@@ -585,6 +597,29 @@ export function fakeInvoices(
           ? [failure("invoice.no_lines")]
           : [],
     };
+  };
+
+  /** Refuses a document that cannot be made into an e-invoice of a format, as the engine does.
+   * Of what each format needs, the stand-in knows only XRechnung's buyer reference, which an
+   * issued document keeps as it was issued with it. */
+  const checkEinvoice = (document: Document, format: InvoiceFormat) => {
+    if (format === "pdf") {
+      return;
+    }
+    if (document.kind !== "invoice" && document.kind !== "credit_note") {
+      throw failure("invoice.kind", { kind: document.kind });
+    }
+    if (document.state === "draft") {
+      throw failure("invoice.not_issued");
+    }
+    if (format === "xrechnung" && document.buyerRef.trim() === "") {
+      throw failure("einvoice.missing", {
+        format,
+        kind: document.kind,
+        fields: "",
+        kept: "buyer_reference",
+      });
+    }
   };
 
   const issue = (document: Document, sales: boolean) => {
@@ -1073,13 +1108,15 @@ export function fakeInvoices(
           if (document.state === "draft") {
             throw failure("invoice.not_issued");
           }
-          const fileName = `${document.number}.pdf`;
+          checkEinvoice(document, command.format);
+          const file = FILES[command.format];
+          const fileName = `${document.number}.${file.extension}`;
           const copy: DocumentSummary = {
-            id: `copy-${document.id}`,
+            id: `copy-${document.id}-${command.format}`,
             title: fileName,
             kind: document.kind === "credit_note" ? "credit_note" : "invoice",
             state: "filed",
-            mediaType: "application/pdf",
+            mediaType: file.mediaType,
           };
           document.sends.push({
             at: `${TODAY}T11:00:00Z`,
@@ -1098,7 +1135,7 @@ export function fakeInvoices(
             id: document.id,
             copy: copy.id,
             fileName,
-            mediaType: "application/pdf",
+            mediaType: file.mediaType,
           };
         }
         case "setTemplate": {
@@ -1283,15 +1320,21 @@ export function fakeInvoices(
           if (document.kind === "bill" || document.kind === "supplier_credit") {
             throw failure("invoice.kind", { kind: document.kind });
           }
+          checkEinvoice(document, query.format);
+          const file = FILES[query.format];
           const name =
             document.state === "draft"
               ? `Draft ${contactOf(document.contact).name}`
               : document.number;
           return {
             type: "invoiceFile",
-            fileName: `${name}.pdf`,
-            mediaType: "application/pdf",
-            content: btoa(`%PDF-stand-in ${document.number}`),
+            fileName: `${name}.${file.extension}`,
+            mediaType: file.mediaType,
+            content: btoa(
+              query.format === "xrechnung"
+                ? `<rsm:CrossIndustryInvoice>${document.number}</rsm:CrossIndustryInvoice>`
+                : `%PDF-stand-in ${document.number}`,
+            ),
           };
         }
         case "template":

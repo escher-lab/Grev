@@ -30,6 +30,11 @@ fn a_cii_invoice_gives_its_figures_parties_and_how_to_pay() {
             name: Some("Stadtwerke Talheim GmbH".to_owned()),
             vat_id: Some("DE987654321".to_owned()),
             country: Some("DE".to_owned()),
+            tax_number: Some("999/123/45678".to_owned()),
+            street: vec!["Werkstraße 1".to_owned()],
+            postcode: Some("34567".to_owned()),
+            city: Some("Talheim".to_owned()),
+            ..Party::default()
         }
     );
     assert_eq!(invoice.buyer.name.as_deref(), Some("Jana Weber"));
@@ -49,6 +54,7 @@ fn a_cii_invoice_gives_its_figures_parties_and_how_to_pay() {
             rate: Some("19".to_owned()),
             base: Some("90.50".to_owned()),
             amount: Some("17.20".to_owned()),
+            ..TaxBreakdown::default()
         }]
     );
     assert_eq!(

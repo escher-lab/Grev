@@ -305,6 +305,7 @@ pub fn typescript_bindings() -> String {
         api::ReviewStatus,
         api::DocumentReviewQuery,
         api::DocumentReviewView,
+        api::BillLineView,
         api::FieldName,
         api::FieldSource,
         api::ReviewField,

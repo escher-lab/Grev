@@ -5,6 +5,9 @@
 //! the business's logo beside it. The template is the book's own where it keeps one, or the
 //! one Books comes with. The file takes the document's id and date as its own, and nothing
 //! from the clock, so the same document set twice gives the same file.
+//!
+//! A Factur-X is the same PDF/A-3b with the invoice's data attached as `factur-x.xml`, the
+//! alternative to its pages, and its metadata finished by [`crate::facturx`].
 
 use books_app::api::InvoicePrint;
 use books_app::{Picture, PrintFailure};
@@ -17,6 +20,7 @@ use typst::{Library, World, WorldExt};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards, Timestamp};
 
+use crate::facturx;
 use crate::pdf::{Typesetter, not_found};
 
 /// The template Books sets its business documents with.
@@ -24,6 +28,11 @@ pub const INVOICE_TEMPLATE: &str = include_str!("../templates/invoice.typ");
 
 /// Where the template finds the document's JSON.
 const DATA: &str = "invoice.json";
+
+/// What a Factur-X's template is given at its end: the invoice's data, attached as the
+/// alternative to the pages. Set after the template's last word, it adds nothing to a page.
+const ATTACH: &str = "\n#pdf.attach(\"/factur-x.xml\", relationship: \"alternative\", \
+    mime-type: \"text/xml\", description: \"Factur-X invoice\")\n";
 
 /// The document set as a PDF/A-3b, with `template` or else the built-in one.
 pub(crate) fn set(
@@ -42,13 +51,43 @@ pub(crate) fn set_counting(
     template: Option<&str>,
     logo: Option<&Picture>,
 ) -> Result<(Vec<u8>, usize), PrintFailure> {
+    set_with(setter, print, template, logo, None)
+}
+
+/// The document set as a Factur-X: the PDF/A-3b with `xml`, the invoice as data, attached
+/// and named in the file's metadata.
+pub(crate) fn set_factur_x(
+    setter: &Typesetter,
+    print: &InvoicePrint,
+    template: Option<&str>,
+    logo: Option<&Picture>,
+    xml: &[u8],
+) -> Result<Vec<u8>, PrintFailure> {
+    let (pdf, _) = set_with(setter, print, template, logo, Some(xml))?;
+    facturx::finish(&pdf)
+}
+
+/// The document set as a PDF/A-3b with `attached` as its Factur-X data, where there is any,
+/// and how many pages it took.
+fn set_with(
+    setter: &Typesetter,
+    print: &InvoicePrint,
+    template: Option<&str>,
+    logo: Option<&Picture>,
+    attached: Option<&[u8]>,
+) -> Result<(Vec<u8>, usize), PrintFailure> {
     let data = serde_json::to_vec(print).map_err(|error| PrintFailure::new(error.to_string()))?;
     let path = VirtualPath::new("/invoice.typ").expect("a plain path");
     let id = FileId::new(RootedPath::new(VirtualRoot::Project, path));
+    let mut text = template.unwrap_or(INVOICE_TEMPLATE).to_owned();
+    if attached.is_some() {
+        text.push_str(ATTACH);
+    }
     let paper = Paper {
         setter,
-        template: Source::new(id, template.unwrap_or(INVOICE_TEMPLATE).to_owned()),
+        template: Source::new(id, text),
         data: Bytes::new(data),
+        attached: attached.map(|xml| Bytes::new(xml.to_vec())),
         logo: logo.map(|picture| {
             (
                 format!("logo.{}", picture.extension),
@@ -81,11 +120,14 @@ fn timestamp(date: &str) -> Option<Timestamp> {
     Datetime::from_ymd(year, month, day).map(Timestamp::new_utc)
 }
 
-/// What Typst sees: the template, the document, the typeface and the logo. Nothing else.
+/// What Typst sees: the template, the document, the typeface, the logo, and a Factur-X's
+/// data. Nothing else.
 struct Paper<'a> {
     setter: &'a Typesetter,
     template: Source,
     data: Bytes,
+    /// The invoice as data, for a Factur-X.
+    attached: Option<Bytes>,
     /// The logo's path, without its leading slash, and its bytes.
     logo: Option<(String, Bytes)>,
 }
@@ -146,6 +188,11 @@ impl World for Paper<'_> {
         let name = path.vpath().get_without_slash();
         if name == DATA {
             return Ok(self.data.clone());
+        }
+        if let Some(xml) = &self.attached
+            && name == facturx::FILE_NAME
+        {
+            return Ok(xml.clone());
         }
         match &self.logo {
             Some((logo, bytes)) if name == logo => Ok(bytes.clone()),

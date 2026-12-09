@@ -693,3 +693,144 @@ fn a_payment_settles_an_invoice_and_what_is_left_is_listed_aged_and_set_against_
     assert!(shown.contains("Still open 400.00 USD"), "{shown}");
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
 }
+
+#[test]
+fn an_issued_invoice_is_written_as_factur_x_and_xrechnung_says_what_it_still_needs() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let customer = "Kunde am Hafen GmbH (erfunden)";
+    sandbox.ok(&["new", &book, "--name", "Studio", "--currency", "EUR"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Lindenhof Gestaltung GmbH (erfunden)",
+        "--address",
+        "Lindenweg 1",
+        "--postcode",
+        "20095",
+        "--city",
+        "Hamburg",
+        "--country",
+        "DE",
+        "--email",
+        "rechnung@example.com",
+        "--vat-id",
+        "DE000000001",
+        "--iban",
+        "DE00 0000 0000 0000 0000 00",
+        "--language",
+        "de",
+        "--receivable",
+        "Assets:Forderungen",
+        "--payable",
+        "Liabilities:Verbindlichkeiten",
+    ]);
+    sandbox.ok(&[
+        "tax-pack",
+        &book,
+        "de",
+        "--states",
+        "DE19",
+        "--sales-account",
+        "Liabilities:Umsatzsteuer",
+        "--purchases-account",
+        "Assets:Vorsteuer",
+    ]);
+    sandbox.ok(&[
+        "contact",
+        &book,
+        "--add",
+        customer,
+        "--address",
+        "Kai 5",
+        "--postcode",
+        "28195",
+        "--city",
+        "Bremen",
+        "--country",
+        "DE",
+        "--vat-id",
+        "DE000000002",
+        "--format",
+        "factur-x",
+    ]);
+    // The customer takes Factur-X, so issuing checks it can be written first.
+    sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        customer,
+        "--date",
+        "2027-01-05",
+        "--line",
+        "Gestaltung;10;120;Income:Other income;DE19",
+        "--issue",
+    ]);
+
+    let pdf = sandbox.path("rechnung.pdf");
+    let said = sandbox.ok(&[
+        "invoice-file",
+        &book,
+        "INV-2027-0001",
+        "--format",
+        "factur-x",
+        "--out",
+        &pdf,
+    ]);
+    assert!(
+        said.contains("kept with the book as the copy sent"),
+        "{said}"
+    );
+    let written = std::fs::read(&pdf).unwrap();
+    assert!(written.starts_with(b"%PDF-"));
+    let holds = |wanted: &[u8]| written.windows(wanted.len()).any(|part| part == wanted);
+    assert!(holds(b"factur-x.xml"));
+    assert!(holds(
+        b"urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
+    ));
+
+    // The same file again under Factur-X's other names, only written this time.
+    for name in ["facturx", "zugferd"] {
+        let again = sandbox.path(&format!("{name}.pdf"));
+        let said = sandbox.ok(&[
+            "invoice-file",
+            &book,
+            "INV-2027-0001",
+            "--format",
+            name,
+            "--preview",
+            "--out",
+            &again,
+        ]);
+        assert!(said.contains("Nothing was recorded"), "{said}");
+        assert_eq!(std::fs::read(&again).unwrap(), written);
+    }
+
+    // XRechnung needs more than this book and contact give, and says what, writing nothing.
+    let xml = sandbox.path("rechnung.xml");
+    let refused = sandbox.run(&[
+        "invoice-file",
+        &book,
+        "INV-2027-0001",
+        "--format",
+        "xrechnung",
+        "--out",
+        &xml,
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.starts_with("error[einvoice.missing]:"), "{message}");
+    assert!(
+        message.contains("seller_contact, seller_phone, buyer_reference, buyer_endpoint"),
+        "{message}"
+    );
+    // An issued invoice keeps the details it went out with, so only a new one can carry them.
+    assert!(
+        message.contains("cancel it and issue a new one"),
+        "{message}"
+    );
+    assert!(!std::path::Path::new(&xml).exists());
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}

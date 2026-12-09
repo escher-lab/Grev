@@ -7,6 +7,7 @@
 
 import type {
   Answer,
+  BillLineView,
   Command,
   CommandResult,
   CommodityView,
@@ -58,6 +59,8 @@ interface FakeDocument {
   supersededBy?: string;
   /** The file itself, in base64, where it is not a made-up PDF. */
   content?: string;
+  /** The lines an e-invoice would give its bill, where it is one. */
+  billLines?: BillLineView[];
 }
 
 /** The day the stand-in reckons keeping periods on. */
@@ -184,10 +187,52 @@ function seed(): FakeDocument[] {
   ];
 }
 
+/** A supplier's e-invoice waiting for review, whose lines the bill would take as they are. */
+function supplierEinvoice(): FakeDocument {
+  const line = (description: string, quantity: string, price: string, amount: string) => ({
+    description,
+    quantity,
+    unit: "",
+    price,
+    amount,
+  });
+  return {
+    id: "d-einvoice",
+    kind: "invoice",
+    state: "waiting",
+    title: "",
+    fileName: "papier-nord-b-0042.pdf",
+    mediaType: "application/pdf",
+    size: 61_440,
+    issuedOn: "2026-11-18",
+    supplier: "Papier Nord (made up)",
+    total: "119.94",
+    notes: "",
+    addedAt: "2026-11-19T09:00:00Z",
+    transactions: [],
+    reading: "read",
+    code: null,
+    pages: ["Papier Nord (made up)\nRechnung B-0042\n18.11.2026\nGesamt 119,94"],
+    invoice: null,
+    review: "ready",
+    billLines: [
+      { ...line("Copy paper, ream", "20", "4.25", "85.00"), taxCode: "DE19" },
+      { ...line("Binding", "1", "12.00", "12.00"), taxCode: "DE7" },
+      { ...line("Delivery", "1", "5.00", "5.00"), taxCode: null },
+    ],
+  };
+}
+
 const titleOf = (document: FakeDocument) => document.title || document.fileName;
 
-export function fakeDocuments(currency: CommodityView) {
-  let documents = seed();
+export function fakeDocuments(
+  currency: CommodityView,
+  options: {
+    /** Whether a supplier's e-invoice also waits for review. */
+    einvoice?: boolean;
+  } = {},
+) {
+  let documents = options.einvoice ? [...seed(), supplierEinvoice()] : seed();
   let added = 0;
   const rules = new Map<DocumentKind, { years: number; countedFrom: CountedFrom }>([
     ["receipt", { years: 6, countedFrom: "date" }],
@@ -343,6 +388,7 @@ export function fakeDocuments(currency: CommodityView) {
               examples: 3,
             }
           : null,
+      billLines: document.billLines ?? [],
       missing: read ? [] : ["issuedOn", "total"],
     };
   };
@@ -637,7 +683,7 @@ export function fakeDocuments(currency: CommodityView) {
           let transaction: string | null = null;
           if (command.action.type === "link") {
             transaction = command.action.transaction;
-          } else if (command.action.type === "enter") {
+          } else if (command.action.type === "enter" || command.action.type === "bill") {
             added += 1;
             transaction = `entered-${added}`;
           }

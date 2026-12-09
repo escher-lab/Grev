@@ -209,6 +209,7 @@ fn an_e_invoice_s_own_data_is_certain() {
             name: Some("Bright Power Ltd".to_owned()),
             vat_id: Some("GB987654321".to_owned()),
             country: None,
+            ..Party::default()
         },
         buyer: Party::default(),
         net: None,
@@ -218,6 +219,7 @@ fn an_e_invoice_s_own_data_is_certain() {
         taxes: Vec::new(),
         payment: Payment::default(),
         lines: Vec::new(),
+        ..Invoice::default()
     });
     let found = read(&reading, "en-GB", &|_| None);
     let total = found.total.unwrap();

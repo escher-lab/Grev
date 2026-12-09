@@ -2679,9 +2679,25 @@ candidates: Array<ReviewCandidate>,
  */
 draft: DraftView | null, 
 /**
+ * The lines its e-invoice gives a bill entered from it, each with the tax code of its
+ * category and rate; empty where a bill would be one line of its total.
+ */
+billLines: Array<BillLineView>, 
+/**
  * What is still to be given before it can be dealt with: field names, and `accounts`.
  */
 missing: Array<string>, };
+
+export type BillLineView = { description: string, quantity: string, 
+/**
+ * What is counted, in Books' words, such as `hour`; empty for pieces of nothing in
+ * particular.
+ */
+unit: string, price: string, amount: string, 
+/**
+ * The tax code it is under, by its code; none where it is taxed under none.
+ */
+taxCode: string | null, };
 
 export type FieldName = "issuedOn" | "dueOn" | "supplier" | "number" | "total" | "tax";
 
@@ -3812,7 +3828,11 @@ account: AccountRef | null,
 /**
  * The document a bill was entered from.
  */
-document: DocumentSummary | null, sends: Array<InvoiceSentView>, createdAt: string, issuedAt: string | null, 
+document: DocumentSummary | null, sends: Array<InvoiceSentView>, 
+/**
+ * What the contact takes their documents as: the format to offer first.
+ */
+documentFormat: DocumentFormat, createdAt: string, issuedAt: string | null, 
 /**
  * For a draft: whatever would stop it being issued now, such as a line with no price or
  * a rate with no value on its tax point. Empty when it can be.
@@ -4205,7 +4225,7 @@ account: string,
  */
 taxCode: string, };
 
-export type InvoiceFormat = "pdf";
+export type InvoiceFormat = "pdf" | "factur_x" | "xrechnung";
 
 export type InvoiceFileQuery = { 
 /**

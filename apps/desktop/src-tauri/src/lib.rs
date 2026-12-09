@@ -607,7 +607,8 @@ async fn save_report_file(
 /// send: only once a place is chosen is it kept with the book as the copy sent and the send
 /// recorded, and the copy kept is what is written. Without, the file is only written: a
 /// draft's, an expense claim's, another copy. Nothing is made or recorded if they choose
-/// nowhere. Answers where it went.
+/// nowhere. An e-invoice is made before a place is asked for, so that one the document cannot
+/// be written as is refused at once. Answers where it went.
 #[tauri::command]
 async fn save_invoice_file(
     app: AppHandle,
@@ -621,6 +622,20 @@ async fn save_invoice_file(
     if desk.book().is_none() {
         return Err(no_book_open());
     }
+    let made = if format == InvoiceFormat::Pdf {
+        None
+    } else {
+        let (_, bytes) = desk
+            .book()
+            .as_ref()
+            .ok_or_else(no_book_open)?
+            .invoice_file_bytes(&InvoiceFileQuery {
+                id: id.clone(),
+                format,
+            })
+            .map_err(refusal)?;
+        Some(bytes)
+    };
     let extension = format.extension();
     let Some(file) = app
         .dialog()
@@ -652,12 +667,17 @@ async fn save_invoice_file(
         }
         fs::copy(&original, &path).map_err(|error| shell_failure("shell.save", error))?;
     } else {
-        let (_, bytes) = desk
-            .book()
-            .as_ref()
-            .ok_or_else(no_book_open)?
-            .invoice_file_bytes(&InvoiceFileQuery { id, format })
-            .map_err(refusal)?;
+        let bytes = match made {
+            Some(bytes) => bytes,
+            None => {
+                desk.book()
+                    .as_ref()
+                    .ok_or_else(no_book_open)?
+                    .invoice_file_bytes(&InvoiceFileQuery { id, format })
+                    .map_err(refusal)?
+                    .1
+            }
+        };
         fs::write(&path, bytes).map_err(|error| shell_failure("shell.save", error))?;
     }
     Ok(Some(path.display().to_string()))

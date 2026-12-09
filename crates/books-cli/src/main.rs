@@ -795,6 +795,9 @@ enum Commands {
         dir: PathBuf,
         #[arg(long)]
         name: Option<String>,
+        /// The person to ask about invoices, whom XRechnung names.
+        #[arg(long)]
+        contact: Option<String>,
         /// The street lines; a new line between them as \n.
         #[arg(long)]
         address: Option<String>,
@@ -907,6 +910,14 @@ enum Commands {
         /// What their documents are sent as: pdf, factur-x or xrechnung.
         #[arg(long)]
         format: Option<String>,
+        /// The reference they ask for on every invoice, such as a German public body's
+        /// Leitweg-ID.
+        #[arg(long)]
+        reference: Option<String>,
+        /// Where their e-invoices go, as a scheme and an id: 0204:991-12345-67 for a
+        /// Leitweg-ID, EM:invoices@example.com for an email address. Empty clears it.
+        #[arg(long)]
+        endpoint: Option<String>,
         /// For an employee: the company card account their card payments are charged to.
         #[arg(long)]
         card_account: Option<String>,
@@ -1243,9 +1254,10 @@ enum Commands {
         #[arg(long)]
         date: Option<String>,
     },
-    /// Make an invoice, credit note or expense claim into a PDF. An issued invoice's or credit
-    /// note's file is kept with the book as the copy sent, and the send recorded, so that
-    /// undoing it asks first; a draft's or an expense claim's is only written.
+    /// Make an invoice, credit note or expense claim into a PDF, or an issued invoice or credit
+    /// note into an e-invoice. An issued invoice's or credit note's file is kept with the book
+    /// as the copy sent, and the send recorded, so that undoing it asks first; a draft's or an
+    /// expense claim's is only written.
     InvoiceFile {
         dir: PathBuf,
         /// The document's number, or its id.
@@ -1253,6 +1265,10 @@ enum Commands {
         /// Where to write the file.
         #[arg(long)]
         out: PathBuf,
+        /// What to write: a PDF; Factur-X, a PDF with the invoice's data inside it; or
+        /// XRechnung, the data alone, for German public bodies.
+        #[arg(long, value_enum, default_value = "pdf")]
+        format: InvoiceFormatArgument,
         /// Only write the file: keep no copy and record no send.
         #[arg(long)]
         preview: bool,
@@ -1402,6 +1418,26 @@ enum Commands {
     /// output. The program starts it itself; a person has no need to.
     #[command(hide = true)]
     ReadDocuments,
+}
+
+/// What `books invoice-file` writes, spelled as `books contact --format` takes it.
+#[derive(Clone, Copy, ValueEnum)]
+enum InvoiceFormatArgument {
+    Pdf,
+    #[value(name = "factur-x", aliases = ["facturx", "factur_x", "zugferd"])]
+    Facturx,
+    Xrechnung,
+}
+
+impl From<InvoiceFormatArgument> for books_app::api::InvoiceFormat {
+    fn from(format: InvoiceFormatArgument) -> Self {
+        use books_app::api::InvoiceFormat;
+        match format {
+            InvoiceFormatArgument::Pdf => InvoiceFormat::Pdf,
+            InvoiceFormatArgument::Facturx => InvoiceFormat::FacturX,
+            InvoiceFormatArgument::Xrechnung => InvoiceFormat::Xrechnung,
+        }
+    }
 }
 
 /// The kinds of trade `books trade` enters.
@@ -2710,6 +2746,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Business {
             dir,
             name,
+            contact,
             address,
             postcode,
             city,
@@ -2729,6 +2766,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             json,
             &business::BusinessArguments {
                 name: name.as_deref(),
+                contact: contact.as_deref(),
                 address: address.as_deref(),
                 postcode: postcode.as_deref(),
                 city: city.as_deref(),
@@ -2775,6 +2813,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             certificate,
             language,
             format,
+            reference,
+            endpoint,
             card_account,
             active,
         } => business::contact(
@@ -2803,6 +2843,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 certificate: certificate.as_deref(),
                 language: language.as_deref(),
                 format: format.as_deref(),
+                reference: reference.as_deref(),
+                endpoint: endpoint.as_deref(),
                 card_account: card_account.as_deref(),
                 active: *active,
             },
@@ -3086,8 +3128,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             dir,
             invoice,
             out,
+            format,
             preview,
-        } => invoices::invoice_file(dir, json, invoice, out, *preview)?,
+        } => invoices::invoice_file(dir, json, invoice, out, (*format).into(), *preview)?,
         Commands::Template {
             dir,
             save,

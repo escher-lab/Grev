@@ -7,7 +7,7 @@ import { useCallback } from "react";
 import type { Reversible } from "../engine";
 import { toEngineError } from "../engine";
 import { readerLocale } from "../format/amount";
-import { formatDate } from "../format/entry";
+import { formatDate, listOf } from "../format/entry";
 import { english, isMessageId, type MessageId } from "./en";
 
 export type { MessageId } from "./en";
@@ -51,6 +51,18 @@ export function describeAction(
   return isMessageId(id) ? t(id, { detail }) : t("action.unknown", { command: action.command });
 }
 
+/** Words for something an e-invoice needs, such as `seller_phone` or `line_tax:3`. */
+export function einvoiceField(t: Translate, field: string): string {
+  const [name, given = ""] = field.trim().split(":", 2);
+  const id = `einvoice.field.${name}`;
+  if (!isMessageId(id)) {
+    return field;
+  }
+  // Tax codes come separated by spaces, and are listed as a sentence lists them.
+  const codes = given.split(" ").filter((code) => code !== "");
+  return t(id, { codes: listOf(codes, readerLocale()), count: codes.length, line: given });
+}
+
 /**
  * Words for a failure. The engine sends a code and its particulars; where the catalogue
  * has a sentence for the code, that is used, and otherwise the engine's own English.
@@ -62,6 +74,25 @@ export function describeError(t: Translate, error: unknown): string {
   // A day the engine names is shown the reader's way.
   if (details.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(details.date)) {
     details.date = formatDate(details.date, readerLocale());
+  }
+  // What an e-invoice still needs, each by its code, put in words and listed as a sentence does.
+  // An issued document keeps what it went out without, which only a new one can carry.
+  if (failure.code === "einvoice.missing" && details.fields !== undefined) {
+    const words = (codes: string) =>
+      listOf(
+        codes
+          .split(",")
+          .filter((field) => field.trim() !== "")
+          .map((field) => einvoiceField(t, field)),
+        readerLocale(),
+      );
+    details.fields = words(details.fields);
+    if (details.kept !== undefined && details.kept.trim() !== "") {
+      const kept = t("einvoice.missingKept", { ...details, kept: words(details.kept) });
+      return details.fields === ""
+        ? kept
+        : `${kept} ${t("einvoice.missingAlso", { fields: details.fields })}`;
+    }
   }
   return isMessageId(id) ? t(id, { ...details, message: failure.message }) : failure.message;
 }

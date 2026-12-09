@@ -7,6 +7,7 @@
 mod bills;
 mod contacts;
 mod details;
+mod einvoice;
 mod invoices;
 mod issue;
 mod open_items;
@@ -25,6 +26,7 @@ use crate::accounts::AccountIndex;
 use crate::app::App;
 use crate::error::AppError;
 
+pub(crate) use bills::ToldFigures;
 pub(crate) use invoices::{link_of, summary_of};
 pub(crate) use open_items::{AtAGlance, OpenItemsCache, names_of};
 pub(crate) use payments::{PaymentPlan, write_payment};

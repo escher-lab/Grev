@@ -522,13 +522,15 @@ struct WrittenDocument {
     recorded: bool,
 }
 
-/// Makes a document into a PDF at `out`. An issued invoice or credit note is recorded as sent,
-/// with its file kept as the copy sent, unless `preview`; anything else is only written.
+/// Makes a document into a file of `format` at `out`. An issued invoice or credit note is
+/// recorded as sent, with its file kept as the copy sent, unless `preview`; anything else is
+/// only written.
 pub(crate) fn invoice_file(
     dir: &Path,
     json: bool,
     reference: &str,
     out: &Path,
+    format: InvoiceFormat,
     preview: bool,
 ) -> Result<(), Failure> {
     let mut app = open(dir)?;
@@ -541,7 +543,7 @@ pub(crate) fn invoice_file(
     let content = if recorded {
         let outcome = app.dispatch(Command::SaveInvoiceFile(SaveInvoiceFile {
             id: page.id.clone(),
-            format: InvoiceFormat::Pdf,
+            format,
         }))?;
         let CommandResult::InvoiceFileSaved(saved) = &outcome.result else {
             return Err(usage("the file was not kept"));
@@ -550,7 +552,7 @@ pub(crate) fn invoice_file(
     } else {
         app.invoice_file(&InvoiceFileQuery {
             id: page.id.clone(),
-            format: InvoiceFormat::Pdf,
+            format,
         })?
         .content
     };

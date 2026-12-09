@@ -23,5 +23,9 @@ typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
 
 [dev-dependencies]
+# Write the data a Factur-X carries, and read a Factur-X back through PDFium as Books reads any
+# PDF it is given.
+books-docs = { workspace = true }
+books-reader = { workspace = true }
 # Opens the workbooks the tests write, with the features rust_xlsxwriter already uses.
 zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }

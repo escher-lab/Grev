@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use books_docs::einvoice::Profile;
 use books_domain::{
     Date, DocumentId, DocumentLinkId, InvoiceSentId, Rate, Rounding, Scale, TemplateId,
 };
@@ -36,7 +37,7 @@ use crate::api::{
 use crate::app::{App, Done, commands};
 use crate::documents::display_title;
 use crate::error::AppError;
-use crate::print::Picture;
+use crate::print::{Picture, PrintFailure};
 
 /// The word packs Books comes with, English first: a document in a language with no pack is
 /// written in English.
@@ -687,13 +688,7 @@ impl App {
         let open = if draft {
             total.abs()
         } else {
-            let open = self.open_on(invoice)?;
-            match invoice.rate {
-                Some((num, den)) if num > 0 => Rate::new(den, num)?
-                    .of(open, Rounding::HalfAwayFromZero)
-                    .unwrap_or(open),
-                _ => open,
-            }
+            self.open_in_its_currency(invoice)?
         };
         let mut payment = Vec::new();
         let mut bank = Vec::new();
@@ -932,8 +927,21 @@ impl App {
         Ok((print, logo))
     }
 
+    /// What is still open on an issued document, in the document's own currency: the open
+    /// item is kept in the book's, at the document's rate.
+    pub(crate) fn open_in_its_currency(&self, invoice: &InvoiceRow) -> Result<i64, AppError> {
+        let open = self.open_on(invoice)?;
+        Ok(match invoice.rate {
+            Some((num, den)) if num > 0 => Rate::new(den, num)?
+                .of(open, Rounding::HalfAwayFromZero)
+                .unwrap_or(open),
+            _ => open,
+        })
+    }
+
     /// A document made into a file: its words, the book's own template or the built-in one,
-    /// and the logo, handed to the printer. Answers the file and the name to offer it under.
+    /// and the logo, handed to the printer; or, as an e-invoice, its data written and read
+    /// back first. Answers the file and the name to offer it under.
     fn make_invoice_file(
         &self,
         invoice: &InvoiceRow,
@@ -945,13 +953,33 @@ impl App {
             .read()
             .template(TemplateKind::Invoice.code())?
             .map(|row| row.content);
-        let printer = self.printer.as_ref().ok_or(AppError::PrinterMissing)?;
+        let printer = || self.printer.as_ref().ok_or(AppError::PrinterMissing);
+        let failed = |failure: PrintFailure| AppError::PrintTemplate {
+            detail: failure.detail,
+        };
         let bytes = match format {
-            InvoiceFormat::Pdf => printer
+            InvoiceFormat::Pdf => printer()?
                 .document(&print, template.as_deref(), logo.as_ref())
-                .map_err(|failure| AppError::PrintTemplate {
-                    detail: failure.detail,
-                })?,
+                .map_err(failed)?,
+            InvoiceFormat::FacturX | InvoiceFormat::Xrechnung => {
+                // An e-invoice is the issued document's: a draft has no number to send.
+                if state_of(invoice)? == InvoiceState::Draft {
+                    return Err(AppError::InvoiceNotIssued);
+                }
+                let profile = if format == InvoiceFormat::FacturX {
+                    Profile::FacturX
+                } else {
+                    Profile::Xrechnung
+                };
+                let model = self.einvoice_with_words(invoice, profile, &print)?;
+                let xml = self.einvoice_file(&model, profile)?;
+                match profile {
+                    Profile::FacturX => printer()?
+                        .factur_x(&print, template.as_deref(), logo.as_ref(), &xml)
+                        .map_err(failed)?,
+                    Profile::Xrechnung => xml,
+                }
+            }
         };
         let stem = if print.number.is_empty() {
             format!("{} {}", print.title, print.buyer.name)

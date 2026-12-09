@@ -1,6 +1,7 @@
 // Business documents and the business's paper as a person meets them, with a stand-in for the
 // engine and the desktop app: an issued invoice saved as a PDF and kept as the copy sent, which
-// Undo then asks about; a draft saved marked as a draft, with nothing recorded; the logo chosen
+// Undo then asks about; an e-invoice offered first to a contact who takes one, and refused while
+// it lacks something; a draft saved marked as a draft, with nothing recorded; the logo chosen
 // from a picture; and a book's own invoice template, tried before it is kept. Every name and
 // figure is made up.
 
@@ -10,8 +11,8 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine, SAVE_FOLDER } from "../../test/fakeEngine";
 
-async function openBusiness() {
-  const fake = fakeEngine();
+async function openBusiness(options: Parameters<typeof fakeEngine>[0] = {}) {
+  const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: "Business" }));
@@ -78,6 +79,79 @@ describe("a document saved as a file", () => {
     await waitFor(() => expect(screen.queryByText(/Saved as a PDF document on/)).toBeNull());
   });
 
+  it("offers first the e-invoice the contact takes, and says what one still needs", async () => {
+    // The file takes a moment to make, as it does in the app.
+    let release = () => {};
+    const fileWait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { user, dispatched, savedInvoices } = await openBusiness({
+      bakeryTakes: "xrechnung",
+      fileWait,
+    });
+    await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0001", level: 1 }),
+    ).toBeVisible();
+
+    // The bakery takes XRechnung, so it comes first and says so; then a PDF, then Factur-X.
+    await user.click(screen.getByRole("button", { name: "Save as" }));
+    const [first, second, third] = await screen.findAllByRole("menuitem");
+    expect(first).toHaveAccessibleName("XRechnung (XML)");
+    expect(first).toHaveAccessibleDescription(
+      "What Harbor Lane Bakery (made up) takes. Kept with the book as the copy sent",
+    );
+    expect(second).toHaveAccessibleName("PDF document");
+    expect(third).toHaveAccessibleName("Factur-X (PDF with data)");
+    expect(third).toHaveAccessibleDescription("Kept with the book as the copy sent");
+
+    // The invoice went out naming no reference for the bakery, which XRechnung needs: that is
+    // said before any place is asked for, and nothing is kept. Chosen by keyboard, the menu
+    // gives focus back to the button, which keeps it while the file is made.
+    await user.keyboard("{Escape}");
+    const saveAs = screen.getByRole("button", { name: "Save as" });
+    await waitFor(() => expect(saveAs).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitem", { name: "XRechnung (XML)" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(saveAs).toHaveTextContent("Making the file…");
+    await waitFor(() => expect(saveAs).toHaveFocus());
+    release();
+    expect(
+      await screen.findByText(
+        "This invoice was issued without the reference the contact asks for (such as a " +
+          "Leitweg-ID), which XRechnung needs, and it keeps the details it was issued with. " +
+          "Add what is missing, then cancel it and issue a new one.",
+      ),
+    ).toBeVisible();
+    await waitFor(() => expect(saveAs).toHaveFocus());
+    expect(savedInvoices).toEqual([]);
+    expect(lastOf(dispatched, "saveInvoiceFile")).toBeUndefined();
+
+    // Factur-X needs nothing more, and is kept as the copy sent.
+    await user.click(screen.getByRole("button", { name: "Save as" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Factur-X (PDF with data)" }));
+    expect(
+      await screen.findByText(
+        `Saved ${SAVE_FOLDER}\\INV-2027-0001.pdf. The book keeps a copy as the one sent.`,
+      ),
+    ).toBeVisible();
+    expect(savedInvoices).toEqual([
+      {
+        id: "doc-january",
+        format: "factur_x",
+        name: "INV-2027-0001",
+        label: "Factur-X (PDF with data)",
+        record: true,
+      },
+    ]);
+    expect(lastOf(dispatched, "saveInvoiceFile")).toMatchObject({
+      id: "doc-january",
+      format: "factur_x",
+    });
+    expect(await screen.findByText(/Saved as a Factur-X PDF on/)).toBeVisible();
+  });
+
   it("saves a draft's file marked as a draft, and records nothing", async () => {
     const { user, dispatched, savedInvoices } = await openBusiness();
     await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
@@ -86,6 +160,8 @@ describe("a document saved as a file", () => {
     await user.click(screen.getByRole("button", { name: "Save as" }));
     const pdf = await screen.findByRole("menuitem", { name: "PDF document" });
     expect(pdf).toHaveAccessibleDescription("Marked as a draft, with no number");
+    // A draft has no number, so it cannot be an e-invoice.
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
     await user.click(pdf);
 
     const name = "Draft invoice for Harbor Lane Bakery (made up)";

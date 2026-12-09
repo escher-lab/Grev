@@ -525,6 +525,76 @@ pub enum AppError {
         "the logo, {title}, is not a picture a document can show: use a PNG, JPEG, GIF or WebP"
     )]
     BusinessLogo { title: String },
+    #[error("{}", einvoice_missing_words(format, kind, fields, kept))]
+    EinvoiceMissing {
+        /// `factur_x` or `xrechnung`.
+        format: &'static str,
+        /// `invoice` or `credit_note`.
+        kind: &'static str,
+        /// What is missing and can still be given, each as a code such as `seller_phone` or
+        /// `tax_reason:DE-RC`.
+        fields: Vec<String>,
+        /// What an issued document went out without. It keeps the details it was issued with,
+        /// so giving them now changes only the documents issued after.
+        kept: Vec<String>,
+    },
+    #[error(
+        "tax code {code} cannot go on an e-invoice: {}",
+        einvoice_tax_words(why)
+    )]
+    EinvoiceTaxCode { code: String, why: &'static str },
+    #[error(
+        "the {} Books wrote did not read back as the document says ({field}), so it was not kept",
+        einvoice_name(format)
+    )]
+    EinvoiceReadBackDiffers { format: &'static str, field: String },
+}
+
+/// An e-invoice format's name, for the English message.
+fn einvoice_name(format: &str) -> &'static str {
+    match format {
+        "xrechnung" => "XRechnung",
+        _ => "Factur-X",
+    }
+}
+
+/// What an e-invoice still needs, for the English message: what can be given, and what an issued
+/// document went out without, which only a new document can carry.
+fn einvoice_missing_words(format: &str, kind: &str, fields: &[String], kept: &[String]) -> String {
+    let name = einvoice_name(format);
+    let needs = (!fields.is_empty()).then(|| fields.join(", "));
+    if kept.is_empty() {
+        return format!(
+            "to be written as {name}, the document still needs: {}",
+            needs.unwrap_or_default()
+        );
+    }
+    let kept = kept.join(", ");
+    let mut words = if kind == "credit_note" {
+        format!(
+            "the credit note was issued without {kept}, which {name} needs, and keeps the details \
+             it was issued with: add them, and credit notes issued after can be written as {name}"
+        )
+    } else {
+        format!(
+            "the invoice was issued without {kept}, which {name} needs, and keeps the details it \
+             was issued with: add them, then cancel it and issue a new one"
+        )
+    };
+    if let Some(needs) = needs {
+        words.push_str(&format!("; it also needs: {needs}"));
+    }
+    words
+}
+
+/// Why a tax code cannot go on an e-invoice, in words, for the English message.
+fn einvoice_tax_words(why: &str) -> &'static str {
+    match why {
+        "category" => "it has no e-invoice category, as a sales tax has none",
+        "rate" => "its rate does not suit its category",
+        "alone" => "a supply outside VAT cannot share an invoice with anything else",
+        _ => "it does not suit an e-invoice",
+    }
 }
 
 /// What is wrong with a payment's figures, in words, for the English message.
@@ -764,6 +834,9 @@ impl ErrorCode for AppError {
             AppError::TransactionAllocated { .. } => "transaction.allocated",
             AppError::InboxNeedsContact { .. } => "inbox.needs_contact",
             AppError::PrintTemplate { .. } => "print.template",
+            AppError::EinvoiceMissing { .. } => "einvoice.missing",
+            AppError::EinvoiceTaxCode { .. } => "einvoice.tax_code",
+            AppError::EinvoiceReadBackDiffers { .. } => "einvoice.read_back_differs",
             AppError::BusinessLogo { .. } => "business.logo_unreadable",
             AppError::BusinessAccountKind { .. } => "business.account_kind",
             AppError::BusinessLanguage { .. } => "business.language",
@@ -988,6 +1061,23 @@ impl AppError {
                 vec![("detail", detail.clone())]
             }
             AppError::BusinessLogo { title } => vec![("title", title.clone())],
+            AppError::EinvoiceMissing {
+                format,
+                kind,
+                fields,
+                kept,
+            } => vec![
+                ("format", (*format).to_owned()),
+                ("kind", (*kind).to_owned()),
+                ("fields", fields.join(",")),
+                ("kept", kept.join(",")),
+            ],
+            AppError::EinvoiceTaxCode { code, why } => {
+                vec![("code", code.clone()), ("why", (*why).to_owned())]
+            }
+            AppError::EinvoiceReadBackDiffers { format, field } => {
+                vec![("format", (*format).to_owned()), ("field", field.clone())]
+            }
             AppError::BusinessAccountKind { role, account, .. } => {
                 vec![("role", (*role).to_owned()), ("account", account.clone())]
             }

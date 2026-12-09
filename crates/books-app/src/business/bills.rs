@@ -1,18 +1,29 @@
 //! A supplier's document, waiting in Documents, entered as a bill.
 //!
-//! The supplier is the contact the document names, or one made by that name. The bill is one
-//! line of the document's total less its tax, under the tax code chosen, to the account
-//! chosen; it is entered at once, and the document is linked to its transaction and to the
-//! supplier, all in the one change set that confirms the document.
+//! The supplier is the contact whose VAT id the document's e-invoice gives, or else the contact
+//! the document names, or one made by that name with what the e-invoice says of them. An
+//! e-invoice's lines come across exactly, each with the tax code of its category and its rate on
+//! the bill's date, to the account chosen, wherever every line can and they come to what the
+//! document says. Any other document is one line of its total less its tax, under the tax code
+//! chosen. The bill is entered at once, and the document is linked to its transaction and to
+//! the supplier, all in the one change set that confirms the document.
 
-use books_business::Exact;
-use books_domain::{InvoiceId, InvoiceLineId, PartyId, Rate};
-use books_store::{Address, DocumentKind, DocumentRow, InvoiceLineRow, InvoiceRow, PartyRow};
+use books_business::{Exact, line_amount};
+use books_docs::einvoice::unit_word;
+use books_docs::invoice::{Invoice, InvoiceLine};
+use books_domain::{Date, InvoiceId, InvoiceLineId, PartyId, Rate, Scale, TaxCodeId};
+use books_store::{
+    Address, DocumentKind, DocumentRow, InvoiceLineRow, InvoiceRow, PartyRow, TaxCodeRow,
+    TaxRateValueRow,
+};
 
 use super::invoices::has_role;
 use super::issue::write_issue;
+use super::tax::value_on;
 use crate::accounts::AccountIndex;
-use crate::api::{BillDraft, CommandResult, ConfirmedDocument, InvoiceKind, InvoiceState};
+use crate::api::{
+    BillDraft, BillLineView, CommandResult, ConfirmedDocument, InvoiceKind, InvoiceState,
+};
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
 
@@ -27,10 +38,11 @@ impl App {
         read.business()?.ok_or(AppError::BusinessNotSetUp)?;
         let index = AccountIndex::load(read)?;
         let book = self.book()?;
+        let einvoice = self.einvoice_in(&row);
         let (party, made) = match draft.supplier.trim() {
-            "" => match self.supplier_named(&row.supplier)? {
+            "" => match self.supplier_of(einvoice.as_ref(), &row.supplier)? {
                 Some(found) => (found, false),
-                None => (self.new_supplier(&row.supplier)?, true),
+                None => (self.new_supplier(&row.supplier, einvoice.as_ref())?, true),
             },
             text => (self.find_party(text)?, false),
         };
@@ -47,15 +59,10 @@ impl App {
             .ok_or(AppError::DocumentAmountRequired)?
             .minor()
             .abs();
+        let tax = row.tax.map_or(0, |tax| tax.minor().abs());
         let tax_code = match draft.tax_code.trim() {
             "" => None,
             text => Some(self.stored_tax_code(text)?.id),
-        };
-        // With a tax code, the line is the total less the tax the document gives; without one,
-        // the whole total is the cost.
-        let net = match tax_code {
-            Some(_) => total - row.tax.map_or(0, |tax| tax.minor().abs()),
-            None => total,
         };
         let account = index.resolve(&draft.account)?.account.id;
         let kind = if row.kind == DocumentKind::CreditNote {
@@ -64,12 +71,13 @@ impl App {
             InvoiceKind::Bill
         };
         let now = self.environment.now();
-        let bill = InvoiceRow {
+        let date = row.issued_on.unwrap_or_else(|| self.local_today());
+        let mut bill = InvoiceRow {
             id: InvoiceId::from_uuid(self.environment.new_uuid()),
             kind: kind.code().to_owned(),
             state: InvoiceState::Draft.code().to_owned(),
             party: party.id,
-            date: row.issued_on.unwrap_or_else(|| self.local_today()),
+            date,
             supply_date: None,
             due_date: row.due_on,
             currency,
@@ -96,24 +104,53 @@ impl App {
             created_at: now,
             issued_at: None,
         };
-        let price = Exact::new(net, 10_i64.pow(u32::from(scale.places())))?;
-        let line = InvoiceLineRow {
-            id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
-            position: 0,
-            description: line_description(&row),
-            quantity: (1, 1),
-            price: (price.numerator(), price.denominator()),
-            unit: String::new(),
-            discount: (0, 1),
-            account: Some(account),
-            tax_code,
-            period_from: None,
-            period_to: None,
-            amount: net,
-            card: false,
-            receipt: None,
+
+        // The e-invoice's lines where they come across exactly; otherwise one line, of the
+        // total less the tax the document gives where it is taxed, or else the whole total.
+        let exact = match &einvoice {
+            Some(invoice) => self.bill_lines(invoice, &bill, total, tax, tax_code)?,
+            None => None,
         };
-        let lines = vec![line];
+        let lines = match exact {
+            Some(lines) => {
+                if let Some(order) = einvoice
+                    .as_ref()
+                    .and_then(|invoice| invoice.order_reference.as_deref())
+                {
+                    order.trim().clone_into(&mut bill.order_ref);
+                }
+                lines
+                    .into_iter()
+                    .map(|line| InvoiceLineRow {
+                        account: Some(account),
+                        ..line
+                    })
+                    .collect()
+            }
+            None => {
+                let net = match tax_code {
+                    Some(_) => total - tax,
+                    None => total,
+                };
+                let price = Exact::new(net, 10_i64.pow(u32::from(scale.places())))?;
+                vec![InvoiceLineRow {
+                    id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                    position: 0,
+                    description: line_description(&row),
+                    quantity: (1, 1),
+                    price: (price.numerator(), price.denominator()),
+                    unit: String::new(),
+                    discount: (0, 1),
+                    account: Some(account),
+                    tax_code,
+                    period_from: None,
+                    period_to: None,
+                    amount: net,
+                    card: false,
+                    receipt: None,
+                }]
+            }
+        };
         let plan = self.plan_issue_with(&bill, &lines, None, now, made.then_some(&party))?;
         let detail = if row.supplier.is_empty() {
             party.name.clone()
@@ -142,6 +179,167 @@ impl App {
         ))
     }
 
+    /// The lines a document's e-invoice gives a bill, as review shows them before it is
+    /// entered: none where they would not come across exactly, so that it is one line. The
+    /// document's kind, date, currency and figures are as review has them.
+    pub(crate) fn bill_lines_view(
+        &self,
+        row: &DocumentRow,
+        told: &ToldFigures,
+    ) -> Result<Vec<BillLineView>, AppError> {
+        let read = self.store.read();
+        if read.business()?.is_none()
+            || !matches!(told.kind, DocumentKind::Invoice | DocumentKind::CreditNote)
+        {
+            return Ok(Vec::new());
+        }
+        let Some(einvoice) = self.einvoice_in(row) else {
+            return Ok(Vec::new());
+        };
+        let (Some(total), Some(currency)) = (told.total, told.currency) else {
+            return Ok(Vec::new());
+        };
+        let index = AccountIndex::load(read)?;
+        let scale = index.commodity(currency)?.scale;
+        let probe = InvoiceRow {
+            id: InvoiceId::from_uuid(uuid::Uuid::nil()),
+            kind: InvoiceKind::Bill.code().to_owned(),
+            state: InvoiceState::Draft.code().to_owned(),
+            party: PartyId::from_uuid(uuid::Uuid::nil()),
+            date: told.issued_on.unwrap_or_else(|| self.local_today()),
+            supply_date: None,
+            due_date: None,
+            currency,
+            prices_include_tax: false,
+            terms: None,
+            account: None,
+            txn: None,
+            series: None,
+            year: None,
+            seq: None,
+            number: String::new(),
+            their_number: String::new(),
+            order_ref: String::new(),
+            buyer_ref: String::new(),
+            notes: String::new(),
+            memo: String::new(),
+            credits: None,
+            document: None,
+            net: 0,
+            tax: 0,
+            rounding: 0,
+            total: 0,
+            rate: None,
+            created_at: self.environment.now(),
+            issued_at: None,
+        };
+        let tax = told.tax.map_or(0, |tax| tax.minor().abs());
+        let Some(lines) = self.bill_lines(&einvoice, &probe, total.minor().abs(), tax, None)?
+        else {
+            return Ok(Vec::new());
+        };
+        let codes = read.tax_codes()?;
+        Ok(lines
+            .iter()
+            .map(|line| BillLineView {
+                description: line.description.clone(),
+                quantity: Exact::new(line.quantity.0, line.quantity.1)
+                    .map(Exact::to_decimal)
+                    .unwrap_or_default(),
+                unit: line.unit.clone(),
+                price: Exact::new(line.price.0, line.price.1)
+                    .map(Exact::to_decimal)
+                    .unwrap_or_default(),
+                amount: super::invoices::money(line.amount, scale),
+                tax_code: line.tax_code.and_then(|id| {
+                    codes
+                        .iter()
+                        .find(|code| code.id == id)
+                        .map(|code| code.code.clone())
+                }),
+            })
+            .collect())
+    }
+
+    /// An e-invoice's lines as a bill's, with no account yet: none unless every line comes
+    /// across exactly and, worked out as Books works out a document, they come to the total and
+    /// the tax the document gives. `chosen` is the tax code to prefer where several fit.
+    fn bill_lines(
+        &self,
+        invoice: &Invoice,
+        bill: &InvoiceRow,
+        total: i64,
+        tax: i64,
+        chosen: Option<TaxCodeId>,
+    ) -> Result<Option<Vec<InvoiceLineRow>>, AppError> {
+        let read = self.store.read();
+        let index = AccountIndex::load(read)?;
+        let currency = index.commodity(bill.currency)?;
+        // Lines in another currency than the bill's, or allowances and charges on the whole
+        // document, which are not lines of their own, leave it one line.
+        if invoice.lines.is_empty()
+            || invoice.currency.as_deref() != Some(currency.code.as_str())
+            || invoice.lines_total != invoice.net
+        {
+            return Ok(None);
+        }
+        let scale = currency.scale;
+        let codes = read.tax_codes()?;
+        let values = read.tax_rate_values(None)?;
+        let tax_point = bill.supply_date.unwrap_or(bill.date);
+        let mut lines = Vec::with_capacity(invoice.lines.len());
+        for (position, line) in invoice.lines.iter().enumerate() {
+            let Some((quantity, price, amount)) = line_figures(line, scale) else {
+                return Ok(None);
+            };
+            let Some(tax_code) = code_for(line, &codes, &values, tax_point, chosen) else {
+                return Ok(None);
+            };
+            lines.push(InvoiceLineRow {
+                id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
+                position: i64::try_from(position).unwrap_or(i64::MAX),
+                description: line
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("-")
+                    .to_owned(),
+                quantity: (quantity.numerator(), quantity.denominator()),
+                price: (price.numerator(), price.denominator()),
+                unit: line
+                    .unit
+                    .as_deref()
+                    .and_then(unit_word)
+                    .unwrap_or("")
+                    .to_owned(),
+                discount: (0, 1),
+                account: None,
+                tax_code,
+                period_from: line.period_from.as_deref().and_then(|on| on.parse().ok()),
+                period_to: line.period_to.as_deref().and_then(|on| on.parse().ok()),
+                amount,
+                card: false,
+                receipt: None,
+            });
+        }
+        let worked = self.work_out_document(bill, &lines)?;
+        let figures = &worked.figures;
+        if worked.missing.is_some() || figures.total.abs() != total || figures.tax.abs() != tax {
+            return Ok(None);
+        }
+        Ok(Some(lines))
+    }
+
+    /// The e-invoice a document carries, as reading found it.
+    fn einvoice_in(&self, row: &DocumentRow) -> Option<Invoice> {
+        self.with_cache(|cache| cache.stored(&row.hash))
+            .ok()
+            .flatten()?
+            .reading?
+            .invoice
+    }
+
     /// Refuses to let go of a document a bill was entered from, or the copy of a document as it
     /// was sent.
     pub(crate) fn refuse_kept(&self, document: books_domain::DocumentId) -> Result<(), AppError> {
@@ -156,6 +354,33 @@ impl App {
             }),
             None => Ok(()),
         }
+    }
+
+    /// The contact a document is from: the one with the VAT id its e-invoice gives the seller,
+    /// a supplier first; or else one of the name it gives.
+    fn supplier_of(
+        &self,
+        einvoice: Option<&Invoice>,
+        name: &str,
+    ) -> Result<Option<PartyRow>, AppError> {
+        if let Some(vat_id) = einvoice
+            .and_then(|invoice| invoice.seller.vat_id.as_deref())
+            .map(vat_key)
+            .filter(|key| !key.is_empty())
+        {
+            let mut found: Vec<PartyRow> = self
+                .store
+                .read()
+                .parties()?
+                .into_iter()
+                .filter(|party| vat_key(&party.vat_id) == vat_id)
+                .collect();
+            found.sort_by_key(|party| !party.supplier);
+            if let Some(party) = found.into_iter().next() {
+                return Ok(Some(party));
+            }
+        }
+        self.supplier_named(name)
     }
 
     /// The contact a document names: a supplier of that name first, then anyone of it.
@@ -175,14 +400,15 @@ impl App {
         Ok(named.into_iter().next())
     }
 
-    /// A new supplier by the name a document gives, numbered from its series.
-    fn new_supplier(&self, name: &str) -> Result<PartyRow, AppError> {
+    /// A new supplier by the name a document gives, numbered from its series, with what its
+    /// e-invoice says of them: their address, ids, how to reach them and their bank account.
+    fn new_supplier(&self, name: &str, einvoice: Option<&Invoice>) -> Result<PartyRow, AppError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(AppError::ContactNameRequired);
         }
         let year = self.local_today().year();
-        Ok(PartyRow {
+        let mut party = PartyRow {
             id: PartyId::from_uuid(self.environment.new_uuid()),
             name: name.to_owned(),
             customer: false,
@@ -220,8 +446,151 @@ impl App {
             document_format: "pdf".to_owned(),
             notes: String::new(),
             active: true,
-        })
+        };
+        if let Some(invoice) = einvoice {
+            let seller = &invoice.seller;
+            let text = |value: &Option<String>| value.as_deref().unwrap_or("").trim().to_owned();
+            party.contact = text(&seller.contact);
+            party.email = text(&seller.email);
+            party.phone = text(&seller.phone);
+            party.address = Address {
+                lines: seller.street.join("\n"),
+                postcode: text(&seller.postcode),
+                city: text(&seller.city),
+                region: text(&seller.region),
+                country: text(&seller.country),
+            };
+            party.vat_id = text(&seller.vat_id);
+            party.tax_number = text(&seller.tax_number);
+            party.registration = text(&seller.legal_id);
+            if let Some(endpoint) = &seller.endpoint {
+                endpoint
+                    .scheme
+                    .trim()
+                    .clone_into(&mut party.endpoint_scheme);
+                endpoint.id.trim().clone_into(&mut party.endpoint_id);
+            }
+            party.iban = text(&invoice.payment.iban);
+            party.bic = text(&invoice.payment.bic);
+        }
+        Ok(party)
     }
+}
+
+/// What review has of a document, as a bill's lines are checked against it.
+pub(crate) struct ToldFigures {
+    pub(crate) kind: DocumentKind,
+    pub(crate) issued_on: Option<Date>,
+    pub(crate) currency: Option<books_domain::CommodityId>,
+    pub(crate) total: Option<books_domain::Amount>,
+    pub(crate) tax: Option<books_domain::Amount>,
+}
+
+/// A VAT id as it is compared: its letters and digits alone, in capitals.
+fn vat_key(vat_id: &str) -> String {
+    vat_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
+/// A line's quantity, price and amount as a bill keeps them: the quantity and price the
+/// e-invoice gives where they multiply out to its amount, the amount shared exactly over the
+/// quantity where they do not, and one of the amount where nothing else will do. None where
+/// its amount is not one the currency can hold, or is below nought.
+fn line_figures(line: &InvoiceLine, scale: Scale) -> Option<(Exact, Exact, i64)> {
+    let net = Exact::parse(line.net.as_deref()?).ok()?;
+    let unit = i128::from(10_i64.pow(u32::from(scale.places())));
+    let scaled = i128::from(net.numerator()) * unit;
+    let den = i128::from(net.denominator());
+    if net.is_negative() || scaled % den != 0 {
+        return None;
+    }
+    let amount = i64::try_from(scaled / den).ok()?;
+    let quantity = match line.quantity.as_deref().map(Exact::parse) {
+        Some(Ok(quantity)) if !quantity.is_negative() && !quantity.is_zero() => quantity,
+        Some(Ok(_) | Err(_)) => return one_of(amount, scale),
+        None => Exact::ONE,
+    };
+    let given = line
+        .unit_price
+        .as_deref()
+        .and_then(|price| Exact::parse(price).ok())
+        .filter(|price| !price.is_negative());
+    if let Some(price) = given
+        && line_amount(quantity, price, Rate::ZERO, scale.places()) == Some(amount)
+    {
+        return Some((quantity, price, amount));
+    }
+    // The amount over the quantity, where that is a figure a price can be.
+    let shared = Exact::new(
+        i64::try_from(i128::from(amount) * i128::from(quantity.denominator())).ok()?,
+        i64::try_from(unit * i128::from(quantity.numerator())).ok()?,
+    );
+    match shared {
+        Ok(price) if line_amount(quantity, price, Rate::ZERO, scale.places()) == Some(amount) => {
+            Some((quantity, price, amount))
+        }
+        _ => one_of(amount, scale),
+    }
+}
+
+/// One of `amount`.
+fn one_of(amount: i64, scale: Scale) -> Option<(Exact, Exact, i64)> {
+    let price = Exact::new(amount, 10_i64.pow(u32::from(scale.places()))).ok()?;
+    Some((Exact::ONE, price, amount))
+}
+
+/// The tax code a line is under: one for purchases whose category is the line's and whose rate
+/// on `on` is the line's, `chosen` first where it fits. A code the buyer assesses fits a line
+/// that charges nothing. A line that charges nothing under a category no code here has, such
+/// as an exemption, needs none. None where no code fits a line that needs one.
+fn code_for(
+    line: &InvoiceLine,
+    codes: &[TaxCodeRow],
+    values: &[TaxRateValueRow],
+    on: Date,
+    chosen: Option<TaxCodeId>,
+) -> Option<Option<TaxCodeId>> {
+    let category = line.category.as_deref()?.trim();
+    // A rate given as a percentage, such as 19 or 7.5; outside VAT gives none, and charges
+    // nothing.
+    let percent = match line.rate.as_deref() {
+        Some(rate) => Exact::parse(rate).ok()?,
+        None if category == "O" => Exact::ZERO,
+        None => return None,
+    };
+    let rate_of = |code: &TaxCodeRow| -> Option<Rate> {
+        code.parts.iter().try_fold(Rate::ZERO, |sum, (_, rate)| {
+            sum.plus(value_on(values, *rate, on)?).ok()
+        })
+    };
+    let fits = |code: &&TaxCodeRow| {
+        code.active
+            && code.purchases
+            && code.category.trim() == category
+            && if code.self_assessed {
+                percent.is_zero()
+            } else {
+                rate_of(code).is_some_and(|rate| {
+                    // rate is a share of one; the line's is a percentage.
+                    i128::from(rate.numerator()) * 100 * i128::from(percent.denominator())
+                        == i128::from(percent.numerator()) * i128::from(rate.denominator())
+                })
+            }
+    };
+    let mut fitting: Vec<&TaxCodeRow> = codes.iter().filter(fits).collect();
+    fitting.sort_by(|one, other| one.code.cmp(&other.code));
+    if let Some(code) = fitting
+        .iter()
+        .find(|code| Some(code.id) == chosen)
+        .or_else(|| fitting.first())
+    {
+        return Some(Some(code.id));
+    }
+    // Nothing charged and nothing for the buyer to assess: no code is needed.
+    (percent.is_zero() && ["E", "Z", "G", "O"].contains(&category)).then_some(None)
 }
 
 /// What a bill's one line says: the title the document was given, or else who it is from and
@@ -241,5 +610,51 @@ fn line_description(row: &DocumentRow) -> String {
         row.file_name.clone()
     } else {
         said.join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(quantity: &str, price: &str, net: &str) -> InvoiceLine {
+        InvoiceLine {
+            quantity: Some(quantity.to_owned()),
+            unit_price: Some(price.to_owned()),
+            net: Some(net.to_owned()),
+            ..InvoiceLine::default()
+        }
+    }
+
+    fn figures(line: &InvoiceLine) -> Option<(String, String, i64)> {
+        line_figures(line, Scale::new(2).unwrap())
+            .map(|(quantity, price, amount)| (quantity.to_decimal(), price.to_decimal(), amount))
+    }
+
+    #[test]
+    fn a_line_keeps_its_quantity_and_price_where_they_make_its_amount() {
+        assert_eq!(
+            figures(&line("12", "85", "1020.00")),
+            Some(("12".into(), "85".into(), 102_000))
+        );
+        // A charge on the line: the price is the amount shared over the quantity.
+        assert_eq!(
+            figures(&line("4", "10", "42.00")),
+            Some(("4".into(), "10.5".into(), 4200))
+        );
+        // Shared over three it would not end: one of the amount.
+        assert_eq!(
+            figures(&line("3", "10", "31.00")),
+            Some(("1".into(), "31".into(), 3100))
+        );
+        // Below nought, or finer than a cent: not a bill's line.
+        assert_eq!(figures(&line("1", "10", "-10.00")), None);
+        assert_eq!(figures(&line("1", "10", "10.001")), None);
+    }
+
+    #[test]
+    fn vat_ids_are_compared_by_their_letters_and_digits() {
+        assert_eq!(vat_key("de 123.456.789"), "DE123456789");
+        assert_eq!(vat_key(""), "");
     }
 }
