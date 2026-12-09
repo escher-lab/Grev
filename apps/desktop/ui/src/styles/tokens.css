@@ -7,7 +7,9 @@
  * carried by colour alone.
  *
  * Every colour pair here was measured, not chosen by eye. Figures in comments are WCAG
- * contrast ratios. Re-measure before changing any value.
+ * contrast ratios. Re-measure before changing any value. Every colour meant for text clears
+ * 7:1 on each background it is set on: the page, tiles, raised chrome, a selection's
+ * backdrop and, for a status colour, its own soft backdrop (all measured again 2026-12-09).
  */
 
 :root {
@@ -28,26 +30,26 @@
 
   /* --- ink ------------------------------------------------------------- */
   --ink: #000000;             /* 21.0 on paper, 19.2 on raised: figure on ground */
-  --muted: #4f4f4a;           /* 8.24 on paper, 7.54 on raised: AAA */
+  --muted: #4f4f4a;           /* 8.24 on paper, 7.54 on raised, 7.09 on accent-soft */
   --faint: #77776f;           /* placeholders and decoration only (4.51): never body text */
 
   /* --- accent ---------------------------------------------------------- */
   /* One cobalt, for what is interactive and what is selected: primary buttons, links, the
    * current tab, a selected row, focus, and a chart's single series. Never decoration. */
-  --accent: #0b47c0;          /* 7.85 on paper, 7.18 on raised */
+  --accent: #0743bc;          /* 8.27 on paper, 7.57 on raised, 7.13 on accent-soft */
   --accent-hover: #093a9e;    /* 9.95 on paper */
-  --accent-soft: #e9eefb;     /* selection backdrop; accent text on it: 6.76 */
-  --on-accent: #ffffff;       /* 7.85 on accent */
+  --accent-soft: #e9eefb;     /* selection backdrop; accent text on it: 7.13 */
+  --on-accent: #ffffff;       /* 8.27 on accent */
 
   /* --- meaning ---------------------------------------------------------- */
   /* Green and red mean money in and out, and status. Warning and negative measure
-   * DeltaE 1.1 apart under deuteranopia: status ALWAYS ships an icon and a word. */
-  --positive: #1b6a45;        /* 6.57 on paper */
-  --positive-soft: #e2efe7;
-  --negative: #a32c22;        /* 7.14 on paper */
-  --negative-soft: #f8e7e4;   /* negative text on it: 5.97 */
-  --warning: #7a5310;         /* 6.84 on paper */
-  --warning-soft: #f6eedc;    /* warning text on it: 5.92 */
+   * DeltaE 1.4 apart under deuteranopia: status ALWAYS ships an icon and a word. */
+  --positive: #005936;        /* 8.46 on paper, 7.75 on raised, 7.29 on accent-soft */
+  --positive-soft: #e2efe7;   /* a banner's backdrop; positive text on it: 7.14 */
+  --negative: #951d15;        /* 8.52 on paper, 7.80 on raised, 7.34 on accent-soft */
+  --negative-soft: #f8e7e4;   /* a banner's backdrop; negative text on it: 7.12 */
+  --warning: #6c4700;         /* 8.27 on paper, 7.57 on raised, 7.12 on accent-soft */
+  --warning-soft: #f6eedc;    /* a banner's backdrop; warning text on it: 7.16 */
 
   /* --- chart series ----------------------------------------------------- */
   /* A chart with ONE series uses --accent. Two or more use these slots, in order, never
@@ -147,20 +149,20 @@
     --overlay: rgba(0, 0, 0, 0.55);
 
     --ink: #f4f4f0;             /* 16.41 on ground, 15.46 on surface */
-    --muted: #b1b1aa;           /* 8.39 on ground, 7.90 on surface */
+    --muted: #b4b4ac;           /* 8.67 on ground, 7.25 on raised, 7.15 on accent-soft */
     --faint: #7c7c76;
 
-    --accent: #8ab4ff;          /* 8.66 on ground, 8.16 on surface */
+    --accent: #8ab4ff;          /* 8.66 on ground, 7.24 on raised, 7.14 on accent-soft */
     --accent-hover: #a8c7ff;
     --accent-soft: #1a2740;     /* accent text on it: 7.14 */
     --on-accent: #0a1630;       /* 8.59 on accent */
 
-    --positive: #77c79e;        /* 9.00 on ground */
-    --positive-soft: #1c2d24;
-    --negative: #f0928b;        /* 7.92 on ground */
-    --negative-soft: #33201d;
-    --warning: #d6a445;         /* 7.98 on ground */
-    --warning-soft: #2e2617;
+    --positive: #77c79e;        /* 9.00 on ground, 7.53 on raised, 7.42 on accent-soft */
+    --positive-soft: #1c2d24;   /* positive text on it: 7.20 */
+    --negative: #f89a92;        /* 8.64 on ground, 7.23 on raised, 7.12 on accent-soft */
+    --negative-soft: #33201d;   /* negative text on it: 7.35 */
+    --warning: #ddab4c;         /* 8.62 on ground, 7.21 on raised, 7.10 on accent-soft */
+    --warning-soft: #2e2617;    /* warning text on it: 7.12 */
 
     --chart-1: #3987e5;
     --chart-2: #d95926;
@@ -189,7 +191,7 @@
   --overlay: rgba(0, 0, 0, 0.55);
 
   --ink: #f4f4f0;
-  --muted: #b1b1aa;
+  --muted: #b4b4ac;
   --faint: #7c7c76;
 
   --accent: #8ab4ff;
@@ -199,9 +201,9 @@
 
   --positive: #77c79e;
   --positive-soft: #1c2d24;
-  --negative: #f0928b;
+  --negative: #f89a92;
   --negative-soft: #33201d;
-  --warning: #d6a445;
+  --warning: #ddab4c;
   --warning-soft: #2e2617;
 
   --chart-1: #3987e5;

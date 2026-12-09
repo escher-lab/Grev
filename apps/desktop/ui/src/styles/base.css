@@ -367,7 +367,7 @@ a.tile:hover .label { text-decoration: underline; text-underline-offset: 0.2em; 
 }
 
 /* Status ALWAYS carries an icon and a word. Warning and negative measure
- * DeltaE 1.1 apart under deuteranopia: colour alone cannot distinguish them,
+ * DeltaE 1.4 apart under deuteranopia: colour alone cannot distinguish them,
  * and no usable dark warm hue does. Never ship a bare coloured dot. */
 .status { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .status-positive { color: var(--positive); }
