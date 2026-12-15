@@ -1559,6 +1559,10 @@ export const english = {
   "error.import.first_format":
     "That book uses GnuCash’s first file format. Open it in GnuCash and save it again, then import it.",
   "error.import.damaged": "That GnuCash file is damaged and could not be read.",
+  "error.import.io": "That file could not be read. Check that it is still there, then try again.",
+  "error.import.database":
+    "That GnuCash database could not be read. If GnuCash opens it, save a copy as XML there and import that.",
+  "error.import.no_currency": "That GnuCash book holds no currency to keep the books in.",
   "error.import.balance_mismatch":
     "The import was stopped because an account’s balance did not match the file. Nothing was kept.",
   "error.transaction.not_found": "That transaction is no longer in the book.",
@@ -3376,6 +3380,8 @@ export const english = {
   "invoices.tile.overdue": "Overdue",
   "invoices.tile.overdue.count":
     "{count, plural, =0 {Nothing past due} one {On # invoice} other {On # invoices}}",
+  "invoices.tile.overdue.others":
+    "{count, plural, =0 {{others, plural, one {# invoice in another currency is overdue} other {# invoices in other currencies are overdue}}} one {On # invoice, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # invoices, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "invoices.tile.issued": "Issued this month",
   "invoices.tile.drafts": "Drafts",
   "invoices.tile.drafts.note": "Not yet numbered",

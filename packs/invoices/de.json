@@ -67,6 +67,9 @@
   "sentences": {
     "page": "Seite {page} von {pages}",
     "period": "{from} bis {to}",
+    "period_day": "Am {date}",
+    "period_from": "Ab {date}",
+    "period_until": "Bis {date}",
     "tax_on": "{tax} auf {base}",
     "pay_by": "Bitte zahlen Sie {amount} bis zum {date}.",
     "pay_now": "Bitte zahlen Sie {amount} sofort nach Erhalt.",

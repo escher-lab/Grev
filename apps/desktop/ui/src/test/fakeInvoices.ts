@@ -86,6 +86,8 @@ interface Document {
   discount?: { percent: number; until: string };
   /** The tax it charges, for one that came from GnuCash. */
   taxes?: InvoicePageTax[];
+  /** The currency it is in, where that is not the book's. */
+  currency?: CommodityView;
 }
 
 /** A job for a customer or supplier. */
@@ -244,6 +246,8 @@ export function fakeInvoices(
     /** Whether GnuCash's documents are here: an invoice taxed a fixed amount, and a draft whose
      * line says which days it was for. */
     fromGnucash?: boolean;
+    /** Another currency the bakery owes an invoice in, past due. */
+    lateIn?: CommodityView;
     /** What a contact takes their documents as; PDF where not said. */
     formatOf?: (contactId: string) => DocumentFormat;
   },
@@ -455,6 +459,27 @@ export function fakeInvoices(
         taxes: [fee("0.00")],
       },
     );
+  }
+  if (options.seeded && options.lateIn) {
+    seeds.push({
+      id: "doc-abroad",
+      kind: "invoice",
+      state: "issued",
+      contact: "contact-bakery",
+      date: "2026-11-20",
+      dueDate: "2026-12-20",
+      number: "INV-2026-0008",
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      lines: [line("Stand design", "1", "500")],
+      sends: [],
+      currency: options.lateIn,
+    });
   }
   const documents: Document[] = options.seeded ? seeds : [];
   const paying = options.seeded && options.payments === true;
@@ -781,7 +806,7 @@ export function fakeInvoices(
     dueDate: document.state === "draft" || isCredit(document.kind) ? null : document.dueDate,
     contact: document.contact,
     contactName: contactOf(document.contact).name,
-    currency: usd,
+    currency: document.currency ?? usd,
     total: text(totalOf(document)),
     open: text(openOf(document)),
     overdue: overdue(document),
@@ -829,7 +854,7 @@ export function fakeInvoices(
       supplyDate: null,
       dueDate: isCredit(document.kind) ? null : (document.dueDate ?? document.date),
       dueTyped: document.dueDate,
-      currency: usd,
+      currency: document.currency ?? usd,
       pricesIncludeTax: document.pricesIncludeTax,
       terms: null,
       termsName: "",
@@ -1293,6 +1318,10 @@ export function fakeInvoices(
         if (document.kind === "bill" && due !== null && due <= WEEK_ON) {
           billsDue += 1;
         }
+        // What waits to be done is counted in any currency; amounts are in the book's alone.
+        if (document.currency) {
+          continue;
+        }
         if (item.side === "sales") {
           owedToYou += left;
           late += due !== null && due < TODAY ? left : 0;
@@ -1748,9 +1777,10 @@ export function fakeInvoices(
               return words.every((word) => haystack.includes(word));
             })
             .sort((a, b) => b.date.localeCompare(a.date));
-          const issued = documents.filter(
+          const everyIssued = documents.filter(
             (one) => sideOf(one.kind) === query.side && one.state === "issued",
           );
+          const issued = everyIssued.filter((one) => !one.currency);
           const sum = (chosen: Document[]) =>
             text(chosen.reduce((all, one) => all + openOf(one), 0));
           const late = issued.filter(overdue);
@@ -1775,6 +1805,8 @@ export function fakeInvoices(
               open: sum(issued),
               overdue: sum(late),
               overdueCount: late.length,
+              overdueOtherCurrencies: everyIssued.filter((one) => one.currency && overdue(one))
+                .length,
               thisMonth: text(
                 issued
                   .filter((one) => one.date.startsWith(TODAY.slice(0, 7)))

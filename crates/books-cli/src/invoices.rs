@@ -619,10 +619,16 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
             tiles.expired_count,
             tiles.drafts
         ),
-        InvoiceSide::Sales => format!(
-            "Owed to you {} {code}; overdue {} on {}; issued this month {}; drafts {}.\n\n",
-            tiles.open, tiles.overdue, tiles.overdue_count, tiles.this_month, tiles.drafts
-        ),
+        InvoiceSide::Sales => {
+            let others = match tiles.overdue_other_currencies {
+                0 => String::new(),
+                others => format!(", not counting {others} in other currencies"),
+            };
+            format!(
+                "Owed to you {} {code}; overdue {} on {}{others}; issued this month {}; drafts {}.\n\n",
+                tiles.open, tiles.overdue, tiles.overdue_count, tiles.this_month, tiles.drafts
+            )
+        }
         InvoiceSide::Purchases => format!(
             "You owe {} {code}; due within seven days {}; to reimburse {}; drafts {}.\n\n",
             tiles.open, tiles.due_soon, tiles.to_reimburse, tiles.drafts

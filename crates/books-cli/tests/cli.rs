@@ -209,6 +209,92 @@ fn a_folder_that_is_not_a_book_is_reported_as_such() {
 }
 
 #[test]
+fn a_reader_that_stops_early_ends_the_command_quietly() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    // The reader is gone before a word is written, as when `| head` has had all it wants.
+    let unread = |arguments: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_books"))
+            .args(arguments)
+            .env("BOOKS_CONFIG_DIR", sandbox.path("settings"))
+            .stdout(writer)
+            .output()
+            .unwrap()
+    };
+
+    let commands: [&[&str]; 4] = [
+        &["--json", "reconcile", &book, "--account", "Checking"],
+        &["reconcile", &book, "--account", "Checking"],
+        &["--json", "accounts", &book],
+        &["accounts", &book],
+    ];
+    for arguments in commands {
+        let output = unread(arguments);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "`books {}`: {said}",
+            arguments.join(" ")
+        );
+        assert!(said.is_empty(), "`books {}`: {said}", arguments.join(" "));
+    }
+
+    // A command that changes the book still does all of it.
+    let posted = unread(&[
+        "post",
+        &book,
+        "--date",
+        "2026-11-20",
+        "-d",
+        "Bus fare",
+        "-s",
+        "Groceries=3.10",
+        "-s",
+        "Checking=-3.10",
+    ]);
+    assert!(posted.status.success());
+    assert!(posted.stderr.is_empty());
+    assert!(line_for(&sandbox.ok(&["accounts", &book]), "Groceries").ends_with("57.30 USD"));
+}
+
+/// Output that cannot be written at all is not a reader stopping early: the command fails,
+/// and says why. Windows refuses to write to a file opened only for reading; Linux has a
+/// device that is always full.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn output_that_cannot_be_written_is_a_failure() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    #[cfg(windows)]
+    let refusing = {
+        let path = sandbox.path("read-only.txt");
+        std::fs::write(&path, "").unwrap();
+        std::fs::File::open(&path).unwrap()
+    };
+    #[cfg(target_os = "linux")]
+    let refusing = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_books"))
+        .args(["accounts", &book])
+        .env("BOOKS_CONFIG_DIR", sandbox.path("settings"))
+        .stdout(refusing)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.starts_with("error[cli.io]: could not write the output:"),
+        "{said}"
+    );
+}
+
+#[test]
 fn json_output_is_the_engine_s_own_answer() {
     let sandbox = Sandbox::with_two_transactions();
     let book = sandbox.book();
@@ -392,6 +478,14 @@ fn a_gnucash_book_s_documents_come_across_saying_where_their_tax_is_gnucash_s() 
         "{shown}"
     );
     assert!(shown.contains("Total 137.32 USD"), "{shown}");
+
+    // One invoice in dollars is overdue, and one in euros, which the amount leaves out.
+    let listed = sandbox.ok(&["invoices", &book]);
+    assert!(
+        line_for(&listed, "Owed to you")
+            .contains("; overdue 174.14 on 1, not counting 1 in other currencies; "),
+        "{listed}"
+    );
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
 }
 

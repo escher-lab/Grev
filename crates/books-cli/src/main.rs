@@ -41,6 +41,7 @@ mod invest_reports;
 mod investments;
 mod invoices;
 mod jobs;
+mod output;
 mod payments;
 mod printed;
 #[cfg(feature = "dev-server")]
@@ -1922,9 +1923,9 @@ impl Failure {
         };
         if json {
             let body = serde_json::json!({ "error": { "code": code, "message": message } });
-            eprintln!("{body:#}");
+            output::complain(&format!("{body:#}\n"));
         } else {
-            eprintln!("error[{code}]: {message}");
+            output::complain(&format!("error[{code}]: {message}\n"));
         }
     }
 }
@@ -1944,7 +1945,11 @@ fn main() -> ExitCode {
 
 fn start() -> ExitCode {
     let cli = Cli::parse();
-    match run(&cli) {
+    let done = run(&cli).and_then(|code| {
+        output::finished().map_err(Failure::io("could not write the output"))?;
+        Ok(code)
+    });
+    match done {
         Ok(code) => code,
         Err(failure) => {
             failure.report(cli.json);
@@ -2525,7 +2530,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                         from_last_year: *from_last_year,
                     }))?;
                     if !json {
-                        print!("{}", render_outcome(&outcome));
+                        output::say(&render_outcome(&outcome));
                     }
                     match &outcome.result {
                         CommandResult::BudgetCreated(created) => Some(created.id.clone()),
@@ -3747,9 +3752,9 @@ Worked out in {:.1} ms.",
                 }
                 std::fs::write(file, typescript_bindings())
                     .map_err(Failure::io(format!("could not write {}", file.display())))?;
-                println!("Wrote {}.", file.display());
+                output::say(&format!("Wrote {}.\n", file.display()));
             }
-            None => print!("{}", typescript_bindings()),
+            None => output::say(&typescript_bindings()),
         },
         #[cfg(feature = "dev-server")]
         Commands::Serve {
@@ -3793,11 +3798,11 @@ fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
             &view.title
         };
         let reading = &view.reading;
-        match reading.status {
+        let said = match reading.status {
             ReadingStatus::Read if reading.page_count == 0 => {
-                println!("Read {title}: an e-invoice.");
+                format!("Read {title}: an e-invoice.")
             }
-            ReadingStatus::Read => println!(
+            ReadingStatus::Read => format!(
                 "Read {title}: {} of {} page(s){}.",
                 reading.pages.len(),
                 reading.page_count,
@@ -3807,12 +3812,13 @@ fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
                     ""
                 }
             ),
-            ReadingStatus::NothingToRead => println!("{title} has no text to read."),
-            _ => println!(
+            ReadingStatus::NothingToRead => format!("{title} has no text to read."),
+            _ => format!(
                 "Could not read {title}: {}.",
                 reading.code.as_deref().unwrap_or("no reason given")
             ),
-        }
+        };
+        output::say(&format!("{said}\n"));
     }
     Ok(())
 }
@@ -4038,11 +4044,14 @@ fn folder_name(dir: &Path) -> String {
 fn print<T: Serialize>(json: bool, value: &T, render: impl FnOnce() -> String) {
     if json {
         match serde_json::to_string_pretty(value) {
-            Ok(text) => println!("{text}"),
-            Err(error) => eprintln!("error[cli.json]: {error}"),
+            Ok(mut text) => {
+                text.push('\n');
+                output::say(&text);
+            }
+            Err(error) => output::complain(&format!("error[cli.json]: {error}\n")),
         }
     } else {
-        print!("{}", render());
+        output::say(&render());
     }
 }
 

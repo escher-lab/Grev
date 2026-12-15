@@ -7896,7 +7896,7 @@ pub struct InvoiceSummary {
 }
 
 /// The figures a list of documents leads with, in the book's currency. Documents in another
-/// currency are listed but not counted here.
+/// currency are listed but not counted here, except that those past due are counted apart.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceTiles {
@@ -7905,6 +7905,8 @@ pub struct InvoiceTiles {
     /// Of that, what is past due, and on how many documents.
     pub overdue: String,
     pub overdue_count: u32,
+    /// How many more are past due in other currencies, which no amount here covers.
+    pub overdue_other_currencies: u32,
     /// What was issued or entered this month.
     pub this_month: String,
     /// Drafts waiting, quotes among them.

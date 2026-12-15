@@ -714,14 +714,15 @@ dated today, beside the business's details and its numbering.
 
 **Invoices and credit notes.** The Sales tab lists them, the latest first, each with its status
 and what is still owed on it, under tiles for what customers owe, what is overdue, what was issued
-this month and the drafts. A new invoice is a draft, written on its own page line by line as the
-register is: a description, a quantity, a price, a discount, the account and the tax code, with
-Enter for the next line. A line's amount is its quantity times its price, less its discount,
-rounded to the cent once, half away from nought. Tax is worked out for each tax code and each rate
-it adds up, on the sum of the lines it covers, and rounded once, as the European standard for
-e-invoices sets out, so that an e-invoice will say exactly what the paper says. Prices can include
-tax; then each code's tax is taken out of its lines, and a cent left over is the document's
-rounding.
+this month and the drafts. The amounts are in the book's currency, and the overdue tile says how
+many invoices in other currencies are overdue too. A new invoice is a draft, written on its own
+page line by line as the register is: a description, a quantity, a price, a discount, the account
+and the tax code, with Enter for the next line. A line's amount is its quantity times its price,
+less its discount, rounded to the cent once, half away from nought. Tax is worked out for each tax
+code and each rate it adds up, on the sum of the lines it covers, and rounded once, as the
+European standard for e-invoices sets out, so that an e-invoice will say exactly what the paper
+says. Prices can include tax; then each code's tax is taken out of its lines, and a cent left over
+is the document's rounding.
 
 Issuing gives a draft the next number in its series and year, and posts one transaction: the
 total the customer owes, each account's share, and each rate's tax. The drawer says beforehand

@@ -333,7 +333,15 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
           label={t("invoices.tile.overdue")}
           amount={tiles.overdue}
           currency={currency}
-          note={t("invoices.tile.overdue.count", { count: tiles.overdueCount })}
+          note={
+            // The amount is in the book's currency alone, so what it leaves out is said.
+            tiles.overdueOtherCurrencies === 0
+              ? t("invoices.tile.overdue.count", { count: tiles.overdueCount })
+              : t("invoices.tile.overdue.others", {
+                  count: tiles.overdueCount,
+                  others: tiles.overdueOtherCurrencies,
+                })
+          }
         />
         <MoneyTile label={t("invoices.tile.issued")} amount={tiles.thisMonth} currency={currency} />
         <CountTile

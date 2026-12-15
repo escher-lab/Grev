@@ -659,16 +659,18 @@ impl Rational {
         if self.num == 0 {
             return Some(0);
         }
-        let divisor = gcd(self.num.unsigned_abs(), self.den.unsigned_abs());
-        decimal_places(self.den.unsigned_abs() / divisor)
+        let den = u128::from(self.den.unsigned_abs());
+        let divisor = gcd(u128::from(self.num.unsigned_abs()), den);
+        decimal_places(u64::try_from(den / divisor).ok()?)
     }
 
-    /// This less `other`, or `None` if it does not fit.
+    /// This less `other`, exactly and in its lowest terms, or `None` if that does not fit.
     pub fn minus(self, other: Rational) -> Option<Rational> {
+        // Products of 64-bit figures, and the difference of two, always fit in 128 bits.
         let num = i128::from(self.num) * i128::from(other.den)
             - i128::from(other.num) * i128::from(self.den);
         let den = i128::from(self.den) * i128::from(other.den);
-        let divisor = i128::from(gcd(num.unsigned_abs() as u64, den.unsigned_abs() as u64));
+        let divisor = i128::try_from(gcd(num.unsigned_abs(), den.unsigned_abs())).ok()?;
         Some(Rational {
             num: i64::try_from(num / divisor).ok()?,
             den: i64::try_from(den / divisor).ok()?,
@@ -754,7 +756,8 @@ pub(crate) fn decimal_places(denominator: u64) -> Option<u8> {
     (rest == 1).then_some(twos.max(fives))
 }
 
-fn gcd(mut a: u64, mut b: u64) -> u64 {
+/// The largest number that divides both, and 1 where both are nought.
+pub(crate) fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -920,6 +923,47 @@ mod tests {
             .to_minor(2),
             None
         );
+    }
+
+    #[test]
+    fn a_difference_is_exact_however_large_its_figures_or_is_refused() {
+        let figure = |text: &str| Rational::parse(text).unwrap();
+        let minus = |one: &str, other: &str| figure(one).minus(figure(other));
+        assert_eq!(minus("5420/100", "20/100"), Some(figure("54/1")));
+        assert_eq!(minus("1/3", "1/2"), Some(figure("-1/6")));
+        assert_eq!(minus("5420/100", "5420/100"), Some(Rational::ZERO));
+
+        // Two figures with ten decimal places each multiply to more than 64 bits hold.
+        assert_eq!(
+            minus("20000000000/10000000000", "0/10000000000"),
+            Some(figure("2/1"))
+        );
+        // The largest amounts a file can hold, in hundredths.
+        assert_eq!(
+            minus("9223372036854775807/100", "0/100"),
+            Some(figure("9223372036854775807/100"))
+        );
+        assert_eq!(
+            minus("9223372036854775807/100", "1/100"),
+            Some(figure("4611686018427387903/50"))
+        );
+        assert_eq!(
+            minus("-9223372036854775808/100", "-9223372036854775807/100"),
+            Some(figure("-1/100"))
+        );
+
+        // What does not fit is refused, never cut short.
+        for (one, other) in [
+            ("9223372036854775807/1", "-1/1"),
+            ("-9223372036854775808/1", "1/1"),
+            ("1/9223372036854775807", "1/9223372036854775806"),
+            (
+                "-9223372036854775808/9223372036854775807",
+                "9223372036854775807/9223372036854775807",
+            ),
+        ] {
+            assert_eq!(minus(one, other), None, "{one} less {other}");
+        }
     }
 
     #[test]

@@ -3801,6 +3801,10 @@ open: string,
  */
 overdue: string, overdueCount: number, 
 /**
+ * How many more are past due in other currencies, which no amount here covers.
+ */
+overdueOtherCurrencies: number, 
+/**
  * What was issued or entered this month.
  */
 thisMonth: string, 

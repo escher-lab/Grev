@@ -164,7 +164,12 @@ struct Words {
 #[serde(deny_unknown_fields)]
 struct Sentences {
     page: String,
+    /// The days a line was for, from one to another; then one day by itself, and a first or a
+    /// last day given without the other.
     period: String,
+    period_day: String,
+    period_from: String,
+    period_until: String,
     tax_on: String,
     pay_by: String,
     pay_now: String,
@@ -270,6 +275,23 @@ impl WordsPack {
                 ("year", &date.year().to_string()),
             ],
         )
+    }
+
+    /// The days a line was for: one day, from one day to another, or only its first or its
+    /// last day, where the other was not given. Nothing where it has neither.
+    fn days(&self, from: Option<Date>, to: Option<Date>, us: bool) -> Option<String> {
+        let date = |date: Date| self.date(date, us);
+        let said = &self.sentences;
+        match (from, to) {
+            (Some(from), Some(to)) if from != to => Some(fill(
+                &said.period,
+                &[("from", &date(from)), ("to", &date(to))],
+            )),
+            (Some(day), Some(_)) => Some(fill(&said.period_day, &[("date", &date(day))])),
+            (Some(from), None) => Some(fill(&said.period_from, &[("date", &date(from))])),
+            (None, Some(to)) => Some(fill(&said.period_until, &[("date", &date(to))])),
+            (None, None) => None,
+        }
     }
 }
 
@@ -559,19 +581,12 @@ impl App {
 
         let mut printed_lines = Vec::with_capacity(page.lines.len());
         for (place, line) in page.lines.iter().enumerate() {
-            let mut detail = Vec::new();
-            if let (Some(from), Some(to)) = (&line.period_from, &line.period_to)
-                && let (Ok(from), Ok(to)) = (from.parse::<Date>(), to.parse::<Date>())
-            {
-                detail.push(if from == to {
-                    date(from)
-                } else {
-                    fill(
-                        &pack.sentences.period,
-                        &[("from", &date(from)), ("to", &date(to))],
-                    )
-                });
-            }
+            let day = |text: Option<&str>| text.and_then(|text| text.parse::<Date>().ok());
+            let (from, to) = (
+                day(line.period_from.as_deref()),
+                day(line.period_to.as_deref()),
+            );
+            let mut detail = Vec::from_iter(pack.days(from, to, us));
             if line.card {
                 detail.push(pack.words.card.clone());
             }
@@ -1347,6 +1362,7 @@ mod tests {
         assert_eq!(languages, ["en", "de"]);
         for pack in LOADED.iter() {
             assert!(pack.page_places_are_kept(), "{}", pack.language);
+            assert!(pack.days_are_kept(), "{}", pack.language);
             assert_eq!(
                 pack.countries.keys().collect::<Vec<_>>(),
                 LOADED[0].countries.keys().collect::<Vec<_>>(),
@@ -1360,6 +1376,58 @@ mod tests {
         fn page_places_are_kept(&self) -> bool {
             self.sentences.page.contains("{page}") && self.sentences.page.contains("{pages}")
         }
+
+        fn days_are_kept(&self) -> bool {
+            let said = &self.sentences;
+            let open = [&said.period_day, &said.period_from, &said.period_until];
+            said.period.contains("{from}")
+                && said.period.contains("{to}")
+                && open.iter().all(|sentence| sentence.contains("{date}"))
+        }
+    }
+
+    #[test]
+    fn the_days_a_line_was_for_are_said_whichever_of_them_it_has() {
+        let (en, de) = (pack_for("en"), pack_for("de"));
+        let first = Some(Date::constant(2026, 12, 18));
+        let last = Some(Date::constant(2027, 1, 8));
+        let said = |from, to| {
+            [
+                en.days(from, to, true),
+                en.days(from, to, false),
+                de.days(from, to, false),
+            ]
+            .map(Option::unwrap_or_default)
+        };
+        assert_eq!(
+            said(first, last),
+            [
+                "December 18, 2026 to January 8, 2027",
+                "18 December 2026 to 8 January 2027",
+                "18.12.2026 bis 08.01.2027",
+            ]
+        );
+        assert_eq!(
+            said(last, last),
+            ["For January 8, 2027", "For 8 January 2027", "Am 08.01.2027"]
+        );
+        assert_eq!(
+            said(first, None),
+            [
+                "From December 18, 2026",
+                "From 18 December 2026",
+                "Ab 18.12.2026"
+            ]
+        );
+        assert_eq!(
+            said(None, last),
+            [
+                "Until January 8, 2027",
+                "Until 8 January 2027",
+                "Bis 08.01.2027"
+            ]
+        );
+        assert_eq!(en.days(None, None, true), None);
     }
 
     #[test]

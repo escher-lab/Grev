@@ -1370,6 +1370,9 @@ impl App {
                     };
                     tiles.this_month += i128::from(total);
                 }
+            } else if posts && overdue {
+                // Its amount is no part of these sums, but it is as late as any other.
+                tiles.overdue_other_currencies += 1;
             }
             invoices.push(InvoiceSummary {
                 id: invoice.id.to_string(),
@@ -1400,6 +1403,7 @@ impl App {
                 open: text(tiles.open),
                 overdue: text(tiles.overdue),
                 overdue_count: tiles.overdue_count,
+                overdue_other_currencies: tiles.overdue_other_currencies,
                 this_month: text(tiles.this_month),
                 drafts: tiles.drafts,
                 due_soon: text(tiles.due_soon),
@@ -1724,6 +1728,7 @@ struct TileSums {
     open: i128,
     overdue: i128,
     overdue_count: u32,
+    overdue_other_currencies: u32,
     this_month: i128,
     drafts: u32,
     due_soon: i128,

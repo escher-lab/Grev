@@ -152,6 +152,8 @@ export function fakeBusiness(
     /** Whether its records came from GnuCash, with what Books never makes itself: two accounts
      * for what customers owe, a tax that is a fixed amount, and a closed series. */
     fromGnucash?: boolean;
+    /** Another currency the bakery owes an invoice in, past due. */
+    lateIn?: CommodityView;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -465,6 +467,7 @@ export function fakeBusiness(
       payments: options.payments === true,
       jobs: options.jobs === true,
       fromGnucash: options.fromGnucash === true,
+      lateIn: options.lateIn,
       formatOf: (contactId) =>
         contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
     },

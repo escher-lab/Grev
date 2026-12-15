@@ -1,13 +1,59 @@
 // What an import report says, in words: every note reads for one thing and for several.
+// And every way an import can fail has words of its own.
 
 import { describe, expect, it } from "vitest";
-import { createI18n, type MessageId, type Translate } from ".";
-import { english } from "./en";
+import appErrors from "../../../../../crates/books-app/src/error.rs?raw";
+import importErrors from "../../../../../crates/books-import/src/error.rs?raw";
+import { EngineError } from "../engine";
+import { createI18n, describeError, type MessageId, type Translate } from ".";
+import { english, isMessageId } from "./en";
 
 const i18n = createI18n();
 const t: Translate = (id, values) => i18n._(id, values);
 
 const notes = Object.keys(english).filter((id) => id.startsWith("import.note.")) as MessageId[];
+
+// The engine's codes for a failed import, read from where it gives them, so that a new one
+// without words fails here.
+const failures = [importErrors, appErrors].flatMap((source) =>
+  Array.from(source.matchAll(/=>\s*"(import\.[a-z_]+)"/g), (found) => found[1] ?? ""),
+);
+
+describe("import failures in words", () => {
+  it("are read from the engine", () => {
+    expect(failures).toEqual(
+      expect.arrayContaining([
+        "import.io",
+        "import.not_gnucash",
+        "import.database",
+        "import.no_currency",
+        "import.balance_mismatch",
+      ]),
+    );
+  });
+
+  it.each(failures)("%s has words", (code) => {
+    expect(isMessageId(`error.${code}`)).toBe(true);
+    const words = describeError(t, new EngineError({ code, message: code, details: {} }));
+    expect(words).not.toBe(code);
+    expect(words).not.toMatch(/[{}#]|undefined/);
+  });
+
+  it("say what to do when a file or a database cannot be read", () => {
+    const told = (code: string) =>
+      describeError(t, new EngineError({ code, message: code, details: {} }));
+    expect(told("import.io")).toBe(
+      "That file could not be read. Check that it is still there, then try again.",
+    );
+    expect(told("import.database")).toBe(
+      "That GnuCash database could not be read. If GnuCash opens it, save a copy as XML there " +
+        "and import that.",
+    );
+    expect(told("import.no_currency")).toBe(
+      "That GnuCash book holds no currency to keep the books in.",
+    );
+  });
+});
 
 describe("import notes in words", () => {
   it.each(notes)("%s counts one and several", (id) => {

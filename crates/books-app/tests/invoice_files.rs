@@ -585,6 +585,70 @@ fn a_customer_who_reads_german_gets_german_words_and_figures() {
 }
 
 #[test]
+fn a_line_prints_the_days_it_was_for_even_when_it_has_only_one() {
+    let mut app = studio();
+    let printer = with_printer(&mut app);
+    let for_days = |description: &str, from: Option<&str>, to: Option<&str>| InvoiceLineInput {
+        period_from: from.map(str::to_owned),
+        period_to: to.map(str::to_owned),
+        ..line(description, "1", "40", "Income:Other income", "")
+    };
+    let id = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            "2027-01-15",
+            vec![
+                for_days("One day", Some("2025-02-12"), Some("2025-02-12")),
+                for_days("From a day on", Some("2026-12-18"), None),
+                for_days("Until a day", None, Some("2027-01-08")),
+                for_days("Several days", Some("2027-01-04"), Some("2027-01-08")),
+                for_days("No days given", None, None),
+            ],
+        ),
+    );
+    let printed = |app: &App| -> Vec<Vec<String>> {
+        file(app, &id);
+        let print = last_print(&printer);
+        print.lines.into_iter().map(|line| line.detail).collect()
+    };
+    assert_eq!(
+        printed(&app),
+        [
+            vec!["For February 12, 2025"],
+            vec!["From December 18, 2026"],
+            vec!["Until January 8, 2027"],
+            vec!["January 4, 2027 to January 8, 2027"],
+            vec![],
+        ]
+    );
+
+    // The customer's own language, once the customer has one.
+    let bakery = bakery_id(&app);
+    let mut input = contact("Harbor Lane Bakery (made up)", true, false, false);
+    input.language = "de".into();
+    dispatch(
+        &mut app,
+        Command::EditContact(EditContact {
+            id: bakery,
+            contact: input,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        printed(&app),
+        [
+            vec!["Am 12.02.2025"],
+            vec!["Ab 18.12.2026"],
+            vec!["Bis 08.01.2027"],
+            vec!["04.01.2027 bis 08.01.2027"],
+            vec![],
+        ]
+    );
+}
+
+#[test]
 fn saving_an_issued_invoice_keeps_the_copy_sent_and_undo_asks_first() {
     let mut app = studio();
     with_printer(&mut app);

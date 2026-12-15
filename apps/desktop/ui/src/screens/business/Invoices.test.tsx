@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 
-async function openSales(options: { fromGnucash?: boolean } = {}) {
+async function openSales(options: Parameters<typeof fakeEngine>[0] = {}) {
   const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
@@ -52,6 +52,26 @@ describe("sales", () => {
     expect(draft.getByText("Draft")).toBeVisible();
     // A draft is owed nothing until it is issued: its total, and nothing still open.
     expect(draft.getAllByText("59.97")).toHaveLength(1);
+  });
+
+  it("say how many more are overdue in other currencies, as the Overview counts them", async () => {
+    const { user } = await openSales({ lateInEuros: true });
+    // The amount is in the book's currency, so it leaves out the invoice in euros and says so.
+    const overdue = within(tile("Overdue"));
+    expect(overdue.getByText("$100.00")).toBeVisible();
+    expect(overdue.getByText("On 1 invoice, not counting 1 in another currency")).toBeVisible();
+
+    await user.click(screen.getByRole("link", { name: "Overview" }));
+    expect(await screen.findByRole("link", { name: "2 invoices are overdue" })).toBeVisible();
+  });
+
+  it("never say nothing is past due while an invoice in another currency is", async () => {
+    // The invoice in dollars is paid; the one in euros is not.
+    await openSales({ payments: true, lateInEuros: true });
+    const overdue = within(tile("Overdue"));
+    expect(overdue.getByText("$0.00")).toBeVisible();
+    expect(overdue.getByText("1 invoice in another currency is overdue")).toBeVisible();
+    expect(overdue.queryByText("Nothing past due")).not.toBeInTheDocument();
   });
 
   it("write a draft line by line from the keyboard, and issue it with its number", async () => {

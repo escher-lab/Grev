@@ -13,7 +13,7 @@
 use books_business::{Exact, line_amount};
 use books_domain::{Rate, Rounding};
 
-use crate::gnucash::{DiscountKind, DiscountWhen, GcEntrySide, GcTaxLine, Rational};
+use crate::gnucash::{DiscountKind, DiscountWhen, GcEntrySide, GcTaxLine, Rational, gcd};
 
 /// An exact fraction, in its lowest terms, wide enough for a document's sums. Every sum says
 /// when its answer no longer fits.
@@ -148,13 +148,6 @@ impl Fraction {
         )
         .ok()
     }
-}
-
-fn gcd(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a.max(1)
 }
 
 /// What an entry comes to on one side, by GnuCash's rules, unrounded and with the sign its

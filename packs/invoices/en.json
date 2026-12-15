@@ -67,6 +67,9 @@
   "sentences": {
     "page": "Page {page} of {pages}",
     "period": "{from} to {to}",
+    "period_day": "For {date}",
+    "period_from": "From {date}",
+    "period_until": "Until {date}",
     "tax_on": "{tax} on {base}",
     "pay_by": "Please pay {amount} by {date}.",
     "pay_now": "Please pay {amount} on receipt.",

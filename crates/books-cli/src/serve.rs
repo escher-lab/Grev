@@ -35,6 +35,8 @@ use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
+use crate::output::{complain, say};
+
 /// The largest request accepted: a statement file at the largest size the engine takes,
 /// once written as base64, and the rest of its command.
 const BODY_LIMIT: usize = 48 * 1024 * 1024;
@@ -113,10 +115,10 @@ pub fn serve(
             let config_dir = Identity::config_dir().ok_or_else(|| {
                 io::Error::other("this system has no folder for application settings")
             })?;
-            println!(
-                "Fetching prices from the recorded responses in {}.",
+            say(&format!(
+                "Fetching prices from the recorded responses in {}.\n",
                 folder.display()
-            );
+            ));
             Some(Arc::new(Fetching {
                 transport: Recorded::open(folder)?,
                 keychain: InMemory::default(),
@@ -159,13 +161,16 @@ pub fn serve(
                             Ok(outcomes) => {
                                 outcomes.iter().for_each(|outcome| tell(&told, outcome))
                             }
-                            Err(error) => {
-                                eprintln!("Could not add what the watched folder holds: {error}")
-                            }
+                            Err(error) => complain(&format!(
+                                "Could not add what the watched folder holds: {error}\n"
+                            )),
                         }
                     }),
                 )?;
-                println!("Watching {} for new documents.", folder.display());
+                say(&format!(
+                    "Watching {} for new documents.\n",
+                    folder.display()
+                ));
                 Some(watching)
             }
             None => None,
@@ -196,9 +201,9 @@ pub fn serve(
             .with_state(shared);
 
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-        println!(
-            "Serving the book on http://127.0.0.1:{port} for development. Press Ctrl+C to stop."
-        );
+        say(&format!(
+            "Serving the book on http://127.0.0.1:{port} for development. Press Ctrl+C to stop.\n"
+        ));
         axum::serve(listener, router)
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;

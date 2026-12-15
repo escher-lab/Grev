@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use books_app::api::{
     BusinessView, Command, CommandResult, ContactsQuery, CostsQuery, ImportReport,
     InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef,
-    InvoiceSide, InvoiceState, InvoicesQuery, JobsQuery, OpenItemsQuery, SeriesKind, TaxCodesQuery,
-    TemplateKind,
+    InvoiceSide, InvoiceState, InvoicesQuery, JobsQuery, OpenItemsQuery, OverviewQuery, SeriesKind,
+    TaxCodesQuery, TemplateKind,
 };
 use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
 use books_domain::ErrorCode;
@@ -213,6 +213,53 @@ fn a_gnucash_business_comes_across_and_leaves_open_what_gnucash_did() {
 
     // It is one entry in the history, as any import is.
     assert_eq!(app.history_view(10).unwrap().entries.len(), 1);
+}
+
+#[test]
+fn the_sales_tab_and_the_overview_count_the_same_invoices_overdue() {
+    let (_dir, app, _) = imported();
+    let sales = app
+        .invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Sales,
+            kind: None,
+            state: None,
+            contact: None,
+            job: None,
+            search: String::new(),
+        })
+        .unwrap();
+    let late: Vec<(&str, &str, &str)> = sales
+        .invoices
+        .iter()
+        .filter(|invoice| invoice.overdue)
+        .map(|invoice| {
+            (
+                invoice.number.as_str(),
+                invoice.currency.code.as_str(),
+                invoice.open.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        late,
+        [("INV-00012", "EUR", "500.00"), ("000001", "USD", "174.14")]
+    );
+
+    // The amount holds only the book's currency, so the one in euros is counted apart.
+    let tiles = &sales.tiles;
+    assert_eq!(
+        (
+            tiles.overdue.as_str(),
+            tiles.overdue_count,
+            tiles.overdue_other_currencies
+        ),
+        ("174.14", 1, 1)
+    );
+    let overview = app.overview_view(&OverviewQuery { today: None }).unwrap();
+    assert_eq!(
+        overview.attention.overdue_invoices,
+        tiles.overdue_count + tiles.overdue_other_currencies
+    );
 }
 
 #[test]
@@ -666,7 +713,10 @@ fn an_invoice_from_gnucash_prints_with_its_taxes_by_name() {
         .iter()
         .find(|line| line.description.starts_with("Hotel"))
         .unwrap();
-    assert_eq!(hotel.detail, ["12 February 2025", "paid by company card"]);
+    assert_eq!(
+        hotel.detail,
+        ["For 12 February 2025", "paid by company card"]
+    );
 }
 
 /// The book written out with something in it changed, read back and brought across.
