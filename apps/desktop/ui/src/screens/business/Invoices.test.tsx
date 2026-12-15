@@ -115,7 +115,14 @@ describe("sales", () => {
     await user.click(within(draft).getByRole("link", { name: "Invoice, not yet numbered" }));
     expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
 
-    expect(screen.getByText("For 01/04/2027 to 01/08/2027")).toBeVisible();
+    // The days are said under the line's fields, folded away until they are to be changed.
+    expect(
+      screen.getByRole("button", {
+        name: "Line 1: Days it was for: 01/04/2027 to 01/08/2027",
+        expanded: false,
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText("For 01/04/2027 to 01/08/2027")).toBeNull();
     // A fixed amount from GnuCash is not worked out on a new document, and says so; the line
     // keeps its code until another is chosen, and no other line is offered it.
     expect(
@@ -142,6 +149,130 @@ describe("sales", () => {
         ],
       }),
     );
+  });
+
+  it("write the days a line was for from the keyboard, after the line's own fields", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
+
+    // Tab goes through the line's own fields as before, and comes to its days on the way out.
+    await user.click(screen.getByLabelText("Line 1: Description"));
+    await user.tab();
+    expect(screen.getByLabelText("Line 1: Quantity")).toHaveFocus();
+    await user.click(screen.getByLabelText("Line 1: Tax code"));
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Remove line 1" })).toHaveFocus();
+    await user.tab();
+    const days = screen.getByRole("button", { name: "Line 1: Days it was for", expanded: false });
+    expect(days).toHaveFocus();
+
+    // Opened, it gives a From and a To date, the next stops for Tab.
+    await user.keyboard("{Enter}");
+    expect(days).toHaveAttribute("aria-expanded", "true");
+    const group = within(screen.getByRole("group", { name: "Line 1: Days it was for" }));
+    await user.tab();
+    const from = group.getByLabelText("From");
+    expect(from).toHaveFocus();
+    expect(from).toHaveAccessibleDescription("For one day, give the same day in both.");
+    await user.type(from, "2027-01-04");
+    await user.tab();
+    const to = group.getByLabelText("To");
+    expect(to).toHaveFocus();
+    await user.type(to, "2027-01-08");
+    // The words say the days as they are typed.
+    expect(days).toHaveAccessibleName("Line 1: Days it was for: 01/04/2027 to 01/08/2027");
+    expect(days).toHaveTextContent("Days it was for: 01/04/2027 to 01/08/2027");
+
+    // Enter saves the draft with them, as in any of the line's fields.
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(lastOf(dispatched, "saveInvoice")).toMatchObject({
+        id: "doc-draft",
+        lines: [{ description: "Printing", periodFrom: "2027-01-04", periodTo: "2027-01-08" }],
+      }),
+    );
+    expect(await screen.findByText("Saved the draft.")).toBeVisible();
+    await waitFor(() => expect(screen.getByLabelText("Line 2: Description")).toHaveFocus());
+    expect(
+      screen.getByRole("button", {
+        name: "Line 1: Days it was for: 01/04/2027 to 01/08/2027",
+        expanded: false,
+      }),
+    ).toBeVisible();
+    // A new line has none until they are given.
+    expect(screen.getByRole("button", { name: "Line 2: Days it was for" })).toBeVisible();
+  });
+
+  it("change the days a line was for, refuse days that end first, and clear them", async () => {
+    const { user, dispatched } = await openSales({ fromGnucash: true });
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    const draft = table.getByRole("row", { name: /01\/08\/2027/ });
+    await user.click(within(draft).getByRole("link", { name: "Invoice, not yet numbered" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Line 1: Days it was for: 01/04/2027 to 01/08/2027",
+      }),
+    );
+    const group = within(screen.getByRole("group", { name: "Line 1: Days it was for" }));
+    expect(group.getByLabelText("From")).toHaveValue("2027-01-04");
+    const to = group.getByLabelText("To");
+    expect(to).toHaveValue("2027-01-08");
+
+    // Days that end before they begin are refused, saying which line.
+    await user.clear(to);
+    await user.type(to, "2027-01-02{Enter}");
+    expect(
+      await screen.findByText("Line 1: its period of service must end after it starts."),
+    ).toBeVisible();
+
+    // One day is the same day in both.
+    await user.clear(to);
+    await user.type(to, "2027-01-04");
+    expect(
+      screen.getByRole("button", { name: "Line 1: Days it was for: 01/04/2027" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save the draft" }));
+    await waitFor(() =>
+      expect(lastOf(dispatched, "saveInvoice")).toMatchObject({
+        id: "doc-gnucash-draft",
+        lines: [{ periodFrom: "2027-01-04", periodTo: "2027-01-04" }],
+      }),
+    );
+    expect(await screen.findByText("Saved the draft.")).toBeVisible();
+
+    // Cleared, both go at once, and the cursor waits in the first.
+    await user.click(screen.getByRole("button", { name: "Line 1: Days it was for: 01/04/2027" }));
+    const again = within(screen.getByRole("group", { name: "Line 1: Days it was for" }));
+    await user.click(again.getByRole("button", { name: "Clear the days" }));
+    expect(again.getByLabelText("From")).toHaveValue("");
+    expect(again.getByLabelText("From")).toHaveFocus();
+    expect(again.getByLabelText("To")).toHaveValue("");
+    expect(again.queryByRole("button", { name: "Clear the days" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Line 1: Days it was for" })).toBeVisible();
+    const saves = () => dispatched.filter((command) => command.type === "saveInvoice").length;
+    const before = saves();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(saves()).toBe(before + 1));
+    const saved = lastOf(dispatched, "saveInvoice");
+    expect(saved).toMatchObject({ lines: [{ description: "Deliveries" }] });
+    expect(saved).not.toHaveProperty("lines.0.periodFrom");
+    expect(saved).not.toHaveProperty("lines.0.periodTo");
+  });
+
+  it("only say the days a repeating invoice's line was for, which each invoice copies", async () => {
+    const { user } = await openSales({ fromGnucash: true });
+    await user.click(await screen.findByRole("link", { name: "000012" }));
+    await user.click(await screen.findByRole("button", { name: "Repeat" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Repeat this invoice" }));
+    await user.click(drawer.getByRole("button", { name: "Repeat it" }));
+    expect(
+      await screen.findByRole("heading", { name: "Repeating invoice", level: 1 }),
+    ).toBeVisible();
+    expect(screen.getByText("From 12/18/2026")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Days it was for/ })).toBeNull();
   });
 
   it("show what GnuCash posted as a fixed amount as just that", async () => {

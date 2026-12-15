@@ -78,8 +78,10 @@ pub(crate) struct RepeatArguments<'a> {
     pub ask: bool,
 }
 
-/// A line as typed: `description;quantity;price;account;tax code`, and for a voucher `;card`
-/// for a line paid with the company card. Only the description and price are needed.
+/// A line as typed: `description;quantity;price;account;tax code`. Only the description and
+/// price are needed. After the tax code may come `card`, for a voucher's line paid with the
+/// company card, and the days it was for: `for 2027-01-04` for one day, `for 2027-01-04 to
+/// 2027-01-08`, `from 2027-01-04` or `until 2027-01-08`.
 fn line_of(text: &str) -> Result<InvoiceLineInput, Failure> {
     let parts: Vec<&str> = text.split(';').map(str::trim).collect();
     if parts.len() < 3 {
@@ -88,7 +90,7 @@ fn line_of(text: &str) -> Result<InvoiceLineInput, Failure> {
         )));
     }
     let part = |at: usize| parts.get(at).copied().unwrap_or_default().to_owned();
-    Ok(InvoiceLineInput {
+    let mut line = InvoiceLineInput {
         id: None,
         description: part(0),
         quantity: part(1),
@@ -99,11 +101,69 @@ fn line_of(text: &str) -> Result<InvoiceLineInput, Failure> {
         tax_code: part(4),
         period_from: None,
         period_to: None,
-        card: part(5).eq_ignore_ascii_case("card"),
+        card: false,
         job: String::new(),
         charge_to: String::new(),
         charges: None,
-    })
+    };
+    for extra in parts.iter().skip(5).filter(|extra| !extra.is_empty()) {
+        if extra.eq_ignore_ascii_case("card") {
+            line.card = true;
+            continue;
+        }
+        let (from, to) = days_of(extra).map_err(|why| usage(format!("`{text}`: {why}")))?;
+        for (end, day) in [(&mut line.period_from, from), (&mut line.period_to, to)] {
+            if let Some(day) = day {
+                if end.is_some() {
+                    return Err(usage(format!("`{text}` gives the days it was for twice")));
+                }
+                *end = Some(day);
+            }
+        }
+    }
+    Ok(line)
+}
+
+/// The days a line was for, from what follows its tax code: `for` one day or the days from one
+/// to another, `from` its first day, or `until` its last; each day as YYYY-MM-DD. Gives back
+/// the first day and the last, either of which may be open.
+fn days_of(text: &str) -> Result<(Option<String>, Option<String>), String> {
+    let lower = text.to_ascii_lowercase();
+    let shape: Vec<&str> = lower.split_whitespace().collect();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match (shape.as_slice(), words.as_slice()) {
+        (["for", _], [_, day]) => {
+            let day = day_of(day)?;
+            Ok((Some(day.clone()), Some(day)))
+        }
+        (["for" | "from", _, "to", _], [_, first, _, last]) => {
+            Ok((Some(day_of(first)?), Some(day_of(last)?)))
+        }
+        (["from", _], [_, first]) => Ok((Some(day_of(first)?), None)),
+        (["until", _], [_, last]) => Ok((None, Some(day_of(last)?))),
+        _ => Err(format!(
+            "`{text}` is neither `card` nor the days it was for: give `for 2027-01-04`, \
+             `for 2027-01-04 to 2027-01-08`, `from 2027-01-04` or `until 2027-01-08`"
+        )),
+    }
+}
+
+/// A day as YYYY-MM-DD, written the way the engine keeps it.
+fn day_of(text: &str) -> Result<String, String> {
+    text.parse::<jiff::civil::Date>()
+        .map(|day| day.to_string())
+        .map_err(|_| format!("`{text}` is not a day: give it as YYYY-MM-DD"))
+}
+
+/// The days a line was for, as `--line` takes them; nothing where it names none.
+fn days_words(from: Option<&str>, to: Option<&str>) -> Option<String> {
+    match (from, to) {
+        (Some(from), Some(to)) if from == to => Some(format!("For {from}")),
+        (Some(from), Some(to)) => Some(format!("For {from} to {to}")),
+        (Some(from), None) => Some(format!("From {from}")),
+        (None, Some(to)) => Some(format!("Until {to}")),
+        (None, None) => None,
+    }
 }
 
 /// Writes, posts, shows or deletes a document of one family: sales (invoices and credit
@@ -680,6 +740,10 @@ fn render_page(page: &InvoicePage) -> String {
             "{:<description$}  {:>8} x {:>10}  {:>amount$}  {tax}{card}",
             line.description, line.quantity, line.price, line.amount
         );
+        // The days it was for go under it, in the words `--line` takes them in.
+        if let Some(days) = days_words(line.period_from.as_deref(), line.period_to.as_deref()) {
+            let _ = writeln!(out, "  {days}");
+        }
     }
     out.push('\n');
     for tax in &page.taxes {
@@ -922,5 +986,118 @@ mod tests {
         };
         assert!(card.card);
         assert!(line_of("Only a description").is_err());
+    }
+
+    /// The first day and the last of a line as typed, or what refused it.
+    fn days(text: &str) -> Result<(Option<String>, Option<String>), String> {
+        line_of(text)
+            .map(|line| (line.period_from, line.period_to))
+            .map_err(|failure| match failure {
+                Failure::Usage(why) => why,
+                _ => "not a usage failure".to_owned(),
+            })
+    }
+
+    fn day(text: &str) -> Option<String> {
+        Some(text.to_owned())
+    }
+
+    #[test]
+    fn the_days_a_line_was_for_follow_its_tax_code() {
+        assert_eq!(
+            days("Deliveries;20;2;Income:Sales;SEA;for 2027-01-04 to 2027-01-08"),
+            Ok((day("2027-01-04"), day("2027-01-08")))
+        );
+        // One day is both the first and the last.
+        assert_eq!(
+            days("Deliveries;20;2;;;for 2027-01-04"),
+            Ok((day("2027-01-04"), day("2027-01-04")))
+        );
+        assert_eq!(
+            days("Deliveries;20;2;;;from 2027-01-04"),
+            Ok((day("2027-01-04"), None))
+        );
+        assert_eq!(
+            days("Deliveries;20;2;;;until 2027-01-08"),
+            Ok((None, day("2027-01-08")))
+        );
+        // As `--show` writes them, and each end on its own.
+        assert_eq!(
+            days("Deliveries;20;2;;;From 2027-01-04 to 2027-01-08"),
+            Ok((day("2027-01-04"), day("2027-01-08")))
+        );
+        assert_eq!(
+            days("Deliveries;20;2;;;from 2027-01-04;until 2027-01-08"),
+            Ok((day("2027-01-04"), day("2027-01-08")))
+        );
+        assert_eq!(days("Deliveries;20;2;Income:Sales;SEA"), Ok((None, None)));
+
+        // Beside a voucher's card, in either order.
+        for text in [
+            "Train;1;40;Expenses:Transport;;card;for 2027-01-14",
+            "Train;1;40;Expenses:Transport;;for 2027-01-14;card",
+        ] {
+            let Ok(line) = line_of(text) else {
+                panic!("{text} is read");
+            };
+            assert!(line.card, "{text}");
+            assert_eq!(line.period_from, day("2027-01-14"), "{text}");
+        }
+    }
+
+    #[test]
+    fn days_that_cannot_be_read_are_refused_saying_why() {
+        let refused = |text: &str| days(text).expect_err(text);
+        assert!(
+            refused("Deliveries;20;2;;;for 2027-13-01").contains("`2027-13-01` is not a day"),
+            "an impossible month"
+        );
+        assert!(
+            refused("Deliveries;20;2;;;for 04/01/2027").contains("give it as YYYY-MM-DD"),
+            "a day written another way"
+        );
+        assert!(
+            refused("Deliveries;20;2;;;cash").contains("neither `card` nor the days it was for"),
+            "a part that is neither"
+        );
+        assert!(
+            refused("Deliveries;20;2;;;for 2027-01-04 2027-01-08")
+                .contains("neither `card` nor the days it was for"),
+            "two days with no `to` between them"
+        );
+        assert!(
+            refused("Deliveries;20;2;;;for 2027-01-04;from 2027-01-05")
+                .contains("gives the days it was for twice"),
+            "a first day given twice"
+        );
+    }
+
+    #[test]
+    fn a_document_s_page_says_the_days_each_line_was_for_as_they_are_typed() {
+        assert_eq!(
+            days_words(Some("2027-01-04"), Some("2027-01-08")).as_deref(),
+            Some("For 2027-01-04 to 2027-01-08")
+        );
+        assert_eq!(
+            days_words(Some("2027-01-04"), Some("2027-01-04")).as_deref(),
+            Some("For 2027-01-04")
+        );
+        assert_eq!(
+            days_words(Some("2026-12-18"), None).as_deref(),
+            Some("From 2026-12-18")
+        );
+        assert_eq!(
+            days_words(None, Some("2027-01-08")).as_deref(),
+            Some("Until 2027-01-08")
+        );
+        assert_eq!(days_words(None, None), None);
+        // What the page says reads back as the same days.
+        for (from, to) in [("2027-01-04", "2027-01-08"), ("2027-01-04", "2027-01-04")] {
+            let said = days_words(Some(from), Some(to)).unwrap_or_default();
+            assert_eq!(
+                days(&format!("Deliveries;20;2;;;{said}")),
+                Ok((day(from), day(to)))
+            );
+        }
     }
 }

@@ -1090,7 +1090,9 @@ enum Commands {
         /// The currency's code, where it is not the contact's or the book's.
         #[arg(long)]
         currency: Option<String>,
-        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        /// A line: description;quantity;price;account;tax code. Give one for each line. The
+        /// days it was for may follow the tax code: ;for 2027-01-04, ;for 2027-01-04 to
+        /// 2027-01-08, ;from 2027-01-04 or ;until 2027-01-08.
         #[arg(long = "line")]
         lines: Vec<String>,
         /// Words printed on it.
@@ -1176,7 +1178,9 @@ enum Commands {
         /// The currency's code, where it is not the contact's or the book's.
         #[arg(long)]
         currency: Option<String>,
-        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        /// A line: description;quantity;price;account;tax code. Give one for each line. The
+        /// days it was for may follow the tax code: ;for 2027-01-04, ;for 2027-01-04 to
+        /// 2027-01-08, ;from 2027-01-04 or ;until 2027-01-08.
         #[arg(long = "line")]
         lines: Vec<String>,
         /// Words printed on it.
@@ -1326,7 +1330,9 @@ enum Commands {
         /// The currency's code, where it is not the contact's or the book's.
         #[arg(long)]
         currency: Option<String>,
-        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        /// A line: description;quantity;price;account;tax code. Give one for each line. The
+        /// days it was for may follow the tax code: ;for 2027-01-04, ;for 2027-01-04 to
+        /// 2027-01-08, ;from 2027-01-04 or ;until 2027-01-08.
         #[arg(long = "line")]
         lines: Vec<String>,
         /// Words printed on it.
@@ -1380,7 +1386,9 @@ enum Commands {
         /// The currency's code, where it is not the contact's or the book's.
         #[arg(long)]
         currency: Option<String>,
-        /// A line: description;quantity;price;account;tax code. Give one for each line.
+        /// A line: description;quantity;price;account;tax code. Give one for each line. The
+        /// days it was for may follow the tax code: ;for 2027-01-04, ;for 2027-01-04 to
+        /// 2027-01-08, ;from 2027-01-04 or ;until 2027-01-08.
         #[arg(long = "line")]
         lines: Vec<String>,
         /// Words printed on it.

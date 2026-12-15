@@ -259,6 +259,20 @@ function draftOf(line: InvoicePageLine, scale: number, locale: string): LineDraf
   };
 }
 
+/** Which of the days a line was for are given, as the words that say them are chosen. */
+function daysOf(from: string, to: string): "none" | "day" | "both" | "from" | "to" {
+  if (from === "" && to === "") {
+    return "none";
+  }
+  if (from === to) {
+    return "day";
+  }
+  if (from !== "" && to !== "") {
+    return "both";
+  }
+  return from !== "" ? "from" : "to";
+}
+
 function DraftDocument(props: {
   view: InvoicePage;
   focusLine: number | null;
@@ -290,6 +304,10 @@ function DraftDocument(props: {
   const quote = view.kind === "quote";
   // A bill's or voucher's line may be charged on to a customer, and for one of their jobs.
   const charging = view.kind === "bill" || view.kind === "voucher";
+  // A repeating invoice gives every invoice it makes its lines as they are, days and all, so
+  // the same days would come round each time: only other documents' lines are given days to
+  // change, and any a template's lines have are only said.
+  const days = !template;
   const terms = useQuery({ queryKey: keys.terms, queryFn: () => engine.terms() });
   const contactJobs = useQuery({
     queryKey: keys.jobs(view.contact.id, true, ""),
@@ -544,6 +562,8 @@ function DraftDocument(props: {
   };
 
   const scale = view.currency.scale;
+  // The row under a line's fields, for the days it was for, spans every column.
+  const columns = 9 + (charging ? 2 : 0) + (view.kind === "voucher" ? 1 : 0);
   const cell = (index: number, label: MessageId) =>
     t("invoice.line.cell", { line: index + 1, field: t(label) });
   // A bill taken back to a draft keeps its number, so the number stays in sight.
@@ -845,16 +865,17 @@ function DraftDocument(props: {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {lines.map((line, index) => {
-                  const saved = line.id
-                    ? view.lines.find((candidate) => candidate.id === line.id)
-                    : undefined;
-                  const unchanged =
-                    saved !== undefined &&
-                    JSON.stringify(draftOf(saved, scale, locale)) === JSON.stringify(line);
-                  return (
-                    <tr key={line.id ?? `new-${index}`}>
+              {lines.map((line, index) => {
+                const saved = line.id
+                  ? view.lines.find((candidate) => candidate.id === line.id)
+                  : undefined;
+                const unchanged =
+                  saved !== undefined &&
+                  JSON.stringify(draftOf(saved, scale, locale)) === JSON.stringify(line);
+                return (
+                  // A line is a group of rows: its fields, then the days it was for under them.
+                  <tbody key={line.id ?? `new-${index}`} className="invoice-line">
+                    <tr>
                       <td>
                         <input
                           ref={(element) => {
@@ -870,7 +891,12 @@ function DraftDocument(props: {
                           onKeyDown={onLineKey(index)}
                         />
                         {saved && (
-                          <LineNotes line={saved} documentJob={fields.job} inFields={charging} />
+                          <LineNotes
+                            line={saved}
+                            documentJob={fields.job}
+                            inFields={charging}
+                            daysInFields={days}
+                          />
                         )}
                       </td>
                       <td className="num">
@@ -1046,9 +1072,21 @@ function DraftDocument(props: {
                         </button>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
+                    {days && (
+                      <tr className="invoice-line-days">
+                        <td colSpan={columns}>
+                          <LineDays
+                            line={line}
+                            number={index + 1}
+                            onChange={(patch) => changeLine(index, patch)}
+                            onKeyDown={onLineKey(index)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                );
+              })}
             </table>
           </div>
           <div className="invoice-line-actions">
@@ -1189,26 +1227,118 @@ function TemplateFacts(props: { schedule: ScheduleView; issues: boolean }) {
 }
 
 /**
+ * The days a draft's line was for, in the row under its fields: a disclosure that says them as
+ * they are typed, and opens a From and a To date to change them. It comes after the line's own
+ * fields, so that Tab and Enter write a line as they always have: Tab passes it only on the way
+ * to the next line, and Enter in either date saves the draft as it does in any field.
+ */
+function LineDays(props: {
+  line: LineDraft;
+  /** Its place among the draft's lines, from 1. */
+  number: number;
+  onChange: (patch: Partial<LineDraft>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  const t = useT();
+  const locale = readerLocale();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const fromField = useRef<HTMLInputElement>(null);
+  const from = props.line.periodFrom ?? "";
+  const to = props.line.periodTo ?? "";
+  const said = t("invoice.line.days.said", {
+    dates: daysOf(from, to),
+    from: from && formatDate(from, locale),
+    to: to && formatDate(to, locale),
+  });
+  return (
+    <div className="line-days">
+      <button
+        type="button"
+        className="line-days-toggle"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={t("invoice.line.cell", { line: props.number, field: said })}
+        onClick={() => setOpen((showing) => !showing)}
+      >
+        <span className="line-days-mark">
+          <Icon name="chevron" />
+        </span>
+        {said}
+      </button>
+      <fieldset id={id} className="line-days-fields" hidden={!open}>
+        <legend className="sr-only">
+          {t("invoice.line.cell", { line: props.number, field: t("invoice.line.days") })}
+        </legend>
+        <div className="field">
+          <label htmlFor={`${id}-from`}>{t("invoice.line.days.from")}</label>
+          <input
+            ref={fromField}
+            id={`${id}-from`}
+            type="date"
+            aria-describedby={`${id}-hint`}
+            value={from}
+            onChange={(event) => props.onChange({ periodFrom: event.target.value || undefined })}
+            onKeyDown={props.onKeyDown}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-to`}>{t("invoice.line.days.to")}</label>
+          <input
+            id={`${id}-to`}
+            type="date"
+            aria-describedby={`${id}-hint`}
+            value={to}
+            onChange={(event) => props.onChange({ periodTo: event.target.value || undefined })}
+            onKeyDown={props.onKeyDown}
+          />
+        </div>
+        {/* A date box is hard to empty from the keyboard, so both go at once. */}
+        {(from !== "" || to !== "") && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              props.onChange({ periodFrom: undefined, periodTo: undefined });
+              fromField.current?.focus();
+            }}
+          >
+            <Icon name="close" />
+            {t("invoice.line.days.clear")}
+          </button>
+        )}
+        <p id={`${id}-hint`} className="field-hint">
+          {t("invoice.line.days.hint")}
+        </p>
+      </fieldset>
+    </div>
+  );
+}
+
+/**
  * What a line says beyond its figures: the days it was for, the cost it charges on, who a
  * bill's line is charged on to and by which invoice, and its own job where that is not the
- * document's. A draft's own fields already show the last two for a bill.
+ * document's. A draft's own fields already show the last two for a bill, and the days for
+ * every line but a repeating invoice's.
  */
 function LineNotes(props: {
   line: InvoicePageLine;
   documentJob: string;
   /** The line's own fields show who it is charged on to and its job. */
   inFields?: boolean;
+  /** The row under the line's fields says the days it was for. */
+  daysInFields?: boolean;
 }) {
   const t = useT();
   const { line } = props;
   const notes: ReactNode[] = [];
-  if (line.periodFrom || line.periodTo) {
+  if ((line.periodFrom || line.periodTo) && !props.daysInFields) {
     const locale = readerLocale();
     const [from, to] = [line.periodFrom ?? "", line.periodTo ?? ""];
     notes.push(
       <span key="period" className="invoice-kind">
         {t("invoice.line.period", {
-          dates: from === to ? "day" : from && to ? "both" : from ? "from" : "to",
+          dates: daysOf(from, to),
           from: from && formatDate(from, locale),
           to: to && formatDate(to, locale),
         })}

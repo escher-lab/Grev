@@ -1411,6 +1411,7 @@ cargo run -p books-cli -- import-tax-rates ./my-book ./local-rates.csv --preview
 cargo run -p books-cli -- series ./my-book
 cargo run -p books-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
 cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --date 2027-01-15 --line "Design work;10;85;Income:Services;SEA" --issue
+cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --line "Deliveries;5;40;Income:Services;SEA;for 2027-01-04 to 2027-01-08"
 cargo run -p books-cli -- invoice ./my-book --show INV-2027-0001
 cargo run -p books-cli -- invoice ./my-book --mark-sent INV-2027-0001 --note "By email"
 cargo run -p books-cli -- invoices ./my-book --state issued --search bakery
@@ -1467,7 +1468,9 @@ file that does not say when its rates take effect, `--only` to bring in some cod
 `invoice`, `bill` and `voucher` write a draft with `--new`, from `--to`, `--from` or `--for` (a
 contact's name or number) and a `--line` for each line: its description, quantity, price,
 account and tax code, separated by semicolons, with `;card` at the end of a voucher's line paid
-with the company card. `--issue` or `--enter` posts the new draft at once, or the draft whose id it is
+with the company card. The days a line was for may follow its tax code: `;for 2027-01-04` for
+one day, `;for 2027-01-04 to 2027-01-08`, `;from 2027-01-04` or `;until 2027-01-08`; `--show`
+says them under the line in the same words. `--issue` or `--enter` posts the new draft at once, or the draft whose id it is
 given; `--preview` says what posting a draft would do, `--show` shows a document by its number or
 id, and `--delete` deletes a draft. `--credit-note` writes a credit note, and `bill --credit` a
 supplier's credit. `--prices-include-tax` takes prices as including tax, and `--rate` gives the

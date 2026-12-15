@@ -3534,6 +3534,13 @@ export const english = {
   "invoice.line.ownJob": "For job",
   "invoice.line.period":
     "{dates, select, day {For {from}} both {For {from} to {to}} from {From {from}} other {Until {to}}}",
+  "invoice.line.days": "Days it was for",
+  "invoice.line.days.said":
+    "{dates, select, day {Days it was for: {from}} both {Days it was for: {from} to {to}} from {Days it was for: from {from}} to {Days it was for: until {to}} other {Days it was for}}",
+  "invoice.line.days.from": "From",
+  "invoice.line.days.to": "To",
+  "invoice.line.days.hint": "For one day, give the same day in both.",
+  "invoice.line.days.clear": "Clear the days",
   "invoice.line.chargeTo": "Charge on to",
   "invoice.line.chargeTo.none": "Not charged on",
   "invoice.line.chargesCost": "Cost from {supplier} on",

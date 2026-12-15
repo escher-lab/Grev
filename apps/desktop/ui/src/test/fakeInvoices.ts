@@ -1333,6 +1333,10 @@ export function fakeInvoices(
             if (given.price.trim() === "" || Number.isNaN(Number(given.price))) {
               throw failure("invoice.line", { line: String(index + 1), why: "price" });
             }
+            // As the engine: the days a line was for cannot end before they begin.
+            if (given.periodFrom && given.periodTo && given.periodTo < given.periodFrom) {
+              throw failure("invoice.line", { line: String(index + 1), why: "period" });
+            }
           }
           const credited = command.credits ? find(command.credits) : null;
           const lines: Line[] =
