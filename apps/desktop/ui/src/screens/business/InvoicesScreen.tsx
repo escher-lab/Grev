@@ -296,6 +296,11 @@ function MoneyTile(props: {
 function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
   const t = useT();
   const { tiles, currency } = props.view;
+  // An amount is in the book's currency alone, so its note says how many more it leaves out.
+  const countNote = (tile: "overdue" | "waiting" | "toInvoice", count: number, others: number) =>
+    others === 0
+      ? t(`invoices.tile.${tile}.count`, { count })
+      : t(`invoices.tile.${tile}.others`, { count, others });
   if (props.kind === "quote") {
     // Quotes ask for nothing to be paid: they lead with where they stand.
     return (
@@ -304,13 +309,13 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
           label={t("invoices.tile.waiting")}
           amount={tiles.waiting}
           currency={currency}
-          note={t("invoices.tile.waiting.count", { count: tiles.waitingCount })}
+          note={countNote("waiting", tiles.waitingCount, tiles.waitingOtherCurrencies)}
         />
         <MoneyTile
           label={t("invoices.tile.toInvoice")}
           amount={tiles.toInvoice}
           currency={currency}
-          note={t("invoices.tile.toInvoice.count", { count: tiles.toInvoiceCount })}
+          note={countNote("toInvoice", tiles.toInvoiceCount, tiles.toInvoiceOtherCurrencies)}
         />
         <CountTile
           label={t("invoices.tile.expired")}
@@ -333,15 +338,7 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
           label={t("invoices.tile.overdue")}
           amount={tiles.overdue}
           currency={currency}
-          note={
-            // The amount is in the book's currency alone, so what it leaves out is said.
-            tiles.overdueOtherCurrencies === 0
-              ? t("invoices.tile.overdue.count", { count: tiles.overdueCount })
-              : t("invoices.tile.overdue.others", {
-                  count: tiles.overdueCount,
-                  others: tiles.overdueOtherCurrencies,
-                })
-          }
+          note={countNote("overdue", tiles.overdueCount, tiles.overdueOtherCurrencies)}
         />
         <MoneyTile label={t("invoices.tile.issued")} amount={tiles.thisMonth} currency={currency} />
         <CountTile

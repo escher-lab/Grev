@@ -7895,8 +7895,10 @@ pub struct InvoiceSummary {
     pub sent: bool,
 }
 
-/// The figures a list of documents leads with, in the book's currency. Documents in another
-/// currency are listed but not counted here, except that those past due are counted apart.
+/// The figures a list of documents leads with. Amounts, and the counts that go with them, are of
+/// documents in the book's currency. Of those in another, drafts and expired quotes are counted
+/// with the rest; what is past due, waiting for an answer or still to be invoiced is counted
+/// apart.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceTiles {
@@ -7909,7 +7911,7 @@ pub struct InvoiceTiles {
     pub overdue_other_currencies: u32,
     /// What was issued or entered this month.
     pub this_month: String,
-    /// Drafts waiting, quotes among them.
+    /// Drafts waiting, quotes among them, in any currency.
     pub drafts: u32,
     /// For purchases: what falls due within seven days.
     pub due_soon: String,
@@ -7919,10 +7921,14 @@ pub struct InvoiceTiles {
     /// many quotes.
     pub waiting: String,
     pub waiting_count: u32,
+    /// How many more wait for an answer in other currencies.
+    pub waiting_other_currencies: u32,
     /// For quotes: what has been accepted and not yet made into an invoice, and on how many.
     pub to_invoice: String,
     pub to_invoice_count: u32,
-    /// For quotes: how many passed the day they hold until with no answer.
+    /// How many more are accepted and not yet invoiced in other currencies.
+    pub to_invoice_other_currencies: u32,
+    /// For quotes: how many passed the day they hold until with no answer, in any currency.
     pub expired_count: u32,
 }
 

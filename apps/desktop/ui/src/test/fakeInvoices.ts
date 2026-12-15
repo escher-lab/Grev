@@ -248,6 +248,9 @@ export function fakeInvoices(
     fromGnucash?: boolean;
     /** Another currency the bakery owes an invoice in, past due. */
     lateIn?: CommodityView;
+    /** Another currency the bakery has two quotes in: one waiting for an answer, and one accepted
+     * and not yet invoiced. */
+    quotesIn?: CommodityView;
     /** What a contact takes their documents as; PDF where not said. */
     formatOf?: (contactId: string) => DocumentFormat;
   },
@@ -480,6 +483,42 @@ export function fakeInvoices(
       sends: [],
       currency: options.lateIn,
     });
+  }
+  if (options.seeded && options.quotesIn) {
+    const common = {
+      kind: "quote" as const,
+      contact: "contact-bakery",
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      currency: options.quotesIn,
+    };
+    seeds.push(
+      {
+        ...common,
+        id: "doc-quote-abroad",
+        state: "issued",
+        date: "2027-01-07",
+        dueDate: "2027-02-06",
+        number: "Q-2027-0002",
+        lines: [line("Stand design", "1", "500")],
+        sends: [],
+      },
+      {
+        ...common,
+        id: "doc-quote-abroad-accepted",
+        state: "accepted",
+        date: "2027-01-08",
+        dueDate: "2027-02-07",
+        number: "Q-2027-0003",
+        lines: [line("Price list", "1", "200")],
+        sends: [],
+      },
+    );
   }
   const documents: Document[] = options.seeded ? seeds : [];
   const paying = options.seeded && options.payments === true;
@@ -1785,9 +1824,10 @@ export function fakeInvoices(
             text(chosen.reduce((all, one) => all + openOf(one), 0));
           const late = issued.filter(overdue);
           const quotes = documents.filter((one) => one.kind === "quote");
-          const waiting = quotes.filter((one) => one.state === "issued" && !expired(one));
+          const everyWaiting = quotes.filter((one) => one.state === "issued" && !expired(one));
+          const waiting = everyWaiting.filter((one) => !one.currency);
           // An accepted quote waits to be invoiced until a draft or issued invoice names it.
-          const toInvoice = quotes.filter(
+          const everyToInvoice = quotes.filter(
             (one) =>
               one.state === "accepted" &&
               !documents.some(
@@ -1795,6 +1835,7 @@ export function fakeInvoices(
                   made.quote === one.id && (made.state === "draft" || made.state === "issued"),
               ),
           );
+          const toInvoice = everyToInvoice.filter((one) => !one.currency);
           const totals = (chosen: Document[]) =>
             text(chosen.reduce((all, one) => all + totalOf(one), 0));
           return {
@@ -1826,8 +1867,10 @@ export function fakeInvoices(
               toReimburse: sum(issued.filter((one) => one.kind === "voucher")),
               waiting: totals(waiting),
               waitingCount: waiting.length,
+              waitingOtherCurrencies: everyWaiting.length - waiting.length,
               toInvoice: totals(toInvoice),
               toInvoiceCount: toInvoice.length,
+              toInvoiceOtherCurrencies: everyToInvoice.length - toInvoice.length,
               expiredCount: quotes.filter(expired).length,
             },
             invoices: listed.map(summary),

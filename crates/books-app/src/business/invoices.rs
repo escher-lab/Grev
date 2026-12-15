@@ -1318,47 +1318,40 @@ impl App {
                 state == InvoiceState::Issued && invoice.due_date.is_some_and(|until| until < today)
             };
             let currency = index.commodity(invoice.currency)?;
-            if !posts && invoice.currency == base.id {
-                // A quote is counted by where it stands: waiting for an answer, accepted and not
-                // yet invoiced, or expired.
-                let total = i128::from(invoice.total.abs());
+            let in_base = invoice.currency == base.id;
+            // Drafts and expired quotes are counted with no amount, so in any currency.
+            if state == InvoiceState::Draft {
+                tiles.drafts += 1;
+            }
+            if !posts {
+                // A quote counts by where it stands: expired, waiting for an answer, or accepted
+                // and not yet invoiced.
                 match state {
-                    InvoiceState::Draft => tiles.drafts += 1,
                     InvoiceState::Issued if overdue => tiles.expired_count += 1,
-                    InvoiceState::Issued => {
-                        tiles.waiting += total;
-                        tiles.waiting_count += 1;
-                    }
+                    InvoiceState::Issued => tiles.waiting.add(invoice.total.abs(), in_base),
                     InvoiceState::Accepted if !invoiced.contains(&invoice.id) => {
-                        tiles.to_invoice += total;
-                        tiles.to_invoice_count += 1;
+                        tiles.to_invoice.add(invoice.total.abs(), in_base);
                     }
                     _ => {}
                 }
+            } else if overdue {
+                tiles.overdue.add(open, in_base);
             }
-            if posts && invoice.currency == base.id {
+            if posts && in_base {
                 // Credits count against what is owed.
                 let signed = if kind.credits().is_some() {
                     -open
                 } else {
                     open
                 };
-                match state {
-                    InvoiceState::Draft => tiles.drafts += 1,
-                    InvoiceState::Issued => {
-                        tiles.open += i128::from(signed);
-                        if overdue {
-                            tiles.overdue += i128::from(signed);
-                            tiles.overdue_count += 1;
-                        }
-                        if owed && open > 0 && due >= today && due <= soon {
-                            tiles.due_soon += i128::from(signed);
-                        }
-                        if kind == InvoiceKind::Voucher {
-                            tiles.to_reimburse += i128::from(signed);
-                        }
+                if state == InvoiceState::Issued {
+                    tiles.open += i128::from(signed);
+                    if owed && open > 0 && due >= today && due <= soon {
+                        tiles.due_soon += i128::from(signed);
                     }
-                    InvoiceState::Cancelled | InvoiceState::Accepted | InvoiceState::Declined => {}
+                    if kind == InvoiceKind::Voucher {
+                        tiles.to_reimburse += i128::from(signed);
+                    }
                 }
                 if state != InvoiceState::Draft
                     && (invoice.date.year(), invoice.date.month()) == month
@@ -1370,9 +1363,6 @@ impl App {
                     };
                     tiles.this_month += i128::from(total);
                 }
-            } else if posts && overdue {
-                // Its amount is no part of these sums, but it is as late as any other.
-                tiles.overdue_other_currencies += 1;
             }
             invoices.push(InvoiceSummary {
                 id: invoice.id.to_string(),
@@ -1401,17 +1391,19 @@ impl App {
             currency: CommodityView::from(&base),
             tiles: InvoiceTiles {
                 open: text(tiles.open),
-                overdue: text(tiles.overdue),
-                overdue_count: tiles.overdue_count,
-                overdue_other_currencies: tiles.overdue_other_currencies,
+                overdue: text(tiles.overdue.amount),
+                overdue_count: tiles.overdue.count,
+                overdue_other_currencies: tiles.overdue.other_currencies,
                 this_month: text(tiles.this_month),
                 drafts: tiles.drafts,
                 due_soon: text(tiles.due_soon),
                 to_reimburse: text(tiles.to_reimburse),
-                waiting: text(tiles.waiting),
-                waiting_count: tiles.waiting_count,
-                to_invoice: text(tiles.to_invoice),
-                to_invoice_count: tiles.to_invoice_count,
+                waiting: text(tiles.waiting.amount),
+                waiting_count: tiles.waiting.count,
+                waiting_other_currencies: tiles.waiting.other_currencies,
+                to_invoice: text(tiles.to_invoice.amount),
+                to_invoice_count: tiles.to_invoice.count,
+                to_invoice_other_currencies: tiles.to_invoice.other_currencies,
                 expired_count: tiles.expired_count,
             },
             invoices,
@@ -1726,16 +1718,33 @@ impl App {
 #[derive(Default)]
 struct TileSums {
     open: i128,
-    overdue: i128,
-    overdue_count: u32,
-    overdue_other_currencies: u32,
+    overdue: Tally,
     this_month: i128,
     drafts: u32,
     due_soon: i128,
     to_reimburse: i128,
-    waiting: i128,
-    waiting_count: u32,
-    to_invoice: i128,
-    to_invoice_count: u32,
+    waiting: Tally,
+    to_invoice: Tally,
     expired_count: u32,
+}
+
+/// One tile's documents: what those in the book's currency come to and how many they are, and how
+/// many more there are in other currencies, which the amount leaves out.
+#[derive(Default)]
+struct Tally {
+    amount: i128,
+    count: u32,
+    other_currencies: u32,
+}
+
+impl Tally {
+    /// Counts a document, and adds what it comes to where that is in the book's currency.
+    fn add(&mut self, amount: i64, in_base: bool) {
+        if in_base {
+            self.amount += i128::from(amount);
+            self.count += 1;
+        } else {
+            self.other_currencies += 1;
+        }
+    }
 }

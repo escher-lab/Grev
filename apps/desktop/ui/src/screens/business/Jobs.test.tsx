@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 
-async function openBusiness() {
-  const fake = fakeEngine({ jobs: true });
+async function openBusiness(options: Parameters<typeof fakeEngine>[0] = { jobs: true }) {
+  const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: "Business" }));
@@ -157,6 +157,43 @@ describe("quotes", () => {
     expect(table.getByRole("columnheader", { name: "Valid until" })).toBeVisible();
     expect(table.queryByRole("columnheader", { name: "Still open" })).toBeNull();
     expect(table.getByRole("link", { name: "Q-2027-0001" })).toBeVisible();
+  });
+
+  it("say how many more are in other currencies, which the amounts leave out", async () => {
+    const { user } = await openBusiness({ jobs: true, quotesInEuros: true });
+    await user.click(await screen.findByRole("button", { name: "Quotes" }));
+    expect(await screen.findByText("Waiting for an answer")).toBeVisible();
+    const waiting = within(tile("Waiting for an answer"));
+    expect(waiting.getByText("$500.00")).toBeVisible();
+    expect(
+      waiting.getByText("On 1 quote still good, not counting 1 in another currency"),
+    ).toBeVisible();
+
+    // Once the one in dollars is accepted, it is to be invoiced, as one in euros already is.
+    await user.click(screen.getByRole("link", { name: "Q-2027-0001" }));
+    await user.click(await screen.findByRole("button", { name: "Mark as accepted" }));
+    expect(await screen.findByText("Marked Q-2027-0001 as accepted.")).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Back to sales" }));
+    await user.click(await screen.findByRole("button", { name: "Quotes" }));
+    expect(await screen.findByText("Accepted, to invoice")).toBeVisible();
+    const toInvoice = within(tile("Accepted, to invoice"));
+    expect(toInvoice.getByText("$500.00")).toBeVisible();
+    expect(toInvoice.getByText("On 1 quote, not counting 1 in another currency")).toBeVisible();
+  });
+
+  it("never say none is out or left to invoice while one in another currency is", async () => {
+    // Both quotes are in euros: one waits for an answer, and the other is accepted.
+    const { user } = await openBusiness({ quotesInEuros: true });
+    await user.click(await screen.findByRole("button", { name: "Quotes" }));
+    expect(await screen.findByText("Waiting for an answer")).toBeVisible();
+    const waiting = within(tile("Waiting for an answer"));
+    expect(waiting.getByText("$0.00")).toBeVisible();
+    expect(waiting.getByText("1 quote in another currency is out")).toBeVisible();
+    expect(waiting.queryByText("No quote is out")).toBeNull();
+    const toInvoice = within(tile("Accepted, to invoice"));
+    expect(toInvoice.getByText("$0.00")).toBeVisible();
+    expect(toInvoice.getByText("1 quote in another currency is not yet invoiced")).toBeVisible();
+    expect(toInvoice.queryByText("Every accepted quote is invoiced")).toBeNull();
   });
 
   it("accept a quote and make an invoice of it, which names the quote", async () => {

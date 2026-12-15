@@ -609,26 +609,29 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
     let code = &view.currency.code;
     let tiles = &view.tiles;
     let quotes = kind == Some(InvoiceKind::Quote);
+    // An amount is in the book's currency alone, so its count says how many more it leaves out.
+    let counted = |count: u32, others: u32| match others {
+        0 => count.to_string(),
+        others => format!("{count}, not counting {others} in other currencies"),
+    };
     let mut out = match view.side {
         _ if quotes => format!(
             "Waiting for an answer {} {code} on {}; accepted, not yet invoiced {} on {}; expired {}; drafts {}.\n\n",
             tiles.waiting,
-            tiles.waiting_count,
+            counted(tiles.waiting_count, tiles.waiting_other_currencies),
             tiles.to_invoice,
-            tiles.to_invoice_count,
+            counted(tiles.to_invoice_count, tiles.to_invoice_other_currencies),
             tiles.expired_count,
             tiles.drafts
         ),
-        InvoiceSide::Sales => {
-            let others = match tiles.overdue_other_currencies {
-                0 => String::new(),
-                others => format!(", not counting {others} in other currencies"),
-            };
-            format!(
-                "Owed to you {} {code}; overdue {} on {}{others}; issued this month {}; drafts {}.\n\n",
-                tiles.open, tiles.overdue, tiles.overdue_count, tiles.this_month, tiles.drafts
-            )
-        }
+        InvoiceSide::Sales => format!(
+            "Owed to you {} {code}; overdue {} on {}; issued this month {}; drafts {}.\n\n",
+            tiles.open,
+            tiles.overdue,
+            counted(tiles.overdue_count, tiles.overdue_other_currencies),
+            tiles.this_month,
+            tiles.drafts
+        ),
         InvoiceSide::Purchases => format!(
             "You owe {} {code}; due within seven days {}; to reimburse {}; drafts {}.\n\n",
             tiles.open, tiles.due_soon, tiles.to_reimburse, tiles.drafts

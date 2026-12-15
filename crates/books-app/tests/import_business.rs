@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use books_app::api::{
     BusinessView, Command, CommandResult, ContactsQuery, CostsQuery, ImportReport,
     InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef,
-    InvoiceSide, InvoiceState, InvoicesQuery, JobsQuery, OpenItemsQuery, OverviewQuery, SeriesKind,
-    TaxCodesQuery, TemplateKind,
+    InvoiceSide, InvoiceState, InvoiceTiles, InvoicesQuery, JobsQuery, OpenItemsQuery,
+    OverviewQuery, SeriesKind, TaxCodesQuery, TemplateKind,
 };
 use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
 use books_domain::ErrorCode;
@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 const BAKERY: &str = "Harbor Lane Bakery";
+/// A customer who pays in euros, where the book is kept in dollars.
+const ABROAD: &str = "Ostwind Möbel GmbH";
 
 #[derive(Default)]
 struct TestEnvironment {
@@ -89,6 +91,45 @@ fn page(app: &App, reference: &str) -> InvoicePage {
         id: reference.into(),
     })
     .unwrap()
+}
+
+/// Writes a draft of one line, at a price in a currency. A quote is good until the day given.
+fn draft(
+    app: &mut App,
+    kind: &str,
+    contact: &str,
+    (price, currency): (&str, &str),
+    until: Option<&str>,
+) -> String {
+    let id = saved(send(
+        app,
+        json!({
+            "type": "saveInvoice", "kind": kind, "contact": contact, "currency": currency,
+            "date": "2026-12-01", "dueDate": until,
+            "lines": [{"description": "Stand design", "price": price,
+                       "account": "Income:Design"}],
+        }),
+    ));
+    let made = page(app, &id);
+    assert_eq!(
+        (made.total.as_str(), made.currency.code.as_str()),
+        (price, currency)
+    );
+    id
+}
+
+/// The tiles over one side's documents, or over one kind of them alone.
+fn tiles(app: &App, side: InvoiceSide, kind: Option<InvoiceKind>) -> InvoiceTiles {
+    app.invoices_view(&InvoicesQuery {
+        side,
+        kind,
+        state: None,
+        contact: None,
+        job: None,
+        search: String::new(),
+    })
+    .unwrap()
+    .tiles
 }
 
 /// What is open: who with, what it is, and how much.
@@ -260,6 +301,90 @@ fn the_sales_tab_and_the_overview_count_the_same_invoices_overdue() {
         overview.attention.overdue_invoices,
         tiles.overdue_count + tiles.overdue_other_currencies
     );
+}
+
+#[test]
+fn drafts_and_expired_quotes_are_counted_in_every_currency() {
+    let (_dir, mut app, _) = imported();
+    // The book's one draft is in dollars. These are in euros, and one of the quotes is sent and
+    // past the last day it was good for.
+    let euros = ("500.00", "EUR");
+    draft(&mut app, "invoice", ABROAD, euros, None);
+    draft(&mut app, "quote", ABROAD, euros, Some("2027-02-15"));
+    draft(&mut app, "bill", "Paper & Ink Supply", euros, None);
+    let lapsed = draft(&mut app, "quote", ABROAD, euros, Some("2026-12-31"));
+    send(&mut app, json!({"type": "issueQuote", "id": lapsed})).unwrap();
+
+    let sales = tiles(&app, InvoiceSide::Sales, None);
+    let purchases = tiles(&app, InvoiceSide::Purchases, None);
+    assert_eq!((sales.drafts, purchases.drafts), (3, 1));
+    // The Overview counts the drafts of both.
+    let overview = app.overview_view(&OverviewQuery { today: None }).unwrap();
+    assert_eq!(overview.attention.drafts, 4);
+    let quotes = tiles(&app, InvoiceSide::Sales, Some(InvoiceKind::Quote));
+    assert_eq!((quotes.drafts, quotes.expired_count), (1, 1));
+    // An expired quote waits for nothing.
+    assert_eq!(
+        (quotes.waiting_count, quotes.waiting_other_currencies),
+        (0, 0)
+    );
+    // The amounts are still in the book's currency alone.
+    assert_eq!(sales.open, "174.14");
+}
+
+#[test]
+fn quotes_in_other_currencies_are_counted_beside_the_amounts_that_leave_them_out() {
+    let (_dir, mut app, _) = imported();
+    // What waits for an answer, and what is accepted and not yet invoiced: each an amount, the
+    // quotes in it, and the quotes it leaves out.
+    let stand = |app: &App| {
+        let quotes = tiles(app, InvoiceSide::Sales, Some(InvoiceKind::Quote));
+        [
+            (
+                quotes.waiting,
+                quotes.waiting_count,
+                quotes.waiting_other_currencies,
+            ),
+            (
+                quotes.to_invoice,
+                quotes.to_invoice_count,
+                quotes.to_invoice_other_currencies,
+            ),
+        ]
+    };
+    let nothing = || ("0.00".to_owned(), 0, 0);
+    let one_abroad = || ("0.00".to_owned(), 0, 1);
+    let one_of_each = || ("320.00".to_owned(), 1, 1);
+    assert_eq!(stand(&app), [nothing(), nothing()]);
+
+    // A draft is not out yet. Once sent, the only quote out is in euros.
+    let until = Some("2027-02-15");
+    let abroad = draft(&mut app, "quote", ABROAD, ("500.00", "EUR"), until);
+    assert_eq!(stand(&app), [nothing(), nothing()]);
+    send(&mut app, json!({"type": "issueQuote", "id": abroad})).unwrap();
+    assert_eq!(stand(&app), [one_abroad(), nothing()]);
+
+    // One in dollars beside it is all the amount holds.
+    let home = draft(&mut app, "quote", BAKERY, ("320.00", "USD"), until);
+    send(&mut app, json!({"type": "issueQuote", "id": home})).unwrap();
+    assert_eq!(stand(&app), [one_of_each(), nothing()]);
+
+    // Accepted, each waits to be invoiced, until it is.
+    send(&mut app, json!({"type": "acceptQuote", "id": home})).unwrap();
+    assert_eq!(stand(&app), [one_abroad(), ("320.00".to_owned(), 1, 0)]);
+    send(&mut app, json!({"type": "acceptQuote", "id": abroad})).unwrap();
+    assert_eq!(stand(&app), [nothing(), one_of_each()]);
+    send(&mut app, json!({"type": "quoteToInvoice", "id": home})).unwrap();
+    assert_eq!(stand(&app), [nothing(), one_abroad()]);
+    send(&mut app, json!({"type": "quoteToInvoice", "id": abroad})).unwrap();
+    assert_eq!(stand(&app), [nothing(), nothing()]);
+
+    // One declined waits for nothing, whatever its currency.
+    let declined = draft(&mut app, "quote", ABROAD, ("500.00", "EUR"), until);
+    send(&mut app, json!({"type": "issueQuote", "id": declined})).unwrap();
+    assert_eq!(stand(&app), [one_abroad(), nothing()]);
+    send(&mut app, json!({"type": "declineQuote", "id": declined})).unwrap();
+    assert_eq!(stand(&app), [nothing(), nothing()]);
 }
 
 #[test]

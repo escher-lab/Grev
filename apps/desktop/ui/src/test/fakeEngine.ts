@@ -598,6 +598,9 @@ export function fakeEngine(
     fromGnucash?: boolean;
     /** Whether the bakery also owes an invoice in euros, past due. */
     lateInEuros?: boolean;
+    /** Whether the bakery also has two quotes in euros: one waiting for an answer, and one
+     * accepted and not yet invoiced. */
+    quotesInEuros?: boolean;
     /** Holds each business document's file until it settles, as a real engine takes a moment
      * to make one. */
     fileWait?: Promise<void>;
@@ -625,6 +628,7 @@ export function fakeEngine(
     jobs: options.jobs === true,
     fromGnucash: options.fromGnucash === true,
     lateIn: options.lateInEuros ? EUR : undefined,
+    quotesIn: options.quotesInEuros ? EUR : undefined,
   });
   if (options.receivable) {
     transactions = [

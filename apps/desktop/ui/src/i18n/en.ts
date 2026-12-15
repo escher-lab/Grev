@@ -3393,9 +3393,13 @@ export const english = {
   "invoices.tile.waiting": "Waiting for an answer",
   "invoices.tile.waiting.count":
     "{count, plural, =0 {No quote is out} one {On # quote, still good} other {On # quotes, still good}}",
+  "invoices.tile.waiting.others":
+    "{count, plural, =0 {{others, plural, one {# quote in another currency is out} other {# quotes in other currencies are out}}} one {On # quote still good, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # quotes still good, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "invoices.tile.toInvoice": "Accepted, to invoice",
   "invoices.tile.toInvoice.count":
     "{count, plural, =0 {Every accepted quote is invoiced} one {On # quote} other {On # quotes}}",
+  "invoices.tile.toInvoice.others":
+    "{count, plural, =0 {{others, plural, one {# quote in another currency is not yet invoiced} other {# quotes in other currencies are not yet invoiced}}} one {On # quote, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # quotes, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "invoices.tile.expired": "Expired",
   "invoices.tile.expired.note": "Past the day they hold until",
   "invoices.caption.sales": "Invoices, credit notes and quotes",

@@ -859,7 +859,8 @@ as a PDF and marked as sent, then marked as accepted or declined; once its day h
 as expired, and can still be accepted if the customer agrees. "Make an invoice" copies an accepted
 quote into a draft invoice that names it, and makes another only once that one is deleted or
 cancelled. The Sales tab can list quotes alone, led by what waits for an answer, what has been
-accepted and not yet invoiced, and how many have expired.
+accepted and not yet invoiced, and how many have expired. The two amounts are in the book's
+currency, and each says how many quotes in other currencies it leaves out.
 
 **Repeating invoices.** "Repeat" on an issued invoice copies it into a repeating invoice, the
 template each new one is made from, and sets its schedule as other schedules are set: from when,

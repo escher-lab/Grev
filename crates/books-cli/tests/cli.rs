@@ -490,6 +490,43 @@ fn a_gnucash_book_s_documents_come_across_saying_where_their_tax_is_gnucash_s() 
 }
 
 #[test]
+fn quotes_in_other_currencies_are_said_beside_the_amounts_that_leave_them_out() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+
+    // Two quotes in euros, in a book kept in dollars, and one of them accepted.
+    for _ in 0..2 {
+        sandbox.ok(&[
+            "quote",
+            &book,
+            "--new",
+            "--to",
+            "Ostwind Möbel GmbH",
+            "--currency",
+            "EUR",
+            "--date",
+            "2026-12-01",
+            "--valid-until",
+            "2099-12-31",
+            "--line",
+            "Stand design;1;500;Income:Design",
+            "--issue",
+        ]);
+    }
+    sandbox.ok(&["quote", &book, "--accept", "Q-2026-0001"]);
+    let listed = sandbox.ok(&["invoices", &book, "--kind", "quote"]);
+    assert_eq!(
+        listed.lines().next(),
+        Some(
+            "Waiting for an answer 0.00 USD on 0, not counting 1 in other currencies; accepted, \
+             not yet invoiced 0.00 on 0, not counting 1 in other currencies; expired 0; drafts 0."
+        ),
+        "{listed}"
+    );
+}
+
+#[test]
 fn importing_into_a_folder_that_already_holds_a_book_is_refused() {
     let sandbox = Sandbox::with_two_transactions();
 

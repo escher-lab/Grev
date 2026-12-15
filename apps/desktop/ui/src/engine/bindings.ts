@@ -3809,7 +3809,7 @@ overdueOtherCurrencies: number,
  */
 thisMonth: string, 
 /**
- * Drafts waiting, quotes among them.
+ * Drafts waiting, quotes among them, in any currency.
  */
 drafts: number, 
 /**
@@ -3826,11 +3826,19 @@ toReimburse: string,
  */
 waiting: string, waitingCount: number, 
 /**
+ * How many more wait for an answer in other currencies.
+ */
+waitingOtherCurrencies: number, 
+/**
  * For quotes: what has been accepted and not yet made into an invoice, and on how many.
  */
 toInvoice: string, toInvoiceCount: number, 
 /**
- * For quotes: how many passed the day they hold until with no answer.
+ * How many more are accepted and not yet invoiced in other currencies.
+ */
+toInvoiceOtherCurrencies: number, 
+/**
+ * For quotes: how many passed the day they hold until with no answer, in any currency.
  */
 expiredCount: number, };
 
