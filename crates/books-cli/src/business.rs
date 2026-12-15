@@ -698,13 +698,15 @@ fn render_tax_codes(view: &TaxCodesView) -> String {
             .map(|rate| rate.code.as_str())
             .collect::<Vec<_>>()
             .join(" + ");
-        let rate = code
-            .rate
-            .as_ref()
-            .map_or_else(|| "no rate yet".to_owned(), |rate| format!("{rate}%"));
+        // A fixed amount, from GnuCash, has no rate and never will.
+        let rate = match &code.rate {
+            Some(rate) => format!("{rate}%"),
+            None if code.fixed => "past only".to_owned(),
+            None => "no rate yet".to_owned(),
+        };
         let _ = writeln!(
             out,
-            "{:<width$}  {:>8}  {}{}",
+            "{:<width$}  {:>11}  {}{}",
             code.code.code,
             rate,
             code.code.name,
@@ -1069,11 +1071,14 @@ fn render_series(view: &SeriesListView) -> String {
     for one in &view.series {
         let _ = writeln!(
             out,
-            "{:<width$}  {:<24}  {}{}",
+            "{:<width$}  {:<24}  {}",
             one.series.name,
             one.series.pattern,
-            one.next,
-            if one.series.active { "" } else { " (closed)" }
+            if one.series.active {
+                one.next.as_str()
+            } else {
+                "none: it is closed"
+            }
         );
     }
     out

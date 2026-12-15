@@ -5097,6 +5097,17 @@ fn render_import(report: &ImportReport, dir: &Path) -> String {
             report.lots
         );
     }
+    if report.contacts > 0 {
+        let _ = writeln!(out, "{} contact(s) came across.", report.contacts);
+    }
+    if report.invoices > 0 {
+        let _ = writeln!(
+            out,
+            "{} invoice(s), bills and other business documents came across, with what is still \
+             open on each.",
+            report.invoices
+        );
+    }
     let _ = writeln!(
         out,
         "All {} accounts hold exactly the balances the file gives them.",
@@ -5151,9 +5162,39 @@ fn describe_note(code: &str) -> &str {
         "import.gains_differ" => {
             "sales whose gain GnuCash posted differs from the gain their lots give"
         }
-        "import.business" => "business records, not imported yet",
+        "import.business" => "business records of a kind Books does not know, not imported",
+        "import.orders" => "orders, not imported: Books has no orders",
+        "import.business_details" => "details of the business to look at",
+        "import.terms" => "sets of payment terms changed to what Books can keep",
+        "import.contacts" => "changes to contacts and jobs, to fit how Books keeps them",
+        "import.tax_tables_changed" => {
+            "earlier versions of tax tables that have since changed; documents keep the tax they were charged"
+        }
+        "import.tax_fixed_amounts" => {
+            "taxes kept for past documents only: Books cannot charge a fixed amount, or take a percentage off, on new ones"
+        }
+        "import.invoices_left_out" => {
+            "documents or lines not imported: the file does not say whose they are"
+        }
+        "import.invoices_unposted" => {
+            "posted documents brought across as drafts; the accounts hold what was posted"
+        }
+        "import.invoice_totals_differ" => {
+            "documents whose lines do not add up to the total posted, which is kept"
+        }
+        "import.invoice_tax" => {
+            "documents whose tax Books would work out differently; posted ones keep GnuCash's figures"
+        }
+        "import.allocation_capped" => {
+            "settlements that could not be made in full; what is left stays open"
+        }
+        "import.business_repairs" => "faults that GnuCash's own Check & Repair would mend",
+        "import.lots_differ" => "items with more or less still open than in GnuCash",
         "import.other" => "other records, not imported",
         "import.voided" => "voided transactions, kept with zero amounts as GnuCash keeps them",
+        "import.closing" => {
+            "closing entries, kept and left out of income statements, as GnuCash does"
+        }
         "import.imbalance" => "transactions that did not balance, balanced into Imbalance accounts",
         "import.quantity_aligned" => "quantities set to their value, as GnuCash does on loading",
         "import.renamed_account" => "accounts renamed, for a `:` or a name shared with a sibling",

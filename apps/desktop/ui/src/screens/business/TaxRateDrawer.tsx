@@ -17,6 +17,8 @@ export interface RateDraft {
   id?: string;
   rate: TaxRateInput;
   deletable?: boolean;
+  /** Whether it is a fixed amount from GnuCash, which has no rate to give. */
+  fixed?: boolean;
 }
 
 export const BLANK_RATE: TaxRateInput = {
@@ -154,74 +156,80 @@ function RateForm(props: {
           kinds={["asset", "liability"]}
           example="Assets:Input VAT"
         />
-        <section aria-labelledby={`${formId}-values`}>
-          <h3 id={`${formId}-values`}>{t("taxRate.values")}</h3>
-          <table className="table">
-            <caption className="sr-only">{t("taxRate.values.caption")}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t("taxRate.values.from")}</th>
-                <th scope="col" className="num">
-                  {t("taxRate.values.rate")}
-                </th>
-                <th scope="col">{t("taxRate.values.source")}</th>
-                <th scope="col">
-                  <span className="sr-only">{t("contacts.column.actions")}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rate.values.map((value, index) => (
-                <tr key={value.id ?? `new-${index}`}>
-                  <td>
-                    <input
-                      type="date"
-                      aria-label={t("taxRate.values.from")}
-                      value={value.from}
-                      onChange={(event) => changeValue(index, { from: event.target.value })}
-                    />
-                  </td>
-                  <td className="num">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      className="num"
-                      aria-label={t("taxRate.values.rate")}
-                      value={value.rate}
-                      onChange={(event) => changeValue(index, { rate: event.target.value })}
-                    />
-                  </td>
-                  <td className="tax-rate-source">{value.source || t("taxRate.values.typed")}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn btn-icon"
-                      aria-label={t("taxRate.values.remove", {
-                        date: value.from ? formatDate(value.from, locale) : "",
-                      })}
-                      title={t("taxRate.values.remove", {
-                        date: value.from ? formatDate(value.from, locale) : "",
-                      })}
-                      onClick={() =>
-                        change({ values: rate.values.filter((_, at) => at !== index) })
-                      }
-                    >
-                      <Icon name="close" />
-                    </button>
-                  </td>
+        {props.draft.fixed ? (
+          <p>{t("taxRate.fixed")}</p>
+        ) : (
+          <section aria-labelledby={`${formId}-values`}>
+            <h3 id={`${formId}-values`}>{t("taxRate.values")}</h3>
+            <table className="table">
+              <caption className="sr-only">{t("taxRate.values.caption")}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t("taxRate.values.from")}</th>
+                  <th scope="col" className="num">
+                    {t("taxRate.values.rate")}
+                  </th>
+                  <th scope="col">{t("taxRate.values.source")}</th>
+                  <th scope="col">
+                    <span className="sr-only">{t("contacts.column.actions")}</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => change({ values: [...rate.values, { from: "", rate: "", source: "" }] })}
-          >
-            <Icon name="plus" />
-            {t("taxRate.values.add")}
-          </button>
-        </section>
+              </thead>
+              <tbody>
+                {rate.values.map((value, index) => (
+                  <tr key={value.id ?? `new-${index}`}>
+                    <td>
+                      <input
+                        type="date"
+                        aria-label={t("taxRate.values.from")}
+                        value={value.from}
+                        onChange={(event) => changeValue(index, { from: event.target.value })}
+                      />
+                    </td>
+                    <td className="num">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        className="num"
+                        aria-label={t("taxRate.values.rate")}
+                        value={value.rate}
+                        onChange={(event) => changeValue(index, { rate: event.target.value })}
+                      />
+                    </td>
+                    <td className="tax-rate-source">{value.source || t("taxRate.values.typed")}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        aria-label={t("taxRate.values.remove", {
+                          date: value.from ? formatDate(value.from, locale) : "",
+                        })}
+                        title={t("taxRate.values.remove", {
+                          date: value.from ? formatDate(value.from, locale) : "",
+                        })}
+                        onClick={() =>
+                          change({ values: rate.values.filter((_, at) => at !== index) })
+                        }
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                change({ values: [...rate.values, { from: "", rate: "", source: "" }] })
+              }
+            >
+              <Icon name="plus" />
+              {t("taxRate.values.add")}
+            </button>
+          </section>
+        )}
         <label className="check">
           <input
             type="checkbox"

@@ -12,6 +12,7 @@ use books_store::{
 
 use crate::api::{ImportNote, ImportReport};
 use crate::app::{App, commands, remove_half_made_book};
+use crate::business::{series_rows, write_documents, write_records};
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
 
@@ -63,6 +64,8 @@ impl App {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let book_id = BookId::from_uuid(self.environment.new_uuid());
+        let business = &plan.business;
+        let series = series_rows(business, || self.environment.new_uuid());
         let new = self.change(commands::BOOK_IMPORT, &source);
         let created_at = new.stamp.at;
         self.store.write(&new, |writer| {
@@ -83,12 +86,14 @@ impl App {
                     source: price.source,
                 })?;
             }
+            write_records(writer, business, &series)?;
             let closing: HashSet<TransactionId> = plan.closing.iter().copied().collect();
             for (transaction, entered_at) in &plan.transactions {
                 writer.insert_transaction_marked(
                     transaction,
                     *entered_at,
                     closing.contains(&transaction.id),
+                    business.parties.get(&transaction.id).copied(),
                 )?;
             }
             for mark in &plan.marks {
@@ -170,6 +175,7 @@ impl App {
                         .collect(),
                 })?;
             }
+            write_documents(writer, business)?;
             Ok::<_, StoreError>(())
         })?;
 
@@ -199,20 +205,22 @@ impl App {
                 detail: note.detail.clone(),
             })
             .collect();
-        let differ = self.gains_that_differ()?;
-        if !differ.is_empty() {
-            notes.push(ImportNote {
-                code: "import.gains_differ".to_owned(),
-                count: count(differ.len() as u64),
-                detail: differ
-                    .iter()
-                    .take(3)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            });
-            notes.sort_by(|a, b| a.code.cmp(&b.code));
+        for (code, differ) in [
+            ("import.gains_differ", self.gains_that_differ()?),
+            (
+                "import.lots_differ",
+                self.open_amounts_that_differ(business)?,
+            ),
+        ] {
+            if !differ.is_empty() {
+                notes.push(ImportNote {
+                    code: code.to_owned(),
+                    count: count(differ.len() as u64),
+                    detail: differ[..differ.len().min(3)].join("; "),
+                });
+            }
         }
+        notes.sort_by(|a, b| a.code.cmp(&b.code));
         Ok(ImportReport {
             source,
             format: report.format.as_str().to_owned(),
@@ -224,6 +232,8 @@ impl App {
             budgets: count(report.budgets),
             prices: count(report.prices),
             lots: count(report.lots),
+            contacts: count(report.contacts),
+            invoices: count(report.invoices),
             balances_checked: count(accounts.len() as u64),
             notes,
         })

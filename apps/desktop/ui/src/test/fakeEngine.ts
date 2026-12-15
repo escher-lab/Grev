@@ -506,10 +506,13 @@ export const IMPORTED: ImportOutcome["report"] = {
   budgets: 0,
   prices: 12,
   lots: 3,
+  contacts: 6,
+  invoices: 10,
   balancesChecked: 9,
   notes: [
     { code: "import.gains_joined", count: 2, detail: "" },
     { code: "import.imbalance", count: 1, detail: "Gift" },
+    { code: "import.tax_fixed_amounts", count: 1, detail: "Recycling fees" },
   ],
 };
 
@@ -591,6 +594,8 @@ export function fakeEngine(
     /** Whether the bakery has a job, with a cost from Northmill waiting to be charged on, and an
      * issued quote. */
     jobs?: boolean;
+    /** Whether the business's records came from GnuCash, with what Books never makes itself. */
+    fromGnucash?: boolean;
     /** Holds each business document's file until it settles, as a real engine takes a moment
      * to make one. */
     fileWait?: Promise<void>;
@@ -616,6 +621,7 @@ export function fakeEngine(
     keepPicture: (file, mediaType) => documents.keepPicture(file, mediaType),
     bakeryTakes: options.bakeryTakes,
     jobs: options.jobs === true,
+    fromGnucash: options.fromGnucash === true,
   });
   if (options.receivable) {
     transactions = [

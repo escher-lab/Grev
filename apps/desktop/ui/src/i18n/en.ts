@@ -1395,6 +1395,10 @@ export const english = {
     "{count, plural, one {# budget} other {# budgets}} saved before GnuCash 3.8, with income and debts read as positive, as GnuCash then showed them",
   "import.lots":
     "{count, plural, one {# lot} other {# lots}} came across: each sale takes the shares it took in GnuCash.",
+  "import.contacts":
+    "{count, plural, one {# contact} other {# contacts}} came across, for the Business screen.",
+  "import.invoices":
+    "{count, plural, one {# invoice, bill or other business document} other {# invoices, bills and other business documents}} came across, with what is still open on {count, plural, one {it} other {each}}.",
   "import.note.lot_titles":
     "{count, plural, one {# lot title or note} other {# lot titles and notes}}, not brought across",
   "import.note.gains_joined":
@@ -1402,7 +1406,33 @@ export const english = {
   "import.note.gains_differ":
     "{count, plural, one {# sale} other {# sales}} whose gain GnuCash posted differs from the gain its lots give",
   "import.note.business":
-    "{count, plural, one {# business record} other {# business records}}, not brought across yet",
+    "{count, plural, one {# business record} other {# business records}} of a kind Books does not know, not brought across",
+  "import.note.orders":
+    "{count, plural, one {# order} other {# orders}}, not brought across: Books has no orders",
+  "import.note.business_details":
+    "{count, plural, one {# detail} other {# details}} of the business to look at",
+  "import.note.terms":
+    "{count, plural, one {# set of payment terms} other {# sets of payment terms}} changed to what Books can keep",
+  "import.note.contacts":
+    "{count, plural, one {# change} other {# changes}} to contacts and jobs, to fit how Books keeps them",
+  "import.note.tax_tables_changed":
+    "{count, plural, one {# earlier version of a tax table, which has} other {# earlier versions of tax tables, which have}} since changed; documents keep the tax they were charged",
+  "import.note.tax_fixed_amounts":
+    "{count, plural, one {# tax} other {# taxes}} kept for past documents only: Books cannot charge a fixed amount, or take a percentage off, on new ones",
+  "import.note.invoices_left_out":
+    "{count, plural, one {# document or line} other {# documents or lines}} not brought across: the file does not say whose {count, plural, one {it is} other {they are}}",
+  "import.note.invoices_unposted":
+    "{count, plural, one {# posted document} other {# posted documents}} brought across as {count, plural, one {a draft} other {drafts}}; the accounts hold what was posted",
+  "import.note.invoice_totals_differ":
+    "{count, plural, one {# document} other {# documents}} whose lines do not add up to the total posted, which is kept",
+  "import.note.invoice_tax":
+    "{count, plural, one {# document} other {# documents}} whose tax Books would work out differently; posted ones keep GnuCash’s figures",
+  "import.note.allocation_capped":
+    "{count, plural, one {# settlement} other {# settlements}} that could not be made in full; what is left stays open",
+  "import.note.business_repairs":
+    "{count, plural, one {# fault} other {# faults}} that GnuCash’s own Check & Repair would mend",
+  "import.note.lots_differ":
+    "{count, plural, one {# item} other {# items}} with more or less still open than in GnuCash",
   "import.note.other":
     "{count, plural, one {# other record} other {# other records}}, not brought across",
   "import.note.voided":
@@ -2204,6 +2234,10 @@ export const english = {
   "businessDetails.terms.none": "None: due on the day",
   "businessDetails.receivable": "Account for what customers owe",
   "businessDetails.payable": "Account for what is owed to suppliers",
+  "businessDetails.receivable.several":
+    "This book has several, as GnuCash allows. A new invoice goes to the one its customer’s last invoice went to, or else to {account}.",
+  "businessDetails.payable.several":
+    "This book has several, as GnuCash allows. A new bill goes to the one its supplier’s last bill went to, or else to {account}.",
   "businessDetails.discountAllowed": "Account for discounts customers take",
   "businessDetails.discountReceived": "Account for discounts taken from suppliers",
   "businessDetails.writeOff": "Account for small differences written off",
@@ -2242,6 +2276,7 @@ export const english = {
   "tax.rates.column.usedBy": "Used by",
   "tax.rates.column.actions": "Actions",
   "tax.noRate": "No rate yet",
+  "tax.fixed": "Past documents only",
   "tax.noAccount": "Not chosen",
   "tax.nothing": "Nothing",
   "tax.percent": "{rate}%",
@@ -2290,6 +2325,8 @@ export const english = {
   "taxCode.rates.remove": "Take {code} out",
   "taxCode.rates.up": "Move {code} up",
   "taxCode.rates.down": "Move {code} down",
+  "taxCode.fixed":
+    "{count, plural, one {{rates} is a fixed amount from GnuCash, or a percentage taken off. While this code adds it up, only past documents can be taxed under it.} other {{rates} are fixed amounts from GnuCash, or percentages taken off. While this code adds them up, only past documents can be taxed under it.}}",
   "taxCode.notes": "What an invoice under it must say",
   "taxCode.notes.en": "In English",
   "taxCode.notes.de": "In German",
@@ -2313,6 +2350,8 @@ export const english = {
   "taxRate.values.typed": "Typed",
   "taxRate.values.add": "Add a value",
   "taxRate.values.remove": "Take out the value from {date}",
+  "taxRate.fixed":
+    "From GnuCash: a fixed amount, or a percentage taken off, so it has no rate to give. It is kept for the documents that charged it.",
   "taxRate.active": "Can be added to codes",
   "taxRate.confirm.title": "Delete the rate {code}?",
   "taxRate.confirm.body": "No code adds this rate up. Undo brings it back.",
@@ -2401,6 +2440,7 @@ export const english = {
   "businessSettings.series.column.next": "Next number",
   "businessSettings.series.column.status": "Status",
   "businessSettings.series.column.actions": "Actions",
+  "businessSettings.series.noNext": "No more",
   "businessSettings.series.active": "In use",
   "businessSettings.series.closed": "Closed",
   "businessSettings.series.edit": "Change {name}",
@@ -3122,6 +3162,8 @@ export const english = {
   "error.business.account_kind":
     "{role, select, receivable {What customers owe must be kept in an asset account, and {account} is not one.} payable {What is owed to suppliers must be kept in a liability account, and {account} is not one.} discount_allowed {Discounts customers take must be kept in an expense account, and {account} is not one.} discount_received {Discounts taken from suppliers must be kept in an income account, and {account} is not one.} other {Differences written off must be kept in an income or expense account, and {account} is not one.}}",
   "error.business.account_currency": "{account} is not in the book’s own currency.",
+  "error.business.account_in_use":
+    "{account} already holds {role, select, receivable {what customers owe} other {what is owed to suppliers}}, so another account cannot take its place. It can be renamed instead.",
   "error.business.language": "Documents can be written in English or German, not “{language}”.",
   "error.contact.name_required": "A contact needs a name.",
   "error.contact.role_required":
@@ -3164,6 +3206,8 @@ export const english = {
   "error.business.not_set_up":
     "Set up the business first: its name, and the accounts for what is owed.",
   "error.invoice.not_found": "“{reference}” is not a document in this book.",
+  "error.invoice.ambiguous":
+    "More than one document is numbered {reference}: {documents}. Say which, such as “{example}”.",
   "error.invoice.not_draft":
     "{number} has been issued or entered, so it can no longer be changed. A credit corrects it.",
   "error.invoice.numbered":
@@ -3232,6 +3276,8 @@ export const english = {
     "{title} is not a picture a document can show. Use a PNG, JPEG, GIF or WebP file.",
   "error.tax.no_rate":
     "Tax code {code} has no rate on {date}. Give its rates a value from that day.",
+  "error.tax.fixed_amount":
+    "Tax code {code} charges a fixed amount, or takes a percentage off, as GnuCash’s tax tables can. Books cannot work that out on a new document: choose another code for the line, and add the amount as a line of its own.",
   "error.tax.account_required":
     "Tax rate {code} has no account for the tax on {side, select, sales {sales} other {purchases}}. Choose one in the rate.",
   "error.bill.allocated":
@@ -3405,6 +3451,8 @@ export const english = {
   "invoice.totals.stale": "These figures are as the draft was last saved.",
   "invoice.net": "Net",
   "invoice.taxPart": "{rate} {percent}% on {base}",
+  "invoice.taxFixed":
+    "{draft, select, true {{rate}, which is not worked out on new documents} other {{rate}, as GnuCash posted it}}",
   "invoice.rounding": "Rounding",
   "invoice.total": "Total",
   "invoice.open": "Still open",
@@ -3484,6 +3532,8 @@ export const english = {
   "invoice.line.job": "Job",
   "invoice.line.job.none": "No job",
   "invoice.line.ownJob": "For job",
+  "invoice.line.period":
+    "{dates, select, day {For {from}} both {For {from} to {to}} from {From {from}} other {Until {to}}}",
   "invoice.line.chargeTo": "Charge on to",
   "invoice.line.chargeTo.none": "Not charged on",
   "invoice.line.chargesCost": "Cost from {supplier} on",

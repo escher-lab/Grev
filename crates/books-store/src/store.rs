@@ -1,6 +1,6 @@
 //! Opening a book and writing to it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -82,6 +82,7 @@ impl Store {
         conn.pragma_update(None, "application_id", APPLICATION_ID)?;
         configure(&conn, true)?;
         schema::migrate(&mut conn)?;
+        set_aside_in_memory(&conn)?;
         Ok(Self {
             conn,
             dir: Some(dir.to_owned()),
@@ -108,6 +109,7 @@ impl Store {
         }
         configure(&conn, true)?;
         schema::migrate(&mut conn)?;
+        set_aside_in_memory(&conn)?;
         Ok(Self {
             conn,
             dir: Some(dir.to_owned()),
@@ -295,6 +297,20 @@ fn configure(conn: &Connection, on_disk: bool) -> Result<(), StoreError> {
         // and over. 64 MB keeps the busy part of even a large book at hand.
         conn.pragma_update(None, "cache_size", -64 * 1024)?;
     }
+    Ok(())
+}
+
+/// Has SQLite keep what it sets aside while it works in memory, not in temporary files.
+///
+/// Every row written first sets aside the pages it alters, so that it alone can be taken back.
+/// SQLite holds those in memory until a row's come to 64 KB, and from then on writes every one
+/// to a temporary file until the change is over. In an import that was more than half the
+/// time. They are never more than one statement's, so there is room for them.
+///
+/// This waits until any upgrade is over, since compacting a book builds the whole of it again
+/// as a temporary file, and a book can be too big to hold.
+fn set_aside_in_memory(conn: &Connection) -> Result<(), StoreError> {
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(())
 }
 
@@ -493,7 +509,8 @@ fn check_allocations(conn: &Connection, set: i64) -> Result<(), StoreError> {
     );
     let mut statement = conn.prepare(&written)?;
     let mut rows = statement.query([set])?;
-    let mut involved: Vec<(String, String)> = Vec::new();
+    // In order, so that the first item found to have too much is always the same one.
+    let mut involved: BTreeSet<(String, String)> = BTreeSet::new();
     while let Some(row) = rows.next()? {
         let allocation: String = row.get(0)?;
         let party: String = row.get(1)?;
@@ -517,11 +534,8 @@ fn check_allocations(conn: &Connection, set: i64) -> Result<(), StoreError> {
         {
             return Err(StoreError::AllocationMismatch { allocation });
         }
-        for txn in [debit, credit] {
-            if !involved.contains(&(txn.clone(), account.clone())) {
-                involved.push((txn, account.clone()));
-            }
-        }
+        involved.insert((debit, account.clone()));
+        involved.insert((credit, account));
     }
     for (txn, account) in &involved {
         let (held, allocated): (i64, i64) = conn
@@ -696,17 +710,7 @@ impl Writer<'_> {
         transaction: &Transaction,
         entered_at: Timestamp,
     ) -> Result<(), StoreError> {
-        self.insert_transaction_marked(transaction, entered_at, false)
-    }
-
-    /// Writes a transaction, marked as a closing entry or not.
-    pub fn insert_transaction_marked(
-        &self,
-        transaction: &Transaction,
-        entered_at: Timestamp,
-        closing: bool,
-    ) -> Result<(), StoreError> {
-        self.insert_txn(transaction, entered_at, closing, None)
+        self.insert_transaction_marked(transaction, entered_at, false, None)
     }
 
     /// Writes a transaction with the contact it is with, as a business document posts one.
@@ -716,10 +720,12 @@ impl Writer<'_> {
         entered_at: Timestamp,
         party: PartyId,
     ) -> Result<(), StoreError> {
-        self.insert_txn(transaction, entered_at, false, Some(party))
+        self.insert_transaction_marked(transaction, entered_at, false, Some(party))
     }
 
-    fn insert_txn(
+    /// Writes a transaction, marked as a closing entry or not, with the contact it is with, if
+    /// it is with one.
+    pub fn insert_transaction_marked(
         &self,
         transaction: &Transaction,
         entered_at: Timestamp,
@@ -932,5 +938,26 @@ impl Writer<'_> {
     /// one copy of a book will be brought up to date from another's history.
     pub fn apply(&self, change: &ChangeRecord, direction: Direction) -> Result<(), StoreError> {
         changes::apply(self.conn, change, direction)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_book_sets_pages_aside_in_memory_whether_made_or_opened() {
+        // Without this, nothing fails: a large write only takes more than twice as long.
+        const IN_MEMORY: i64 = 2;
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("book");
+        for store in [Store::create, Store::open] {
+            let store = store(&dir).unwrap();
+            let kept: i64 = store
+                .conn
+                .pragma_query_value(None, "temp_store", |row| row.get(0))
+                .unwrap();
+            assert_eq!(kept, IN_MEMORY);
+        }
     }
 }

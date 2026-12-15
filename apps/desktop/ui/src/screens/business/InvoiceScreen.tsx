@@ -186,6 +186,9 @@ interface LineDraft {
   chargeTo: string;
   /** For an invoice's line, the cost it charges on, by its line's id. */
   charges?: string;
+  /** The days it was for, as `YYYY-MM-DD`: shown under it, and kept as they are. */
+  periodFrom?: string;
+  periodTo?: string;
 }
 
 const BLANK_LINE: LineDraft = {
@@ -251,6 +254,8 @@ function draftOf(line: InvoicePageLine, scale: number, locale: string): LineDraf
     job: line.job?.id ?? "",
     chargeTo: line.chargeTo?.id ?? "",
     ...(line.charges ? { charges: line.charges.line } : {}),
+    ...(line.periodFrom ? { periodFrom: line.periodFrom } : {}),
+    ...(line.periodTo ? { periodTo: line.periodTo } : {}),
   };
 }
 
@@ -353,7 +358,7 @@ function DraftDocument(props: {
     (account) => accountKinds.includes(account.kind) && !account.placeholder,
   );
   const offeredCodes = (codes.data?.codes ?? []).filter(
-    (code) => code.code.active && (sales ? code.code.sales : code.code.purchases),
+    (code) => code.code.active && !code.fixed && (sales ? code.code.sales : code.code.purchases),
   );
   // The contact's jobs, open ones and the one the draft names; a closed one says so.
   const documentJobs = (contactJobs.data?.jobs ?? []).filter(
@@ -431,6 +436,8 @@ function DraftDocument(props: {
         job: line.job,
         chargeTo: line.chargeTo,
         ...(line.charges ? { charges: line.charges } : {}),
+        ...(line.periodFrom ? { periodFrom: line.periodFrom } : {}),
+        ...(line.periodTo ? { periodTo: line.periodTo } : {}),
       });
     }
     return result;
@@ -1182,9 +1189,9 @@ function TemplateFacts(props: { schedule: ScheduleView; issues: boolean }) {
 }
 
 /**
- * What a line says beyond its figures: the cost it charges on, who a bill's line is charged on
- * to and by which invoice, and its own job where that is not the document's. A draft's own
- * fields already show the last two for a bill.
+ * What a line says beyond its figures: the days it was for, the cost it charges on, who a
+ * bill's line is charged on to and by which invoice, and its own job where that is not the
+ * document's. A draft's own fields already show the last two for a bill.
  */
 function LineNotes(props: {
   line: InvoicePageLine;
@@ -1195,6 +1202,19 @@ function LineNotes(props: {
   const t = useT();
   const { line } = props;
   const notes: ReactNode[] = [];
+  if (line.periodFrom || line.periodTo) {
+    const locale = readerLocale();
+    const [from, to] = [line.periodFrom ?? "", line.periodTo ?? ""];
+    notes.push(
+      <span key="period" className="invoice-kind">
+        {t("invoice.line.period", {
+          dates: from === to ? "day" : from && to ? "both" : from ? "from" : "to",
+          from: from && formatDate(from, locale),
+          to: to && formatDate(to, locale),
+        })}
+      </span>,
+    );
+  }
   if (line.charges) {
     notes.push(
       <span key="charges" className="invoice-kind">
@@ -1280,11 +1300,16 @@ function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: a document's tax parts keep their order.
             <tr key={index}>
               <th scope="row">
-                {t("invoice.taxPart", {
-                  rate: tax.rateCode,
-                  percent: tax.rate,
-                  base: formatDecimal(tax.base, locale).text,
-                })}
+                {tax.rate === ""
+                  ? t("invoice.taxFixed", {
+                      rate: tax.rateCode,
+                      draft: String(view.state === "draft"),
+                    })
+                  : t("invoice.taxPart", {
+                      rate: tax.rateCode,
+                      percent: tax.rate,
+                      base: formatDecimal(tax.base, locale).text,
+                    })}
               </th>
               <td className="num">
                 <Figure amount={tax.amount} commodity={currency} />
@@ -1648,6 +1673,12 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
                 {t("invoice.posted.link", { account: view.account.path })}
               </Link>
             </dd>
+          </>
+        )}
+        {view.memo !== "" && (
+          <>
+            <dt>{t("invoice.memo")}</dt>
+            <dd className="invoice-memo">{view.memo}</dd>
           </>
         )}
         {view.sends.map((sent) => (

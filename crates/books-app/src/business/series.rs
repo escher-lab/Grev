@@ -123,7 +123,9 @@ impl App {
             let Some(kind) = SeriesKind::from_code(&row.kind) else {
                 continue;
             };
-            let next = if kind.numbers_contacts() && row.active {
+            let next = if !row.active {
+                String::new()
+            } else if kind.numbers_contacts() {
                 self.next_party_number(kind.code(), year, &[])?
                     .unwrap_or_default()
             } else {

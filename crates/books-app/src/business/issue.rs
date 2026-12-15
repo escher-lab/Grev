@@ -10,8 +10,8 @@
 use books_business::{Pattern, share_out};
 use books_domain::{
     AccountId, AllocationId, Amount, CommodityId, Date, InvoiceId, InvoiceLineId, InvoiceSentId,
-    InvoiceSnapshotId, InvoiceTaxId, Price, ReconcileState, Rounding, SeriesId, Split, SplitId,
-    Transaction, TransactionId,
+    InvoiceSnapshotId, InvoiceTaxId, Price, Rate, ReconcileState, Rounding, SeriesId, Split,
+    SplitId, Transaction, TransactionId,
 };
 use books_store::{
     AllocationRow, BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
@@ -47,6 +47,19 @@ pub(crate) struct IssuePlan {
     pub(crate) rate: Option<Price>,
     /// The link to the document a bill was entered from.
     pub(crate) link: Option<books_domain::DocumentLinkId>,
+}
+
+/// What issuing a document is told beyond the document and its lines.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Told<'a> {
+    /// The rate typed, where it posts to an account in another currency.
+    pub(crate) rate: Option<&'a str>,
+    /// Its contact, where they are made in the same change set and not yet written.
+    pub(crate) party: Option<&'a PartyRow>,
+    /// The numbers other documents take in the same change set.
+    pub(crate) taken: &'a [Taken],
+    /// The invoice it credits the whole of, to be taxed as that was.
+    pub(crate) whole_of: Option<&'a InvoiceRow>,
 }
 
 /// A number given in a change set not yet written, so that the next one given in it follows.
@@ -219,6 +232,49 @@ fn post(postings: &mut Vec<Posting>, account: AccountId, value: i128, memo: &str
     }
 }
 
+/// Puts the tax kept when a document was issued in place of what its lines would be taxed now.
+/// Where its codes no longer have all the rates it was taxed at, the figures stay as they are
+/// worked out.
+fn tax_as_kept(
+    worked: &mut Worked,
+    issued: &InvoiceRow,
+    kept: &[InvoiceTaxRow],
+) -> Result<(), AppError> {
+    let place_of = |row: &InvoiceTaxRow| {
+        let code = (worked.taxed.codes.iter()).position(|code| code.id == row.tax_code)?;
+        let part =
+            (worked.taxed.parts[code].iter()).position(|(rate, _)| rate.id == row.tax_rate)?;
+        Some((code, part))
+    };
+    let Some(places) = kept.iter().map(place_of).collect::<Option<Vec<_>>>() else {
+        return Ok(());
+    };
+    for part in (worked.figures.taxes.iter_mut()).chain(&mut worked.assessed) {
+        part.amount = 0;
+    }
+    for (row, (code, part)) in kept.iter().zip(places) {
+        // The tax the buyer works out is beside the document's own.
+        let parts = if worked.taxed.codes[code].self_assessed {
+            &mut worked.assessed
+        } else {
+            &mut worked.figures.taxes
+        };
+        if let Some(found) = parts
+            .iter_mut()
+            .find(|one| one.code == code && one.part == part)
+        {
+            found.rate = Rate::new(row.rate.0, row.rate.1)?;
+            found.base = row.base;
+            found.amount = row.amount;
+        }
+    }
+    worked.figures.tax = issued.tax;
+    worked.figures.rounding = issued.rounding;
+    worked.figures.total = issued.total;
+    worked.missing = None;
+    Ok(())
+}
+
 /// Writes what a plan says, in the order undo needs.
 pub(crate) fn write_issue(
     writer: &Writer<'_>,
@@ -251,20 +307,11 @@ impl App {
         typed_rate: Option<&str>,
         now: Timestamp,
     ) -> Result<IssuePlan, AppError> {
-        self.plan_issue_with(invoice, lines, typed_rate, now, None)
-    }
-
-    /// As [`App::plan_issue`], for a contact given rather than read: one made in the same
-    /// change set, not yet written.
-    pub(crate) fn plan_issue_with(
-        &self,
-        invoice: &InvoiceRow,
-        lines: &[InvoiceLineRow],
-        typed_rate: Option<&str>,
-        now: Timestamp,
-        given: Option<&PartyRow>,
-    ) -> Result<IssuePlan, AppError> {
-        self.plan_issue_taking(invoice, lines, typed_rate, now, given, &[])
+        let told = Told {
+            rate: typed_rate,
+            ..Told::default()
+        };
+        self.plan_issue_told(invoice, lines, now, &told)
     }
 
     /// What issuing anything needs first: the business set up, a line, and a contact with the
@@ -299,19 +346,22 @@ impl App {
     }
 
     /// A document's figures for issuing: every tax code with a rate on its tax point, and
-    /// offered on its side.
+    /// offered on its side. One that credits the whole of an invoice is taxed as that was, to
+    /// the cent: one from GnuCash may have been taxed by other rules, or a fixed amount.
     fn issue_figures(
         &self,
         invoice: &InvoiceRow,
         lines: &[InvoiceLineRow],
+        whole_of: Option<&InvoiceRow>,
     ) -> Result<Worked, AppError> {
         let kind = kind_of(invoice)?;
-        let worked = self.work_out_document(invoice, lines)?;
-        if let Some((code, date)) = worked.missing {
-            return Err(AppError::TaxNoRate {
-                code,
-                date: date.to_string(),
-            });
+        let mut worked = self.work_out_document(invoice, lines)?;
+        if let Some(credited) = whole_of {
+            let kept = self.store.read().invoice_taxes(credited.id)?;
+            tax_as_kept(&mut worked, credited, &kept)?;
+        }
+        if let Some(problem) = worked.missing {
+            return Err(problem);
         }
         for (place, code) in worked.line_codes.iter().enumerate() {
             let Some(code) = code else { continue };
@@ -375,16 +425,13 @@ impl App {
         })
     }
 
-    /// As [`App::plan_issue_with`], after other documents planned in the same change set have
-    /// taken numbers.
-    pub(crate) fn plan_issue_taking(
+    /// As [`App::plan_issue`], told more than the document says.
+    pub(crate) fn plan_issue_told(
         &self,
         invoice: &InvoiceRow,
         lines: &[InvoiceLineRow],
-        typed_rate: Option<&str>,
         now: Timestamp,
-        given: Option<&PartyRow>,
-        taken: &[Taken],
+        told: &Told<'_>,
     ) -> Result<IssuePlan, AppError> {
         let kind = kind_of(invoice)?;
         if !kind.posts() {
@@ -393,7 +440,7 @@ impl App {
                 kind: kind.code(),
             });
         }
-        let (business, party) = self.issue_basics(invoice, lines, given)?;
+        let (business, party) = self.issue_basics(invoice, lines, told.party)?;
         let read = self.store.read();
         let index = AccountIndex::load(read)?;
         let currency = index.commodity(invoice.currency)?.clone();
@@ -405,7 +452,7 @@ impl App {
                 });
             }
         }
-        let worked = self.issue_figures(invoice, lines)?;
+        let worked = self.issue_figures(invoice, lines, told.whole_of)?;
 
         // What it credits, and the account its total goes to: a credit's is what it credits'.
         let credited = match invoice.credits {
@@ -424,18 +471,7 @@ impl App {
         let role = kind.account_role();
         let owed = match credited.as_ref().and_then(|credited| credited.account) {
             Some(account) => account,
-            None => read
-                .accounts_with_role(role)?
-                .into_iter()
-                .find(|id| {
-                    index
-                        .get(*id)
-                        .is_some_and(|row| row.account.commodity == invoice.currency)
-                })
-                .ok_or_else(|| AppError::InvoiceAccount {
-                    role,
-                    currency: currency.code.clone(),
-                })?,
+            None => self.owed_account(&index, role, &currency, Some(invoice.party))?,
         };
 
         // For a contact who takes e-invoices, everything their format needs, before a number
@@ -447,23 +483,27 @@ impl App {
         }
 
         // Its number: kept, for a bill taken back to a draft and entered again; otherwise one
-        // more than the highest its series has given this year, or the series' first.
-        let (series, year, seq, number, dated_before) =
-            match (invoice.series, invoice.year, invoice.seq) {
-                (Some(series), Some(year), Some(seq)) => {
-                    (series, year, seq, invoice.number.clone(), None)
-                }
-                _ => {
-                    let numbered = self.next_number(kind.series(), invoice.date, taken)?;
-                    (
-                        numbered.series,
-                        numbered.year,
-                        numbered.seq,
-                        numbered.number,
-                        numbered.dated_before,
-                    )
-                }
-            };
+        // more than the highest its series has given this year, or the series' first. A number
+        // GnuCash gave has no place in its series' count, and keeps none.
+        let (series, year, seq, number, dated_before) = match invoice.series {
+            Some(series) if !invoice.number.is_empty() => (
+                series,
+                invoice.year,
+                invoice.seq,
+                invoice.number.clone(),
+                None,
+            ),
+            _ => {
+                let numbered = self.next_number(kind.series(), invoice.date, told.taken)?;
+                (
+                    numbered.series,
+                    Some(numbered.year),
+                    Some(numbered.seq),
+                    numbered.number,
+                    numbered.dated_before,
+                )
+            }
+        };
         let due = self.due_of(invoice)?;
 
         // The postings, in the document's currency, before any is converted.
@@ -639,7 +679,7 @@ impl App {
             [] => None,
             [other] => {
                 let other = index.commodity(*other)?.clone();
-                match typed_rate {
+                match told.rate {
                     Some(text) if !text.trim().is_empty() => {
                         Some(Price::parse_decimal(text.trim())?)
                     }
@@ -744,8 +784,8 @@ impl App {
             account: Some(owed),
             txn: Some(transaction.id),
             series: Some(series),
-            year: Some(year),
-            seq: Some(seq),
+            year,
+            seq,
             number,
             due_date: Some(due),
             net: figures.net,
@@ -899,7 +939,11 @@ impl App {
             repeat_issues: false,
             ..invoice.clone()
         };
-        let plan = self.plan_issue(&credit, &lines, None, now)?;
+        let told = Told {
+            whole_of: Some(&invoice),
+            ..Told::default()
+        };
+        let plan = self.plan_issue_told(&credit, &lines, now, &told)?;
         let cancelled = InvoiceRow {
             state: InvoiceState::Cancelled.code().to_owned(),
             ..invoice.clone()
@@ -1031,7 +1075,7 @@ impl App {
     ) -> Result<QuotePlan, AppError> {
         let kind = kind_of(invoice)?;
         let (business, party) = self.issue_basics(invoice, lines, None)?;
-        let worked = self.issue_figures(invoice, lines)?;
+        let worked = self.issue_figures(invoice, lines, None)?;
         let numbered = self.next_number(kind.series(), invoice.date, &[])?;
         let figures = &worked.figures;
         let mut taxes = Vec::with_capacity(figures.taxes.len() + worked.assessed.len());

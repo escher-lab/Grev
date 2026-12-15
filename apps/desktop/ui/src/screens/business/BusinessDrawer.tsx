@@ -5,7 +5,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
-import type { BusinessDetailsInput, BusinessView } from "../../engine";
+import type { AccountRef, BusinessDetailsInput, BusinessView } from "../../engine";
 import { type MessageId, useT } from "../../i18n";
 import { AddressFields } from "./AddressFields";
 import { LogoField } from "./Logo";
@@ -30,6 +30,30 @@ const DISCOUNT_ALLOWED = "Expenses:Discounts allowed";
 const DISCOUNT_RECEIVED = "Income:Discounts received";
 const WRITE_OFF = "Expenses:Written off";
 
+/** The accounts for what is owed that share a currency with the one new documents go to. */
+function several(accounts: readonly AccountRef[], usual: string): AccountRef[] {
+  const currency = accounts.find((account) => account.path === usual)?.commodity.code;
+  return accounts.filter((account) => account.commodity.code === currency);
+}
+
+/** Several accounts for what is owed, as a book from GnuCash can have: none is to be chosen. */
+function SeveralAccounts(props: { label: string; accounts: AccountRef[]; hint: string }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <span id={id} className="field-label">
+        {props.label}
+      </span>
+      <ul className="several-accounts" aria-labelledby={id}>
+        {props.accounts.map((account) => (
+          <li key={account.id}>{account.path}</li>
+        ))}
+      </ul>
+      <span className="field-hint">{props.hint}</span>
+    </div>
+  );
+}
+
 function BusinessForm(props: {
   view: BusinessView;
   onClose: () => void;
@@ -43,8 +67,8 @@ function BusinessForm(props: {
   const [draft, setDraft] = useState<BusinessDetailsInput>({
     ...props.view.details,
     language: props.view.details.language || "en",
-    receivable: props.view.receivable[0]?.path ?? RECEIVABLE,
-    payable: props.view.payable[0]?.path ?? PAYABLE,
+    receivable: props.view.details.receivable || RECEIVABLE,
+    payable: props.view.details.payable || PAYABLE,
   });
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -238,20 +262,38 @@ function BusinessForm(props: {
         </div>
 
         <h3>{t("businessDetails.section.accounts")}</h3>
-        <AccountField
-          label={t("businessDetails.receivable")}
-          value={draft.receivable}
-          onChange={(receivable) => change({ receivable })}
-          kinds={["asset"]}
-          example={RECEIVABLE}
-        />
-        <AccountField
-          label={t("businessDetails.payable")}
-          value={draft.payable}
-          onChange={(payable) => change({ payable })}
-          kinds={["liability"]}
-          example={PAYABLE}
-        />
+        {several(props.view.receivable, props.view.details.receivable).length > 1 ? (
+          <SeveralAccounts
+            label={t("businessDetails.receivable")}
+            accounts={several(props.view.receivable, props.view.details.receivable)}
+            hint={t("businessDetails.receivable.several", {
+              account: props.view.details.receivable,
+            })}
+          />
+        ) : (
+          <AccountField
+            label={t("businessDetails.receivable")}
+            value={draft.receivable}
+            onChange={(receivable) => change({ receivable })}
+            kinds={["asset"]}
+            example={RECEIVABLE}
+          />
+        )}
+        {several(props.view.payable, props.view.details.payable).length > 1 ? (
+          <SeveralAccounts
+            label={t("businessDetails.payable")}
+            accounts={several(props.view.payable, props.view.details.payable)}
+            hint={t("businessDetails.payable.several", { account: props.view.details.payable })}
+          />
+        ) : (
+          <AccountField
+            label={t("businessDetails.payable")}
+            value={draft.payable}
+            onChange={(payable) => change({ payable })}
+            kinds={["liability"]}
+            example={PAYABLE}
+          />
+        )}
         <AccountField
           label={t("businessDetails.discountAllowed")}
           value={draft.discountAllowed}

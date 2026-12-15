@@ -11,6 +11,11 @@ Beyond balances, it compares the prices and lots brought across with the counts 
 reading expects, and each account's realized gains, as Books works them out from the lots,
 with the gains GnuCash posted. A difference the import itself reported, as
 `import.gains_differ`, is shown as reported rather than counted as a fault.
+
+For business it compares how many contacts and documents came across, what each posted
+document came to and what is still open on it, and what is open with each contact, from
+`books open-items`. What is open may differ where the import said so, as
+`import.lots_differ`; that too is shown as reported.
 """
 
 import json
@@ -32,6 +37,58 @@ def run(command):
     return subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
 
 
+def compare_business(books, target, report, expected):
+    """How the business records compare: documents posted and alike, faults, and the
+    differences the import reported itself."""
+    problems = []
+    reported = []
+    for what, count in (("contacts", expected["contacts"]), ("invoices", len(expected["documents"]))):
+        if report.get(what, 0) != count:
+            problems.append(f"{count} {what} expected, {report.get(what, 0)} brought across")
+
+    # Every item in an account for what is owed, settled or not, the way GnuCash signs it.
+    answer = run([books, "--json", "open-items", target, "--settled"])
+    ours = {}
+    open_with = {}
+    for item in json.loads(answer.stdout)["items"]:
+        sign = SIGN[item["account"]["kind"]]
+        still_open = sign * Fraction(item["open"])
+        ours[(item["account"]["id"], item["transaction"])] = (
+            item["invoice"],
+            sign * Fraction(item["amount"]),
+            still_open,
+        )
+        whose = (item["account"]["id"], item["contact"])
+        open_with[whose] = open_with.get(whose, Fraction(0)) + still_open
+
+    said = any(note["code"] == "import.lots_differ" for note in report["notes"])
+    posted = [document for document in expected["documents"] if "transaction" in document]
+    agree = 0
+    for document in posted:
+        name = f"document {document['id']}"
+        key = (hyphenated(document["account"]), hyphenated(document["transaction"]))
+        invoice, total, still_open = ours.get(key, (None, Fraction(0), Fraction(0)))
+        if invoice != hyphenated(document["guid"]):
+            problems.append(f"{name} is not what its transaction posts")
+        elif total != Fraction(document["total"]):
+            problems.append(f"{name}: comes to {total}, GnuCash posted {Fraction(document['total'])}")
+        elif still_open != Fraction(document["open"]):
+            line = f"{name}: {still_open} open, {Fraction(document['open'])} in GnuCash"
+            (reported if said else problems).append(line)
+        else:
+            agree += 1
+    for owed in expected["owed"]:
+        whose = (hyphenated(owed["account"]), hyphenated(owed["contact"]))
+        still_open = open_with.get(whose, Fraction(0))
+        if still_open != Fraction(owed["open"]):
+            line = (
+                f"contact {owed['contact']}: {still_open} open, "
+                f"{Fraction(owed['open'])} in GnuCash"
+            )
+            (reported if said else problems).append(line)
+    return len(posted), agree, problems, reported
+
+
 def main(books, samples, work, oracle):
     os.makedirs(work, exist_ok=True)
     env_dir = os.path.join(work, "settings")
@@ -45,6 +102,9 @@ def main(books, samples, work, oracle):
         "gains": 0,
         "gains_matched": 0,
         "gains_reported": 0,
+        "documents": 0,
+        "documents_matched": 0,
+        "open_reported": 0,
     }
     for name in sorted(os.listdir(samples)):
         path = os.path.join(samples, name)
@@ -117,6 +177,21 @@ def main(books, samples, work, oracle):
                     problems.append(line)
             gains_line = f", gains agree in {agree}/{len(expected['gains'])}"
 
+        business_line = ""
+        business = expected["business"]
+        if business["contacts"] or business["documents"] or report.get("contacts", 0):
+            posted, agree, faults, reported_open = compare_business(books, target, report, business)
+            problems += faults
+            for line in reported_open:
+                print(f"    {line} (the import reported it)")
+            totals["documents"] += posted
+            totals["documents_matched"] += agree
+            totals["open_reported"] += len(reported_open)
+            business_line = (
+                f", {report.get('contacts', 0)} contacts, "
+                f"{agree}/{posted} posted documents agree"
+            )
+
         set_aside = len(expected["set_aside"])
         accounted = report["transactions"] + set_aside
         if accounted != expected["transactions"]:
@@ -135,7 +210,8 @@ def main(books, samples, work, oracle):
         print(
             f"{short:42} {status:7} {matched:4}/{len(expected['balances']):<4} accounts, "
             f"{report['transactions']:5} transactions, {set_aside} set aside, "
-            f"{report.get('prices', 0)} prices, {report.get('lots', 0)} lots{gains_line}"
+            f"{report.get('prices', 0)} prices, {report.get('lots', 0)} lots"
+            f"{gains_line}{business_line}"
             + (f"  [{notes}]" if notes else "")
         )
         for problem in problems[:5]:
@@ -149,6 +225,12 @@ def main(books, samples, work, oracle):
         print(
             f"Realized gains: {totals['gains_matched']} of {totals['gains']} accounts agree with "
             f"GnuCash's posted gains; {totals['gains_reported']} differ as the import reported"
+        )
+    if totals["documents"]:
+        print(
+            f"Business: {totals['documents_matched']} of {totals['documents']} posted documents "
+            f"come to what GnuCash posted, with as much still open; {totals['open_reported']} "
+            f"differences as the import reported"
         )
 
 

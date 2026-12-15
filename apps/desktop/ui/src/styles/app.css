@@ -2900,6 +2900,19 @@ a.ranked-row:hover .ranked-name {
   white-space: nowrap;
 }
 
+/* Accounts shown where a field would ask for one, under a label like a field's. */
+.field > .field-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+.several-accounts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Payment instructions keep the lines they were typed on. */
 .business-fact {
   white-space: pre-line;
@@ -3177,7 +3190,8 @@ a.ranked-row:hover .ranked-name {
 .invoice-facts {
   margin-block: var(--space-4);
 }
-.invoice-notes {
+.invoice-notes,
+.invoice-memo {
   max-inline-size: 60ch;
   white-space: pre-line;
 }

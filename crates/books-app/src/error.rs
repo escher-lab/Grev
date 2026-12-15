@@ -356,6 +356,12 @@ pub enum AppError {
         role: &'static str,
         account: String,
     },
+    #[error("`{account}` already holds what is owed, so no other account can take its place")]
+    BusinessAccountInUse {
+        /// `receivable` or `payable`.
+        role: &'static str,
+        account: String,
+    },
     #[error("installing a tax pack needs an account for the tax charged on sales")]
     TaxPackSalesAccount,
     #[error("documents can be written in English (en) or German (de), not `{language}`")]
@@ -419,6 +425,16 @@ pub enum AppError {
     BusinessNotSetUp,
     #[error("`{reference}` is not a document in this book")]
     InvoiceNotFound { reference: String },
+    #[error(
+        "more than one document is numbered {reference}: {documents}. Say which, such as `{example}`"
+    )]
+    InvoiceAmbiguous {
+        reference: String,
+        /// Each as its kind, its number and its contact.
+        documents: String,
+        /// How to ask for the first of them, such as `bill 000001`.
+        example: String,
+    },
     #[error("{number} has been issued or entered, so it can no longer be changed")]
     InvoiceNotDraft { number: String },
     #[error("{number} keeps its number, so it cannot be deleted; enter it again")]
@@ -469,6 +485,12 @@ pub enum AppError {
     },
     #[error("tax code `{code}` has no rate on {date}")]
     TaxNoRate { code: String, date: String },
+    #[error(
+        "tax code `{code}` charges a fixed amount or takes a percentage off, as GnuCash's tax \
+         tables can. Books keeps it for what it was charged on, and cannot work it out for \
+         anything new"
+    )]
+    TaxFixedAmount { code: String },
     #[error("tax rate `{code}` has no account for the tax on {side}")]
     TaxAccountRequired {
         code: String,
@@ -860,6 +882,7 @@ impl ErrorCode for AppError {
             AppError::Figures(_) => "invoice.too_large",
             AppError::BusinessNotSetUp => "business.not_set_up",
             AppError::InvoiceNotFound { .. } => "invoice.not_found",
+            AppError::InvoiceAmbiguous { .. } => "invoice.ambiguous",
             AppError::InvoiceNotDraft { .. } => "invoice.not_draft",
             AppError::InvoiceNumbered { .. } => "invoice.numbered",
             AppError::InvoiceNotIssued => "invoice.not_issued",
@@ -872,6 +895,7 @@ impl ErrorCode for AppError {
             AppError::InvoiceCreditExceeds { .. } => "invoice.credit_exceeds",
             AppError::InvoiceRate { .. } => "invoice.rate",
             AppError::TaxNoRate { .. } => "tax.no_rate",
+            AppError::TaxFixedAmount { .. } => "tax.fixed_amount",
             AppError::TaxAccountRequired { .. } => "tax.account_required",
             AppError::BillAllocated { .. } => "bill.allocated",
             AppError::BillCharged { .. } => "bill.charged",
@@ -907,6 +931,7 @@ impl ErrorCode for AppError {
             AppError::BusinessLanguage { .. } => "business.language",
             AppError::BusinessNameRequired => "business.name_required",
             AppError::BusinessAccountCurrency { .. } => "business.account_currency",
+            AppError::BusinessAccountInUse { .. } => "business.account_in_use",
             AppError::TaxPackSalesAccount => "tax.pack_sales_account",
             AppError::ContactNameRequired => "contact.name_required",
             AppError::ContactRoleRequired => "contact.role_required",
@@ -1147,7 +1172,8 @@ impl AppError {
                 vec![("role", (*role).to_owned()), ("account", account.clone())]
             }
             AppError::BusinessLanguage { language } => vec![("language", language.clone())],
-            AppError::BusinessAccountCurrency { role, account } => {
+            AppError::BusinessAccountCurrency { role, account }
+            | AppError::BusinessAccountInUse { role, account } => {
                 vec![("role", (*role).to_owned()), ("account", account.clone())]
             }
             AppError::ContactNumberTaken { role, number } => {
@@ -1172,6 +1198,16 @@ impl AppError {
             }
             AppError::TaxPackUnknown { pack } => vec![("pack", pack.clone())],
             AppError::InvoiceNotFound { reference } => vec![("reference", reference.clone())],
+            AppError::InvoiceAmbiguous {
+                reference,
+                documents,
+                example,
+            } => vec![
+                ("reference", reference.clone()),
+                ("documents", documents.clone()),
+                ("example", example.clone()),
+            ],
+            AppError::TaxFixedAmount { code } => vec![("code", code.clone())],
             AppError::InvoiceNotDraft { number }
             | AppError::InvoiceNumbered { number }
             | AppError::BillAllocated { number }

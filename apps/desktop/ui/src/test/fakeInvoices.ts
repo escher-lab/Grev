@@ -19,6 +19,7 @@ import type {
   InvoiceLineInput,
   InvoiceLink,
   InvoicePage,
+  InvoicePageTax,
   InvoiceSentView,
   InvoiceSide,
   InvoiceState,
@@ -83,6 +84,8 @@ interface Document {
   quote?: string | null;
   /** An early-payment discount its terms give: so many percent off, if paid by a day. */
   discount?: { percent: number; until: string };
+  /** The tax it charges, for one that came from GnuCash. */
+  taxes?: InvoicePageTax[];
 }
 
 /** A job for a customer or supplier. */
@@ -238,6 +241,9 @@ export function fakeInvoices(
     /** Whether the bakery has paid the November invoice, with 50.00 over left on account,
      * and Northmill has been paid part of its bill. */
     payments?: boolean;
+    /** Whether GnuCash's documents are here: an invoice taxed a fixed amount, and a draft whose
+     * line says which days it was for. */
+    fromGnucash?: boolean;
     /** What a contact takes their documents as; PDF where not said. */
     formatOf?: (contactId: string) => DocumentFormat;
   },
@@ -276,7 +282,7 @@ export function fakeInvoices(
       orderRef: "",
       buyerRef: "",
       notes: "",
-      memo: "",
+      memo: "Agreed by phone: ten hours at most.",
       pricesIncludeTax: false,
       credits: null,
       lines: [line("Design work", "10", "85")],
@@ -398,6 +404,58 @@ export function fakeInvoices(
       },
     );
   }
+  if (options.seeded && options.fromGnucash) {
+    const fee = (amount: string): InvoicePageTax => ({
+      code: "RECYCLING",
+      codeName: "Recycling",
+      rateCode: "RECYCLING-0.50",
+      rateName: "Recycling fees",
+      rate: "",
+      base: "40.00",
+      amount,
+    });
+    const common = {
+      kind: "invoice" as const,
+      contact: "contact-bakery",
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      sends: [],
+    };
+    seeds.push(
+      {
+        ...common,
+        id: "doc-gnucash",
+        state: "issued",
+        date: "2026-12-20",
+        dueDate: "2027-01-19",
+        number: "000012",
+        lines: [{ ...line("Boxes", "20", "2"), taxCode: "RECYCLING", periodFrom: "2026-12-18" }],
+        taxes: [fee("0.50")],
+      },
+      {
+        ...common,
+        id: "doc-gnucash-draft",
+        state: "draft",
+        date: "2027-01-08",
+        dueDate: null,
+        number: "",
+        lines: [
+          {
+            ...line("Deliveries", "20", "2"),
+            taxCode: "RECYCLING",
+            periodFrom: "2027-01-04",
+            periodTo: "2027-01-08",
+          },
+        ],
+        taxes: [fee("0.00")],
+      },
+    );
+  }
   const documents: Document[] = options.seeded ? seeds : [];
   const paying = options.seeded && options.payments === true;
   let payments: Payment[] = paying
@@ -472,8 +530,10 @@ export function fakeInvoices(
       kind: side === "sales" ? "asset" : "liability",
       commodity: usd,
     };
-  const totalOf = (document: Document) =>
-    document.lines.reduce((sum, one) => sum + amountOf(one), 0);
+  const netOf = (document: Document) => document.lines.reduce((sum, one) => sum + amountOf(one), 0);
+  const taxOf = (document: Document) =>
+    (document.taxes ?? []).reduce((sum, one) => sum + (cents(one.amount) ?? 0), 0);
+  const totalOf = (document: Document) => netOf(document) + taxOf(document);
   // A credit is never due, as the engine says.
   const isCredit = (kind: InvoiceKind) => kind === "credit_note" || kind === "supplier_credit";
 
@@ -789,9 +849,12 @@ export function fakeInvoices(
           unit: one.unit,
           discount: one.discount,
           account: null,
-          taxCode: null,
-          periodFrom: null,
-          periodTo: null,
+          taxCode:
+            one.taxCode === ""
+              ? null
+              : { id: `code-${one.taxCode}`, code: one.taxCode, name: one.taxCode },
+          periodFrom: one.periodFrom ?? null,
+          periodTo: one.periodTo ?? null,
           amount: text(amountOf(one)),
           net: text(amountOf(one)),
           card: one.card,
@@ -810,9 +873,9 @@ export function fakeInvoices(
               : null,
         };
       }),
-      taxes: [],
-      net: total,
-      tax: "0.00",
+      taxes: document.taxes ?? [],
+      net: text(netOf(document)),
+      tax: text(taxOf(document)),
       rounding: "0.00",
       total,
       open: document.state === "draft" ? "0.00" : text(openOf(document)),

@@ -149,11 +149,34 @@ fn an_xml_book_is_read_whole_except_for_templates() {
             den: 100
         })
     );
-    let left = &book.left_behind;
     // Read whole, for the plan to bring across where it can.
     assert_eq!((book.schedules.len(), book.templates.len()), (1, 1));
     assert_eq!((book.budgets.len(), book.lots.len()), (1, 1));
-    assert_eq!(left.business.get("Customer"), Some(&1));
+    assert_eq!(book.business.customers.len(), 1);
+    assert_eq!(book.left_behind, gnucash::LeftBehind::default());
+}
+
+#[test]
+fn a_business_record_of_a_kind_not_known_is_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("later.gnucash");
+    let text = std::fs::read_to_string(fixture()).unwrap().replace(
+        "</gnc:book>",
+        "<gnc:GncWarehouse version=\"2.0.0\"><a:b>c</a:b></gnc:GncWarehouse>\n</gnc:book>",
+    );
+    std::fs::write(&path, text).unwrap();
+
+    let plan = planned(&path);
+    let business = plan
+        .report
+        .notes
+        .iter()
+        .find(|note| note.code == "import.business")
+        .unwrap();
+    assert_eq!(
+        (business.count, business.detail.as_str()),
+        (1, "Warehouse 1")
+    );
 }
 
 #[test]
@@ -347,7 +370,7 @@ fn everything_adjusted_or_left_behind_is_in_the_report() {
         counts,
         [
             ("import.budgets", 1),
-            ("import.business", 1),
+            ("import.business_details", 1),
             ("import.commodity_renamed", 1),
             ("import.imbalance", 1),
             ("import.inexact_amount", 1),
@@ -361,13 +384,9 @@ fn everything_adjusted_or_left_behind_is_in_the_report() {
             ("import.voided", 1),
         ]
     );
-    let business = plan
-        .report
-        .notes
-        .iter()
-        .find(|note| note.code == "import.business")
-        .unwrap();
-    assert_eq!(business.detail, "Customer 1");
+    // It has a customer but no company name, so its business goes by the book's.
+    assert_eq!(plan.report.contacts, 1);
+    assert_eq!(plan.business.details.as_ref().unwrap().name, "household");
     let unknown = plan
         .report
         .notes

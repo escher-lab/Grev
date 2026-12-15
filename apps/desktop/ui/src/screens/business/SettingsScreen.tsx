@@ -283,7 +283,9 @@ function SeriesTable(props: {
                 <td>
                   <code>{one.series.pattern}</code>
                 </td>
-                <td>{one.next}</td>
+                <td>
+                  {one.next || <span className="muted">{t("businessSettings.series.noNext")}</span>}
+                </td>
                 <td>
                   <ActiveStatus
                     active={one.series.active}

@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, and payments are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, payments, and a GnuCash book's business records are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -50,7 +50,8 @@ XRechnung, which the official validators pass, and a supplier's e-invoice is ent
 line by line. Jobs gather a customer's documents and costs, with what each earned less what it
 cost, and a bill's cost can be charged on to the customer, at cost or with a markup. Quotes are
 issued, accepted or declined, and made into invoices, and an invoice can repeat, issued or left
-as a draft on each of its schedule's dates.
+as a draft on each of its schedule's dates. A GnuCash book's contacts, documents and payments come
+across as well, each document with the figures GnuCash posted and as much still open.
 
 ## How it is built
 
@@ -868,6 +869,24 @@ with a way to undo it; others wait on the Schedules screen, which lists repeatin
 the other schedules and opens each one's template. A template's lines are changed on its own
 page, and each invoice takes them as they are on its date.
 
+**From GnuCash.** Importing a GnuCash book brings its business with it: customers, vendors and
+employees as contacts under their own numbers, jobs, payment terms, the firm's details, tax tables
+as tax codes, and invoices, bills, expense vouchers and credit notes. A posted document comes
+across as issued, with the lines, tax and total GnuCash posted; any other is a draft. GnuCash cuts
+a payment into a piece for each lot it settles; Books leaves the payment whole and pairs it with
+what it settled, so each document is as open as it was. A payment sent back is paired with its
+reversal, which leaves its invoice open again. The numbers GnuCash gave are kept in closed series
+of their own, and new documents carry on from the highest.
+
+Some of what GnuCash allows is kept for the documents that used it, and offered for nothing new: a
+tax that is a fixed amount, or that takes a percentage off, and an earlier version of a tax table
+since changed. Where GnuCash took a discount alongside its tax or after it, or rounded a tax
+otherwise than Books would, the document keeps GnuCash's figures. The import's report lists these,
+and whatever had to change or could not be brought across: orders, which Books does not have, a
+number two contacts shared, and what GnuCash's own Check & Repair would mend. Each document's and
+payment's open amount is checked against the file's lots once written, and any that differ are
+listed.
+
 **Elsewhere.** A receivable or payable account's register says who each row is with and what is
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
@@ -904,7 +923,7 @@ same filter again about 1 ms; a save waits on the disk, so the odd one takes lon
 measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
 
 Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
-it in about 15 s. More than half of it is the change history. To see where the bytes go,
+it in about 6 s. More than half of it is the change history. To see where the bytes go,
 table by table and index by index:
 
 ```
@@ -932,6 +951,32 @@ Importing those 10,000 lines adds 12 MB to the book, and entering them 31 MB mor
 it the change history that lets each step be undone. Entering is about a tenth slower than
 before reports came (2.25 s), for the monthly total each new transaction adds to; budgets
 read those totals, and are quicker for them (3 to 4 ms a month and 13 ms a year before).
+
+Since milestone 6, what SQLite sets aside while it writes, so that one row can be taken back on
+its own, is kept in memory rather than in a temporary file, and large writes take less. Measured
+again in the same way: importing the statement takes 0.31 to 0.44 s, entering the ready lines
+1.4 to 1.5 s with the first answer, and reconciling them 0.50 to 0.53 s. `books sample` takes
+about 6 s, where just before the change it took 17 s, and once 54 s.
+
+### A business from GnuCash
+
+On an invented GnuCash book of 40,853 transactions over eight years: 20,000 everyday ones, and
+10,000 invoices to 300 customers, 2,000 bills and 303 credit notes, with their payments (the
+optimized build, timed from the command line, five times each):
+
+| What                                                        | Measured       |
+| ----------------------------------------------------------- | -------------- |
+| Importing it, from compressed XML (3.2 MB, 119 MB unpacked) | 6.7 to 6.8 s   |
+| Importing it from SQLite                                    | 6.3 to 6.5 s   |
+| The same transactions, without the business records         | 3.75 to 3.84 s |
+| The 20,000 everyday transactions alone                      | 1.41 to 1.43 s |
+
+So the business records take 3 s more than the transactions they post, and every document
+comes across as open as GnuCash left it. It takes as long with every invoice to one customer.
+The book takes 226 MB, against 119 MB without the business. Now and then an import took 30 to
+50 s instead, twice with this build and more often before the change above. No cause was found:
+nothing else was busy, and it would not happen again on purpose. `tools/perf/make_gnucash_book.py`
+writes these books.
 
 ### Documents
 
@@ -1145,12 +1190,13 @@ cargo run -p books-cli -- sample-statement ./big-book ./statement.ofx --lines 10
 ```
 
 `import` makes a new book from a GnuCash file and only reads the file. Every account's
-balance is checked against the file once written; anything adjusted or not brought across
-(business records, for now, and any schedules and budgets Books cannot yet repeat or plan by)
-is listed, and so is any gain GnuCash posted that differs from the one its lots give. Prices come across with the securities' exchanges and codes: what was typed
-in GnuCash's price editor as typed, everything else as GnuCash's. `sample-statement` writes a made-up statement for a
-sample book: some lines the book already has, some from shops it knows, some it has never
-seen.
+balance is checked against the file once written, and so is what its lots leave open on each
+business document and payment; anything adjusted or not brought across (a business's orders, and
+any schedules and budgets Books cannot yet repeat or plan by) is listed, and so is any gain
+GnuCash posted that differs from the one its lots give. Prices come across with the securities'
+exchanges and codes: what was typed in GnuCash's price editor as typed, everything else as
+GnuCash's. `sample-statement` writes a made-up statement for a sample book: some lines the book
+already has, some from shops it knows, some it has never seen.
 
 To run the interface in an ordinary browser, with the engine served on a local port:
 
@@ -1227,11 +1273,14 @@ seen, each with a file of what it says and the transaction it is for.
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
 independent reading of the same GnuCash files, and the prices and lots brought across with
 the counts that reading expects, and each account's realized gains, as Books works them out
-from the lots, with the gains GnuCash posted. On GnuCash's own example and test books, with
-this repository's made-up `investments.gnucash` beside them: 22 books, 865 transactions,
-every one of 497 balances identical, every count of prices and lots as expected, and realized
-gains agreeing in every account but the one where the made-up book posts a gain ten dollars
-short on purpose, which the import reports.
+from the lots, with the gains GnuCash posted. Of a business it compares how many contacts and
+documents came across, each posted document's total and what its lot leaves open on it, and what
+is open with each contact, with what `books open-items` gives. On GnuCash's own example and test
+books, with this repository's six made-up ones beside them: 27 books, 891 transactions, every
+one of 549 balances identical, every count of prices and lots as expected, all 11 posted
+documents agreeing to the cent, and realized gains agreeing in every account but the one where
+the made-up `investments.gnucash` posts a gain ten dollars short on purpose, which the import
+reports.
 
 `THIRD-PARTY-NOTICES.md` gives the licences of what Books ships that others made: PDFium and
 everything built into it, PaddleOCR's models and the typeface, in full, and the crates and

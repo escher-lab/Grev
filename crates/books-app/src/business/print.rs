@@ -24,7 +24,8 @@ use books_store::{
 };
 use serde::Deserialize;
 
-use super::invoices::{kind_of, money, state_of};
+use super::imported::FROM_GNUCASH;
+use super::invoices::{kind_of, money, state_of, was_fixed};
 use super::issue::SideSnapshot;
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
@@ -474,27 +475,33 @@ impl App {
         let lines = read.invoice_lines(invoice.id)?;
         let worked = self.work_out_document(invoice, &lines)?;
 
-        // Each code's rate on the document: the sum of its parts', as kept once issued.
+        // Each code's rate on the document: the sum of its parts', as kept once issued. A part
+        // that is a fixed amount has none, and neither has a code of nothing else.
         let mut code_rates: Vec<(books_domain::TaxCodeId, Rate)> = Vec::new();
+        let mut add_rate = |code, rate: Rate| -> Result<(), AppError> {
+            match code_rates.iter_mut().find(|(seen, _)| *seen == code) {
+                Some((_, sum)) => *sum = sum.plus(rate)?,
+                None => code_rates.push((code, rate)),
+            }
+            Ok(())
+        };
         if draft {
             for (code, parts) in worked.taxed.codes.iter().zip(&worked.taxed.parts) {
-                let mut rate = Rate::ZERO;
-                if !code.self_assessed {
-                    for (_, value) in parts {
-                        rate = rate.plus(value.unwrap_or(Rate::ZERO))?;
-                    }
+                for value in parts.iter().filter_map(|(_, value)| *value) {
+                    add_rate(
+                        code.id,
+                        if code.self_assessed {
+                            Rate::ZERO
+                        } else {
+                            value
+                        },
+                    )?;
                 }
-                code_rates.push((code.id, rate));
             }
         } else {
             for tax in read.invoice_taxes(invoice.id)? {
-                let rate = Rate::new(tax.rate.0, tax.rate.1)?;
-                match code_rates
-                    .iter_mut()
-                    .find(|(code, _)| *code == tax.tax_code)
-                {
-                    Some((_, sum)) => *sum = sum.plus(rate)?,
-                    None => code_rates.push((tax.tax_code, rate)),
+                if !was_fixed(&tax) {
+                    add_rate(tax.tax_code, Rate::new(tax.rate.0, tax.rate.1)?)?;
                 }
             }
         }
@@ -556,10 +563,14 @@ impl App {
             if let (Some(from), Some(to)) = (&line.period_from, &line.period_to)
                 && let (Ok(from), Ok(to)) = (from.parse::<Date>(), to.parse::<Date>())
             {
-                detail.push(fill(
-                    &pack.sentences.period,
-                    &[("from", &date(from)), ("to", &date(to))],
-                ));
+                detail.push(if from == to {
+                    date(from)
+                } else {
+                    fill(
+                        &pack.sentences.period,
+                        &[("from", &date(from)), ("to", &date(to))],
+                    )
+                });
             }
             if line.card {
                 detail.push(pack.words.card.clone());
@@ -606,47 +617,49 @@ impl App {
             value: pack.figure(net.abs(), scale),
             strong: false,
         }];
-        // Tax by rate: a VAT rate under its word, a sales tax under each authority's name,
-        // each with what it was charged on.
+        // Tax by rate: a VAT rate under its word, a sales tax under each authority's name, and
+        // one from GnuCash under its own, each with what it was charged on. A fixed amount was
+        // charged on nothing.
         let codes = read.tax_codes()?;
         let rates = read.tax_rates()?;
-        let mut by_rate: Vec<(String, i64, i64)> = Vec::new();
-        let mut add_tax = |label: String, base: i64, amount: i64| match by_rate
+        let mut by_rate: Vec<(String, Option<i64>, i64)> = Vec::new();
+        let mut add_tax = |label: String, base: Option<i64>, amount: i64| match by_rate
             .iter_mut()
             .find(|(seen, _, _)| *seen == label)
         {
             Some((_, sum_base, sum_amount)) => {
-                *sum_base += base;
+                *sum_base = sum_base.zip(base).map(|(sum, base)| sum + base);
                 *sum_amount += amount;
             }
             None => by_rate.push((label, base, amount)),
         };
-        let label_of =
-            |code: Option<&books_store::TaxCodeRow>, rate_name: &str, rate: Rate| -> String {
-                match code {
-                    Some(code) if !code.category.is_empty() => {
-                        format!("{} {}", pack.words.vat, pack.percent(rate))
-                    }
-                    _ if rate_name.is_empty() => {
-                        format!("{} {}", pack.words.sales_tax, pack.percent(rate))
-                    }
-                    _ => format!(
-                        "{}, {rate_name} {}",
-                        pack.words.sales_tax,
-                        pack.percent(rate)
-                    ),
-                }
+        let label_of = |code: Option<&books_store::TaxCodeRow>,
+                        row: Option<&books_store::TaxRateRow>,
+                        rate: Option<Rate>|
+         -> String {
+            let name = row.map_or("", |row| row.name.as_str());
+            let words = match code {
+                Some(code) if !code.category.is_empty() => pack.words.vat.clone(),
+                _ if name.is_empty() => pack.words.sales_tax.clone(),
+                // Named after its account in GnuCash, it says what tax it is.
+                _ if row.is_some_and(|row| row.pack == FROM_GNUCASH) => name.to_owned(),
+                _ => format!("{}, {name}", pack.words.sales_tax),
             };
+            match rate {
+                Some(rate) => format!("{words} {}", pack.percent(rate)),
+                None => words,
+            }
+        };
         if draft {
             for part in &worked.figures.taxes {
                 let code = &worked.taxed.codes[part.code];
-                if code.self_assessed {
+                let (rate_row, value) = &worked.taxed.parts[part.code][part.part];
+                if code.self_assessed || value.is_none() {
                     continue;
                 }
-                let (rate_row, _) = &worked.taxed.parts[part.code][part.part];
                 add_tax(
-                    label_of(Some(code), &rate_row.name, part.rate),
-                    part.base,
+                    label_of(Some(code), Some(rate_row), Some(part.rate)),
+                    Some(part.base),
                     part.amount,
                 );
             }
@@ -656,24 +669,28 @@ impl App {
                 if code.is_some_and(|code| code.self_assessed) {
                     continue;
                 }
-                let name = rates
-                    .iter()
-                    .find(|rate| rate.id == row.tax_rate)
-                    .map(|rate| rate.name.clone())
-                    .unwrap_or_default();
-                add_tax(
-                    label_of(code, &name, Rate::new(row.rate.0, row.rate.1)?),
-                    row.base,
-                    row.amount,
-                );
+                let rate = rates.iter().find(|rate| rate.id == row.tax_rate);
+                if was_fixed(&row) {
+                    add_tax(label_of(code, rate, None), None, row.amount);
+                } else {
+                    let value = Rate::new(row.rate.0, row.rate.1)?;
+                    add_tax(
+                        label_of(code, rate, Some(value)),
+                        Some(row.base),
+                        row.amount,
+                    );
+                }
             }
         }
         for (label, base, amount) in by_rate {
             totals.push(PrintedTotal {
-                label: fill(
-                    &pack.sentences.tax_on,
-                    &[("tax", &label), ("base", &pack.figure(base.abs(), scale))],
-                ),
+                label: match base {
+                    Some(base) => fill(
+                        &pack.sentences.tax_on,
+                        &[("tax", &label), ("base", &pack.figure(base.abs(), scale))],
+                    ),
+                    None => label,
+                },
                 value: pack.figure(amount.abs(), scale),
                 strong: false,
             });

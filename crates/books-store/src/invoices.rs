@@ -585,6 +585,33 @@ impl Queries<'_> {
             .transpose()
     }
 
+    /// How many documents are posted to each receivable or payable account, and the day of the
+    /// latest of those with the contact given.
+    pub fn documents_by_account(
+        &self,
+        party: Option<PartyId>,
+    ) -> Result<std::collections::HashMap<AccountId, (i64, Option<Date>)>, StoreError> {
+        let rows: Vec<(String, i64, Option<String>)> = self
+            .conn
+            .prepare_cached(
+                "SELECT account_id, COUNT(*), MAX(CASE WHEN party_id = ?1 THEN date END)
+                   FROM invoice WHERE account_id IS NOT NULL GROUP BY account_id",
+            )?
+            .query_map([text_of(party)], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        rows.iter()
+            .map(|(account, count, latest)| {
+                let latest = latest
+                    .as_deref()
+                    .map(|date| parse(date, "document date"))
+                    .transpose()?;
+                Ok((parse(account, "account id")?, (*count, latest)))
+            })
+            .collect()
+    }
+
     /// The documents carrying a number, as written, of any kind.
     pub fn invoices_numbered(&self, number: &str) -> Result<Vec<InvoiceRow>, StoreError> {
         let sql = format!(

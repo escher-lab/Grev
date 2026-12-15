@@ -149,6 +149,9 @@ export function fakeBusiness(
     bakeryTakes?: DocumentFormat;
     /** Whether the bakery has a job, a cost waiting to be charged on and an issued quote. */
     jobs?: boolean;
+    /** Whether its records came from GnuCash, with what Books never makes itself: two accounts
+     * for what customers owe, a tax that is a fixed amount, and a closed series. */
+    fromGnucash?: boolean;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -191,7 +194,10 @@ export function fakeBusiness(
     commodity: usd,
   });
   let receivable: AccountRef[] = setUp
-    ? [account("acc-receivable", "Assets:Accounts receivable", "asset")]
+    ? [
+        account("acc-receivable", "Assets:Accounts receivable", "asset"),
+        ...(options.fromGnucash ? [account("acc-debtors", "Assets:Trade debtors", "asset")] : []),
+      ]
     : [];
   let payable: AccountRef[] = setUp
     ? [account("acc-payable", "Liabilities:Accounts payable", "liability")]
@@ -239,6 +245,51 @@ export function fakeBusiness(
   let rates: { id: string; rate: TaxRateInput; pack: string }[] = [];
   let codes: { id: string; code: TaxCodeInput; pack: string }[] = [];
   let series: SeriesView[] = [];
+  if (options.fromGnucash) {
+    const rate = (code: string, name: string, values: TaxRateInput["values"]) => ({
+      id: `rate-${code.toLowerCase()}`,
+      pack: "gnucash",
+      rate: {
+        code,
+        name,
+        salesAccount: "Liabilities:Sales tax payable",
+        purchasesAccount: "",
+        active: true,
+        values,
+      },
+    });
+    rates = [
+      rate("SALES-TAX", "Sales tax", [
+        { id: "value-sales-tax", from: "2020-01-01", rate: "8.75", source: "GnuCash" },
+      ]),
+      rate("RECYCLING-0.50", "Recycling fees", []),
+    ];
+    const code = (name: string, rateIds: string[]) => ({
+      id: `code-${name.toLowerCase()}`,
+      pack: "gnucash",
+      code: {
+        code: name,
+        name,
+        sales: true,
+        purchases: true,
+        recoverable: false,
+        selfAssessed: false,
+        category: "" as const,
+        exemptionCode: "",
+        exemptionReason: "",
+        discountLowers: false,
+        notes: {},
+        active: true,
+        rates: rateIds,
+      },
+    });
+    codes = [
+      code("RECYCLING", ["rate-sales-tax", "rate-recycling-0.50"]),
+      code("SALES-TAX", ["rate-sales-tax"]),
+    ];
+  }
+  const isFixed = (one: { rate: TaxRateInput; pack: string }) =>
+    one.pack === "gnucash" && one.rate.values.length === 0;
 
   const makeSeries = () => {
     series = [
@@ -258,6 +309,20 @@ export function fakeBusiness(
       },
       next: next as string,
     }));
+    if (options.fromGnucash) {
+      series.push({
+        id: id("series"),
+        series: {
+          kind: "invoice",
+          name: "GnuCash invoices",
+          pattern: "{number:6}",
+          yearly: false,
+          first: 13,
+          active: false,
+        },
+        next: "",
+      });
+    }
   };
   if (setUp) {
     makeSeries();
@@ -319,6 +384,7 @@ export function fakeBusiness(
         : account(`acc-${one.rate.salesAccount}`, one.rate.salesAccount, "liability"),
     purchasesAccount: null,
     today: rateToday(one.rate),
+    fixed: isFixed(one),
     usedBy: codes.filter((code) => code.code.rates.includes(one.id)).map((code) => code.code.code),
   });
 
@@ -335,6 +401,7 @@ export function fakeBusiness(
       rate: values.some((value) => value === null)
         ? null
         : String(values.reduce((sum, value) => sum + Number(value), 0)),
+      fixed: parts.some(isFixed),
       inUse: contacts.some((contact) => contact.contact.taxCode === one.id),
     };
   };
@@ -350,7 +417,11 @@ export function fakeBusiness(
 
   const business = (): BusinessView => ({
     setUp,
-    details,
+    details: {
+      ...details,
+      receivable: receivable[0]?.path ?? "",
+      payable: payable[0]?.path ?? "",
+    },
     receivable,
     payable,
     customers: contacts.filter((one) => one.contact.customer).length,
@@ -393,6 +464,7 @@ export function fakeBusiness(
       seeded: setUp,
       payments: options.payments === true,
       jobs: options.jobs === true,
+      fromGnucash: options.fromGnucash === true,
       formatOf: (contactId) =>
         contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
     },
@@ -422,10 +494,13 @@ export function fakeBusiness(
             logo = options.keepPicture(logoFile, mediaType);
           }
           details = { ...input, logo, receivable: "", payable: "" };
-          if (command.receivable !== "") {
+          // An account that already holds what is owed changes nothing.
+          const has = (accounts: AccountRef[], path: string) =>
+            path === "" || accounts.some((one) => one.path === path);
+          if (!has(receivable, command.receivable)) {
             receivable = [account("acc-receivable", command.receivable, "asset")];
           }
-          if (command.payable !== "") {
+          if (!has(payable, command.payable)) {
             payable = [account("acc-payable", command.payable, "liability")];
           }
           if (!setUp) {

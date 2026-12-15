@@ -661,6 +661,10 @@ fn render_page(page: &InvoicePage) -> String {
     if let Some(credits) = &page.credits {
         let _ = writeln!(out, "Credits {}", credits.number);
     }
+    for (place, said) in page.memo.lines().enumerate() {
+        let head = if place == 0 { "Kept beside it: " } else { "  " };
+        let _ = writeln!(out, "{head}{said}");
+    }
     out.push('\n');
     let description = widest(page.lines.iter().map(|line| line.description.as_str())).max(4);
     let amount = widest(page.lines.iter().map(|line| line.amount.as_str())).max(6);

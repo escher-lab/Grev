@@ -1,0 +1,786 @@
+//! A GnuCash book with a business in it, brought across and then lived in: its documents, what
+//! is open, the numbers that follow, and what can be done with documents GnuCash made.
+//!
+//! The book is invented: `books-import/tests/fixtures/business.gnucash`, whose figures are
+//! GnuCash's own, as `tools/gnucash-crosscheck/make_business_fixture.py` works them out.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use books_app::api::{
+    BusinessView, Command, CommandResult, ContactsQuery, CostsQuery, ImportReport,
+    InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef,
+    InvoiceSide, InvoiceState, InvoicesQuery, JobsQuery, OpenItemsQuery, SeriesKind, TaxCodesQuery,
+    TemplateKind,
+};
+use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
+use books_domain::ErrorCode;
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const BAKERY: &str = "Harbor Lane Bakery";
+
+#[derive(Default)]
+struct TestEnvironment {
+    ticks: AtomicU64,
+}
+
+impl Environment for TestEnvironment {
+    fn now(&self) -> Timestamp {
+        let tick = self.ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        // 2027-01-15, give or take the ticks.
+        Timestamp::from_second(1_800_000_000 + tick as i64).unwrap()
+    }
+
+    fn new_uuid(&self) -> Uuid {
+        Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+}
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../books-import/tests/fixtures/business.gnucash")
+}
+
+fn import(file: &Path) -> (tempfile::TempDir, App, ImportReport) {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        device_id: "device-a".into(),
+        actor: "tester".into(),
+    };
+    let (app, report) = App::import_gnucash_with(
+        &dir.path().join("studio"),
+        file,
+        identity,
+        Box::<TestEnvironment>::default(),
+    )
+    .unwrap();
+    (dir, app, report)
+}
+
+fn imported() -> (tempfile::TempDir, App, ImportReport) {
+    import(&fixture())
+}
+
+/// Sends a command as the interface would write it.
+fn send(app: &mut App, command: Value) -> Result<CommandResult, AppError> {
+    let command: Command = serde_json::from_value(command).unwrap();
+    Ok(app.dispatch(command)?.result)
+}
+
+fn refused(result: Result<CommandResult, AppError>) -> String {
+    match result {
+        Ok(result) => panic!("expected a refusal, got {result:?}"),
+        Err(error) => error.code().to_owned(),
+    }
+}
+
+fn saved(result: Result<CommandResult, AppError>) -> String {
+    match result.unwrap() {
+        CommandResult::InvoiceSaved(saved) => saved.id,
+        other => panic!("expected a draft, got {other:?}"),
+    }
+}
+
+fn page(app: &App, reference: &str) -> InvoicePage {
+    app.invoice_view(&InvoiceRef {
+        id: reference.into(),
+    })
+    .unwrap()
+}
+
+/// What is open: who with, what it is, and how much.
+fn open_items(app: &App) -> Vec<(String, String, String)> {
+    let everyone = OpenItemsQuery {
+        contact: None,
+        side: None,
+        on: None,
+        settled: false,
+    };
+    app.open_items_view(&everyone)
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.contact_name, item.number, item.open))
+        .collect()
+}
+
+fn healthy(app: &App) {
+    let verify = app.verify_view().unwrap();
+    assert!(verify.healthy, "{:?}", verify.problems);
+}
+
+fn note<'a>(report: &'a ImportReport, code: &str) -> (u32, &'a str) {
+    report
+        .notes
+        .iter()
+        .find(|note| note.code == code)
+        .map_or((0, ""), |note| (note.count, note.detail.as_str()))
+}
+
+fn strings<const N: usize>(rows: [(&str, &str, &str); N]) -> Vec<(String, String, String)> {
+    rows.map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()))
+        .to_vec()
+}
+
+#[test]
+fn a_gnucash_business_comes_across_and_leaves_open_what_gnucash_did() {
+    let (_dir, app, report) = imported();
+    assert_eq!((report.contacts, report.invoices, report.lots), (6, 10, 0));
+    let codes: Vec<&str> = report.notes.iter().map(|note| note.code.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "import.business_details",
+            "import.business_repairs",
+            "import.contacts",
+            "import.invoice_tax",
+            "import.orders",
+            "import.tax_fixed_amounts",
+            "import.tax_tables_changed",
+        ]
+    );
+    healthy(&app);
+
+    let business: BusinessView = app.business_view().unwrap();
+    assert!(business.set_up);
+    assert_eq!(business.details.name, "Marlow & Finch Design");
+    assert_eq!(
+        business.details.address.lines,
+        "22 Kestrel Row\nPort Ellis, WA 98001"
+    );
+    assert_eq!(business.details.language, "en");
+    assert_eq!(
+        (business.customers, business.suppliers, business.employees),
+        (4, 1, 1)
+    );
+
+    assert_eq!(
+        open_items(&app),
+        strings([
+            (BAKERY, "000001", "174.14"),
+            (BAKERY, "", "-12.68"),
+            ("Ostwind Möbel GmbH", "INV-00012", "500.00"),
+            ("Quarry Hill Books", "", "-261.38"),
+        ])
+    );
+
+    // Every document, newest first, with what GnuCash posted and what is left of it.
+    let listed = |side| -> Vec<(String, String, String)> {
+        app.invoices_view(&InvoicesQuery {
+            side,
+            kind: None,
+            state: None,
+            contact: None,
+            job: None,
+            search: String::new(),
+        })
+        .unwrap()
+        .invoices
+        .into_iter()
+        .map(|one| {
+            let state = if one.state == InvoiceState::Draft {
+                "draft".to_owned()
+            } else {
+                one.open
+            };
+            (one.number, one.total, state)
+        })
+        .collect()
+    };
+    assert_eq!(
+        listed(InvoiceSide::Sales),
+        strings([
+            ("", "105.00", "draft"),
+            ("INV-00012", "500.00", "500.00"),
+            ("000005", "137.32", "0.00"),
+            ("000004", "938.62", "0.00"),
+            ("000003", "54.38", "0.00"),
+            ("000002", "437.13", "0.00"),
+            ("000001", "1074.14", "174.14"),
+        ])
+    );
+    assert_eq!(
+        listed(InvoiceSide::Purchases),
+        strings([
+            ("000001", "326.40", "0.00"),
+            ("000002", "41.25", "0.00"),
+            ("000001", "566.90", "0.00"),
+        ])
+    );
+
+    // It is one entry in the history, as any import is.
+    assert_eq!(app.history_view(10).unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_document_s_page_says_what_gnucash_posted() {
+    let (_dir, app, _) = imported();
+    let first = page(&app, "invoice 000001");
+    assert_eq!(
+        (first.kind, first.state),
+        (InvoiceKind::Invoice, InvoiceState::Issued)
+    );
+    assert_eq!(first.contact.name, BAKERY);
+    assert_eq!(first.due_date.as_deref(), Some("2025-01-24"));
+    assert_eq!(first.terms_name, "Net 14");
+    assert_eq!(
+        (
+            first.net.as_str(),
+            first.tax.as_str(),
+            first.total.as_str(),
+            first.open.as_str()
+        ),
+        ("989.99", "84.15", "1074.14", "174.14")
+    );
+    // At the rates of that day, not the county's of now.
+    let taxes: Vec<(&str, &str, &str)> = first
+        .taxes
+        .iter()
+        .map(|tax| {
+            (
+                tax.rate_name.as_str(),
+                tax.rate.as_str(),
+                tax.amount.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        taxes,
+        [
+            ("Sales tax, state", "6.5", "64.35"),
+            ("Sales tax, county", "2", "19.80"),
+        ]
+    );
+    let settled: Vec<(&str, &str)> = first
+        .settled_by
+        .iter()
+        .map(|one| (one.date.as_str(), one.amount.as_str()))
+        .collect();
+    assert_eq!(
+        settled,
+        [("2025-01-24", "500.00"), ("2025-02-25", "400.00")]
+    );
+    assert_eq!(
+        first.account.unwrap().path,
+        "Assets:Accounts Receivable".to_owned()
+    );
+
+    // The fixed amount is named with no rate.
+    let fifth = page(&app, "000005");
+    assert_eq!(
+        (fifth.taxes[0].rate.as_str(), fifth.taxes[0].amount.as_str()),
+        ("", "0.50")
+    );
+
+    // The binding wire was bought for the job, and charged on to it.
+    let bill = page(&app, "bill 000001");
+    let wire = bill
+        .lines
+        .iter()
+        .find(|line| line.description == "Binding wire")
+        .unwrap();
+    assert_eq!(wire.charge_to.as_ref().unwrap().name, "Quarry Hill Books");
+    assert_eq!(wire.charged_by.as_ref().unwrap().number, "000004");
+    // One still to charge on waits for its customer's next invoice.
+    let waiting = app
+        .costs_view(&CostsQuery {
+            contact: None,
+            job: None,
+            currency: None,
+        })
+        .unwrap();
+    assert_eq!(waiting.costs.len(), 1);
+    assert_eq!(waiting.costs[0].description, "Ink cartridges");
+
+    let jobs = app.jobs_view(&JobsQuery::default()).unwrap();
+    assert_eq!(jobs.jobs.len(), 1);
+    assert_eq!(jobs.jobs[0].number, "JOB-001");
+}
+
+#[test]
+fn a_number_several_documents_have_needs_its_kind() {
+    let (_dir, app, _) = imported();
+    let error = app
+        .invoice_view(&InvoiceRef {
+            id: "000001".into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "invoice.ambiguous");
+    assert_eq!(
+        error.to_string(),
+        "more than one document is numbered 000001: invoice 000001, Harbor Lane Bakery; bill \
+         000001, Paper & Ink Supply; voucher 000001, Robin Avery. Say which, such as `invoice \
+         000001`"
+    );
+    assert_eq!(page(&app, "Voucher 000001").contact.name, "Robin Avery");
+    assert_eq!(page(&app, "credit note 000003").total, "54.38");
+    let gone = app
+        .invoice_view(&InvoiceRef {
+            id: "quote 000001".into(),
+        })
+        .unwrap_err();
+    assert_eq!(gone.code(), "invoice.not_found");
+    // One number, one document: no need to say.
+    assert_eq!(page(&app, "INV-00012").total, "500.00");
+    // A supplier's own number finds their bill.
+    assert_eq!(page(&app, "PI-20931").number, "000001");
+}
+
+#[test]
+fn numbers_carry_on_from_gnucash_s_in_series_of_their_own() {
+    let (_dir, mut app, _) = imported();
+    let series = app.series_view().unwrap().series;
+    let next = |kind: SeriesKind| {
+        series
+            .iter()
+            .find(|one| one.series.kind == kind && one.series.active)
+            .unwrap()
+            .next
+            .clone()
+    };
+    assert_eq!(next(SeriesKind::Invoice), "INV-00013");
+    assert_eq!(next(SeriesKind::CreditNote), "CN-2027-0001");
+    assert_eq!(next(SeriesKind::Bill), "000003");
+    assert_eq!(next(SeriesKind::Voucher), "000002");
+    assert_eq!(next(SeriesKind::Customer), "000005");
+    assert_eq!(next(SeriesKind::Job), "JOB-002");
+    // Those that hold GnuCash's numbers give no more.
+    let closed: Vec<&str> = series
+        .iter()
+        .filter(|one| !one.series.active)
+        .map(|one| {
+            assert_eq!(one.next, "");
+            one.series.name.as_str()
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        [
+            "GnuCash invoices",
+            "GnuCash credit notes",
+            "GnuCash expense vouchers",
+            "GnuCash bills",
+        ]
+    );
+
+    // The next invoice takes the next number, at the rates of today, and goes where the last
+    // ones went.
+    let id = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "invoice", "contact": BAKERY,
+            "lines": [{"description": "Menu cards", "price": "100",
+                       "account": "Income:Design", "taxCode": "SALES-TAX"}],
+        }),
+    ));
+    send(&mut app, json!({"type": "issueInvoice", "id": id})).unwrap();
+    let issued = page(&app, "INV-00013");
+    assert_eq!(
+        (issued.tax.as_str(), issued.total.as_str()),
+        ("8.75", "108.75")
+    );
+    assert_eq!(issued.account.unwrap().path, "Assets:Accounts Receivable");
+    assert_eq!(issued.due_date.as_deref(), Some("2027-01-29"));
+    healthy(&app);
+}
+
+#[test]
+fn a_series_of_gnucash_s_opened_again_repeats_none_of_its_numbers() {
+    let (_dir, mut app, _) = imported();
+    let held = |app: &App, name: &str| {
+        app.series_view()
+            .unwrap()
+            .series
+            .into_iter()
+            .find(|one| one.series.name == name)
+            .unwrap()
+    };
+    // Credit notes shared the invoices' counter, which had reached 12.
+    for (name, next) in [
+        ("GnuCash invoices", "INV-00013"),
+        ("GnuCash credit notes", "INV-00013"),
+        ("GnuCash bills", "000003"),
+        ("GnuCash expense vouchers", "000002"),
+    ] {
+        let closed = held(&app, name);
+        assert_eq!(closed.next, "");
+        let mut series = serde_json::to_value(&closed.series).unwrap();
+        series["active"] = json!(true);
+        let open = json!({"type": "saveSeries", "id": closed.id, "series": series});
+        send(&mut app, open).unwrap();
+        assert_eq!(held(&app, name).next, next, "{name}");
+    }
+}
+
+#[test]
+fn what_gnucash_left_open_is_paid_as_anything_is() {
+    let (_dir, mut app, _) = imported();
+    let before = app.content_digest().unwrap();
+    let invoice = page(&app, "invoice 000001");
+    send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": BAKERY, "kind": "received",
+            "date": "2027-01-15", "account": "Assets:Checking", "amount": "174.14",
+            "shares": [{"item": invoice.transaction, "amount": "174.14"}],
+        }),
+    )
+    .unwrap();
+    assert_eq!(page(&app, "invoice 000001").open, "0.00");
+    healthy(&app);
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), before);
+
+    // Its transaction is locked, as any posted document's is.
+    assert_eq!(
+        refused(send(
+            &mut app,
+            json!({"type": "deleteTransaction", "id": invoice.transaction}),
+        )),
+        "transaction.locked"
+    );
+}
+
+#[test]
+fn a_bill_reopened_keeps_the_number_gnucash_gave_it() {
+    let (_dir, mut app, _) = imported();
+    let voucher = page(&app, "voucher 000001");
+    assert_eq!(
+        refused(send(
+            &mut app,
+            json!({"type": "reopenBill", "id": voucher.id}),
+        )),
+        "bill.allocated"
+    );
+    let ids: Vec<&str> = voucher
+        .settled_by
+        .iter()
+        .map(|one| one.allocation.as_str())
+        .collect();
+    send(&mut app, json!({"type": "unallocate", "ids": ids})).unwrap();
+    send(&mut app, json!({"type": "reopenBill", "id": voucher.id})).unwrap();
+    let draft = page(&app, &voucher.id);
+    assert_eq!(
+        (draft.state, draft.number.as_str()),
+        (InvoiceState::Draft, "000001")
+    );
+    healthy(&app);
+
+    send(&mut app, json!({"type": "postBill", "id": voucher.id})).unwrap();
+    let entered = page(&app, &voucher.id);
+    assert_eq!(
+        (entered.state, entered.number.as_str()),
+        (InvoiceState::Issued, "000001")
+    );
+    // The hotel is still owed to the card, and only the train to Robin.
+    assert_eq!(
+        (entered.total.as_str(), entered.open.as_str()),
+        ("326.40", "86.40")
+    );
+    // Vouchers entered from now on are numbered as they would have been.
+    let series = app.series_view().unwrap().series;
+    let vouchers = series
+        .iter()
+        .find(|one| one.series.kind == SeriesKind::Voucher && one.series.active)
+        .unwrap();
+    assert_eq!(vouchers.next, "000002");
+    healthy(&app);
+}
+
+#[test]
+fn a_fixed_amount_is_kept_for_what_it_was_charged_on_and_never_charged_again() {
+    let (_dir, mut app, _) = imported();
+    let taxes = app.tax_codes_view(&TaxCodesQuery::default()).unwrap();
+    let fixed: Vec<(&str, bool, Option<&str>)> = taxes
+        .codes
+        .iter()
+        .map(|code| (code.code.code.as_str(), code.fixed, code.rate.as_deref()))
+        .collect();
+    assert_eq!(
+        fixed,
+        [
+            ("INPUT-TAX", false, Some("10")),
+            ("RECYCLING-FEE", true, None),
+            ("SALES-TAX", false, Some("8.75")),
+        ]
+    );
+    assert_eq!(
+        taxes
+            .rates
+            .iter()
+            .filter(|rate| rate.fixed)
+            .map(|rate| rate.rate.code.as_str())
+            .collect::<Vec<_>>(),
+        ["RECYCLING-FEES-0.50"]
+    );
+
+    let id = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "invoice", "contact": BAKERY,
+            "lines": [{"description": "Stickers", "price": "20",
+                       "account": "Income:Printing", "taxCode": "RECYCLING-FEE"}],
+        }),
+    ));
+    let draft = page(&app, &id);
+    assert_eq!(draft.problems[0].code, "tax.fixed_amount");
+    assert_eq!(draft.taxes[0].rate, "");
+    assert_eq!(
+        refused(send(&mut app, json!({"type": "issueInvoice", "id": id}))),
+        "tax.fixed_amount"
+    );
+
+    // It has no rate to give, and can be renamed or put away all the same.
+    let fee = taxes.rates.iter().find(|rate| rate.fixed).unwrap();
+    let mut rate = serde_json::to_value(&fee.rate).unwrap();
+    rate["name"] = json!("Recycling levy");
+    rate["active"] = json!(false);
+    let rename = json!({"type": "saveTaxRate", "id": fee.id, "rate": rate});
+    send(&mut app, rename).unwrap();
+    let after = app.tax_codes_view(&TaxCodesQuery::default()).unwrap();
+    let fee = after.rates.iter().find(|rate| rate.id == fee.id).unwrap();
+    assert!(fee.fixed);
+    assert_eq!(
+        (fee.rate.name.as_str(), fee.rate.active),
+        ("Recycling levy", false)
+    );
+    healthy(&app);
+}
+
+#[test]
+fn cancelling_an_invoice_gnucash_taxed_undoes_it_to_the_cent() {
+    let (_dir, mut app, _) = imported();
+    // Its tax is a fixed amount, and a cent more than Books' rules would make of the rest.
+    let invoice = page(&app, "000005");
+    assert_eq!(invoice.tax, "1.86");
+    let ids: Vec<&str> = invoice
+        .settled_by
+        .iter()
+        .map(|one| one.allocation.as_str())
+        .collect();
+    send(&mut app, json!({"type": "unallocate", "ids": ids})).unwrap();
+    send(
+        &mut app,
+        json!({"type": "cancelInvoice", "id": invoice.id, "date": "2027-01-15"}),
+    )
+    .unwrap();
+
+    let cancelled = page(&app, "000005");
+    assert_eq!(
+        (cancelled.state, cancelled.open.as_str()),
+        (InvoiceState::Cancelled, "0.00")
+    );
+    let credit = page(&app, "CN-2027-0001");
+    assert_eq!(
+        (
+            credit.net.as_str(),
+            credit.tax.as_str(),
+            credit.total.as_str(),
+            credit.open.as_str()
+        ),
+        ("135.46", "1.86", "137.32", "0.00")
+    );
+    let taxes = |page: &InvoicePage| -> Vec<(String, String)> {
+        page.taxes
+            .iter()
+            .map(|tax| (tax.rate_code.clone(), tax.amount.clone()))
+            .collect()
+    };
+    assert_eq!(taxes(&credit), taxes(&cancelled));
+    healthy(&app);
+}
+
+/// Notes what it was asked to set.
+#[derive(Default)]
+struct StandIn {
+    asked: Mutex<Vec<InvoicePrint>>,
+}
+
+impl PrintReports for StandIn {
+    fn print(
+        &self,
+        _report: &books_app::api::PrintedReport,
+        _format: books_app::api::FileFormat,
+    ) -> Result<Vec<u8>, PrintFailure> {
+        Err(PrintFailure::new("reports are not printed here"))
+    }
+
+    fn document(
+        &self,
+        print: &InvoicePrint,
+        _template: Option<&str>,
+        _logo: Option<&Picture>,
+    ) -> Result<Vec<u8>, PrintFailure> {
+        self.asked.lock().unwrap().push(print.clone());
+        Ok(b"%PDF-stand-in".to_vec())
+    }
+
+    fn template(&self, _kind: TemplateKind) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn an_invoice_from_gnucash_prints_with_its_taxes_by_name() {
+    let (_dir, mut app, _) = imported();
+    let printer = Arc::new(StandIn::default());
+    app.set_printer(printer.clone());
+    let printed = |reference: &str| -> InvoicePrint {
+        app.invoice_file(&InvoiceFileQuery {
+            id: page(&app, reference).id,
+            format: InvoiceFormat::Pdf,
+        })
+        .unwrap();
+        printer.asked.lock().unwrap().pop().unwrap()
+    };
+
+    let first = printed("invoice 000001");
+    // With nothing kept of either side, they are as they are today.
+    assert_eq!(first.seller.name, "Marlow & Finch Design");
+    assert_eq!(first.buyer.name, BAKERY);
+    let totals: Vec<(&str, &str)> = first
+        .totals
+        .iter()
+        .map(|one| (one.label.as_str(), one.value.as_str()))
+        .collect();
+    assert_eq!(
+        totals[..3],
+        [
+            ("Net", "989.99"),
+            ("Sales tax, state 6.5% on 989.99", "64.35"),
+            ("Sales tax, county 2% on 989.99", "19.80"),
+        ]
+    );
+    assert_eq!(first.lines[0].tax, "8.5%");
+
+    // A fixed amount is charged on nothing, at no rate; and a line for one day says the day.
+    let fifth = printed("000005");
+    let labels: Vec<&str> = fifth.totals.iter().map(|one| one.label.as_str()).collect();
+    assert!(labels.contains(&"Recycling fees"), "{labels:?}");
+    let voucher = printed("voucher 000001");
+    let hotel = voucher
+        .lines
+        .iter()
+        .find(|line| line.description.starts_with("Hotel"))
+        .unwrap();
+    assert_eq!(hotel.detail, ["12 February 2025", "paid by company card"]);
+}
+
+/// The book written out with something in it changed, read back and brought across.
+fn altered(change: impl Fn(String) -> String) -> (tempfile::TempDir, App, ImportReport) {
+    let xml = std::fs::read_to_string(fixture()).unwrap();
+    let changed = change(xml.clone());
+    assert_ne!(xml, changed);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("altered.gnucash");
+    std::fs::write(&file, changed).unwrap();
+    import(&file)
+}
+
+/// The part of the file from `start` up to `end`, changed.
+fn within(xml: &str, start: &str, end: &str, change: impl Fn(&str) -> String) -> String {
+    let from = xml.find(start).unwrap();
+    let to = from + xml[from..].find(end).unwrap();
+    format!("{}{}{}", &xml[..from], change(&xml[from..to]), &xml[to..])
+}
+
+#[test]
+fn a_lot_books_cannot_settle_the_same_way_is_in_the_report() {
+    // The link that set the credit note against the invoice: its piece in the credit note's lot
+    // put in an empty one, as a damaged file might have it.
+    let link = "e600000000000000000000000000000a";
+    let (_dir, app, report) = altered(|xml| {
+        let start = format!("<trn:id type=\"guid\">{link}</trn:id>");
+        within(&xml, &start, "</gnc:transaction>", |link| {
+            let lots: Vec<&str> = link
+                .match_indices("<split:lot type=\"guid\">")
+                .map(|(at, tag)| &link[at + tag.len()..at + tag.len() + 32])
+                .collect();
+            assert_eq!(lots.len(), 2, "{link}");
+            link.replace(lots[0], "d6000000000000000000000000000fff")
+        })
+    });
+    assert_eq!(note(&report, "import.allocation_capped").0, 1);
+    assert_eq!(note(&report, "import.lots_differ").0, 2);
+    healthy(&app);
+}
+
+#[test]
+fn a_payment_sent_back_leaves_its_invoice_open() {
+    // The bakery's first payment, 500.00, was sent back, and reversed as GnuCash does it: the
+    // same splits the other way about, in the same lot.
+    let payment = "e6000000000000000000000000000005";
+    let (_dir, app, report) = altered(|xml| {
+        let at = xml
+            .find(&format!("<trn:id type=\"guid\">{payment}</trn:id>"))
+            .unwrap();
+        let from = xml[..at].rfind("<gnc:transaction ").unwrap();
+        let end = "</gnc:transaction>\n";
+        let to = at + xml[at..].find(end).unwrap() + end.len();
+        let reversal = xml[from..to]
+            .replace(payment, "e60000000000000000000000000000f5")
+            .replace("<split:id type=\"guid\">f60", "<split:id type=\"guid\">f6f")
+            .replace("2025-01-24", "2025-02-03")
+            .replace(">-50000/", ">+50000/")
+            .replace(">50000/", ">-50000/")
+            .replace(">+50000/", ">50000/");
+        format!("{}{reversal}{}", &xml[..to], &xml[to..])
+    });
+    assert_eq!(note(&report, "import.allocation_capped").0, 0);
+    assert_eq!(note(&report, "import.lots_differ").0, 0);
+
+    let invoice = page(&app, "invoice 000001");
+    assert_eq!(
+        (invoice.total.as_str(), invoice.open.as_str()),
+        ("1074.14", "674.14")
+    );
+    // The payment and its reversal are settled by each other, and neither is left on account.
+    assert_eq!(
+        open_items(&app),
+        strings([
+            (BAKERY, "000001", "674.14"),
+            (BAKERY, "", "-12.68"),
+            ("Ostwind Möbel GmbH", "INV-00012", "500.00"),
+            ("Quarry Hill Books", "", "-261.38"),
+        ])
+    );
+    healthy(&app);
+}
+
+#[test]
+fn saving_the_details_again_changes_nothing_and_no_account_can_take_the_place_of_one_in_use() {
+    let (_dir, mut app, _) = imported();
+    let view = app.business_view().unwrap();
+    assert_eq!(view.details.receivable, "Assets:Accounts Receivable");
+    assert_eq!(view.details.payable, "Liabilities:Accounts Payable");
+    let mut details = serde_json::to_value(&view.details).unwrap();
+    details["type"] = json!("setBusinessDetails");
+    let outcome = app
+        .dispatch(serde_json::from_value(details.clone()).unwrap())
+        .unwrap();
+    assert!(outcome.change_set.is_none());
+
+    details["receivable"] = json!("Assets:Owed by customers");
+    assert_eq!(refused(send(&mut app, details)), "business.account_in_use");
+    assert_eq!(app.business_view().unwrap().receivable.len(), 2);
+}
+
+#[test]
+fn contacts_from_gnucash_are_found_by_name_and_number() {
+    let (_dir, app, _) = imported();
+    let contacts = app
+        .contacts_view(&ContactsQuery {
+            search: "bakery".into(),
+            ..ContactsQuery::default()
+        })
+        .unwrap()
+        .contacts;
+    assert_eq!(contacts.len(), 1);
+    let bakery = app.contact_view(&contacts[0].id).unwrap().contact;
+    assert_eq!(bakery.customer_number, "000001");
+    assert_eq!(bakery.credit_limit, "5000.00");
+    assert_eq!(bakery.address.lines, "14 Harbor Lane\nPort Ellis, WA 98000");
+}

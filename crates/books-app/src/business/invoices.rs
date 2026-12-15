@@ -11,8 +11,8 @@ use books_domain::{
     Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding,
 };
 use books_store::{
-    BusinessRow, InvoiceLineRow, InvoiceRow, JobRow, PartyRow, TaxCodeRow, TaxRateRow,
-    TaxRateValueRow,
+    BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceTaxRow, JobRow, PartyRow, TaxCodeRow,
+    TaxRateRow, TaxRateValueRow,
 };
 
 use super::jobs::job_link;
@@ -53,6 +53,38 @@ impl InvoiceKind {
             "voucher" => Some(InvoiceKind::Voucher),
             _ => None,
         }
+    }
+
+    /// What it is called in English, where a document is named in a sentence.
+    pub(crate) const fn in_words(self) -> &'static str {
+        match self {
+            InvoiceKind::Invoice => "invoice",
+            InvoiceKind::CreditNote => "credit note",
+            InvoiceKind::Quote => "quote",
+            InvoiceKind::Template => "repeating invoice",
+            InvoiceKind::Bill => "bill",
+            InvoiceKind::SupplierCredit => "supplier credit",
+            InvoiceKind::Voucher => "voucher",
+        }
+    }
+
+    /// The kind a reference begins with, and what follows it, as in `bill 000001`.
+    fn said_before(reference: &str) -> Option<(InvoiceKind, &str)> {
+        [
+            InvoiceKind::Invoice,
+            InvoiceKind::CreditNote,
+            InvoiceKind::Quote,
+            InvoiceKind::Bill,
+            InvoiceKind::SupplierCredit,
+            InvoiceKind::Voucher,
+        ]
+        .into_iter()
+        .find_map(|kind| {
+            let words = kind.in_words();
+            let (said, rest) = reference.split_at_checked(words.len())?;
+            (said.eq_ignore_ascii_case(words) && rest.starts_with(char::is_whitespace))
+                .then(|| (kind, rest.trim()))
+        })
     }
 
     pub const fn side(self) -> InvoiceSide {
@@ -190,6 +222,12 @@ pub(crate) fn corrupt(what: String) -> AppError {
     AppError::Store(books_store::StoreError::Corrupt { what })
 }
 
+/// Whether tax kept for a document was a fixed amount, or a percentage taken off, as GnuCash's
+/// can be: it came to something, at no rate.
+pub(crate) fn was_fixed(tax: &InvoiceTaxRow) -> bool {
+    tax.rate.0 == 0 && tax.amount != 0
+}
+
 /// Whether a contact has a role.
 pub(crate) fn has_role(party: &PartyRow, role: &str) -> bool {
     match role {
@@ -218,7 +256,6 @@ pub(crate) fn summary_of(party: &PartyRow) -> ContactSummary {
     }
 }
 
-/// An amount in a currency's smallest units, as decimal text.
 /// A document in a few words, where another page names it.
 pub(crate) fn link_of(index: &AccountIndex, invoice: &InvoiceRow) -> Result<InvoiceLink, AppError> {
     let scale = index.commodity(invoice.currency)?.scale;
@@ -232,6 +269,7 @@ pub(crate) fn link_of(index: &AccountIndex, invoice: &InvoiceRow) -> Result<Invo
     })
 }
 
+/// An amount in a currency's smallest units, as decimal text.
 pub(crate) fn money(minor: i64, scale: books_domain::Scale) -> String {
     Amount::from_minor(minor).to_decimal(scale)
 }
@@ -314,8 +352,9 @@ pub(crate) struct Worked {
     pub(crate) figures: Figures,
     /// The tax the buyer works out: each part of each self-assessed code, on its lines' nets.
     pub(crate) assessed: Vec<TaxPart>,
-    /// A code with a rate that has no value on the tax point, and that day.
-    pub(crate) missing: Option<(String, Date)>,
+    /// Why the tax cannot be worked out, where a rate has nothing to charge on the tax point.
+    /// It counts as nought in the figures.
+    pub(crate) missing: Option<AppError>,
 }
 
 impl App {
@@ -979,7 +1018,15 @@ impl App {
                     .clone();
                 let value = super::tax::value_on(&values, rate.id, tax_point);
                 if value.is_none() && missing.is_none() {
-                    missing = Some((code.code.clone(), tax_point));
+                    let code = code.code.clone();
+                    missing = Some(if super::tax::is_fixed(&rate, &values) {
+                        AppError::TaxFixedAmount { code }
+                    } else {
+                        AppError::TaxNoRate {
+                            code,
+                            date: tax_point.to_string(),
+                        }
+                    });
                 }
                 parts.push((rate, value));
             }
@@ -1088,7 +1135,9 @@ impl App {
         }
     }
 
-    /// A document by id, or by its number: the business's own first, then a supplier's.
+    /// A document by id, or by its number: the business's own first, then a supplier's. In a
+    /// book from GnuCash documents of different kinds can have the same number, so the kind can
+    /// be said before it, as in `bill 000001`.
     pub(crate) fn find_invoice(&self, reference: &str) -> Result<InvoiceRow, AppError> {
         let reference = reference.trim();
         let read = self.store.read();
@@ -1098,13 +1147,40 @@ impl App {
             return Ok(found);
         }
         let mut numbered = read.invoices_numbered(reference)?;
-        numbered.sort_by_key(|invoice| !invoice.number.eq_ignore_ascii_case(reference));
-        numbered
-            .into_iter()
-            .next()
-            .ok_or_else(|| AppError::InvoiceNotFound {
+        let mut number = reference;
+        if numbered.is_empty()
+            && let Some((kind, rest)) = InvoiceKind::said_before(reference)
+        {
+            number = rest;
+            numbered = read.invoices_numbered(rest)?;
+            numbered.retain(|invoice| invoice.kind == kind.code());
+        }
+        let is_own = |invoice: &InvoiceRow| invoice.number.eq_ignore_ascii_case(number);
+        if numbered.iter().any(is_own) {
+            numbered.retain(is_own);
+        }
+        match numbered.as_slice() {
+            [] => Err(AppError::InvoiceNotFound {
                 reference: reference.to_owned(),
-            })
+            }),
+            [one] => Ok(one.clone()),
+            [first, ..] => {
+                let mut documents = Vec::with_capacity(numbered.len());
+                for invoice in &numbered {
+                    let party = read.party(invoice.party)?.map(|party| party.name);
+                    documents.push(format!(
+                        "{} {number}, {}",
+                        kind_of(invoice)?.in_words(),
+                        party.unwrap_or_default()
+                    ));
+                }
+                Err(AppError::InvoiceAmbiguous {
+                    reference: reference.to_owned(),
+                    documents: documents.join("; "),
+                    example: format!("{} {number}", kind_of(first)?.in_words()),
+                })
+            }
+        }
     }
 
     /// Terms by id or by name.
@@ -1422,6 +1498,7 @@ impl App {
             });
         }
         let percent = |rate: Rate| rate.to_percent(Rate::MAX_PERCENT_PLACES);
+        let rate_values = read.tax_rate_values(None)?;
         let taxes: Vec<InvoicePageTax> = if state == InvoiceState::Draft {
             worked
                 .figures
@@ -1437,7 +1514,11 @@ impl App {
                         code_name: code.name.clone(),
                         rate_code: rate.code.clone(),
                         rate_name: rate.name.clone(),
-                        rate: percent(part.rate),
+                        rate: if super::tax::is_fixed(rate, &rate_values) {
+                            String::new()
+                        } else {
+                            percent(part.rate)
+                        },
                         base: money(part.base, scale),
                         amount: money(part.amount, scale),
                     }
@@ -1456,7 +1537,11 @@ impl App {
                         code_name: code.map(|code| code.name.clone()).unwrap_or_default(),
                         rate_code: rate.map(|rate| rate.code.clone()).unwrap_or_default(),
                         rate_name: rate.map(|rate| rate.name.clone()).unwrap_or_default(),
-                        rate: percent(Rate::new(tax.rate.0, tax.rate.1)?),
+                        rate: if was_fixed(tax) {
+                            String::new()
+                        } else {
+                            percent(Rate::new(tax.rate.0, tax.rate.1)?)
+                        },
                         base: money(tax.base, scale),
                         amount: money(tax.amount, scale),
                     })

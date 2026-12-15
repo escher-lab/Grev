@@ -2,8 +2,8 @@
 
 use books_business::Pattern;
 use books_domain::commodity::known_currency;
-use books_domain::{Amount, Commodity, CommodityId, CommodityKind, PartyId, TaxCodeId};
-use books_store::PartyRow;
+use books_domain::{Amount, Commodity, CommodityId, CommodityKind, PartyId, Rate, TaxCodeId};
+use books_store::{Address, PartyRow};
 
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
@@ -40,6 +40,49 @@ impl DocumentFormat {
 struct Planned {
     party: PartyRow,
     currency: Option<Commodity>,
+}
+
+/// A contact with a name and nothing else said of them, not even what they are to the business.
+pub(crate) fn plain_contact(id: PartyId, name: &str) -> PartyRow {
+    PartyRow {
+        id,
+        name: name.to_owned(),
+        customer: false,
+        supplier: false,
+        employee: false,
+        customer_number: None,
+        supplier_number: None,
+        employee_number: None,
+        contact: String::new(),
+        email: String::new(),
+        phone: String::new(),
+        address: Address::default(),
+        delivery: Address::default(),
+        vat_id: String::new(),
+        tax_number: String::new(),
+        registration: String::new(),
+        endpoint_scheme: String::new(),
+        endpoint_id: String::new(),
+        buyer_reference: String::new(),
+        iban: String::new(),
+        bic: String::new(),
+        currency: None,
+        terms: None,
+        tax_code: None,
+        exempt_reason: String::new(),
+        exempt_certificate: String::new(),
+        exempt_until: None,
+        income_account: None,
+        expense_account: None,
+        card_account: None,
+        prices_include_tax: false,
+        discount: Rate::ZERO,
+        credit_limit: None,
+        language: String::new(),
+        document_format: DocumentFormat::Pdf.code().to_owned(),
+        notes: String::new(),
+        active: true,
+    }
 }
 
 impl App {

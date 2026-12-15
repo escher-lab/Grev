@@ -8,6 +8,8 @@ import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
 import type { TaxCodeInput, TaxRateView } from "../../engine";
+import { readerLocale } from "../../format/amount";
+import { listOf } from "../../format/entry";
 import { type MessageId, useT } from "../../i18n";
 import { SelectField, TextArea, TextField } from "./ContactDrawer";
 import { DrawerHead, ProblemNote, SideDrawer } from "./parts";
@@ -68,7 +70,9 @@ function CodeForm(props: {
   const change = (patch: Partial<TaxCodeInput>) => setCode((current) => ({ ...current, ...patch }));
   const editing = props.draft.id !== undefined;
   const rateOf = (id: string) => props.rates.find((rate) => rate.id === id);
-  const addable = props.rates.filter((rate) => !code.rates.includes(rate.id));
+  // A fixed amount from GnuCash cannot be charged again, so nothing new can add it up.
+  const addable = props.rates.filter((rate) => !rate.fixed && !code.rates.includes(rate.id));
+  const fixed = props.rates.filter((rate) => rate.fixed && code.rates.includes(rate.id));
 
   function move(index: number, by: number) {
     const rates = [...code.rates];
@@ -194,6 +198,17 @@ function CodeForm(props: {
                 );
               })}
             </ol>
+          )}
+          {fixed.length > 0 && (
+            <p>
+              {t("taxCode.fixed", {
+                count: fixed.length,
+                rates: listOf(
+                  fixed.map((rate) => rate.rate.code),
+                  readerLocale(),
+                ),
+              })}
+            </p>
           )}
           {addable.length > 0 && (
             <div className="find-symbol-row">

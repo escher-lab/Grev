@@ -613,6 +613,14 @@ prices: number,
  */
 lots: number, 
 /**
+ * Customers, vendors and employees brought across as contacts.
+ */
+contacts: number, 
+/**
+ * Invoices, bills, vouchers and credit notes brought across, posted or not.
+ */
+invoices: number, 
+/**
  * How many accounts' balances were checked, once written, against the file.
  */
 balancesChecked: number, notes: Array<ImportNote>, };
@@ -3038,15 +3046,17 @@ export type BusinessView = {
  */
 setUp: boolean, 
 /**
- * The details as given; `receivable` and `payable` are left empty here.
+ * The details as given. `receivable` and `payable` are the accounts in the book's currency
+ * that new documents go to, by path, or empty where there is none.
  */
 details: BusinessDetailsInput, 
 /**
- * The accounts that hold what customers owe, one for each currency.
+ * The accounts that hold what customers owe: one for each currency, or more in a book from
+ * GnuCash.
  */
 receivable: Array<AccountRef>, 
 /**
- * The accounts that hold what is owed to suppliers, one for each currency.
+ * The accounts that hold what is owed to suppliers, likewise.
  */
 payable: Array<AccountRef>, customers: number, suppliers: number, employees: number, taxCodes: number, 
 /**
@@ -3327,6 +3337,10 @@ pack: string,
  */
 rate: string | null, 
 /**
+ * Whether it has a fixed rate, so that nothing new can be taxed under it.
+ */
+fixed: boolean, 
+/**
  * Whether a contact or an account names it.
  */
 inUse: boolean, };
@@ -3340,6 +3354,11 @@ rate: TaxRateInput, pack: string, salesAccount: AccountRef | null, purchasesAcco
  * What it is on the day, as a percentage; `None` before its first value.
  */
 today: string | null, 
+/**
+ * Whether it is a fixed amount, or a percentage taken off, from one of GnuCash's tax
+ * tables: kept for the documents that charged it, and never charged again.
+ */
+fixed: boolean, 
 /**
  * The codes that add it up, by code.
  */
@@ -3554,7 +3573,7 @@ id?: string, series: SeriesInput, };
 
 export type SeriesView = { id: string, series: SeriesInput, 
 /**
- * The next number it would give, as written.
+ * The next number it would give, as written; empty for one that gives no more.
  */
 next: string, };
 
@@ -3859,7 +3878,7 @@ export type InvoiceTaxCodeView = { id: string, code: string, name: string, };
 
 export type InvoicePageTax = { code: string, codeName: string, rateCode: string, rateName: string, 
 /**
- * The rate, as a percentage in decimal text.
+ * The rate, as a percentage in decimal text. Empty for a fixed amount, which has none.
  */
 rate: string, base: string, amount: string, };
 

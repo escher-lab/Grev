@@ -17,8 +17,9 @@ use books_store::{
     TaxRateValueRow,
 };
 
+use super::contacts::plain_contact;
 use super::invoices::has_role;
-use super::issue::write_issue;
+use super::issue::{Told, write_issue};
 use super::tax::value_on;
 use crate::accounts::AccountIndex;
 use crate::api::{
@@ -158,7 +159,11 @@ impl App {
                 }]
             }
         };
-        let plan = self.plan_issue_with(&bill, &lines, None, now, made.then_some(&party))?;
+        let told = Told {
+            party: made.then_some(&party),
+            ..Told::default()
+        };
+        let plan = self.plan_issue_told(&bill, &lines, now, &told)?;
         let detail = if row.supplier.is_empty() {
             party.name.clone()
         } else {
@@ -423,43 +428,9 @@ impl App {
         }
         let year = self.local_today().year();
         let mut party = PartyRow {
-            id: PartyId::from_uuid(self.environment.new_uuid()),
-            name: name.to_owned(),
-            customer: false,
             supplier: true,
-            employee: false,
-            customer_number: None,
             supplier_number: self.next_party_number("supplier", year, &[])?,
-            employee_number: None,
-            contact: String::new(),
-            email: String::new(),
-            phone: String::new(),
-            address: Address::default(),
-            delivery: Address::default(),
-            vat_id: String::new(),
-            tax_number: String::new(),
-            registration: String::new(),
-            endpoint_scheme: String::new(),
-            endpoint_id: String::new(),
-            buyer_reference: String::new(),
-            iban: String::new(),
-            bic: String::new(),
-            currency: None,
-            terms: None,
-            tax_code: None,
-            exempt_reason: String::new(),
-            exempt_certificate: String::new(),
-            exempt_until: None,
-            income_account: None,
-            expense_account: None,
-            card_account: None,
-            prices_include_tax: false,
-            discount: Rate::ZERO,
-            credit_limit: None,
-            language: String::new(),
-            document_format: "pdf".to_owned(),
-            notes: String::new(),
-            active: true,
+            ..plain_contact(PartyId::from_uuid(self.environment.new_uuid()), name)
         };
         if let Some(invoice) = einvoice {
             let seller = &invoice.seller;

@@ -120,6 +120,14 @@ pub struct GcAccount {
     pub hidden: bool,
 }
 
+impl GcAccount {
+    /// Whether it holds what customers owe or what suppliers and employees are owed, so that
+    /// its lots hold invoices and payments.
+    pub(crate) fn holds_what_is_owed(&self) -> bool {
+        matches!(self.account_type.as_str(), "RECEIVABLE" | "PAYABLE")
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GcTransaction {
     pub guid: String,
@@ -135,6 +143,15 @@ pub struct GcTransaction {
     /// Written by GnuCash's "close book": a year-end transaction that moves income and
     /// expense balances into equity. GnuCash marks it with the slot `book_closing`.
     pub closing: bool,
+    /// The invoice, bill or voucher it posts, by its guid: the slot
+    /// `gncInvoice/invoice-guid`.
+    pub invoice: Option<String>,
+    /// When the document it posts is due: the slot `trans-date-due`.
+    pub due: Option<Date>,
+    /// What GnuCash's business features made it: `I` for posting a document, `P` for a
+    /// payment, `L` for a link between documents. The slot `trans-txn-type`, which GnuCash
+    /// writes but never reads back.
+    pub kind: Option<char>,
     pub splits: Vec<GcSplit>,
 }
 
@@ -157,7 +174,8 @@ pub struct GcSplit {
     pub gains_source: Option<String>,
 }
 
-/// A lot: some of one account's splits, grouped so that its sales take from its purchases.
+/// A lot: some of one account's splits, grouped so that its sales take from its purchases,
+/// or, in a receivable or payable account, so that payments meet what they pay.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GcLot {
     pub guid: String,
@@ -165,6 +183,11 @@ pub struct GcLot {
     pub account: String,
     /// Whether it has a title or notes, which are not brought across.
     pub titled: bool,
+    /// The invoice, bill or voucher it holds, by its guid: the slot `gncInvoice/invoice-guid`.
+    pub invoice: Option<String>,
+    /// Whose it is, for a lot that holds no document, such as a payment made ahead: the
+    /// slots `gncOwner/owner-type` and `gncOwner/owner-guid`.
+    pub owner: Option<GcOwner>,
 }
 
 /// A scheduled transaction: when it repeats, how far it has got, and the template account
@@ -259,10 +282,315 @@ pub const NATURAL_BUDGET_SIGNS: &str = "Use natural signs in budget amounts";
 /// What the file held that this version does not bring across, counted.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LeftBehind {
-    /// Customers, vendors, invoices and the like, by GnuCash's name for each.
+    /// Business records of a kind this version does not know, by GnuCash's name for each.
     pub business: BTreeMap<String, u64>,
     /// Anything else, by element or table name.
     pub other: BTreeMap<String, u64>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Business records
+// ---------------------------------------------------------------------------------------
+
+/// What a business record can belong to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum OwnerKind {
+    Customer,
+    Job,
+    Vendor,
+    Employee,
+}
+
+impl OwnerKind {
+    /// GnuCash's XML name for it: `gncCustomer`, `gncJob`, `gncVendor` or `gncEmployee`.
+    pub(crate) fn from_name(name: &str) -> Option<OwnerKind> {
+        match name.trim() {
+            "gncCustomer" => Some(OwnerKind::Customer),
+            "gncJob" => Some(OwnerKind::Job),
+            "gncVendor" => Some(OwnerKind::Vendor),
+            "gncEmployee" => Some(OwnerKind::Employee),
+            _ => None,
+        }
+    }
+
+    /// GnuCash's number for it, as its SQLite tables and a lot's slots keep it.
+    pub(crate) fn from_number(number: i64) -> Option<OwnerKind> {
+        match number {
+            2 => Some(OwnerKind::Customer),
+            3 => Some(OwnerKind::Job),
+            4 => Some(OwnerKind::Vendor),
+            5 => Some(OwnerKind::Employee),
+            _ => None,
+        }
+    }
+}
+
+/// A customer, job, vendor or employee, by its guid.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct GcOwner {
+    pub kind: OwnerKind,
+    pub guid: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct GcAddress {
+    /// Who at the address: GnuCash's address name.
+    pub name: String,
+    /// Its four lines, any of them empty.
+    pub lines: [String; 4],
+    pub phone: String,
+    pub fax: String,
+    pub email: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcCustomer {
+    pub guid: String,
+    /// Its number, as GnuCash gave it or someone typed it.
+    pub id: String,
+    pub name: String,
+    pub address: GcAddress,
+    pub ship_address: GcAddress,
+    pub notes: String,
+    pub active: bool,
+    /// A percentage taken off its invoices by default.
+    pub discount: Option<Rational>,
+    pub credit_limit: Option<Rational>,
+    pub currency: Option<CommodityRef>,
+    /// Its terms, by guid.
+    pub terms: Option<String>,
+    /// `YES`, `NO` or `USEGLOBAL`: whether its prices include tax.
+    pub tax_included: String,
+    /// Whether it is taxed its own way rather than the book's: GnuCash's `use-tt`.
+    pub own_tax: bool,
+    /// Its own tax table, by guid. One taxed its own way with no table is not taxed.
+    pub tax_table: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcVendor {
+    pub guid: String,
+    pub id: String,
+    pub name: String,
+    pub address: GcAddress,
+    pub notes: String,
+    pub active: bool,
+    pub currency: Option<CommodityRef>,
+    pub terms: Option<String>,
+    pub tax_included: String,
+    pub own_tax: bool,
+    pub tax_table: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcEmployee {
+    pub guid: String,
+    pub id: String,
+    pub username: String,
+    pub address: GcAddress,
+    pub active: bool,
+    pub currency: Option<CommodityRef>,
+    /// The company card account its vouchers' card lines are paid from, by guid.
+    pub card_account: Option<String>,
+    /// What an hour of its work is charged at.
+    pub rate: Option<Rational>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcJob {
+    pub guid: String,
+    pub id: String,
+    pub name: String,
+    /// The customer's or vendor's own reference for it.
+    pub reference: String,
+    pub active: bool,
+    pub owner: Option<GcOwner>,
+    /// What an hour on it is charged at: the slot `job-rate`.
+    pub rate: Option<Rational>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TermKind {
+    /// Due so many days after posting.
+    Days,
+    /// Due on a day of the next month, or the one after when posted after a cutoff day.
+    Proximo,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcBillTerm {
+    pub guid: String,
+    pub name: String,
+    pub description: String,
+    /// A copy GnuCash froze when a document was posted with it.
+    pub hidden: bool,
+    /// For a frozen copy, the terms it was copied from, by guid.
+    pub parent: Option<String>,
+    pub kind: TermKind,
+    /// Days after posting, or the day of the month, that payment is due.
+    pub due_days: i64,
+    /// Days after posting, or the day of the month, an early-payment discount runs to.
+    pub discount_days: i64,
+    /// The early-payment discount, as a percentage.
+    pub discount: Option<Rational>,
+    /// For terms by the next month: the last day of a month that counts as that month.
+    pub cutoff: i64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcTaxTable {
+    pub guid: String,
+    pub name: String,
+    /// A copy GnuCash froze when a document was posted with it.
+    pub hidden: bool,
+    pub parent: Option<String>,
+    pub lines: Vec<GcTaxLine>,
+}
+
+/// One line of a tax table: a percentage, or a fixed amount for each entry taxed, kept in an
+/// account.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcTaxLine {
+    /// The account its tax is kept in, by guid.
+    pub account: String,
+    pub amount: Rational,
+    pub percent: bool,
+}
+
+/// An invoice, a bill, an expense voucher or a credit note for any of them. Which it is
+/// follows from its owner, and whether it is a credit note.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcInvoice {
+    pub guid: String,
+    pub id: String,
+    pub owner: Option<GcOwner>,
+    pub opened: Option<Date>,
+    /// `None` while it has not been posted.
+    pub posted: Option<Date>,
+    pub terms: Option<String>,
+    /// The customer's order number, or the supplier's own number for a bill.
+    pub billing_id: String,
+    pub notes: String,
+    pub active: bool,
+    pub currency: Option<CommodityRef>,
+    /// What posting it made: the transaction, the lot and the account, by their guids.
+    pub posted_txn: Option<String>,
+    pub posted_lot: Option<String>,
+    pub posted_account: Option<String>,
+    /// Who a bill's costs are to be charged on to.
+    pub bill_to: Option<GcOwner>,
+    /// What an expense voucher puts on the company card besides its card lines.
+    pub charge_amount: Option<Rational>,
+    /// The slot `credit-note`.
+    pub credit_note: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiscountKind {
+    Percent,
+    Value,
+}
+
+/// When a discount is taken.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiscountWhen {
+    /// Before tax, which is worked out on what is left (GnuCash's `PRETAX`).
+    BeforeTax,
+    /// Alongside tax, which is worked out on the value before the discount (`SAMETIME`).
+    WithTax,
+    /// After tax: a percentage of the value with its tax (`POSTTAX`).
+    AfterTax,
+}
+
+/// An entry's figures on one side: as sold on an invoice, or as bought on a bill or voucher.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcEntrySide {
+    pub account: Option<String>,
+    pub price: Option<Rational>,
+    pub taxable: bool,
+    pub tax_included: bool,
+    pub tax_table: Option<String>,
+    /// Only an invoice's entries have discounts.
+    pub discount: Option<Rational>,
+    pub discount_kind: DiscountKind,
+    pub discount_when: DiscountWhen,
+}
+
+impl Default for GcEntrySide {
+    fn default() -> Self {
+        Self {
+            account: None,
+            price: None,
+            // GnuCash makes every entry taxable until it is told otherwise.
+            taxable: true,
+            tax_included: false,
+            tax_table: None,
+            discount: None,
+            discount_kind: DiscountKind::Percent,
+            discount_when: DiscountWhen::BeforeTax,
+        }
+    }
+}
+
+/// A line of an invoice, a bill or a voucher. One entry can be on a bill and on the invoice
+/// that charges its cost on to a customer, with figures for each.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GcEntry {
+    pub guid: String,
+    pub date: Option<Date>,
+    pub entered: Option<Timestamp>,
+    pub description: String,
+    pub action: String,
+    pub notes: String,
+    /// Negative on a credit note, as GnuCash keeps them.
+    pub quantity: Option<Rational>,
+    /// The invoice it is on, by guid.
+    pub invoice: Option<String>,
+    pub sale: GcEntrySide,
+    /// The bill or voucher it is on, by guid.
+    pub bill: Option<String>,
+    pub purchase: GcEntrySide,
+    /// Paid by company card, on a voucher.
+    pub card: bool,
+    /// A cost to charge on to a customer or job.
+    pub billable: bool,
+    pub bill_to: Option<GcOwner>,
+}
+
+/// Everything GnuCash's business features keep.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct GcBusiness {
+    pub customers: Vec<GcCustomer>,
+    pub vendors: Vec<GcVendor>,
+    pub employees: Vec<GcEmployee>,
+    pub jobs: Vec<GcJob>,
+    pub terms: Vec<GcBillTerm>,
+    pub tax_tables: Vec<GcTaxTable>,
+    pub invoices: Vec<GcInvoice>,
+    pub entries: Vec<GcEntry>,
+    /// Purchase orders, which GnuCash keeps but nothing uses: only counted.
+    pub orders: u64,
+    /// The last number given of each kind, by GnuCash's name for its counter: `gncInvoice`,
+    /// `gncBill`, `gncCustomer` and the like.
+    pub counters: BTreeMap<String, i64>,
+    /// How each counter writes its numbers, as a `printf` format such as `INV-%05li`.
+    pub counter_formats: BTreeMap<String, String>,
+    /// The book's Business options, by name: `Company Name`, `Company Address` and the like.
+    /// One that names another record, such as `Default Customer TaxTable`, holds its guid.
+    pub options: BTreeMap<String, String>,
+}
+
+impl GcBusiness {
+    /// Whether the book used GnuCash's business features at all.
+    pub fn is_empty(&self) -> bool {
+        self.customers.is_empty()
+            && self.vendors.is_empty()
+            && self.employees.is_empty()
+            && self.jobs.is_empty()
+            && self.invoices.is_empty()
+            && self.tax_tables.is_empty()
+            && self.terms.is_empty()
+    }
 }
 
 /// Everything read from a GnuCash file.
@@ -284,6 +612,7 @@ pub struct GnuCashBook {
     pub lots: Vec<GcLot>,
     /// The features the book says it uses, by GnuCash's name for each.
     pub features: Vec<String>,
+    pub business: GcBusiness,
     pub left_behind: LeftBehind,
 }
 
@@ -300,6 +629,7 @@ impl GnuCashBook {
             prices: Vec::new(),
             lots: Vec::new(),
             features: Vec::new(),
+            business: GcBusiness::default(),
             left_behind: LeftBehind::default(),
         }
     }
@@ -313,6 +643,8 @@ pub struct Rational {
 }
 
 impl Rational {
+    pub const ZERO: Rational = Rational { num: 0, den: 1 };
+
     /// Reads `num/den`. The denominator must be positive.
     pub fn parse(text: &str) -> Option<Rational> {
         let (num, den) = text.trim().split_once('/')?;

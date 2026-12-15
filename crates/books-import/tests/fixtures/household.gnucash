@@ -602,7 +602,9 @@
   <bgt:name>2026</bgt:name>
 </gnc:budget>
 <gnc:GncCustomer version="2.0.0">
+  <cust:guid type="guid">61000000000000000000000000000001</cust:guid>
   <cust:name>Corner Cafe</cust:name>
+  <cust:id>000001</cust:id>
 </gnc:GncCustomer>
 </gnc:book>
 </gnc-v2>

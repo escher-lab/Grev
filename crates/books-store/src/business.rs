@@ -1145,6 +1145,19 @@ impl Queries<'_> {
         ids.iter().map(|id| parse(id, "account id")).collect()
     }
 
+    /// Whether any transaction with a contact has a part in an account.
+    pub fn has_contacts_in(&self, account: AccountId) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS (
+                     SELECT 1 FROM split s JOIN txn x ON x.id = s.txn_id
+                      WHERE s.account_id = ?1 AND x.party_id IS NOT NULL
+                 )",
+            )?
+            .query_row([account.to_string()], |row| row.get(0))?)
+    }
+
     /// Each account's default tax code, where it has one.
     pub fn account_tax_codes(&self) -> Result<Vec<(AccountId, TaxCodeId)>, StoreError> {
         let pairs: Vec<(String, String)> = self

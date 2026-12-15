@@ -12,6 +12,8 @@
 //!
 //! Anything that cannot be brought across is counted in the report, never dropped quietly.
 
+mod business;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use books_domain::commodity::known_currency;
@@ -25,10 +27,15 @@ use books_domain::{
 use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
+pub use self::business::{
+    ContactRole, ExpectedOpen, PlannedAllocation, PlannedBusiness, PlannedContact, PlannedDetails,
+    PlannedDocument, PlannedJob, PlannedLine, PlannedNumbering, PlannedPosting, PlannedSeries,
+    PlannedTax, PlannedTaxCode, PlannedTaxRate, PlannedTerms,
+};
 use crate::error::ImportError;
 use crate::gnucash::{
-    CommodityRef, Format, GcAccount, GcBudget, GcPrice, GcSchedule, GcTemplate, GcTemplateSplit,
-    GcTransaction, GnuCashBook, NATURAL_BUDGET_SIGNS, Rational, decimal_places,
+    CommodityRef, Format, GcAccount, GcBudget, GcLot, GcPrice, GcSchedule, GcTemplate,
+    GcTemplateSplit, GcTransaction, GnuCashBook, NATURAL_BUDGET_SIGNS, Rational, decimal_places,
 };
 
 /// The most decimal places an amount can have.
@@ -62,6 +69,8 @@ pub struct ImportPlan {
     pub lot_choices: Vec<PlannedLotChoice>,
     /// How accounts work out cost, and which receive gains.
     pub investing: Vec<PlannedInvesting>,
+    /// Its customers, invoices and the rest of its business records.
+    pub business: PlannedBusiness,
     pub report: ImportReport,
 }
 
@@ -173,6 +182,10 @@ pub struct ImportReport {
     pub prices: u64,
     /// GnuCash's lots, brought across as the lots each sale chose.
     pub lots: u64,
+    /// Customers, suppliers and employees.
+    pub contacts: u64,
+    /// Invoices, bills, vouchers and their credit notes, drafts included.
+    pub invoices: u64,
     pub notes: Vec<ImportNote>,
 }
 
@@ -208,6 +221,7 @@ pub fn plan(
         imbalance_accounts: HashMap::new(),
         closing: Vec::new(),
         split_info: HashMap::new(),
+        placed: HashMap::new(),
     };
 
     planner.plan_commodities(book);
@@ -219,6 +233,7 @@ pub fn plan(
     let budgets = planner.plan_budgets(book);
     let investing = planner.plan_investing(book);
     planner.clear_busy_placeholders(&balances);
+    let business = planner.plan_business(book, book_name, base, &transactions, now);
     planner.note_left_behind(book);
 
     let commodities = planner.finish_commodities()?;
@@ -235,6 +250,8 @@ pub fn plan(
         budgets: budgets.len() as u64,
         prices: prices.len() as u64,
         lots: investing.lots,
+        contacts: business.contacts.len() as u64,
+        invoices: business.documents.len() as u64,
         notes: planner.notes.finish(),
     };
     Ok(ImportPlan {
@@ -251,6 +268,7 @@ pub fn plan(
         marks: investing.marks,
         lot_choices: investing.choices,
         investing: investing.settings,
+        business,
         report,
     })
 }
@@ -317,6 +335,8 @@ struct Planner<'a> {
     closing: Vec<TransactionId>,
     /// Where each of GnuCash's splits went, by its guid.
     split_info: HashMap<String, SplitInfo>,
+    /// Which of the planned transactions each of GnuCash's became, by its guid.
+    placed: HashMap<String, usize>,
 }
 
 impl Planner<'_> {
@@ -888,7 +908,8 @@ impl Planner<'_> {
                 self.notes.add("import.closing", &source.description);
                 self.closing.push(transaction.id);
             }
-            transactions.push((transaction, source.entered.unwrap_or(now)));
+            self.placed.insert(source.guid.clone(), transactions.len());
+            transactions.push((transaction, entered));
         }
         Ok((transactions, balances, split_count))
     }
@@ -1327,7 +1348,8 @@ impl Planner<'_> {
     /// What the book's lots and posted gains become: each gain GnuCash posted on its own,
     /// marked and joined to its sale; each lot's sales choosing its purchases, the oldest
     /// first within the lot; the accounts with lots choosing them; and the income accounts
-    /// gains were posted to marked as receiving gains.
+    /// gains were posted to marked as receiving gains. The lots of receivable and payable
+    /// accounts hold invoices and their payments, and are planned with them.
     fn plan_investing(&mut self, book: &GnuCashBook) -> Investing {
         let kinds: HashMap<AccountId, AccountKind> = self
             .drafts
@@ -1403,10 +1425,21 @@ impl Planner<'_> {
                 }
             }
         }
+        let owed: HashSet<&str> = book
+            .accounts
+            .iter()
+            .filter(|account| account.holds_what_is_owed())
+            .map(|account| account.guid.as_str())
+            .collect();
+        let held: Vec<&GcLot> = book
+            .lots
+            .iter()
+            .filter(|lot| !owed.contains(lot.account.as_str()))
+            .collect();
         let mut choices = Vec::new();
         let mut choosing: Vec<AccountId> = Vec::new();
         let mut lots = 0;
-        for lot in &book.lots {
+        for lot in &held {
             let Some(splits) = by_lot.get_mut(lot.guid.as_str()) else {
                 continue;
             };
@@ -1457,7 +1490,7 @@ impl Planner<'_> {
             role: "gains",
         }));
 
-        let titled = book.lots.iter().filter(|lot| lot.titled).count() as u64;
+        let titled = held.iter().filter(|lot| lot.titled).count() as u64;
         self.notes.count("import.lot_titles", titled);
         self.notes.count("import.gains_joined", joined.len() as u64);
         Investing {
@@ -1505,7 +1538,7 @@ fn owns(schedule: &GcSchedule, template: &GcTemplate) -> bool {
 /// variables, such as `bill * 1.2`, cannot be brought across.
 fn template_amount(split: &GcTemplateSplit) -> Result<Rational, &'static str> {
     const ZERO: Rational = Rational { num: 0, den: 1 };
-    let side = |formula: &str, saved: Option<Rational>| {
+    let side = |formula: &str, saved: Option<Rational>| -> Result<Rational, &'static str> {
         let formula = formula.trim();
         if formula.is_empty() {
             return Ok(saved.unwrap_or(ZERO));

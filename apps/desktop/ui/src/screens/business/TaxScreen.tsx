@@ -206,6 +206,7 @@ export function TaxScreen() {
                               id: one.id,
                               rate: one.rate,
                               deletable: one.usedBy.length === 0,
+                              fixed: one.fixed,
                             })
                           }
                         />
@@ -237,6 +238,23 @@ export function TaxScreen() {
   );
 }
 
+/** Why there is no rate to show: none is given yet, which is to be put right; or the tax is a
+ * fixed amount from GnuCash, which only past documents charge. */
+function NoRate(props: { fixed: boolean }) {
+  const t = useT();
+  return props.fixed ? (
+    <span className="status">
+      <Icon name="history" size={18} />
+      {t("tax.fixed")}
+    </span>
+  ) : (
+    <span className="status status-warning">
+      <Icon name="warning" size={18} />
+      {t("tax.noRate")}
+    </span>
+  );
+}
+
 function CodeRow(props: { code: TaxCodeView; locale: string; onEdit: () => void }) {
   const t = useT();
   const { code } = props;
@@ -255,10 +273,7 @@ function CodeRow(props: { code: TaxCodeView; locale: string; onEdit: () => void 
       </td>
       <td className="num">
         {code.rate === null ? (
-          <span className="status status-warning">
-            <Icon name="warning" size={18} />
-            {t("tax.noRate")}
-          </span>
+          <NoRate fixed={code.fixed} />
         ) : (
           percentText(t, code.rate, props.locale)
         )}
@@ -300,10 +315,7 @@ function RateRow(props: { rate: TaxRateView; on: string; locale: string; onEdit:
       <td>{rate.rate.name}</td>
       <td className="num">
         {rate.today === null ? (
-          <span className="status status-warning">
-            <Icon name="warning" size={18} />
-            {t("tax.noRate")}
-          </span>
+          <NoRate fixed={rate.fixed} />
         ) : (
           percentText(t, rate.today, props.locale)
         )}

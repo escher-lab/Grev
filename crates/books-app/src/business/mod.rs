@@ -8,6 +8,7 @@ mod bills;
 mod contacts;
 mod details;
 mod einvoice;
+mod imported;
 mod invoices;
 mod issue;
 mod jobs;
@@ -30,8 +31,9 @@ use crate::app::App;
 use crate::error::AppError;
 
 pub(crate) use bills::ToldFigures;
+pub(crate) use imported::{FROM_GNUCASH, series_rows, write_documents, write_records};
 pub(crate) use invoices::{link_of, summary_of};
-pub(crate) use issue::{IssuePlan, Taken, write_issue};
+pub(crate) use issue::{IssuePlan, Taken, Told, write_issue};
 pub(crate) use open_items::{AtAGlance, OpenItemsCache, names_of};
 pub(crate) use payments::{PaymentPlan, write_payment};
 pub(crate) use proposals::{PaymentFinder, ProposedPayment};

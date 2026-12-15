@@ -379,6 +379,23 @@ fn a_gnucash_book_is_imported_and_its_register_can_be_read() {
 }
 
 #[test]
+fn a_gnucash_book_s_documents_come_across_saying_where_their_tax_is_gnucash_s() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+
+    let imported = sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    assert!(imported.contains("Imported business.gnucash"), "{imported}");
+
+    let shown = sandbox.ok(&["invoice", &book, "--show", "invoice 000005"]);
+    assert!(
+        shown.contains("Kept beside it: Tax as GnuCash posted it: 1.86. Books' rules give 1.85.\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("Total 137.32 USD"), "{shown}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
 fn importing_into_a_folder_that_already_holds_a_book_is_refused() {
     let sandbox = Sandbox::with_two_transactions();
 

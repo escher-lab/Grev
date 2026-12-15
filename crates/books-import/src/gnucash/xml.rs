@@ -14,10 +14,15 @@ use quick_xml::Reader;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
+use books_domain::Date;
+use jiff::Timestamp;
+
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcLot, GcPrice,
-    GcRecurrence, GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook,
-    Rational, calendar_date, written_time,
+    CommodityRef, DiscountKind, DiscountWhen, Format, GcAccount, GcAddress, GcBillTerm, GcBudget,
+    GcBudgetAmount, GcCommodity, GcCustomer, GcEmployee, GcEntry, GcEntrySide, GcInvoice, GcJob,
+    GcLot, GcOwner, GcPrice, GcRecurrence, GcSchedule, GcSplit, GcTaxLine, GcTaxTable, GcTemplate,
+    GcTemplateSplit, GcTransaction, GcVendor, GnuCashBook, OwnerKind, Rational, TermKind,
+    calendar_date, written_time,
 };
 use crate::error::ImportError;
 
@@ -90,21 +95,133 @@ impl Node {
         (value.kind.as_deref() == Some("frame")).then_some(value)
     }
 
-    /// The value of a top-level slot, as text: a string or number as written, or a
-    /// calendar date's `YYYY-MM-DD`.
+    /// The value of a top-level slot, as text: a string or number as written, a calendar
+    /// date's `YYYY-MM-DD`, or a moment as written.
     fn slot(&self, slots: &str, key: &str) -> Option<String> {
         let slots = self.child(slots)?;
         let slot = slots
             .children_named("slot")
             .find(|slot| slot.trimmed("slot:key") == key)?;
-        let value = slot.child("slot:value")?;
-        match value.kind.as_deref() {
-            Some("gdate") => value.child("gdate").map(|date| date.text.trim().to_owned()),
-            Some("frame") | Some("list") => None,
-            _ => Some(value.text.clone()),
+        value_text(slot.child("slot:value")?)
+    }
+
+    /// The value of a slot inside frames, by its path: `gncInvoice/invoice-guid` is the slot
+    /// `invoice-guid` in the frame `gncInvoice`.
+    fn slot_at(&self, slots: &str, path: &str) -> Option<String> {
+        let mut level = self.child(slots)?;
+        let mut keys = path.split('/').peekable();
+        while let Some(key) = keys.next() {
+            let value = level
+                .children_named("slot")
+                .find(|slot| slot.trimmed("slot:key") == key)?
+                .child("slot:value")?;
+            if keys.peek().is_none() {
+                return value_text(value);
+            }
+            if value.kind.as_deref() != Some("frame") {
+                return None;
+            }
+            level = value;
+        }
+        None
+    }
+
+    /// The slots in a frame, by key, as text.
+    fn frame_texts(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.children_named("slot").filter_map(|slot| {
+            Some((
+                slot.trimmed("slot:key"),
+                value_text(slot.child("slot:value")?)?,
+            ))
+        })
+    }
+
+    /// The frame a slot here holds, by key.
+    fn frame_named(&self, key: &str) -> Option<&Node> {
+        self.children_named("slot")
+            .find(|slot| slot.trimmed("slot:key") == key)?
+            .child("slot:value")
+            .filter(|value| value.kind.as_deref() == Some("frame"))
+    }
+
+    /// A child that names another record by its guid.
+    fn guid_of(&self, name: &str) -> Option<String> {
+        Some(self.trimmed(name)).filter(|guid| !guid.is_empty())
+    }
+
+    /// A child that holds `1` or `0`.
+    fn flag(&self, name: &str, otherwise: bool) -> bool {
+        self.trimmed(name)
+            .parse::<i64>()
+            .map_or(otherwise, |number| number != 0)
+    }
+
+    /// An amount a child holds. GnuCash leaves out an amount of nought, so a missing one is
+    /// nought; one that cannot be read is `None`.
+    fn amount(&self, name: &str) -> Option<Rational> {
+        match self.child(name) {
+            Some(child) => Rational::parse(&child.text),
+            None => Some(Rational::ZERO),
+        }
+    }
+
+    /// The date of a child that holds a moment, as written.
+    fn moment(&self, name: &str) -> Option<(Date, Timestamp)> {
+        written_time(&self.child(name)?.trimmed("ts:date"))
+    }
+
+    /// A customer, job, vendor or employee a child names.
+    fn owner(&self, name: &str) -> Option<GcOwner> {
+        let owner = self.child(name)?;
+        Some(GcOwner {
+            kind: OwnerKind::from_name(&owner.trimmed("owner:type"))?,
+            guid: owner.guid_of("owner:id")?,
+        })
+    }
+
+    fn address(&self, name: &str) -> GcAddress {
+        let Some(address) = self.child(name) else {
+            return GcAddress::default();
+        };
+        GcAddress {
+            name: address.text_of("addr:name"),
+            lines: [
+                address.text_of("addr:addr1"),
+                address.text_of("addr:addr2"),
+                address.text_of("addr:addr3"),
+                address.text_of("addr:addr4"),
+            ],
+            phone: address.text_of("addr:phone"),
+            fax: address.text_of("addr:fax"),
+            email: address.text_of("addr:email"),
         }
     }
 }
+
+/// A slot's value as text: a string or number as written, a calendar date's `YYYY-MM-DD`, or
+/// a moment as written. A frame or a list has none.
+fn value_text(value: &Node) -> Option<String> {
+    match value.kind.as_deref() {
+        Some("gdate") => value.child("gdate").map(|date| date.text.trim().to_owned()),
+        Some("timespec") => value
+            .child("ts:date")
+            .map(|date| date.text.trim().to_owned()),
+        Some("frame") | Some("list") => None,
+        _ => Some(value.text.clone()),
+    }
+}
+
+/// The business records read as whole elements. Orders are only counted.
+const BUSINESS_RECORDS: &[&str] = &[
+    "gnc:GncCustomer",
+    "gnc:GncVendor",
+    "gnc:GncEmployee",
+    "gnc:GncJob",
+    "gnc:GncInvoice",
+    "gnc:GncEntry",
+    "gnc:GncTaxTable",
+    "gnc:GncBillTerm",
+];
 
 pub(super) fn read(
     source: impl BufRead,
@@ -163,6 +280,10 @@ pub(super) fn read(
                         | "gnc:schedxaction" | "gnc:budget" | "book:slots" => {
                             building.push(Node::new(&start));
                         }
+                        record if BUSINESS_RECORDS.contains(&record) => {
+                            building.push(Node::new(&start));
+                        }
+                        "gnc:GncOrder" => book.business.orders += 1,
                         "gnc:pricedb" => prices = Some(depth),
                         "gnc:template-transactions" => templates = Some(depth),
                         "gnc:book" | "gnc:count-data" | "book:id" => {}
@@ -304,10 +425,25 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                         lot.slot("lot:slots", key)
                             .is_some_and(|text| !text.trim().is_empty())
                     };
+                    let owner = lot
+                        .slot_at("lot:slots", "gncOwner/owner-type")
+                        .and_then(|kind| kind.trim().parse::<i64>().ok())
+                        .and_then(OwnerKind::from_number)
+                        .zip(
+                            lot.slot_at("lot:slots", "gncOwner/owner-guid")
+                                .map(|guid| guid.trim().to_owned())
+                                .filter(|guid| !guid.is_empty()),
+                        )
+                        .map(|(kind, guid)| GcOwner { kind, guid });
                     book.lots.push(GcLot {
                         guid: lot.trimmed("lot:id"),
                         account: node.trimmed("act:id"),
                         titled: said("title") || said("notes"),
+                        invoice: lot
+                            .slot_at("lot:slots", "gncInvoice/invoice-guid")
+                            .map(|guid| guid.trim().to_owned())
+                            .filter(|guid| !guid.is_empty()),
+                        owner,
                     });
                 }
             }
@@ -381,9 +517,160 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                 closing: node
                     .slot("trn:slots", "book_closing")
                     .is_some_and(|value| value.trim().parse::<i64>().is_ok_and(|n| n != 0)),
+                invoice: node
+                    .slot_at("trn:slots", "gncInvoice/invoice-guid")
+                    .map(|guid| guid.trim().to_owned())
+                    .filter(|guid| !guid.is_empty()),
+                due: node
+                    .slot("trn:slots", "trans-date-due")
+                    .and_then(|due| written_time(&due))
+                    .map(|(date, _)| date),
+                kind: node
+                    .slot("trn:slots", "trans-txn-type")
+                    .and_then(|kind| kind.trim().chars().next()),
                 splits,
             });
         }
+        "gnc:GncCustomer" => book.business.customers.push(GcCustomer {
+            guid: node.trimmed("cust:guid"),
+            id: node.trimmed("cust:id"),
+            name: node.text_of("cust:name"),
+            address: node.address("cust:addr"),
+            ship_address: node.address("cust:shipaddr"),
+            notes: node.text_of("cust:notes"),
+            active: node.flag("cust:active", true),
+            discount: node.amount("cust:discount"),
+            credit_limit: node.amount("cust:credit"),
+            currency: node
+                .commodity_ref("cust:currency")
+                .or_else(|| node.commodity_ref("cust:commodity")),
+            terms: node.guid_of("cust:terms"),
+            tax_included: node.trimmed("cust:taxincluded"),
+            own_tax: node.flag("cust:use-tt", false),
+            tax_table: node
+                .flag("cust:use-tt", false)
+                .then(|| node.guid_of("cust:taxtable"))
+                .flatten(),
+        }),
+        "gnc:GncVendor" => book.business.vendors.push(GcVendor {
+            guid: node.trimmed("vendor:guid"),
+            id: node.trimmed("vendor:id"),
+            name: node.text_of("vendor:name"),
+            address: node.address("vendor:addr"),
+            notes: node.text_of("vendor:notes"),
+            active: node.flag("vendor:active", true),
+            currency: node
+                .commodity_ref("vendor:currency")
+                .or_else(|| node.commodity_ref("vendor:commodity")),
+            terms: node.guid_of("vendor:terms"),
+            tax_included: node.trimmed("vendor:taxincluded"),
+            own_tax: node.flag("vendor:use-tt", false),
+            tax_table: node
+                .flag("vendor:use-tt", false)
+                .then(|| node.guid_of("vendor:taxtable"))
+                .flatten(),
+        }),
+        "gnc:GncEmployee" => book.business.employees.push(GcEmployee {
+            guid: node.trimmed("employee:guid"),
+            id: node.trimmed("employee:id"),
+            username: node.text_of("employee:username"),
+            address: node.address("employee:addr"),
+            active: node.flag("employee:active", true),
+            currency: node
+                .commodity_ref("employee:currency")
+                .or_else(|| node.commodity_ref("employee:commodity")),
+            card_account: node.guid_of("employee:ccard"),
+            rate: node.amount("employee:rate"),
+        }),
+        "gnc:GncJob" => book.business.jobs.push(GcJob {
+            guid: node.trimmed("job:guid"),
+            id: node.trimmed("job:id"),
+            name: node.text_of("job:name"),
+            reference: node.text_of("job:reference"),
+            active: node.flag("job:active", true),
+            owner: node.owner("job:owner"),
+            rate: node
+                .slot("job:slots", "job-rate")
+                .and_then(|rate| Rational::parse(&rate)),
+        }),
+        "gnc:GncBillTerm" => {
+            let (kind, figures) =
+                match (node.child("billterm:days"), node.child("billterm:proximo")) {
+                    (_, Some(proximo)) => (TermKind::Proximo, Some((proximo, "bt-prox"))),
+                    (Some(days), None) => (TermKind::Days, Some((days, "bt-days"))),
+                    (None, None) => (TermKind::Days, None),
+                };
+            let number = |name: &str| {
+                figures
+                    .and_then(|(node, prefix)| {
+                        node.trimmed(&format!("{prefix}:{name}")).parse().ok()
+                    })
+                    .unwrap_or(0)
+            };
+            let (due, discount_days) = match kind {
+                TermKind::Days => (number("due-days"), number("disc-days")),
+                TermKind::Proximo => (number("due-day"), number("disc-day")),
+            };
+            book.business.terms.push(GcBillTerm {
+                guid: node.trimmed("billterm:guid"),
+                name: node.text_of("billterm:name"),
+                description: node.text_of("billterm:desc"),
+                hidden: node.flag("billterm:invisible", false),
+                parent: node.guid_of("billterm:parent"),
+                kind,
+                due_days: due,
+                discount_days,
+                discount: match figures {
+                    Some((node, prefix)) => node.amount(&format!("{prefix}:discount")),
+                    None => Some(Rational::ZERO),
+                },
+                cutoff: number("cutoff-day"),
+            });
+        }
+        "gnc:GncTaxTable" => book.business.tax_tables.push(GcTaxTable {
+            guid: node.trimmed("taxtable:guid"),
+            name: node.text_of("taxtable:name"),
+            hidden: node.flag("taxtable:invisible", false),
+            parent: node.guid_of("taxtable:parent"),
+            lines: node
+                .child("taxtable:entries")
+                .map(|entries| {
+                    entries
+                        .children_named("gnc:GncTaxTableEntry")
+                        .filter_map(|line| {
+                            Some(GcTaxLine {
+                                account: line.guid_of("tte:acct")?,
+                                amount: line.amount("tte:amount")?,
+                                percent: line.trimmed("tte:type") != "VALUE",
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }),
+        "gnc:GncInvoice" => book.business.invoices.push(GcInvoice {
+            guid: node.trimmed("invoice:guid"),
+            id: node.trimmed("invoice:id"),
+            owner: node.owner("invoice:owner"),
+            opened: node.moment("invoice:opened").map(|(date, _)| date),
+            posted: node.moment("invoice:posted").map(|(date, _)| date),
+            terms: node.guid_of("invoice:terms"),
+            billing_id: node.text_of("invoice:billing_id"),
+            notes: node.text_of("invoice:notes"),
+            active: node.flag("invoice:active", true),
+            currency: node
+                .commodity_ref("invoice:currency")
+                .or_else(|| node.commodity_ref("invoice:commodity")),
+            posted_txn: node.guid_of("invoice:posttxn"),
+            posted_lot: node.guid_of("invoice:postlot"),
+            posted_account: node.guid_of("invoice:postacc"),
+            bill_to: node.owner("invoice:billto"),
+            charge_amount: node.amount("invoice:charge-amt"),
+            credit_note: node
+                .slot("invoice:slots", "credit-note")
+                .is_some_and(|value| value.trim().parse::<i64>().is_ok_and(|n| n != 0)),
+        }),
+        "gnc:GncEntry" => book.business.entries.push(entry(node)),
         "gnc:schedxaction" => {
             let date = |name: &str| {
                 node.child(name)
@@ -469,10 +756,111 @@ fn take(book: &mut GnuCashBook, node: &Node) -> Result<(), ImportError> {
                         .map(|feature| feature.trimmed("slot:key")),
                 );
             }
+            // The business features' counters, their formats, and the firm's own details.
+            let business = &mut book.business;
+            if let Some(counters) = node.frame_named("counters") {
+                business.counters.extend(
+                    counters
+                        .frame_texts()
+                        .filter_map(|(name, value)| Some((name, value.trim().parse().ok()?))),
+                );
+            }
+            if let Some(formats) = node.frame_named("counter_formats") {
+                business.counter_formats.extend(formats.frame_texts());
+            }
+            if let Some(options) = node
+                .frame_named("options")
+                .and_then(|options| options.frame_named("Business"))
+            {
+                business.options.extend(options.frame_texts());
+            }
         }
         _ => {}
     }
     Ok(())
+}
+
+/// One line of a document. Files from before GnuCash kept a bill's figures apart wrote one
+/// set of elements; their account belongs to whichever document the entry is on.
+fn entry(node: &Node) -> GcEntry {
+    let discount_kind = |name: &str| match node.trimmed(name).as_str() {
+        "VALUE" => DiscountKind::Value,
+        _ => DiscountKind::Percent,
+    };
+    let discount_when = |name: &str| match node.trimmed(name).as_str() {
+        "SAMETIME" => DiscountWhen::WithTax,
+        "POSTTAX" => DiscountWhen::AfterTax,
+        _ => DiscountWhen::BeforeTax,
+    };
+    let invoice = node.guid_of("entry:invoice");
+    let bill = node.guid_of("entry:bill");
+    let older = node.child("entry:price").is_some() || node.child("entry:acct").is_some();
+    let mut sale = GcEntrySide {
+        account: node.guid_of("entry:i-acct"),
+        price: node.amount("entry:i-price"),
+        taxable: node.flag("entry:i-taxable", true),
+        tax_included: node.flag("entry:i-taxincluded", false),
+        tax_table: node.guid_of("entry:i-taxtable"),
+        discount: node.amount("entry:i-discount"),
+        discount_kind: discount_kind("entry:i-disc-type"),
+        discount_when: discount_when("entry:i-disc-how"),
+    };
+    let mut purchase = GcEntrySide {
+        account: node.guid_of("entry:b-acct"),
+        price: node.amount("entry:b-price"),
+        taxable: node.flag("entry:b-taxable", true),
+        tax_included: node.flag("entry:b-taxincluded", false),
+        tax_table: node.guid_of("entry:b-taxtable"),
+        ..GcEntrySide::default()
+    };
+    if older {
+        // GnuCash reads an older file's one price as both sides', and its other figures as the
+        // sale's.
+        if node.child("entry:price").is_some() {
+            let price = node.amount("entry:price");
+            if node.child("entry:i-price").is_none() {
+                sale.price = price;
+            }
+            if node.child("entry:b-price").is_none() {
+                purchase.price = price;
+            }
+        }
+        if let Some(account) = node.guid_of("entry:acct") {
+            if bill.is_some() && invoice.is_none() {
+                purchase.account.get_or_insert(account);
+            } else {
+                sale.account.get_or_insert(account);
+            }
+        }
+        if node.child("entry:discount").is_some() && node.child("entry:i-discount").is_none() {
+            sale.discount = node.amount("entry:discount");
+        }
+        if node.child("entry:disc-type").is_some() {
+            sale.discount_kind = discount_kind("entry:disc-type");
+        }
+        if node.child("entry:disc-how").is_some() {
+            sale.discount_when = discount_when("entry:disc-how");
+        }
+        sale.taxable = node.flag("entry:taxable", sale.taxable);
+        sale.tax_included = node.flag("entry:taxincluded", sale.tax_included);
+        sale.tax_table = sale.tax_table.or(node.guid_of("entry:taxtable"));
+    }
+    GcEntry {
+        guid: node.trimmed("entry:guid"),
+        date: node.moment("entry:date").map(|(date, _)| date),
+        entered: node.moment("entry:entered").map(|(_, moment)| moment),
+        description: node.text_of("entry:description"),
+        action: node.text_of("entry:action"),
+        notes: node.text_of("entry:notes"),
+        quantity: node.amount("entry:qty"),
+        invoice,
+        sale,
+        bill,
+        purchase,
+        card: node.trimmed("entry:b-pay") == "CARD",
+        billable: node.flag("entry:billable", false),
+        bill_to: node.owner("entry:billto"),
+    }
 }
 
 /// How something repeats: a scheduled transaction, or a budget's periods.

@@ -24,7 +24,10 @@ pub mod tax_rates;
 
 pub use error::ImportError;
 pub use plan::{
-    ImportNote, ImportPlan, ImportReport, PlannedBudget, PlannedBudgetAmount, PlannedBudgetLine,
-    PlannedInvesting, PlannedLotChoice, PlannedMark, PlannedPrice, PlannedSchedule,
-    PlannedScheduleSplit, plan,
+    ContactRole, ExpectedOpen, ImportNote, ImportPlan, ImportReport, PlannedAllocation,
+    PlannedBudget, PlannedBudgetAmount, PlannedBudgetLine, PlannedBusiness, PlannedContact,
+    PlannedDetails, PlannedDocument, PlannedInvesting, PlannedJob, PlannedLine, PlannedLotChoice,
+    PlannedMark, PlannedNumbering, PlannedPosting, PlannedPrice, PlannedSchedule,
+    PlannedScheduleSplit, PlannedSeries, PlannedTax, PlannedTaxCode, PlannedTaxRate, PlannedTerms,
+    plan,
 };

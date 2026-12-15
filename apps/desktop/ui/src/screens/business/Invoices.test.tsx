@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 
-async function openSales() {
-  const fake = fakeEngine();
+async function openSales(options: { fromGnucash?: boolean } = {}) {
+  const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: "Business" }));
@@ -104,6 +104,67 @@ describe("sales", () => {
       await screen.findByRole("heading", { name: "Invoice INV-2027-0002", level: 1 }),
     ).toBeVisible();
     expect(screen.getByText("Issued INV-2027-0002.")).toBeVisible();
+  });
+
+  it("show the days a line was for, and keep them when its draft is saved", async () => {
+    const { user, dispatched } = await openSales({ fromGnucash: true });
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    const draft = table.getByRole("row", { name: /01\/08\/2027/ });
+    await user.click(within(draft).getByRole("link", { name: "Invoice, not yet numbered" }));
+    expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
+
+    expect(screen.getByText("For 01/04/2027 to 01/08/2027")).toBeVisible();
+    // A fixed amount from GnuCash is not worked out on a new document, and says so; the line
+    // keeps its code until another is chosen, and no other line is offered it.
+    expect(
+      screen.getByText("RECYCLING-0.50, which is not worked out on new documents"),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Line 1: Tax code")).toHaveValue("RECYCLING");
+    await user.click(screen.getByRole("button", { name: "Add a line" }));
+    const second = within(screen.getByLabelText("Line 2: Tax code"));
+    expect(second.getByRole("option", { name: "SALES-TAX" })).toBeInTheDocument();
+    expect(second.queryByRole("option", { name: "RECYCLING" })).toBeNull();
+
+    const description = screen.getByLabelText("Line 1: Description");
+    await user.clear(description);
+    await user.type(description, "Deliveries, first week{Enter}");
+    await waitFor(() =>
+      expect(lastOf(dispatched, "saveInvoice")).toMatchObject({
+        id: "doc-gnucash-draft",
+        lines: [
+          {
+            description: "Deliveries, first week",
+            periodFrom: "2027-01-04",
+            periodTo: "2027-01-08",
+          },
+        ],
+      }),
+    );
+  });
+
+  it("show what GnuCash posted as a fixed amount as just that", async () => {
+    const { user } = await openSales({ fromGnucash: true });
+    await user.click(await screen.findByRole("link", { name: "000012" }));
+    expect(await screen.findByRole("heading", { name: "Invoice 000012", level: 1 })).toBeVisible();
+    const totals = within(screen.getByRole("table", { name: "Totals" }));
+    const fee = within(totals.getByRole("row", { name: /^RECYCLING-0.50/ }));
+    expect(fee.getByText("RECYCLING-0.50, as GnuCash posted it")).toBeVisible();
+    expect(fee.getByText("0.50")).toBeVisible();
+    // A line with the one day it began says from when.
+    expect(screen.getByText("From 12/18/2026")).toBeVisible();
+  });
+
+  it("show what is kept beside an issued document, never printed", async () => {
+    const { user } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0001", level: 1 }),
+    ).toBeVisible();
+    const kept = screen.getByText("Kept beside it");
+    expect(kept.tagName).toBe("DT");
+    expect(kept.nextElementSibling).toHaveTextContent("Agreed by phone: ten hours at most.");
   });
 
   it("start a new invoice from its customer and date, and open it to write its lines", async () => {

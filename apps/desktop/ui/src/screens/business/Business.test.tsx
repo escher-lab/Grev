@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 
-async function openBusiness(options: { business?: boolean } = {}) {
+async function openBusiness(options: { business?: boolean; fromGnucash?: boolean } = {}) {
   const fake = fakeEngine(options);
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
@@ -328,5 +328,102 @@ describe("the business's settings", () => {
         "{number} or {number:4} for the number, padded with noughts to so many digits; {year} or {yy} for the year.",
       ),
     ).toBeVisible();
+  });
+});
+
+describe("a business that came from GnuCash", () => {
+  it("keeps every account for what customers owe, and asks for none of them", async () => {
+    const { user, dispatched } = await openBusiness({ fromGnucash: true });
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Change the details" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Business details" }));
+
+    const owed = within(drawer.getByRole("list", { name: "Account for what customers owe" }));
+    expect(owed.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Assets:Accounts receivable",
+      "Assets:Trade debtors",
+    ]);
+    expect(
+      drawer.getByText(
+        "This book has several, as GnuCash allows. A new invoice goes to the one its customer’s last invoice went to, or else to Assets:Accounts receivable.",
+      ),
+    ).toBeVisible();
+    // Where there is one, it can still be changed.
+    expect(drawer.getByLabelText("Account for what is owed to suppliers")).toHaveValue(
+      "Liabilities:Accounts payable",
+    );
+
+    await user.click(drawer.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved the business’s details.")).toBeVisible();
+    expect(lastOf(dispatched, "setBusinessDetails")).toMatchObject({
+      receivable: "Assets:Accounts receivable",
+      payable: "Liabilities:Accounts payable",
+    });
+    expect(screen.getByText(/Assets:Accounts receivable.*Assets:Trade debtors/)).toBeVisible();
+  });
+
+  it("says which taxes only its past documents charge, and offers them for nothing new", async () => {
+    const { user, dispatched } = await openBusiness({ fromGnucash: true });
+    await user.click(screen.getByRole("link", { name: "Tax codes" }));
+    const codes = within(
+      await screen.findByRole("table", {
+        name: "Tax codes, each with the rates it adds up and what it charges",
+      }),
+    );
+    const recycling = within(codes.getByRole("row", { name: /^RECYCLING/ }));
+    // An icon and words, and no warning: there is nothing to put right.
+    expect(recycling.getByText("Past documents only")).toHaveClass("status");
+    expect(recycling.getByText("Past documents only")).not.toHaveClass("status-warning");
+    expect(codes.getByText("8.75%")).toBeVisible();
+
+    // Its rate has no values to give, and can still be renamed.
+    await user.click(screen.getByRole("button", { name: "Change the rate RECYCLING-0.50" }));
+    const rate = within(
+      await screen.findByRole("dialog", { name: "Change the rate RECYCLING-0.50" }),
+    );
+    expect(
+      rate.getByText(
+        "From GnuCash: a fixed amount, or a percentage taken off, so it has no rate to give. It is kept for the documents that charged it.",
+      ),
+    ).toBeVisible();
+    expect(rate.queryByRole("button", { name: "Add a value" })).toBeNull();
+    await user.clear(rate.getByLabelText("Name"));
+    await user.type(rate.getByLabelText("Name"), "Recycling levy");
+    await user.click(rate.getByRole("button", { name: "Save" }));
+    expect(lastOf(dispatched, "saveTaxRate")).toMatchObject({
+      rate: { code: "RECYCLING-0.50", name: "Recycling levy", values: [] },
+    });
+
+    // The code says why, and what would free it; a new code cannot add the rate up.
+    await user.click(await screen.findByRole("button", { name: "Change the code RECYCLING" }));
+    const code = within(await screen.findByRole("dialog", { name: "Change the code RECYCLING" }));
+    expect(
+      code.getByText(
+        "RECYCLING-0.50 is a fixed amount from GnuCash, or a percentage taken off. While this code adds it up, only past documents can be taxed under it.",
+      ),
+    ).toBeVisible();
+    await user.click(code.getByRole("button", { name: "Take RECYCLING-0.50 out" }));
+    expect(code.queryByText(/is a fixed amount from GnuCash/)).toBeNull();
+    expect(code.queryByLabelText("Rate to add")).toBeNull();
+    await user.click(code.getByRole("button", { name: "Cancel" }));
+
+    // Nor is it offered as what a contact is usually taxed.
+    await user.click(screen.getByRole("link", { name: "Contacts" }));
+    await user.click(await screen.findByRole("button", { name: "Add a contact" }));
+    const contact = within(await screen.findByRole("dialog", { name: "Add a contact" }));
+    const offered = within(contact.getByLabelText("Tax code for their lines"));
+    expect(await offered.findByRole("option", { name: "SALES-TAX · SALES-TAX" })).toBeVisible();
+    expect(offered.queryByRole("option", { name: /RECYCLING/ })).toBeNull();
+  });
+
+  it("shows that GnuCash's own numbering gives no more", async () => {
+    const { user } = await openBusiness({ fromGnucash: true });
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    const series = within(
+      await screen.findByRole("table", { name: "The series numbers come from" }),
+    );
+    const closed = within(series.getByRole("row", { name: /GnuCash invoices/ }));
+    expect(closed.getByText("No more")).toBeVisible();
+    expect(closed.getByText("Closed")).toBeVisible();
   });
 });

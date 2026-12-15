@@ -456,7 +456,7 @@ export function ReviewProposal(props: {
                 >
                   <option value="">{t("review.bill.noTax")}</option>
                   {(codes.data?.codes ?? [])
-                    .filter((code) => code.code.active && code.code.purchases)
+                    .filter((code) => code.code.active && code.code.purchases && !code.fixed)
                     .map((code) => (
                       <option key={code.id} value={code.code.code}>
                         {code.code.code} · {code.code.name}

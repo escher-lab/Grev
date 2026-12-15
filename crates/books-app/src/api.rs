@@ -1332,6 +1332,10 @@ pub struct ImportReport {
     pub prices: u32,
     /// GnuCash's lots, brought across as the lots each sale took.
     pub lots: u32,
+    /// Customers, vendors and employees brought across as contacts.
+    pub contacts: u32,
+    /// Invoices, bills, vouchers and credit notes brought across, posted or not.
+    pub invoices: u32,
     /// How many accounts' balances were checked, once written, against the file.
     pub balances_checked: u32,
     pub notes: Vec<ImportNote>,
@@ -6886,11 +6890,13 @@ pub struct BusinessDetailsInput {
 pub struct BusinessView {
     /// Whether the business's details have been given.
     pub set_up: bool,
-    /// The details as given; `receivable` and `payable` are left empty here.
+    /// The details as given. `receivable` and `payable` are the accounts in the book's currency
+    /// that new documents go to, by path, or empty where there is none.
     pub details: BusinessDetailsInput,
-    /// The accounts that hold what customers owe, one for each currency.
+    /// The accounts that hold what customers owe: one for each currency, or more in a book from
+    /// GnuCash.
     pub receivable: Vec<AccountRef>,
-    /// The accounts that hold what is owed to suppliers, one for each currency.
+    /// The accounts that hold what is owed to suppliers, likewise.
     pub payable: Vec<AccountRef>,
     pub customers: u32,
     pub suppliers: u32,
@@ -7321,6 +7327,8 @@ pub struct TaxCodeView {
     /// What it charges on the day, as a percentage: its rates added up. `None` where one of
     /// them has no value yet on that day.
     pub rate: Option<String>,
+    /// Whether it has a fixed rate, so that nothing new can be taxed under it.
+    pub fixed: bool,
     /// Whether a contact or an account names it.
     pub in_use: bool,
 }
@@ -7337,6 +7345,9 @@ pub struct TaxRateView {
     pub purchases_account: Option<AccountRef>,
     /// What it is on the day, as a percentage; `None` before its first value.
     pub today: Option<String>,
+    /// Whether it is a fixed amount, or a percentage taken off, from one of GnuCash's tax
+    /// tables: kept for the documents that charged it, and never charged again.
+    pub fixed: bool,
     /// The codes that add it up, by code.
     pub used_by: Vec<String>,
 }
@@ -7593,7 +7604,7 @@ pub struct SaveSeries {
 pub struct SeriesView {
     pub id: String,
     pub series: SeriesInput,
-    /// The next number it would give, as written.
+    /// The next number it would give, as written; empty for one that gives no more.
     pub next: String,
 }
 
@@ -7989,7 +8000,7 @@ pub struct InvoicePageTax {
     pub code_name: String,
     pub rate_code: String,
     pub rate_name: String,
-    /// The rate, as a percentage in decimal text.
+    /// The rate, as a percentage in decimal text. Empty for a fixed amount, which has none.
     pub rate: String,
     pub base: String,
     pub amount: String,

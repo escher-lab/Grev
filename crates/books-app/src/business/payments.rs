@@ -521,8 +521,8 @@ impl App {
     }
 
     /// The receivable or payable account a payment goes through: the one given; the one the
-    /// payment being changed, or the first item it settles, is in; or else the one in the
-    /// contact's currency.
+    /// payment being changed, or the first item it settles, is in; or else the one the contact's
+    /// documents go to, in their currency.
     #[allow(clippy::too_many_arguments)]
     fn owed_account_for(
         &self,
@@ -552,25 +552,7 @@ impl App {
             }
         }
         let currency = index.commodity(party.currency.unwrap_or(self.book()?.base_currency))?;
-        let mut candidates: Vec<AccountId> = self
-            .store
-            .read()
-            .accounts_with_role(kind.account_role())?
-            .into_iter()
-            .filter(|id| {
-                index
-                    .get(*id)
-                    .is_some_and(|row| row.account.commodity == currency.id)
-            })
-            .collect();
-        candidates.sort_by_cached_key(|id| index.path_of(*id).unwrap_or_default().to_owned());
-        candidates
-            .first()
-            .copied()
-            .ok_or_else(|| AppError::InvoiceAccount {
-                role: kind.account_role(),
-                currency: currency.code.clone(),
-            })
+        self.owed_account(index, kind.account_role(), currency, Some(party.id))
     }
 
     /// What one unit of the money's currency is worth in the owed account's: typed, or the

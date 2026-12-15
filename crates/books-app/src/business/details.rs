@@ -1,9 +1,11 @@
 //! The business's own details, and the accounts that hold what is owed to it and by it.
 
-use books_domain::{AccountId, AccountKind, DocumentId, SeriesId, TermsId};
+use std::cmp::Reverse;
+
+use books_domain::{AccountId, AccountKind, Commodity, DocumentId, PartyId, SeriesId, TermsId};
 use books_store::{
-    Address, BusinessRow, DocumentKind as StoredKind, DocumentOrigin, DocumentRow, DocumentState,
-    SeriesRow,
+    AccountRow, Address, BusinessRow, DocumentKind as StoredKind, DocumentOrigin, DocumentRow,
+    DocumentState, SeriesRow,
 };
 
 use crate::accounts::AccountIndex;
@@ -164,16 +166,30 @@ impl App {
             }
             roles.push((account, role));
         }
-        // An account given a role takes it from any other in the book's currency.
+        // An account given a role takes it from any other in the book's currency, but never from
+        // one with contacts' transactions in it, since what they owe would no longer count. One
+        // that has the role already takes it from none: a book can have several, as one from
+        // GnuCash may.
         let mut unset: Vec<AccountId> = Vec::new();
         for (account, role) in &roles {
-            for other in read.accounts_with_role(role)? {
+            let having = read.accounts_with_role(role)?;
+            if having.contains(account) {
+                continue;
+            }
+            for other in having {
                 let same_currency = index
                     .get(other)
                     .is_some_and(|row| row.account.commodity == book.base_currency);
-                if other != *account && same_currency {
-                    unset.push(other);
+                if !same_currency {
+                    continue;
                 }
+                if read.has_contacts_in(other)? {
+                    return Err(AppError::BusinessAccountInUse {
+                        role,
+                        account: index.path_of(other).unwrap_or_default().to_owned(),
+                    });
+                }
+                unset.push(other);
             }
         }
 
@@ -296,6 +312,45 @@ impl App {
         ))
     }
 
+    /// The account something new with a contact goes to: of the receivable or payable ones in a
+    /// currency, the one their latest document is in, or else the one most documents are in, or
+    /// else the first by its path. One put out of sight comes after those that are not, and one
+    /// that only groups others is never it.
+    pub(crate) fn owed_account(
+        &self,
+        index: &AccountIndex,
+        role: &'static str,
+        currency: &Commodity,
+        party: Option<PartyId>,
+    ) -> Result<AccountId, AppError> {
+        let read = self.store.read();
+        let mut candidates: Vec<&AccountRow> = read
+            .accounts_with_role(role)?
+            .into_iter()
+            .filter_map(|id| index.get(id))
+            .filter(|row| row.account.commodity == currency.id && !row.account.placeholder)
+            .collect();
+        if candidates.len() > 1 {
+            let documents = read.documents_by_account(party)?;
+            candidates.sort_by_cached_key(|row| {
+                let (count, latest) = documents.get(&row.account.id).copied().unwrap_or_default();
+                (
+                    row.account.hidden,
+                    Reverse(latest),
+                    Reverse(count),
+                    index.path_of(row.account.id).unwrap_or_default().to_owned(),
+                )
+            });
+        }
+        candidates
+            .first()
+            .map(|row| row.account.id)
+            .ok_or_else(|| AppError::InvoiceAccount {
+                role,
+                currency: currency.code.clone(),
+            })
+    }
+
     /// The business's details, and what it has set up.
     pub fn business_view(&self) -> Result<BusinessView, AppError> {
         let read = self.store.read();
@@ -310,6 +365,13 @@ impl App {
             accounts.sort_by(|a, b| a.path.cmp(&b.path));
             Ok(accounts)
         };
+        let base = index.commodity(self.book()?.base_currency)?;
+        let usual = |role: &'static str| match self.owed_account(&index, role, base, None) {
+            Ok(account) => Ok(index.path_of(account).unwrap_or_default().to_owned()),
+            Err(AppError::InvoiceAccount { .. }) => Ok(String::new()),
+            Err(error) => Err(error),
+        };
+        let (receivable, payable) = (usual("receivable")?, usual("payable")?);
         let path_or_empty = |account: Option<AccountId>| {
             account
                 .and_then(|id| index.path_of(id))
@@ -337,14 +399,16 @@ impl App {
                 logo_file: None,
                 language: row.language.clone(),
                 terms: row.terms.map(|id| id.to_string()).unwrap_or_default(),
-                receivable: String::new(),
-                payable: String::new(),
+                receivable: receivable.clone(),
+                payable: payable.clone(),
                 discount_allowed: path_or_empty(row.discount_allowed_account),
                 discount_received: path_or_empty(row.discount_received_account),
                 write_off: path_or_empty(row.write_off_account),
             })
             .unwrap_or_else(|| BusinessDetailsInput {
                 language: "en".to_owned(),
+                receivable: receivable.clone(),
+                payable: payable.clone(),
                 ..BusinessDetailsInput::default()
             });
         let count = |test: fn(&books_store::PartyRow) -> bool| {

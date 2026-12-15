@@ -247,7 +247,7 @@ function ContactForm(props: {
         >
           <option value="">{t("contact.taxCode.none")}</option>
           {(codes.data?.codes ?? [])
-            .filter((code) => code.code.active || code.id === contact.taxCode)
+            .filter((code) => (code.code.active && !code.fixed) || code.id === contact.taxCode)
             .map((code) => (
               <option key={code.id} value={code.id}>
                 {code.code.code} · {code.code.name}

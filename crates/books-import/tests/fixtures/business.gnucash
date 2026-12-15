@@ -1,0 +1,2017 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A small firm's book in GnuCash's XML format, written for these tests by
+     tools/gnucash-crosscheck/make_business_fixture.py. It is not one of GnuCash's
+     own files, and its firm, contacts and documents are invented. It holds
+     customers, a supplier, an employee and a job; tax tables, one with a fixed
+     amount and one with a hidden copy that differs; terms by days and by the next
+     month; invoices, a credit note, a bill, a supplier's credit and an expense
+     voucher, posted with and without gathering their splits; payments in part,
+     across two invoices, ahead and too much; a link between an invoice and a credit
+     note; an invoice in euros; a draft; costs to charge on; counters and the
+     firm's details. -->
+<gnc-v2
+     xmlns:gnc="http://www.gnucash.org/XML/gnc"
+     xmlns:act="http://www.gnucash.org/XML/act"
+     xmlns:book="http://www.gnucash.org/XML/book"
+     xmlns:cd="http://www.gnucash.org/XML/cd"
+     xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+     xmlns:price="http://www.gnucash.org/XML/price"
+     xmlns:slot="http://www.gnucash.org/XML/slot"
+     xmlns:split="http://www.gnucash.org/XML/split"
+     xmlns:trn="http://www.gnucash.org/XML/trn"
+     xmlns:ts="http://www.gnucash.org/XML/ts"
+     xmlns:lot="http://www.gnucash.org/XML/lot"
+     xmlns:addr="http://www.gnucash.org/XML/addr"
+     xmlns:billterm="http://www.gnucash.org/XML/billterm"
+     xmlns:bt-days="http://www.gnucash.org/XML/bt-days"
+     xmlns:bt-prox="http://www.gnucash.org/XML/bt-prox"
+     xmlns:cust="http://www.gnucash.org/XML/cust"
+     xmlns:employee="http://www.gnucash.org/XML/employee"
+     xmlns:entry="http://www.gnucash.org/XML/entry"
+     xmlns:invoice="http://www.gnucash.org/XML/invoice"
+     xmlns:job="http://www.gnucash.org/XML/job"
+     xmlns:order="http://www.gnucash.org/XML/order"
+     xmlns:owner="http://www.gnucash.org/XML/owner"
+     xmlns:taxtable="http://www.gnucash.org/XML/taxtable"
+     xmlns:tte="http://www.gnucash.org/XML/tte"
+     xmlns:vendor="http://www.gnucash.org/XML/vendor">
+<gnc:count-data cd:type="book">1</gnc:count-data>
+<gnc:book version="2.0.0">
+<book:id type="guid">b6000000000000000000000000000000</book:id>
+<book:slots>
+  <slot>
+    <slot:key>counter_formats</slot:key>
+    <slot:value type="frame">
+      <slot><slot:key>gncInvoice</slot:key><slot:value type="string">INV-%05li</slot:value></slot>
+      <slot><slot:key>gncJob</slot:key><slot:value type="string">JOB-%03li</slot:value></slot>
+    </slot:value>
+  </slot>
+  <slot>
+    <slot:key>counters</slot:key>
+    <slot:value type="frame">
+      <slot><slot:key>gncCustomer</slot:key><slot:value type="integer">4</slot:value></slot>
+      <slot><slot:key>gncVendor</slot:key><slot:value type="integer">1</slot:value></slot>
+      <slot><slot:key>gncEmployee</slot:key><slot:value type="integer">1</slot:value></slot>
+      <slot><slot:key>gncJob</slot:key><slot:value type="integer">1</slot:value></slot>
+      <slot><slot:key>gncInvoice</slot:key><slot:value type="integer">7</slot:value></slot>
+      <slot><slot:key>gncBill</slot:key><slot:value type="integer">2</slot:value></slot>
+      <slot><slot:key>gncExpVoucher</slot:key><slot:value type="integer">1</slot:value></slot>
+      <slot><slot:key>gncOrder</slot:key><slot:value type="integer">1</slot:value></slot>
+    </slot:value>
+  </slot>
+  <slot>
+    <slot:key>options</slot:key>
+    <slot:value type="frame">
+      <slot>
+        <slot:key>Business</slot:key>
+        <slot:value type="frame">
+          <slot><slot:key>Company Name</slot:key><slot:value type="string">Marlow &amp; Finch Design</slot:value></slot>
+          <slot><slot:key>Company Address</slot:key><slot:value type="string">22 Kestrel Row
+Port Ellis, WA 98001</slot:value></slot>
+          <slot><slot:key>Company Contact Person</slot:key><slot:value type="string">Sam Finch</slot:value></slot>
+          <slot><slot:key>Company Phone Number</slot:key><slot:value type="string">555-0100</slot:value></slot>
+          <slot><slot:key>Company Fax Number</slot:key><slot:value type="string">555-0101</slot:value></slot>
+          <slot><slot:key>Company Email Address</slot:key><slot:value type="string">studio@marlowfinch.example</slot:value></slot>
+          <slot><slot:key>Company Website URL</slot:key><slot:value type="string">https://marlowfinch.example</slot:value></slot>
+          <slot><slot:key>Company ID</slot:key><slot:value type="string">12-3456789</slot:value></slot>
+          <slot><slot:key>Default Customer TaxTable</slot:key><slot:value type="guid">67000000000000000000000000000001</slot:value></slot>
+        </slot:value>
+      </slot>
+    </slot:value>
+  </slot>
+</book:slots>
+<gnc:count-data cd:type="commodity">2</gnc:count-data>
+<gnc:count-data cd:type="account">20</gnc:count-data>
+<gnc:count-data cd:type="transaction">17</gnc:count-data>
+<gnc:count-data cd:type="price">1</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncBillTerm">4</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncCustomer">4</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncEmployee">1</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncEntry">18</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncInvoice">10</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncJob">1</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncOrder">1</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncTaxTable">7</gnc:count-data>
+<gnc:count-data cd:type="gnc:GncVendor">1</gnc:count-data>
+<gnc:commodity version="2.0.0">
+  <cmdty:space>CURRENCY</cmdty:space>
+  <cmdty:id>USD</cmdty:id>
+  <cmdty:name>US Dollar</cmdty:name>
+  <cmdty:fraction>100</cmdty:fraction>
+</gnc:commodity>
+<gnc:commodity version="2.0.0">
+  <cmdty:space>CURRENCY</cmdty:space>
+  <cmdty:id>EUR</cmdty:id>
+  <cmdty:name>Euro</cmdty:name>
+  <cmdty:fraction>100</cmdty:fraction>
+</gnc:commodity>
+<gnc:pricedb version="1">
+  <price>
+    <price:id type="guid">96000000000000000000000000000001</price:id>
+    <price:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></price:commodity>
+    <price:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></price:currency>
+    <price:time><ts:date>2025-03-12 10:59:00 +0000</ts:date></price:time>
+    <price:source>user:invoice-post</price:source>
+    <price:value>27/25</price:value>
+  </price>
+</gnc:pricedb>
+<gnc:account version="2.0.0">
+  <act:name>Root Account</act:name>
+  <act:id type="guid">a6000000000000000000000000000000</act:id>
+  <act:type>ROOT</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Assets</act:name>
+  <act:id type="guid">a6000000000000000000000000000001</act:id>
+  <act:type>ASSET</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a6000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Checking</act:name>
+  <act:id type="guid">a6000000000000000000000000000002</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Accounts Receivable</act:name>
+  <act:id type="guid">a6000000000000000000000000000003</act:id>
+  <act:type>RECEIVABLE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000001</act:parent>
+  <act:lots>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000001</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000001</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Invoice 000001</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000004</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000004</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Invoice 000002</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000005</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncOwner</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>owner-type</slot:key><slot:value type="integer">2</slot:value></slot>
+            <slot><slot:key>owner-guid</slot:key><slot:value type="guid">61000000000000000000000000000002</slot:value></slot>
+          </slot:value>
+        </slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000006</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000005</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Credit Note 000003</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000008</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000007</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Invoice 000004</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000009</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000008</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Invoice 000005</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d600000000000000000000000000000b</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncOwner</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>owner-type</slot:key><slot:value type="integer">2</slot:value></slot>
+            <slot><slot:key>owner-guid</slot:key><slot:value type="guid">61000000000000000000000000000001</slot:value></slot>
+          </slot:value>
+        </slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d600000000000000000000000000000c</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncOwner</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>owner-type</slot:key><slot:value type="integer">2</slot:value></slot>
+            <slot><slot:key>owner-guid</slot:key><slot:value type="guid">61000000000000000000000000000001</slot:value></slot>
+          </slot:value>
+        </slot>
+      </lot:slots>
+    </gnc:lot>
+  </act:lots>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Accounts Receivable in euros</act:name>
+  <act:id type="guid">a6000000000000000000000000000004</act:id>
+  <act:type>RECEIVABLE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000001</act:parent>
+  <act:lots>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d600000000000000000000000000000a</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000009</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Invoice INV-00012</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+  </act:lots>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Tax paid</act:name>
+  <act:id type="guid">a6000000000000000000000000000005</act:id>
+  <act:type>ASSET</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000001</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Liabilities</act:name>
+  <act:id type="guid">a6000000000000000000000000000006</act:id>
+  <act:type>LIABILITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a6000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Accounts Payable</act:name>
+  <act:id type="guid">a6000000000000000000000000000007</act:id>
+  <act:type>PAYABLE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000006</act:parent>
+  <act:lots>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000002</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000002</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Bill 000001</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000003</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000003</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Credit Note 000002</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+    <gnc:lot version="2.0.0">
+      <lot:id type="guid">d6000000000000000000000000000007</lot:id>
+      <lot:slots>
+        <slot>
+          <slot:key>gncInvoice</slot:key>
+          <slot:value type="frame">
+            <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000006</slot:value></slot>
+          </slot:value>
+        </slot>
+        <slot><slot:key>title</slot:key><slot:value type="string">Expense 000001</slot:value></slot>
+      </lot:slots>
+    </gnc:lot>
+  </act:lots>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Company card</act:name>
+  <act:id type="guid">a6000000000000000000000000000008</act:id>
+  <act:type>CREDIT</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000006</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Sales tax, state</act:name>
+  <act:id type="guid">a6000000000000000000000000000009</act:id>
+  <act:type>LIABILITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000006</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Sales tax, county</act:name>
+  <act:id type="guid">a600000000000000000000000000000a</act:id>
+  <act:type>LIABILITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000006</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Recycling fees</act:name>
+  <act:id type="guid">a600000000000000000000000000000b</act:id>
+  <act:type>LIABILITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000006</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Equity</act:name>
+  <act:id type="guid">a600000000000000000000000000000c</act:id>
+  <act:type>EQUITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a6000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Opening Balances</act:name>
+  <act:id type="guid">a600000000000000000000000000000d</act:id>
+  <act:type>EQUITY</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a600000000000000000000000000000c</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Income</act:name>
+  <act:id type="guid">a600000000000000000000000000000e</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a6000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Design</act:name>
+  <act:id type="guid">a600000000000000000000000000000f</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a600000000000000000000000000000e</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Printing</act:name>
+  <act:id type="guid">a6000000000000000000000000000010</act:id>
+  <act:type>INCOME</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a600000000000000000000000000000e</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Expenses</act:name>
+  <act:id type="guid">a6000000000000000000000000000011</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>placeholder</slot:key><slot:value type="string">true</slot:value></slot>
+  </act:slots>
+  <act:parent type="guid">a6000000000000000000000000000000</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Supplies</act:name>
+  <act:id type="guid">a6000000000000000000000000000012</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000011</act:parent>
+</gnc:account>
+<gnc:account version="2.0.0">
+  <act:name>Travel</act:name>
+  <act:id type="guid">a6000000000000000000000000000013</act:id>
+  <act:type>EXPENSE</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:parent type="guid">a6000000000000000000000000000011</act:parent>
+</gnc:account>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000001</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-01-01 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-01 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Opening balance</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-01</gdate></slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000001</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>500000/100</split:value>
+      <split:quantity>500000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000002</split:id>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-500000/100</split:value>
+      <split:quantity>-500000/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000d</split:account>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000002</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000001</trn:num>
+  <trn:date-posted><ts:date>2025-01-10 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-10 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-10</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000001</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-01-24 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000003</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-90000/100</split:value>
+      <split:quantity>-90000/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000f</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000004</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-8999/100</split:value>
+      <split:quantity>-8999/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000005</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-6435/100</split:value>
+      <split:quantity>-6435/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000009</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000006</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1980/100</split:value>
+      <split:quantity>-1980/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000a</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000007</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>107414/100</split:value>
+      <split:quantity>107414/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000001</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000003</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000001</trn:num>
+  <trn:date-posted><ts:date>2025-01-15 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-15 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Paper &amp; Ink Supply</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-15</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000002</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-01-29 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000008</split:id>
+      <split:memo>Coated paper, 20 reams</split:memo>
+      <split:action>Bill</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>37500/100</split:value>
+      <split:quantity>37500/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000012</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000009</split:id>
+      <split:memo>Ink cartridges</split:memo>
+      <split:action>Bill</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>12440/100</split:value>
+      <split:quantity>12440/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000012</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000a</split:id>
+      <split:memo>Binding wire</split:memo>
+      <split:action>Bill</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>3000/100</split:value>
+      <split:quantity>3000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000012</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000b</split:id>
+      <split:action>Bill</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>3750/100</split:value>
+      <split:quantity>3750/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000005</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000c</split:id>
+      <split:action>Bill</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-56690/100</split:value>
+      <split:quantity>-56690/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000002</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000004</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000002</trn:num>
+  <trn:date-posted><ts:date>2025-01-20 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-20 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Paper &amp; Ink Supply</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-20</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000003</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-02-03 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000d</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-3750/100</split:value>
+      <split:quantity>-3750/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000012</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000e</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-375/100</split:value>
+      <split:quantity>-375/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000005</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000000f</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>4125/100</split:value>
+      <split:quantity>4125/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000003</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000005</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-01-24 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-24 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-24</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000010</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>50000/100</split:value>
+      <split:quantity>50000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000011</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-50000/100</split:value>
+      <split:quantity>-50000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000001</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000006</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-01-29 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-01-29 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Paper &amp; Ink Supply</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-01-29</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000012</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-52565/100</split:value>
+      <split:quantity>-52565/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000013</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>56690/100</split:value>
+      <split:quantity>56690/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000002</split:lot>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000014</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-4125/100</split:value>
+      <split:quantity>-4125/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000003</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000007</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000002</trn:num>
+  <trn:date-posted><ts:date>2025-02-03 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-03 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-03</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000004</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-02-17 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000015</split:id>
+      <split:memo>Menu layout</split:memo>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-22500/100</split:value>
+      <split:quantity>-22500/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000f</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000016</split:id>
+      <split:memo>Flyers, 500</split:memo>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-17494/100</split:value>
+      <split:quantity>-17494/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000017</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-2763/100</split:value>
+      <split:quantity>-2763/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000009</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000018</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-956/100</split:value>
+      <split:quantity>-956/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000a</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000019</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>43713/100</split:value>
+      <split:quantity>43713/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000004</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000008</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-02-05 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-05 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Quarry Hill Books</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-05</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001a</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>120000/100</split:value>
+      <split:quantity>120000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001b</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-26138/100</split:value>
+      <split:quantity>-26138/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000005</split:lot>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000029</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-93862/100</split:value>
+      <split:quantity>-93862/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000008</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000009</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000003</trn:num>
+  <trn:date-posted><ts:date>2025-02-10 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-10 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-10</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000005</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-02-24 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001c</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>5000/100</split:value>
+      <split:quantity>5000/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000f</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001d</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>325/100</split:value>
+      <split:quantity>325/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000009</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001e</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>113/100</split:value>
+      <split:quantity>113/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000a</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000001f</split:id>
+      <split:action>Credit Note</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-5438/100</split:value>
+      <split:quantity>-5438/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000006</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000a</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-02-10 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-10 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-10</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">L</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000020</split:id>
+      <split:action>Lot Link</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>5438/100</split:value>
+      <split:quantity>5438/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000006</split:lot>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000021</split:id>
+      <split:action>Lot Link</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-5438/100</split:value>
+      <split:quantity>-5438/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000004</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000b</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000001</trn:num>
+  <trn:date-posted><ts:date>2025-02-14 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-14 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Robin Avery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-14</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000006</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-02-14 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000022</split:id>
+      <split:memo>Hotel, two nights</split:memo>
+      <split:action>Expense</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-24000/100</split:value>
+      <split:quantity>-24000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000008</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000023</split:id>
+      <split:action>Expense</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>32640/100</split:value>
+      <split:quantity>32640/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000013</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000024</split:id>
+      <split:action>Expense</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-8640/100</split:value>
+      <split:quantity>-8640/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000007</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000c</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000004</trn:num>
+  <trn:date-posted><ts:date>2025-02-20 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-20 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Quarry Hill Books</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-20</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000007</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-03-10 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000025</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-86310/100</split:value>
+      <split:quantity>-86310/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000026</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-5610/100</split:value>
+      <split:quantity>-5610/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000009</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000027</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1942/100</split:value>
+      <split:quantity>-1942/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000a</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000028</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>93862/100</split:value>
+      <split:quantity>93862/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000008</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000d</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-02-25 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-25 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-25</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002a</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>78275/100</split:value>
+      <split:quantity>78275/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002b</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-40000/100</split:value>
+      <split:quantity>-40000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000001</split:lot>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002c</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-38275/100</split:value>
+      <split:quantity>-38275/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000004</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000e</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-02-28 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-02-28 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Robin Avery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-02-28</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002d</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-8640/100</split:value>
+      <split:quantity>-8640/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002e</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>8640/100</split:value>
+      <split:quantity>8640/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000007</split:account>
+      <split:lot type="guid">d6000000000000000000000000000007</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e600000000000000000000000000000f</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:num>000005</trn:num>
+  <trn:date-posted><ts:date>2025-03-05 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-03-05 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-03-05</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000008</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-03-19 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f600000000000000000000000000002f</split:id>
+      <split:memo>Packaging boxes</split:memo>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-12000/100</split:value>
+      <split:quantity>-12000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000030</split:id>
+      <split:memo>Sticker sheets</split:memo>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1546/100</split:value>
+      <split:quantity>-1546/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000010</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000031</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-50/100</split:value>
+      <split:quantity>-50/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000b</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000032</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-101/100</split:value>
+      <split:quantity>-101/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000009</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000033</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-35/100</split:value>
+      <split:quantity>-35/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000a</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000034</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>13732/100</split:value>
+      <split:quantity>13732/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000009</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000010</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></trn:currency>
+  <trn:num>INV-00012</trn:num>
+  <trn:date-posted><ts:date>2025-03-12 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-03-12 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Ostwind Möbel GmbH</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-03-12</gdate></slot:value></slot>
+    <slot>
+      <slot:key>gncInvoice</slot:key>
+      <slot:value type="frame">
+        <slot><slot:key>invoice-guid</slot:key><slot:value type="guid">65000000000000000000000000000009</slot:value></slot>
+      </slot:value>
+    </slot>
+    <slot><slot:key>trans-date-due</slot:key><slot:value type="timespec"><ts:date>2025-03-12 10:59:00 +0000</ts:date></slot:value></slot>
+    <slot><slot:key>trans-read-only</slot:key><slot:value type="string">Generated from an invoice. Try unposting the invoice.</slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">I</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000035</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-50000/100</split:value>
+      <split:quantity>-54000/100</split:quantity>
+      <split:account type="guid">a600000000000000000000000000000f</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000036</split:id>
+      <split:action>Invoice</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>50000/100</split:value>
+      <split:quantity>50000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000004</split:account>
+      <split:lot type="guid">d600000000000000000000000000000a</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:transaction version="2.0.0">
+  <trn:id type="guid">e6000000000000000000000000000011</trn:id>
+  <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></trn:currency>
+  <trn:date-posted><ts:date>2025-03-20 10:59:00 +0000</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>2025-03-20 15:00:00 +0000</ts:date></trn:date-entered>
+  <trn:description>Harbor Lane Bakery</trn:description>
+  <trn:slots>
+    <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2025-03-20</gdate></slot:value></slot>
+    <slot><slot:key>trans-txn-type</slot:key><slot:value type="string">P</slot:value></slot>
+  </trn:slots>
+  <trn:splits>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000037</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>15000/100</split:value>
+      <split:quantity>15000/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000002</split:account>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000038</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-13732/100</split:value>
+      <split:quantity>-13732/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d6000000000000000000000000000009</split:lot>
+    </trn:split>
+    <trn:split>
+      <split:id type="guid">f6000000000000000000000000000039</split:id>
+      <split:action>Payment</split:action>
+      <split:reconciled-state>n</split:reconciled-state>
+      <split:value>-1268/100</split:value>
+      <split:quantity>-1268/100</split:quantity>
+      <split:account type="guid">a6000000000000000000000000000003</split:account>
+      <split:lot type="guid">d600000000000000000000000000000b</split:lot>
+    </trn:split>
+  </trn:splits>
+</gnc:transaction>
+<gnc:GncBillTerm version="2.0.0">
+  <billterm:guid type="guid">68000000000000000000000000000001</billterm:guid>
+  <billterm:name>Net 14</billterm:name>
+  <billterm:desc>Due in 14 days, 2% off within 7</billterm:desc>
+  <billterm:refcount>2</billterm:refcount>
+  <billterm:invisible>0</billterm:invisible>
+  <billterm:child type="guid">68000000000000000000000000000002</billterm:child>
+  <billterm:days>
+    <bt-days:due-days>14</bt-days:due-days>
+    <bt-days:disc-days>7</bt-days:disc-days>
+    <bt-days:discount>2/1</bt-days:discount>
+  </billterm:days>
+</gnc:GncBillTerm>
+<gnc:GncBillTerm version="2.0.0">
+  <billterm:guid type="guid">68000000000000000000000000000002</billterm:guid>
+  <billterm:name>Net 14</billterm:name>
+  <billterm:desc>Due in 14 days, 2% off within 7</billterm:desc>
+  <billterm:refcount>0</billterm:refcount>
+  <billterm:invisible>1</billterm:invisible>
+  <billterm:parent type="guid">68000000000000000000000000000001</billterm:parent>
+  <billterm:days>
+    <bt-days:due-days>14</bt-days:due-days>
+    <bt-days:disc-days>7</bt-days:disc-days>
+    <bt-days:discount>2/1</bt-days:discount>
+  </billterm:days>
+</gnc:GncBillTerm>
+<gnc:GncBillTerm version="2.0.0">
+  <billterm:guid type="guid">68000000000000000000000000000003</billterm:guid>
+  <billterm:name>10th of next month</billterm:name>
+  <billterm:desc>Due on the 10th of the next month</billterm:desc>
+  <billterm:refcount>1</billterm:refcount>
+  <billterm:invisible>0</billterm:invisible>
+  <billterm:child type="guid">68000000000000000000000000000004</billterm:child>
+  <billterm:proximo>
+    <bt-prox:due-day>10</bt-prox:due-day>
+    <bt-prox:disc-day>0</bt-prox:disc-day>
+    <bt-prox:discount>0/1</bt-prox:discount>
+    <bt-prox:cutoff-day>25</bt-prox:cutoff-day>
+  </billterm:proximo>
+</gnc:GncBillTerm>
+<gnc:GncBillTerm version="2.0.0">
+  <billterm:guid type="guid">68000000000000000000000000000004</billterm:guid>
+  <billterm:name>10th of next month</billterm:name>
+  <billterm:desc>Due on the 10th of the next month</billterm:desc>
+  <billterm:refcount>0</billterm:refcount>
+  <billterm:invisible>1</billterm:invisible>
+  <billterm:parent type="guid">68000000000000000000000000000003</billterm:parent>
+  <billterm:proximo>
+    <bt-prox:due-day>10</bt-prox:due-day>
+    <bt-prox:disc-day>0</bt-prox:disc-day>
+    <bt-prox:discount>0/1</bt-prox:discount>
+    <bt-prox:cutoff-day>25</bt-prox:cutoff-day>
+  </billterm:proximo>
+</gnc:GncBillTerm>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000001</taxtable:guid>
+  <taxtable:name>Sales tax</taxtable:name>
+  <taxtable:refcount>2</taxtable:refcount>
+  <taxtable:invisible>0</taxtable:invisible>
+  <taxtable:child type="guid">67000000000000000000000000000003</taxtable:child>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a6000000000000000000000000000009</tte:acct>
+      <tte:amount>650000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a600000000000000000000000000000a</tte:acct>
+      <tte:amount>225000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000002</taxtable:guid>
+  <taxtable:name>Sales tax</taxtable:name>
+  <taxtable:refcount>0</taxtable:refcount>
+  <taxtable:invisible>1</taxtable:invisible>
+  <taxtable:parent type="guid">67000000000000000000000000000001</taxtable:parent>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a6000000000000000000000000000009</tte:acct>
+      <tte:amount>650000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a600000000000000000000000000000a</tte:acct>
+      <tte:amount>200000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000003</taxtable:guid>
+  <taxtable:name>Sales tax</taxtable:name>
+  <taxtable:refcount>0</taxtable:refcount>
+  <taxtable:invisible>1</taxtable:invisible>
+  <taxtable:parent type="guid">67000000000000000000000000000001</taxtable:parent>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a6000000000000000000000000000009</tte:acct>
+      <tte:amount>650000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a600000000000000000000000000000a</tte:acct>
+      <tte:amount>225000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000004</taxtable:guid>
+  <taxtable:name>Recycling fee</taxtable:name>
+  <taxtable:refcount>0</taxtable:refcount>
+  <taxtable:invisible>0</taxtable:invisible>
+  <taxtable:child type="guid">67000000000000000000000000000005</taxtable:child>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a600000000000000000000000000000b</tte:acct>
+      <tte:amount>50000/100000</tte:amount>
+      <tte:type>VALUE</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000005</taxtable:guid>
+  <taxtable:name>Recycling fee</taxtable:name>
+  <taxtable:refcount>0</taxtable:refcount>
+  <taxtable:invisible>1</taxtable:invisible>
+  <taxtable:parent type="guid">67000000000000000000000000000004</taxtable:parent>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a600000000000000000000000000000b</tte:acct>
+      <tte:amount>50000/100000</tte:amount>
+      <tte:type>VALUE</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000006</taxtable:guid>
+  <taxtable:name>Input tax</taxtable:name>
+  <taxtable:refcount>1</taxtable:refcount>
+  <taxtable:invisible>0</taxtable:invisible>
+  <taxtable:child type="guid">67000000000000000000000000000007</taxtable:child>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a6000000000000000000000000000005</tte:acct>
+      <tte:amount>1000000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncTaxTable version="2.0.0">
+  <taxtable:guid type="guid">67000000000000000000000000000007</taxtable:guid>
+  <taxtable:name>Input tax</taxtable:name>
+  <taxtable:refcount>0</taxtable:refcount>
+  <taxtable:invisible>1</taxtable:invisible>
+  <taxtable:parent type="guid">67000000000000000000000000000006</taxtable:parent>
+  <taxtable:entries>
+    <gnc:GncTaxTableEntry>
+      <tte:acct type="guid">a6000000000000000000000000000005</tte:acct>
+      <tte:amount>1000000/100000</tte:amount>
+      <tte:type>PERCENT</tte:type>
+    </gnc:GncTaxTableEntry>
+  </taxtable:entries>
+</gnc:GncTaxTable>
+<gnc:GncCustomer version="2.0.0">
+  <cust:guid type="guid">61000000000000000000000000000001</cust:guid>
+  <cust:name>Harbor Lane Bakery</cust:name>
+  <cust:id>000001</cust:id>
+  <cust:addr version="2.0.0">
+    <addr:name>Dana Whitfield</addr:name>
+    <addr:addr1>14 Harbor Lane</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98000</addr:addr2>
+    <addr:phone>555-0142</addr:phone>
+    <addr:email>orders@harborlane.example</addr:email>
+  </cust:addr>
+  <cust:shipaddr version="2.0.0">
+    <addr:name>Harbor Lane Bakery</addr:name>
+    <addr:addr1>Loading dock, 16 Harbor Lane</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98000</addr:addr2>
+  </cust:shipaddr>
+  <cust:notes>Pays by bank transfer.</cust:notes>
+  <cust:terms type="guid">68000000000000000000000000000001</cust:terms>
+  <cust:taxincluded>NO</cust:taxincluded>
+  <cust:active>1</cust:active>
+  <cust:discount>0/1</cust:discount>
+  <cust:credit>5000/1</cust:credit>
+  <cust:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></cust:currency>
+  <cust:use-tt>1</cust:use-tt>
+  <cust:taxtable type="guid">67000000000000000000000000000001</cust:taxtable>
+</gnc:GncCustomer>
+<gnc:GncCustomer version="2.0.0">
+  <cust:guid type="guid">61000000000000000000000000000002</cust:guid>
+  <cust:name>Quarry Hill Books</cust:name>
+  <cust:id>000002</cust:id>
+  <cust:addr version="2.0.0">
+    <addr:name>Lee Okafor</addr:name>
+    <addr:addr1>3 Quarry Hill</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98002</addr:addr2>
+    <addr:phone>555-0168</addr:phone>
+    <addr:fax>555-0169</addr:fax>
+    <addr:email>accounts@quarryhill.example</addr:email>
+  </cust:addr>
+  <cust:shipaddr version="2.0.0"/>
+  <cust:terms type="guid">68000000000000000000000000000003</cust:terms>
+  <cust:taxincluded>YES</cust:taxincluded>
+  <cust:active>1</cust:active>
+  <cust:discount>5/1</cust:discount>
+  <cust:credit>0/1</cust:credit>
+  <cust:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></cust:currency>
+  <cust:use-tt>0</cust:use-tt>
+</gnc:GncCustomer>
+<gnc:GncCustomer version="2.0.0">
+  <cust:guid type="guid">61000000000000000000000000000003</cust:guid>
+  <cust:name>Ostwind Möbel GmbH</cust:name>
+  <cust:id>000003</cust:id>
+  <cust:addr version="2.0.0">
+    <addr:name>Jana Krüger</addr:name>
+    <addr:addr1>Lindenstraße 7</addr:addr1>
+    <addr:addr2>20095 Hamburg</addr:addr2>
+    <addr:addr3>Germany</addr:addr3>
+    <addr:email>einkauf@ostwind.example</addr:email>
+  </cust:addr>
+  <cust:shipaddr version="2.0.0"/>
+  <cust:notes>Invoices in euros.</cust:notes>
+  <cust:taxincluded>USEGLOBAL</cust:taxincluded>
+  <cust:active>1</cust:active>
+  <cust:discount>0/1</cust:discount>
+  <cust:credit>0/1</cust:credit>
+  <cust:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></cust:currency>
+  <cust:use-tt>1</cust:use-tt>
+</gnc:GncCustomer>
+<gnc:GncCustomer version="2.0.0">
+  <cust:guid type="guid">61000000000000000000000000000004</cust:guid>
+  <cust:name>Old Mill Café</cust:name>
+  <cust:id>000002</cust:id>
+  <cust:addr version="2.0.0">
+    <addr:addr1>1 Mill Road</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98003</addr:addr2>
+  </cust:addr>
+  <cust:shipaddr version="2.0.0"/>
+  <cust:notes>Closed in 2024.</cust:notes>
+  <cust:taxincluded>USEGLOBAL</cust:taxincluded>
+  <cust:active>0</cust:active>
+  <cust:discount>0/1</cust:discount>
+  <cust:credit>0/1</cust:credit>
+  <cust:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></cust:currency>
+  <cust:use-tt>0</cust:use-tt>
+</gnc:GncCustomer>
+<gnc:GncEmployee version="2.0.0">
+  <employee:guid type="guid">63000000000000000000000000000001</employee:guid>
+  <employee:username>ravery</employee:username>
+  <employee:id>000001</employee:id>
+  <employee:addr version="2.0.0">
+    <addr:name>Robin Avery</addr:name>
+    <addr:addr1>9 Fern Street</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98005</addr:addr2>
+    <addr:phone>555-0190</addr:phone>
+    <addr:email>robin@marlowfinch.example</addr:email>
+  </employee:addr>
+  <employee:active>1</employee:active>
+  <employee:workday>8/1</employee:workday>
+  <employee:rate>45/1</employee:rate>
+  <employee:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></employee:currency>
+  <employee:ccard type="guid">a6000000000000000000000000000008</employee:ccard>
+</gnc:GncEmployee>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000001</entry:guid>
+  <entry:date><ts:date>2025-01-08 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-08 16:01:00 +0000</ts:date></entry:entered>
+  <entry:description>Logo design</entry:description>
+  <entry:action>Hours</entry:action>
+  <entry:qty>10/1</entry:qty>
+  <entry:i-acct type="guid">a600000000000000000000000000000f</entry:i-acct>
+  <entry:i-price>85/1</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000001</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000002</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000002</entry:guid>
+  <entry:date><ts:date>2025-01-08 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-08 16:02:00 +0000</ts:date></entry:entered>
+  <entry:description>Business cards, 3 boxes</entry:description>
+  <entry:qty>3/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>3333/100</entry:i-price>
+  <entry:i-discount>10/1</entry:i-discount>
+  <entry:invoice type="guid">65000000000000000000000000000001</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000002</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000003</entry:guid>
+  <entry:date><ts:date>2025-01-08 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-08 16:03:00 +0000</ts:date></entry:entered>
+  <entry:description>Rush fee</entry:description>
+  <entry:qty>1/1</entry:qty>
+  <entry:i-acct type="guid">a600000000000000000000000000000f</entry:i-acct>
+  <entry:i-price>60/1</entry:i-price>
+  <entry:i-discount>10/1</entry:i-discount>
+  <entry:invoice type="guid">65000000000000000000000000000001</entry:invoice>
+  <entry:i-disc-type>VALUE</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000002</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000004</entry:guid>
+  <entry:date><ts:date>2025-01-15 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-15 16:04:00 +0000</ts:date></entry:entered>
+  <entry:description>Binding wire</entry:description>
+  <entry:qty>2/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>15/1</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000007</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+  <entry:b-acct type="guid">a6000000000000000000000000000012</entry:b-acct>
+  <entry:b-price>15/1</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000002</entry:bill>
+  <entry:billable>1</entry:billable>
+  <entry:billto version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000002</owner:id>
+  </entry:billto>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CASH</entry:b-pay>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000005</entry:guid>
+  <entry:date><ts:date>2025-01-14 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-14 16:05:00 +0000</ts:date></entry:entered>
+  <entry:description>Coated paper, 20 reams</entry:description>
+  <entry:qty>20/1</entry:qty>
+  <entry:b-acct type="guid">a6000000000000000000000000000012</entry:b-acct>
+  <entry:b-price>75/4</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000002</entry:bill>
+  <entry:billable>0</entry:billable>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CASH</entry:b-pay>
+  <entry:b-taxtable type="guid">67000000000000000000000000000007</entry:b-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000006</entry:guid>
+  <entry:date><ts:date>2025-01-14 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-14 16:06:00 +0000</ts:date></entry:entered>
+  <entry:description>Ink cartridges</entry:description>
+  <entry:qty>4/1</entry:qty>
+  <entry:b-acct type="guid">a6000000000000000000000000000012</entry:b-acct>
+  <entry:b-price>311/10</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000002</entry:bill>
+  <entry:billable>1</entry:billable>
+  <entry:billto version="2.0.0">
+    <owner:type>gncJob</owner:type>
+    <owner:id type="guid">64000000000000000000000000000001</owner:id>
+  </entry:billto>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CASH</entry:b-pay>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000007</entry:guid>
+  <entry:date><ts:date>2025-01-20 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-01-20 16:07:00 +0000</ts:date></entry:entered>
+  <entry:description>Returned paper, 2 reams</entry:description>
+  <entry:qty>-2/1</entry:qty>
+  <entry:b-acct type="guid">a6000000000000000000000000000012</entry:b-acct>
+  <entry:b-price>75/4</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000003</entry:bill>
+  <entry:billable>0</entry:billable>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CASH</entry:b-pay>
+  <entry:b-taxtable type="guid">67000000000000000000000000000007</entry:b-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000008</entry:guid>
+  <entry:date><ts:date>2025-02-03 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-03 16:08:00 +0000</ts:date></entry:entered>
+  <entry:description>Menu layout</entry:description>
+  <entry:qty>1/1</entry:qty>
+  <entry:i-acct type="guid">a600000000000000000000000000000f</entry:i-acct>
+  <entry:i-price>240/1</entry:i-price>
+  <entry:i-discount>15/1</entry:i-discount>
+  <entry:invoice type="guid">65000000000000000000000000000004</entry:invoice>
+  <entry:i-disc-type>VALUE</entry:i-disc-type>
+  <entry:i-disc-how>SAMETIME</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000009</entry:guid>
+  <entry:date><ts:date>2025-02-03 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-03 16:09:00 +0000</ts:date></entry:entered>
+  <entry:description>Flyers, 500</entry:description>
+  <entry:qty>500/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>37/100</entry:i-price>
+  <entry:i-discount>5/1</entry:i-discount>
+  <entry:invoice type="guid">65000000000000000000000000000004</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>POSTTAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000a</entry:guid>
+  <entry:date><ts:date>2025-02-10 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-10 16:10:00 +0000</ts:date></entry:entered>
+  <entry:description>Menu layout, second revision not needed</entry:description>
+  <entry:qty>-1/1</entry:qty>
+  <entry:i-acct type="guid">a600000000000000000000000000000f</entry:i-acct>
+  <entry:i-price>50/1</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000005</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000b</entry:guid>
+  <entry:date><ts:date>2025-02-12 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-12 16:11:00 +0000</ts:date></entry:entered>
+  <entry:description>Train to trade fair</entry:description>
+  <entry:qty>1/1</entry:qty>
+  <entry:b-acct type="guid">a6000000000000000000000000000013</entry:b-acct>
+  <entry:b-price>432/5</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000006</entry:bill>
+  <entry:billable>0</entry:billable>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CASH</entry:b-pay>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000c</entry:guid>
+  <entry:date><ts:date>2025-02-12 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-12 16:12:00 +0000</ts:date></entry:entered>
+  <entry:description>Hotel, two nights</entry:description>
+  <entry:qty>2/1</entry:qty>
+  <entry:b-acct type="guid">a6000000000000000000000000000013</entry:b-acct>
+  <entry:b-price>120/1</entry:b-price>
+  <entry:bill type="guid">65000000000000000000000000000006</entry:bill>
+  <entry:billable>0</entry:billable>
+  <entry:b-taxable>1</entry:b-taxable>
+  <entry:b-taxincluded>0</entry:b-taxincluded>
+  <entry:b-pay>CARD</entry:b-pay>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000d</entry:guid>
+  <entry:date><ts:date>2025-02-18 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-18 16:13:00 +0000</ts:date></entry:entered>
+  <entry:description>Catalogue printing, 200 copies</entry:description>
+  <entry:qty>200/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>87/20</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000007</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>1</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000e</entry:guid>
+  <entry:date><ts:date>2025-02-18 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-02-18 16:14:00 +0000</ts:date></entry:entered>
+  <entry:description>Proof copies</entry:description>
+  <entry:qty>3/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>12/1</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000007</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>1</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">6600000000000000000000000000000f</entry:guid>
+  <entry:date><ts:date>2025-03-05 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-03-05 16:15:00 +0000</ts:date></entry:entered>
+  <entry:description>Packaging boxes</entry:description>
+  <entry:qty>100/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>6/5</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000008</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000005</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000010</entry:guid>
+  <entry:date><ts:date>2025-03-05 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-03-05 16:16:00 +0000</ts:date></entry:entered>
+  <entry:description>Sticker sheets</entry:description>
+  <entry:qty>1/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>859/50</entry:i-price>
+  <entry:i-discount>10/1</entry:i-discount>
+  <entry:invoice type="guid">65000000000000000000000000000008</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000003</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000011</entry:guid>
+  <entry:date><ts:date>2025-03-12 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-03-12 16:17:00 +0000</ts:date></entry:entered>
+  <entry:description>Exhibition stand design</entry:description>
+  <entry:qty>1/1</entry:qty>
+  <entry:i-acct type="guid">a600000000000000000000000000000f</entry:i-acct>
+  <entry:i-price>500/1</entry:i-price>
+  <entry:invoice type="guid">65000000000000000000000000000009</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>0</entry:i-taxable>
+  <entry:i-taxincluded>0</entry:i-taxincluded>
+</gnc:GncEntry>
+<gnc:GncEntry version="2.0.0">
+  <entry:guid type="guid">66000000000000000000000000000012</entry:guid>
+  <entry:date><ts:date>2025-03-25 10:59:00 +0000</ts:date></entry:date>
+  <entry:entered><ts:date>2025-03-25 16:18:00 +0000</ts:date></entry:entered>
+  <entry:description>Poster run</entry:description>
+  <entry:qty>50/1</entry:qty>
+  <entry:i-acct type="guid">a6000000000000000000000000000010</entry:i-acct>
+  <entry:i-price>21/10</entry:i-price>
+  <entry:invoice type="guid">6500000000000000000000000000000a</entry:invoice>
+  <entry:i-disc-type>PERCENT</entry:i-disc-type>
+  <entry:i-disc-how>PRETAX</entry:i-disc-how>
+  <entry:i-taxable>1</entry:i-taxable>
+  <entry:i-taxincluded>1</entry:i-taxincluded>
+  <entry:i-taxtable type="guid">67000000000000000000000000000001</entry:i-taxtable>
+</gnc:GncEntry>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000001</invoice:guid>
+  <invoice:id>000001</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-01-08 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-01-10 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:billing_id>PO 1182</invoice:billing_id>
+  <invoice:notes>Thank you for your business.</invoice:notes>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000002</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000001</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000003</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000002</invoice:guid>
+  <invoice:id>000001</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncVendor</owner:type>
+    <owner:id type="guid">62000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-01-14 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-01-15 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:billing_id>PI-20931</invoice:billing_id>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000003</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000002</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000007</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000003</invoice:guid>
+  <invoice:id>000002</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncVendor</owner:type>
+    <owner:id type="guid">62000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-01-20 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-01-20 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:billing_id>PI-C-0412</invoice:billing_id>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000004</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000003</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000007</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">1</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000004</invoice:guid>
+  <invoice:id>000002</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-02-03 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-02-03 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000007</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000004</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000003</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000005</invoice:guid>
+  <invoice:id>000003</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-02-10 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-02-10 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000009</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000006</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000003</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">1</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000006</invoice:guid>
+  <invoice:id>000001</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncEmployee</owner:type>
+    <owner:id type="guid">63000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-02-14 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-02-14 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:notes>Trade fair in Spokane</invoice:notes>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e600000000000000000000000000000b</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000007</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000007</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000007</invoice:guid>
+  <invoice:id>000004</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncJob</owner:type>
+    <owner:id type="guid">64000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-02-18 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-02-20 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000004</invoice:terms>
+  <invoice:billing_id>PO 4471</invoice:billing_id>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e600000000000000000000000000000c</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000008</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000003</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000008</invoice:guid>
+  <invoice:id>000005</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000001</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-03-05 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-03-05 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:terms type="guid">68000000000000000000000000000002</invoice:terms>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e600000000000000000000000000000f</invoice:posttxn>
+  <invoice:postlot type="guid">d6000000000000000000000000000009</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000003</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">65000000000000000000000000000009</invoice:guid>
+  <invoice:id>INV-00012</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000003</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-03-12 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:posted><ts:date>2025-03-12 10:59:00 +0000</ts:date></invoice:posted>
+  <invoice:active>1</invoice:active>
+  <invoice:posttxn type="guid">e6000000000000000000000000000010</invoice:posttxn>
+  <invoice:postlot type="guid">d600000000000000000000000000000a</invoice:postlot>
+  <invoice:postacc type="guid">a6000000000000000000000000000004</invoice:postacc>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>EUR</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncInvoice version="2.0.0">
+  <invoice:guid type="guid">6500000000000000000000000000000a</invoice:guid>
+  <invoice:id>INV-00007</invoice:id>
+  <invoice:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000002</owner:id>
+  </invoice:owner>
+  <invoice:opened><ts:date>2025-03-25 10:59:00 +0000</ts:date></invoice:opened>
+  <invoice:notes>Waiting for the final artwork</invoice:notes>
+  <invoice:active>1</invoice:active>
+  <invoice:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></invoice:currency>
+  <invoice:slots>
+    <slot><slot:key>credit-note</slot:key><slot:value type="integer">0</slot:value></slot>
+  </invoice:slots>
+</gnc:GncInvoice>
+<gnc:GncJob version="2.0.0">
+  <job:guid type="guid">64000000000000000000000000000001</job:guid>
+  <job:id>JOB-001</job:id>
+  <job:name>Spring catalogue</job:name>
+  <job:reference>PO 4471</job:reference>
+  <job:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000002</owner:id>
+  </job:owner>
+  <job:active>1</job:active>
+  <job:slots>
+    <slot><slot:key>job-rate</slot:key><slot:value type="numeric">60/1</slot:value></slot>
+  </job:slots>
+</gnc:GncJob>
+<gnc:GncOrder version="2.0.0">
+  <order:guid type="guid">69000000000000000000000000000001</order:guid>
+  <order:id>000001</order:id>
+  <order:owner version="2.0.0">
+    <owner:type>gncCustomer</owner:type>
+    <owner:id type="guid">61000000000000000000000000000002</owner:id>
+  </order:owner>
+  <order:opened><ts:date>2025-01-05 10:59:00 +0000</ts:date></order:opened>
+  <order:notes>Catalogue paper, to be confirmed</order:notes>
+  <order:reference>Q-17</order:reference>
+  <order:active>1</order:active>
+</gnc:GncOrder>
+<gnc:GncVendor version="2.0.0">
+  <vendor:guid type="guid">62000000000000000000000000000001</vendor:guid>
+  <vendor:name>Paper &amp; Ink Supply</vendor:name>
+  <vendor:id>000001</vendor:id>
+  <vendor:addr version="2.0.0">
+    <addr:name>Morgan Hale</addr:name>
+    <addr:addr1>Unit 4, Dockside Trading Estate</addr:addr1>
+    <addr:addr2>Port Ellis, WA 98004</addr:addr2>
+    <addr:phone>555-0176</addr:phone>
+    <addr:fax>555-0177</addr:fax>
+    <addr:email>sales@paperink.example</addr:email>
+  </vendor:addr>
+  <vendor:notes>Delivers on Tuesdays.</vendor:notes>
+  <vendor:terms type="guid">68000000000000000000000000000001</vendor:terms>
+  <vendor:taxincluded>USEGLOBAL</vendor:taxincluded>
+  <vendor:active>1</vendor:active>
+  <vendor:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></vendor:currency>
+  <vendor:use-tt>1</vendor:use-tt>
+  <vendor:taxtable type="guid">67000000000000000000000000000006</vendor:taxtable>
+</gnc:GncVendor>
+</gnc:book>
+</gnc-v2>

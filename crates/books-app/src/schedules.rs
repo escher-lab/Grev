@@ -27,7 +27,7 @@ use crate::api::{
     ScheduledDates, SchedulesView, WeekendRule,
 };
 use crate::app::{App, Done, commands};
-use crate::business::{IssuePlan, Taken, write_issue};
+use crate::business::{IssuePlan, Taken, Told, write_issue};
 use crate::error::AppError;
 
 /// The most dates of one schedule entered or listed at once. A daily schedule left for
@@ -295,7 +295,11 @@ impl App {
                         }
                         let (draft, lines) = self.invoice_from_template(template, date)?;
                         let plan = if template.repeat_issues {
-                            match self.plan_issue_taking(&draft, &lines, None, now, None, &taken) {
+                            let told = Told {
+                                taken: &taken,
+                                ..Told::default()
+                            };
+                            match self.plan_issue_told(&draft, &lines, now, &told) {
                                 Ok(plan) => {
                                     taken.extend(Taken::of(&plan.invoice));
                                     Some(plan)

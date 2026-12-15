@@ -400,6 +400,21 @@ describe("importing from GnuCash", () => {
         "2 gains GnuCash posted on their own, kept and joined to their sales; Books works out each sale’s gain from its lots",
       ),
     ).toBeVisible();
+    // Its business records: how many came across, and what Books keeps in its own way.
+    expect(
+      within(report).getByText("6 contacts came across, for the Business screen."),
+    ).toBeVisible();
+    expect(
+      within(report).getByText(
+        "10 invoices, bills and other business documents came across, with what is still open on each.",
+      ),
+    ).toBeVisible();
+    expect(
+      within(report).getByText(
+        "1 tax kept for past documents only: Books cannot charge a fixed amount, or take a percentage off, on new ones",
+      ),
+    ).toBeVisible();
+    expect(within(report).getByText("Recycling fees")).toBeVisible();
 
     const [close] = within(report).getAllByRole("button", { name: "Close" });
     await user.click(close as HTMLElement);

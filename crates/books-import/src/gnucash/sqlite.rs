@@ -5,15 +5,18 @@
 //! are UTC text; calendar dates are `YYYYMMDD`; and anything else an object carries lives in
 //! the `slots` table, keyed by the object's guid.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
-    CommodityRef, Format, GcAccount, GcBudget, GcBudgetAmount, GcCommodity, GcLot, GcPrice,
-    GcRecurrence, GcSchedule, GcSplit, GcTemplate, GcTemplateSplit, GcTransaction, GnuCashBook,
-    Rational, calendar_date, posting_date, stored_time,
+    CommodityRef, DiscountKind, DiscountWhen, Format, GcAccount, GcAddress, GcBillTerm, GcBudget,
+    GcBudgetAmount, GcCommodity, GcCustomer, GcEmployee, GcEntry, GcEntrySide, GcInvoice, GcJob,
+    GcLot, GcOwner, GcPrice, GcRecurrence, GcSchedule, GcSplit, GcTaxLine, GcTaxTable, GcTemplate,
+    GcTemplateSplit, GcTransaction, GcVendor, GnuCashBook, OwnerKind, Rational, TermKind,
+    calendar_date, posting_date, stored_time,
 };
 use crate::error::ImportError;
 
@@ -24,17 +27,15 @@ const SLOT_GUID: i64 = 5;
 const SLOT_FRAME: i64 = 9;
 const SLOT_GDATE: i64 = 10;
 
-/// Tables holding business records, which this version does not bring across.
-const BUSINESS_TABLES: &[(&str, &str)] = &[
-    ("customers", "Customer"),
-    ("vendors", "Vendor"),
-    ("employees", "Employee"),
-    ("invoices", "Invoice"),
-    ("entries", "Entry"),
-    ("jobs", "Job"),
-    ("orders", "Order"),
-    ("billterms", "BillTerm"),
-    ("taxtables", "TaxTable"),
+/// The slots that tie lots and transactions to the business records, by their whole path.
+const BUSINESS_SLOTS: &[&str] = &[
+    "gncInvoice/invoice-guid",
+    "gncOwner/owner-type",
+    "gncOwner/owner-guid",
+    "trans-date-due",
+    "trans-txn-type",
+    "credit-note",
+    "job-rate",
 ];
 
 pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
@@ -158,6 +159,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
     let void_reasons = string_slots(&conn, "void-reason")?;
     let closing = marked_slots(&conn, "book_closing")?;
     let template_slots = template_slots(&conn)?;
+    let mut business_slots = business_slots(&conn)?;
 
     let mut statement = conn.prepare(
         "SELECT guid, currency_guid, num, post_date, enter_date, description FROM transactions",
@@ -215,6 +217,17 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             description: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             voided,
             closing: closing.contains(&guid),
+            invoice: business_slots.invoices.remove(&guid),
+            due: business_slots
+                .due
+                .remove(&guid)
+                .as_deref()
+                .and_then(stored_time)
+                .map(posting_date),
+            kind: business_slots
+                .kinds
+                .remove(&guid)
+                .and_then(|kind| kind.trim().chars().next()),
             splits,
             guid,
         });
@@ -262,22 +275,485 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let guid: String = row.get(0)?;
+            let owner = business_slots
+                .owner_kinds
+                .remove(&guid)
+                .and_then(OwnerKind::from_number)
+                .zip(business_slots.owner_guids.remove(&guid))
+                .map(|(kind, guid)| GcOwner { kind, guid });
             book.lots.push(GcLot {
                 titled: said(&titles, &guid) || said(&lot_notes, &guid),
                 account: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                invoice: business_slots.invoices.remove(&guid),
+                owner,
                 guid,
             });
         }
     }
 
-    let left = &mut book.left_behind;
-    for (table, kind) in BUSINESS_TABLES {
-        let rows = count(table)?;
-        if rows > 0 {
-            left.business.insert((*kind).to_owned(), rows);
+    read_business(&conn, &tables, &commodities, &mut business_slots, &mut book)?;
+    book.business.orders = count("orders")?;
+    Ok(book)
+}
+
+/// What the business slots say, by the guid of the object each belongs to.
+#[derive(Default)]
+struct BusinessSlots {
+    /// `gncInvoice/invoice-guid`, on lots and transactions.
+    invoices: HashMap<String, String>,
+    /// `gncOwner/owner-type` and `gncOwner/owner-guid`, on lots.
+    owner_kinds: HashMap<String, i64>,
+    owner_guids: HashMap<String, String>,
+    /// `trans-date-due`, as stored.
+    due: HashMap<String, String>,
+    /// `trans-txn-type`.
+    kinds: HashMap<String, String>,
+    /// `credit-note`, on invoices.
+    credit_notes: HashSet<String>,
+    /// `job-rate`, on jobs.
+    job_rates: HashMap<String, Rational>,
+    counters: BTreeMap<String, i64>,
+    counter_formats: BTreeMap<String, String>,
+    options: BTreeMap<String, String>,
+}
+
+/// Reads every business slot in one pass. A slot inside a frame is kept under the frame's own
+/// guid, which a slot of the frame's name holds; frames are followed back to what they belong
+/// to.
+fn business_slots(conn: &Connection) -> Result<BusinessSlots, ImportError> {
+    let mut frames: HashMap<String, String> = HashMap::new();
+    let mut statement =
+        conn.prepare("SELECT obj_guid, guid_val FROM slots WHERE slot_type = ?1")?;
+    let mut rows = statement.query([SLOT_FRAME])?;
+    while let Some(row) = rows.next()? {
+        let owner: String = row.get(0)?;
+        if let Some(frame) = row.get::<_, Option<String>>(1)? {
+            frames.insert(frame, owner);
         }
     }
-    Ok(book)
+    let owner_of = |guid: String| {
+        let mut guid = guid;
+        // Frames nest only a few deep; the limit stops a damaged file going round in circles.
+        for _ in 0..8 {
+            match frames.get(&guid) {
+                Some(owner) => guid = owner.clone(),
+                None => break,
+            }
+        }
+        guid
+    };
+
+    let mut found = BusinessSlots::default();
+    let names = BUSINESS_SLOTS
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = conn.prepare(&format!(
+        "SELECT obj_guid, name, int64_val, string_val, guid_val, timespec_val, numeric_val_num,
+                numeric_val_denom
+           FROM slots
+          WHERE name IN ({names}) OR name LIKE 'counters/%' OR name LIKE 'counter_formats/%'
+                OR name LIKE 'options/Business/%'"
+    ))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let owner = owner_of(row.get::<_, String>(0)?);
+        let name: String = row.get(1)?;
+        let number: Option<i64> = row.get(2)?;
+        let text: Option<String> = row.get(3)?;
+        let guid = row
+            .get::<_, Option<String>>(4)?
+            .map(|guid| guid.trim().to_owned())
+            .filter(|guid| !guid.is_empty());
+        let time: Option<String> = row.get(5)?;
+        let numeric = match (row.get::<_, Option<i64>>(6)?, row.get::<_, Option<i64>>(7)?) {
+            (Some(num), Some(den)) if den > 0 => Some(Rational { num, den }),
+            _ => None,
+        };
+        match name.as_str() {
+            "gncInvoice/invoice-guid" => {
+                if let Some(guid) = guid {
+                    found.invoices.insert(owner, guid);
+                }
+            }
+            "gncOwner/owner-type" => {
+                if let Some(number) = number {
+                    found.owner_kinds.insert(owner, number);
+                }
+            }
+            "gncOwner/owner-guid" => {
+                if let Some(guid) = guid {
+                    found.owner_guids.insert(owner, guid);
+                }
+            }
+            "trans-date-due" => {
+                if let Some(time) = time {
+                    found.due.insert(owner, time);
+                }
+            }
+            "trans-txn-type" => {
+                if let Some(text) = text {
+                    found.kinds.insert(owner, text);
+                }
+            }
+            "credit-note" => {
+                if number.is_some_and(|number| number != 0) {
+                    found.credit_notes.insert(owner);
+                }
+            }
+            "job-rate" => {
+                if let Some(rate) = numeric {
+                    found.job_rates.insert(owner, rate);
+                }
+            }
+            other => {
+                if let Some(counter) = other.strip_prefix("counters/") {
+                    if let Some(number) = number {
+                        found.counters.insert(counter.to_owned(), number);
+                    }
+                } else if let Some(counter) = other.strip_prefix("counter_formats/") {
+                    if let Some(text) = text {
+                        found.counter_formats.insert(counter.to_owned(), text);
+                    }
+                } else if let Some(option) = other.strip_prefix("options/Business/")
+                    && let Some(text) = text.or(guid)
+                {
+                    found.options.insert(option.to_owned(), text);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A table's columns, by name, so that a table from an older GnuCash, which lacks some, still
+/// reads.
+struct Columns(HashMap<String, usize>);
+
+impl Columns {
+    fn of(statement: &rusqlite::Statement<'_>) -> Self {
+        Self(
+            statement
+                .column_names()
+                .enumerate()
+                .map(|(index, name)| (name.to_owned(), index))
+                .collect(),
+        )
+    }
+
+    fn value<'row>(&self, row: &'row rusqlite::Row<'_>, name: &str) -> Option<ValueRef<'row>> {
+        let index = *self.0.get(name)?;
+        row.get_ref(index).ok()
+    }
+
+    /// Text, or a number written as text; empty when missing.
+    fn text(&self, row: &rusqlite::Row<'_>, name: &str) -> String {
+        match self.value(row, name) {
+            Some(ValueRef::Text(text)) => String::from_utf8_lossy(text).into_owned(),
+            Some(ValueRef::Integer(number)) => number.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// A guid naming another record, or `None` when there is none.
+    fn guid(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<String> {
+        Some(self.text(row, name).trim().to_owned()).filter(|guid| !guid.is_empty())
+    }
+
+    fn number(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<i64> {
+        match self.value(row, name)? {
+            ValueRef::Integer(number) => Some(number),
+            ValueRef::Text(text) => std::str::from_utf8(text).ok()?.trim().parse().ok(),
+            _ => None,
+        }
+    }
+
+    fn flag(&self, row: &rusqlite::Row<'_>, name: &str, otherwise: bool) -> bool {
+        self.number(row, name)
+            .map_or(otherwise, |number| number != 0)
+    }
+
+    /// An amount kept as `name_num` and `name_denom`: nought where the column is missing or
+    /// empty, and `None` where it cannot be an amount.
+    fn amount(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<Rational> {
+        match (
+            self.number(row, &format!("{name}_num")),
+            self.number(row, &format!("{name}_denom")),
+        ) {
+            (Some(num), Some(den)) => (den > 0).then_some(Rational { num, den }),
+            _ => Some(Rational::ZERO),
+        }
+    }
+
+    /// The date of a moment kept in UTC, as GnuCash shows it.
+    fn date(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<books_domain::Date> {
+        stored_time(&self.text(row, name)).map(posting_date)
+    }
+
+    fn currency(
+        &self,
+        row: &rusqlite::Row<'_>,
+        name: &str,
+        commodities: &HashMap<String, CommodityRef>,
+    ) -> Option<CommodityRef> {
+        commodities.get(&self.guid(row, name)?).cloned()
+    }
+
+    /// A customer, job, vendor or employee, kept as `name_type` and `name_guid`.
+    fn owner(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<GcOwner> {
+        Some(GcOwner {
+            kind: OwnerKind::from_number(self.number(row, &format!("{name}_type"))?)?,
+            guid: self.guid(row, &format!("{name}_guid"))?,
+        })
+    }
+
+    /// An address kept as `name_name`, `name_addr1` and so on.
+    fn address(&self, row: &rusqlite::Row<'_>, name: &str) -> GcAddress {
+        let part = |field: &str| self.text(row, &format!("{name}_{field}"));
+        GcAddress {
+            name: part("name"),
+            lines: [part("addr1"), part("addr2"), part("addr3"), part("addr4")],
+            phone: part("phone"),
+            fax: part("fax"),
+            email: part("email"),
+        }
+    }
+}
+
+/// Runs a query over every row of a table, with its columns by name.
+fn each_row(
+    conn: &Connection,
+    sql: &str,
+    mut take: impl FnMut(&Columns, &rusqlite::Row<'_>),
+) -> Result<(), ImportError> {
+    let mut statement = conn.prepare(sql)?;
+    let columns = Columns::of(&statement);
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        take(&columns, row);
+    }
+    Ok(())
+}
+
+/// GnuCash's numbers for whether prices include tax, as its customers table keeps them.
+fn tax_included(number: Option<i64>) -> String {
+    match number {
+        Some(1) => "YES",
+        Some(2) => "NO",
+        _ => "USEGLOBAL",
+    }
+    .to_owned()
+}
+
+/// The business records, from the tables GnuCash's SQL backend keeps them in.
+fn read_business(
+    conn: &Connection,
+    tables: &HashSet<String>,
+    commodities: &HashMap<String, CommodityRef>,
+    slots: &mut BusinessSlots,
+    book: &mut GnuCashBook,
+) -> Result<(), ImportError> {
+    let business = &mut book.business;
+    business.counters = std::mem::take(&mut slots.counters);
+    business.counter_formats = std::mem::take(&mut slots.counter_formats);
+    business.options = std::mem::take(&mut slots.options);
+
+    if tables.contains("customers") {
+        each_row(conn, "SELECT * FROM customers ORDER BY rowid", |c, row| {
+            business.customers.push(GcCustomer {
+                guid: c.text(row, "guid"),
+                id: c.text(row, "id").trim().to_owned(),
+                name: c.text(row, "name"),
+                address: c.address(row, "addr"),
+                ship_address: c.address(row, "shipaddr"),
+                notes: c.text(row, "notes"),
+                active: c.flag(row, "active", true),
+                discount: c.amount(row, "discount"),
+                credit_limit: c.amount(row, "credit"),
+                currency: c.currency(row, "currency", commodities),
+                terms: c.guid(row, "terms"),
+                tax_included: tax_included(c.number(row, "tax_included")),
+                own_tax: c.flag(row, "tax_override", false),
+                tax_table: c
+                    .flag(row, "tax_override", false)
+                    .then(|| c.guid(row, "taxtable"))
+                    .flatten(),
+            });
+        })?;
+    }
+    if tables.contains("vendors") {
+        each_row(conn, "SELECT * FROM vendors ORDER BY rowid", |c, row| {
+            business.vendors.push(GcVendor {
+                guid: c.text(row, "guid"),
+                id: c.text(row, "id").trim().to_owned(),
+                name: c.text(row, "name"),
+                address: c.address(row, "addr"),
+                notes: c.text(row, "notes"),
+                active: c.flag(row, "active", true),
+                currency: c.currency(row, "currency", commodities),
+                terms: c.guid(row, "terms"),
+                tax_included: c.text(row, "tax_inc").trim().to_owned(),
+                own_tax: c.flag(row, "tax_override", false),
+                tax_table: c
+                    .flag(row, "tax_override", false)
+                    .then(|| c.guid(row, "tax_table"))
+                    .flatten(),
+            });
+        })?;
+    }
+    if tables.contains("employees") {
+        each_row(conn, "SELECT * FROM employees ORDER BY rowid", |c, row| {
+            business.employees.push(GcEmployee {
+                guid: c.text(row, "guid"),
+                id: c.text(row, "id").trim().to_owned(),
+                username: c.text(row, "username"),
+                address: c.address(row, "addr"),
+                active: c.flag(row, "active", true),
+                currency: c.currency(row, "currency", commodities),
+                card_account: c.guid(row, "ccard_guid"),
+                rate: c.amount(row, "rate"),
+            });
+        })?;
+    }
+    if tables.contains("jobs") {
+        each_row(conn, "SELECT * FROM jobs ORDER BY rowid", |c, row| {
+            let guid = c.text(row, "guid");
+            business.jobs.push(GcJob {
+                id: c.text(row, "id").trim().to_owned(),
+                name: c.text(row, "name"),
+                reference: c.text(row, "reference"),
+                active: c.flag(row, "active", true),
+                owner: c.owner(row, "owner"),
+                rate: slots.job_rates.remove(&guid),
+                guid,
+            });
+        })?;
+    }
+    if tables.contains("billterms") {
+        each_row(conn, "SELECT * FROM billterms ORDER BY rowid", |c, row| {
+            business.terms.push(GcBillTerm {
+                guid: c.text(row, "guid"),
+                name: c.text(row, "name"),
+                description: c.text(row, "description"),
+                hidden: c.flag(row, "invisible", false),
+                parent: c.guid(row, "parent"),
+                kind: if c.text(row, "type").contains("PROXIMO") {
+                    TermKind::Proximo
+                } else {
+                    TermKind::Days
+                },
+                due_days: c.number(row, "duedays").unwrap_or(0),
+                discount_days: c.number(row, "discountdays").unwrap_or(0),
+                discount: c.amount(row, "discount"),
+                cutoff: c.number(row, "cutoff").unwrap_or(0),
+            });
+        })?;
+    }
+    if tables.contains("taxtables") {
+        let mut lines: HashMap<String, Vec<GcTaxLine>> = HashMap::new();
+        if tables.contains("taxtable_entries") {
+            each_row(
+                conn,
+                "SELECT * FROM taxtable_entries ORDER BY id",
+                |c, row| {
+                    let (Some(table), Some(account), Some(amount)) = (
+                        c.guid(row, "taxtable"),
+                        c.guid(row, "account"),
+                        c.amount(row, "amount"),
+                    ) else {
+                        return;
+                    };
+                    lines.entry(table).or_default().push(GcTaxLine {
+                        account,
+                        amount,
+                        // GnuCash's numbers: 1 for a fixed amount, 2 for a percentage.
+                        percent: c.number(row, "type") != Some(1),
+                    });
+                },
+            )?;
+        }
+        each_row(conn, "SELECT * FROM taxtables ORDER BY rowid", |c, row| {
+            let guid = c.text(row, "guid");
+            business.tax_tables.push(GcTaxTable {
+                name: c.text(row, "name"),
+                hidden: c.flag(row, "invisible", false),
+                parent: c.guid(row, "parent"),
+                lines: lines.remove(&guid).unwrap_or_default(),
+                guid,
+            });
+        })?;
+    }
+    if tables.contains("invoices") {
+        each_row(conn, "SELECT * FROM invoices ORDER BY rowid", |c, row| {
+            let guid = c.text(row, "guid");
+            business.invoices.push(GcInvoice {
+                id: c.text(row, "id").trim().to_owned(),
+                owner: c.owner(row, "owner"),
+                opened: c.date(row, "date_opened"),
+                posted: c.date(row, "date_posted"),
+                terms: c.guid(row, "terms"),
+                billing_id: c.text(row, "billing_id"),
+                notes: c.text(row, "notes"),
+                active: c.flag(row, "active", true),
+                currency: c.currency(row, "currency", commodities),
+                posted_txn: c.guid(row, "post_txn"),
+                posted_lot: c.guid(row, "post_lot"),
+                posted_account: c.guid(row, "post_acc"),
+                bill_to: c.owner(row, "billto"),
+                charge_amount: c.amount(row, "charge_amt"),
+                credit_note: slots.credit_notes.contains(&guid),
+                guid,
+            });
+        })?;
+    }
+    if tables.contains("entries") {
+        each_row(conn, "SELECT * FROM entries ORDER BY rowid", |c, row| {
+            let discount_kind = match c.text(row, "i_disc_type").trim() {
+                "VALUE" => DiscountKind::Value,
+                _ => DiscountKind::Percent,
+            };
+            let discount_when = match c.text(row, "i_disc_how").trim() {
+                "SAMETIME" => DiscountWhen::WithTax,
+                "POSTTAX" => DiscountWhen::AfterTax,
+                _ => DiscountWhen::BeforeTax,
+            };
+            business.entries.push(GcEntry {
+                guid: c.text(row, "guid"),
+                date: c.date(row, "date"),
+                entered: stored_time(&c.text(row, "date_entered")),
+                description: c.text(row, "description"),
+                action: c.text(row, "action"),
+                notes: c.text(row, "notes"),
+                quantity: c.amount(row, "quantity"),
+                invoice: c.guid(row, "invoice"),
+                sale: GcEntrySide {
+                    account: c.guid(row, "i_acct"),
+                    price: c.amount(row, "i_price"),
+                    taxable: c.flag(row, "i_taxable", true),
+                    tax_included: c.flag(row, "i_taxincluded", false),
+                    tax_table: c.guid(row, "i_taxtable"),
+                    discount: c.amount(row, "i_discount"),
+                    discount_kind,
+                    discount_when,
+                },
+                bill: c.guid(row, "bill"),
+                purchase: GcEntrySide {
+                    account: c.guid(row, "b_acct"),
+                    price: c.amount(row, "b_price"),
+                    taxable: c.flag(row, "b_taxable", true),
+                    tax_included: c.flag(row, "b_taxincluded", false),
+                    tax_table: c.guid(row, "b_taxtable"),
+                    ..GcEntrySide::default()
+                },
+                // GnuCash's numbers: 1 for cash, 2 for the company card.
+                card: c.number(row, "b_paytype") == Some(2),
+                billable: c.flag(row, "billable", false),
+                bill_to: c.owner(row, "billto"),
+            });
+        })?;
+    }
+    Ok(())
 }
 
 /// The price database. GnuCash keeps each price's moment in UTC, as it keeps a transaction's;

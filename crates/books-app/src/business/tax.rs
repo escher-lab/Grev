@@ -15,7 +15,7 @@ use crate::api::{
     TaxCodesView, TaxRateInput, TaxRateRefView, TaxRateValueInput, TaxRateView, TaxRef,
 };
 use crate::app::{App, Done, commands};
-use crate::business::{NewAccounts, tidy};
+use crate::business::{FROM_GNUCASH, NewAccounts, tidy};
 use crate::error::AppError;
 
 /// The categories an e-invoice gives VAT: standard, zero, exempt, reverse charge, an EU sale,
@@ -29,6 +29,13 @@ pub(crate) fn value_on(values: &[TaxRateValueRow], rate: TaxRateId, on: Date) ->
         .filter(|value| value.rate == rate && value.from <= on)
         .max_by_key(|value| value.from)
         .map(|value| value.value)
+}
+
+/// Whether a rate is a fixed amount, or a percentage taken off, from one of GnuCash's tax
+/// tables. Books has no such rates of its own: it keeps these, with no values, for the documents
+/// that charged them, and cannot work them out for another.
+pub(crate) fn is_fixed(rate: &TaxRateRow, values: &[TaxRateValueRow]) -> bool {
+    rate.pack == FROM_GNUCASH && !values.iter().any(|value| value.rate == rate.id)
 }
 
 /// What a code charges on a day: its rates added up, or `None` where one has no value yet.
@@ -67,7 +74,15 @@ impl App {
         {
             return Err(AppError::TaxRateCodeTaken { code });
         }
-        if input.values.is_empty() {
+        let stored: Vec<TaxRateValueRow> = match &existing {
+            Some(_) => read.tax_rate_values(Some(id))?,
+            None => Vec::new(),
+        };
+        // A fixed amount from GnuCash has no values, and can still be renamed or put away.
+        let fixed = existing
+            .as_ref()
+            .is_some_and(|rate| is_fixed(rate, &stored));
+        if input.values.is_empty() && !fixed {
             return Err(AppError::TaxValueRequired { code });
         }
         let index = AccountIndex::load(read)?;
@@ -97,10 +112,6 @@ impl App {
             active: input.active,
         };
 
-        let stored: Vec<TaxRateValueRow> = match &existing {
-            Some(_) => read.tax_rate_values(Some(id))?,
-            None => Vec::new(),
-        };
         let values = self.values_from(id, &code, &input.values, &stored)?;
         let unchanged = existing.as_ref() == Some(&row)
             && new.accounts.is_empty()
@@ -325,6 +336,11 @@ impl App {
                     name: rate.name.clone(),
                 })
                 .collect();
+            let fixed = code
+                .parts
+                .iter()
+                .filter_map(|(_, rate)| rate_by_id.get(rate))
+                .any(|rate| is_fixed(rate, &values));
             code_views.push(TaxCodeView {
                 id: code.id.to_string(),
                 code: code_input(code),
@@ -332,6 +348,7 @@ impl App {
                 pack: code.pack.clone(),
                 rate: code_rate_on(code, &values, on)
                     .map(|rate| rate.to_percent(Rate::MAX_PERCENT_PLACES)),
+                fixed,
                 in_use: read.tax_code_uses(code.id)? > 0,
             });
         }
@@ -371,6 +388,7 @@ impl App {
                 purchases_account: Self::account_ref_or_none(&index, rate.purchases_account),
                 today: value_on(&values, rate.id, on)
                     .map(|value| value.to_percent(Rate::MAX_PERCENT_PLACES)),
+                fixed: is_fixed(rate, &values),
                 used_by: codes
                     .iter()
                     .filter(|code| code.parts.iter().any(|(_, linked)| *linked == rate.id))

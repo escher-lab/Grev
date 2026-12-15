@@ -85,4 +85,41 @@ describe("failures in words", () => {
         "in the tax code.",
     );
   });
+
+  it("say which documents share a number, and how to name one", () => {
+    expect(
+      describeError(
+        t,
+        failure("invoice.ambiguous", {
+          reference: "000001",
+          documents: "invoice 000001, bill 000001",
+          example: "bill 000001",
+        }),
+      ),
+    ).toBe(
+      "More than one document is numbered 000001: invoice 000001, bill 000001. Say which, " +
+        "such as “bill 000001”.",
+    );
+  });
+
+  it("say why an account that holds what is owed cannot be replaced", () => {
+    const told = (role: string) =>
+      describeError(
+        t,
+        failure("business.account_in_use", { role, account: "Assets:Accounts Receivable" }),
+      );
+    expect(told("receivable")).toBe(
+      "Assets:Accounts Receivable already holds what customers owe, so another account cannot " +
+        "take its place. It can be renamed instead.",
+    );
+    expect(told("payable")).toContain("already holds what is owed to suppliers");
+  });
+
+  it("say what to do about a tax Books cannot work out", () => {
+    expect(describeError(t, failure("tax.fixed_amount", { code: "RECYCLING" }))).toBe(
+      "Tax code RECYCLING charges a fixed amount, or takes a percentage off, as GnuCash’s tax " +
+        "tables can. Books cannot work that out on a new document: choose another code for the " +
+        "line, and add the amount as a line of its own.",
+    );
+  });
 });

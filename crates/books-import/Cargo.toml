@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+books-business = { workspace = true }
 books-domain = { workspace = true }
 csv = "1"
 encoding_rs = "0.8"
