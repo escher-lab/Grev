@@ -11,7 +11,7 @@ import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
-import type { CostView, JobPage } from "../../engine";
+import type { CommodityView, CostView, JobPage } from "../../engine";
 import { toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate, numberMarks, today } from "../../format/entry";
@@ -239,7 +239,7 @@ export function JobScreen() {
                 <p className="muted">{t("jobPage.costs.none")}</p>
               ) : (
                 <>
-                  <CostsTable costs={view.costsWaiting} />
+                  <CostsTable costs={view.costsWaiting} currency={view.currency} />
                   {view.contact.customer && (
                     <p className="field-hint">
                       {t("jobPage.costs.hint", { name: view.contact.name })}
@@ -254,7 +254,11 @@ export function JobScreen() {
               {view.documents.length === 0 ? (
                 <p className="muted">{t("jobPage.documents.none")}</p>
               ) : (
-                <InvoiceTable invoices={view.documents} caption={t("jobPage.documents")} />
+                <InvoiceTable
+                  invoices={view.documents}
+                  currency={view.currency}
+                  caption={t("jobPage.documents")}
+                />
               )}
             </section>
           </>
@@ -271,12 +275,16 @@ export function JobScreen() {
 }
 
 /** Costs waiting to be charged on, each with the bill or voucher it is on. */
-function CostsTable(props: { costs: readonly CostView[] }) {
+function CostsTable(props: {
+  costs: readonly CostView[];
+  /** What the figures over the table are in: a cost in any other currency says which. */
+  currency: CommodityView;
+}) {
   const t = useT();
   const locale = readerLocale();
   return (
     <div className="table-scroll">
-      <table className="table">
+      <table className="table invoices-table">
         <caption className="sr-only">{t("jobPage.costs")}</caption>
         <thead>
           <tr>
@@ -310,7 +318,11 @@ function CostsTable(props: { costs: readonly CostView[] }) {
                 {formatDecimal(cost.quantity, locale).text} {cost.unit}
               </td>
               <td className="num">
-                <Figure amount={cost.net} commodity={cost.currency} />
+                <Figure
+                  amount={cost.net}
+                  commodity={cost.currency}
+                  showCode={cost.currency.id !== props.currency.id}
+                />
               </td>
             </tr>
           ))}

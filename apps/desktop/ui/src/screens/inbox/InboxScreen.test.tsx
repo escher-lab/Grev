@@ -1,15 +1,27 @@
 // The inbox as a person meets it, with a stand-in for the engine: its waiting lines, the
 // import drawer, the statements and the rules.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../../app/App";
+import app from "../../styles/app.css?raw";
+import base from "../../styles/base.css?raw";
+import tokens from "../../styles/tokens.css?raw";
 import { fakeEngine } from "../../test/fakeEngine";
 import { CSV_LAYOUT } from "../../test/fakeInbox";
 
-async function openInbox() {
+/** Opens the inbox with its four lines, and as many more as it takes to have this many. */
+async function openInbox(count = 4) {
   const fake = fakeEngine();
+  for (let have = 4; have < count; have++) {
+    await fake.engine.dispatch({
+      type: "importStatement",
+      file: { fileName: "more.ofx", content: "" },
+      reading: { part: 0 },
+      account: "Assets:Checking",
+    });
+  }
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: /^Inbox/ }));
@@ -18,6 +30,35 @@ async function openInbox() {
 }
 
 const rowFor = (payee: string) => screen.findByRole("row", { name: new RegExp(payee) });
+
+/** Where a line's money would go, as its row says it. */
+const goesTo = (row: HTMLElement) => within(row).getAllByRole("cell")[3];
+
+/** Lays the app's own stylesheets on the page, which the other tests do without, for a test
+ * that asks what a cell cuts off. They are taken away when the test ends. */
+function loadStylesheets() {
+  const sheet = document.createElement("style");
+  sheet.textContent = [tokens, base, app].join("\n");
+  document.head.append(sheet);
+  onTestFinished(() => sheet.remove());
+}
+
+/** Fails unless every one of a cell's words may wrap, rather than being kept to one line. */
+function expectWraps(cell: HTMLElement | undefined) {
+  if (!cell) {
+    throw new Error("There is no such cell.");
+  }
+  // The elements that hold words themselves, rather than inside another.
+  const holders = [cell, ...cell.querySelectorAll("*")].filter((element) =>
+    [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+    ),
+  );
+  expect(holders).not.toHaveLength(0);
+  for (const words of holders) {
+    expect(getComputedStyle(words).whiteSpace).toBe("normal");
+  }
+}
 
 async function openImport(user: ReturnType<typeof userEvent.setup>, fileName: string) {
   await user.click(screen.getByRole("button", { name: "Import a statement" }));
@@ -31,6 +72,11 @@ async function openImport(user: ReturnType<typeof userEvent.setup>, fileName: st
 }
 
 describe("the inbox", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it("says in the bar how many lines wait", async () => {
     render(<App engine={fakeEngine().engine} />);
     expect(await screen.findByRole("link", { name: /^Inbox.*4 lines waiting/ })).toBeVisible();
@@ -54,6 +100,17 @@ describe("the inbox", () => {
     expect(await rowFor("Bistro Nord")).toBeVisible();
   });
 
+  it("shows what the bank says in full, wrapping it as where a line would go and why", async () => {
+    loadStylesheets();
+    await openInbox();
+
+    const cells = within(await rowFor("CORNER GROCER")).getAllByRole("cell");
+    expect(cells[2]).toHaveTextContent(/^CORNER GROCER 1234 · Card payment$/);
+    for (const cell of cells.slice(2, 5)) {
+      expectWraps(cell);
+    }
+  });
+
   it("puts a line aside with D, and puts it back from the lines put aside", async () => {
     const { user, dispatched } = await openInbox();
 
@@ -67,6 +124,74 @@ describe("the inbox", () => {
     const aside = await rowFor("Bistro Nord");
     await user.click(within(aside).getByRole("button", { name: "Put back" }));
     await waitFor(() => expect(dispatched).toContainEqual({ type: "restoreLines", lines: ["l3"] }));
+  });
+
+  it("moves a screenful with Page Down and Page Up, however tall the lines' words make them", async () => {
+    // The list is 800 pixels tall. From the 28th line on, out of sight at first, each is 200.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const index = this.dataset.index;
+      return index === undefined ? 0 : Number(index) < 27 ? 44 : 200;
+    });
+    const { user } = await openInbox(32);
+    await user.click(await rowFor("WEEKLY SHOP"));
+    const line = () => Number(document.activeElement?.getAttribute("aria-rowindex")) - 1;
+    expect(line()).toBe(1);
+    // 18 short lines fit, then ten with one tall one, then four tall ones.
+    for (const stop of [18, 28, 31]) {
+      await user.keyboard("{PageDown}");
+      await waitFor(() => expect(line()).toBe(stop));
+    }
+    // Fewer than a screenful are left.
+    await user.keyboard("{PageDown}");
+    await waitFor(() => expect(line()).toBe(32));
+    for (const stop of [29, 19, 2, 1]) {
+      await user.keyboard("{PageUp}");
+      await waitFor(() => expect(line()).toBe(stop));
+    }
+  });
+
+  it("brings the line with the cursor whole into sight when its words take more room", async () => {
+    // The test browser has nothing that tells of a new height, nor anything to scroll.
+    const told = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        #callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.#callback = callback;
+        }
+        observe(element: Element) {
+          told.set(element, this.#callback);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { user } = await openInbox(32);
+    await user.click(await rowFor("WEEKLY SHOP"));
+    const list = document.querySelector("[data-scroll-root]") as HTMLElement;
+    Object.assign(list, {
+      scrollTo: ({ top = 0 }: ScrollToOptions) => {
+        list.scrollTop = top;
+      },
+    });
+    Object.defineProperty(list, "scrollHeight", { value: 32 * 44 });
+    // The last that fits in the list's 800 pixels, 8 short of their end.
+    await user.keyboard("{PageDown}");
+    const line = document.activeElement?.closest("tbody") as HTMLElement;
+    expect(line.dataset.index).toBe("17");
+
+    const grow = (element: Element, height: number) =>
+      act(() => {
+        const entry = { target: element, borderBoxSize: [{ blockSize: height, inlineSize: 0 }] };
+        told.get(element)?.([entry as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      });
+    grow(line, 52);
+    expect(list.scrollTop).toBe(0);
+    grow(line, 116);
+    expect(list.scrollTop).toBe(64);
   });
 
   it("chooses the account for a line with A", async () => {
@@ -161,6 +286,39 @@ describe("importing a statement", () => {
     );
     expect(await screen.findByText("Added 1 line from checking.ofx")).toBeVisible();
     expect(await rowFor("HARDWARE STORE")).toBeVisible();
+  });
+
+  it("shows what each line in the file says in full", async () => {
+    loadStylesheets();
+    const { user } = await openInbox();
+
+    const drawer = await openImport(user, "checking.ofx");
+    const lines = await within(drawer).findByRole("region", { name: "Lines in the file" });
+    const says = within(within(lines).getByRole("row", { name: /WEEKLY SHOP/ })).getAllByRole(
+      "cell",
+    )[1];
+    expect(says).toHaveTextContent(/^WEEKLY SHOP · Card payment$/);
+    expectWraps(says);
+  });
+
+  it("shows a column's first values one to a line, each in full", async () => {
+    loadStylesheets();
+    const { user } = await openInbox();
+
+    const drawer = await openImport(user, "bank.csv");
+    const column = (await within(drawer).findByRole("rowheader", { name: "Description" })).closest(
+      "tr",
+    );
+    if (!column) {
+      throw new Error("The column has no row.");
+    }
+    const firstValues = within(column).getByRole("list");
+    expect(
+      within(firstValues)
+        .getAllByRole("listitem")
+        .map((value) => value.textContent),
+    ).toEqual(["WEEKLY SHOP", "HARDWARE STORE"]);
+    expectWraps(firstValues);
   });
 
   it("reads a CSV file column by column, and saves its layout for next time", async () => {
@@ -288,13 +446,13 @@ describe("a payment from the bank", () => {
     await user.click(await screen.findByRole("link", { name: /^Inbox/ }));
     expect(await screen.findByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
 
-    const row = within(await rowFor("HARBOR LANE BAKERY"));
-    expect(
-      row.getByText("Payment from Harbor Lane Bakery (made up) for INV-2027-0001"),
-    ).toBeVisible();
-    expect(row.getByText(/their open items/)).toBeVisible();
+    const row = await rowFor("HARBOR LANE BAKERY");
+    expect(goesTo(row)).toHaveTextContent(
+      /^Payment from Harbor Lane Bakery \(made up\) for INV-2027-0001$/,
+    );
+    expect(within(row).getByText("their open items")).toBeVisible();
 
-    await user.click(await rowFor("HARBOR LANE BAKERY"));
+    await user.click(row);
     await user.keyboard("i");
     const line = within(await screen.findByRole("dialog", { name: "HARBOR LANE BAKERY" }));
     expect(
@@ -332,5 +490,66 @@ describe("a payment from the bank", () => {
     // The line in full that held the button is gone, so focus goes back to the list.
     const grid = screen.getByRole("grid", { name: "Lines waiting in the inbox" });
     await waitFor(() => expect(grid).toContainElement(document.activeElement as HTMLElement));
+  });
+
+  it("is recorded against the items proposed, in whatever currency they are", async () => {
+    const fake = fakeEngine({ lateInEuros: true, lineInEuros: true });
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: /^Inbox/ }));
+    await user.click(await rowFor("HARBOR LANE ABROAD"));
+    await user.keyboard("i");
+    const line = within(await screen.findByRole("dialog", { name: "HARBOR LANE ABROAD" }));
+    await user.click(line.getByRole("button", { name: "Record as a payment" }));
+
+    // The bakery owes more in dollars, but the line was for its invoice in euros.
+    const drawer = within(await screen.findByRole("dialog", { name: "Record a payment" }));
+    expect(
+      await drawer.findByText("From the bank: HARBOR LANE ABROAD, 500.00 EUR on 01/14/2027."),
+    ).toBeVisible();
+    expect(await drawer.findByLabelText("Amount set against Invoice INV-2026-0008")).toHaveValue(
+      "500.00",
+    );
+    expect(drawer.getByRole("button", { name: "1 item in EUR" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const save = drawer.getByRole("button", { name: "Record the payment" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(
+      [...fake.dispatched].reverse().find((command) => command.type === "recordPayment"),
+    ).toMatchObject({
+      contact: "contact-bakery",
+      account: "Assets:Euro account",
+      amount: "500.00",
+      owedAccount: "acc-sales-eur",
+      shares: [{ item: "txn-doc-abroad", amount: "500.00", discount: "" }],
+      line: "l6",
+    });
+  });
+
+  it("that pays back what they paid says which payment, by its day where it has no number", async () => {
+    const fake = fakeEngine({ lateInEuros: true, paymentsInEuros: true, lineBackInEuros: true });
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: /^Inbox/ }));
+    const row = await rowFor("BAKERY PAID BACK");
+    expect(goesTo(row)).toHaveTextContent(
+      /^Refund to Harbor Lane Bakery \(made up\) for the payment of 01\/11\/2027$/,
+    );
+
+    await user.click(row);
+    await user.keyboard("i");
+    const line = within(await screen.findByRole("dialog", { name: "BAKERY PAID BACK" }));
+    expect(
+      line.getByText(/Entered, it settles the payment of 01\/11\/2027 \(20\.00\)\./),
+    ).toBeVisible();
+    await user.click(line.getByRole("button", { name: "Record as a payment" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Record a payment" }));
+    expect(await drawer.findByLabelText("Amount set against Payment of 01/11/2027")).toHaveValue(
+      "20.00",
+    );
+    expect(drawer.getByLabelText("What it is")).toHaveDisplayValue("A refund to them");
   });
 });

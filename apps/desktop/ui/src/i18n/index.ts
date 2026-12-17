@@ -64,6 +64,22 @@ export function einvoiceField(t: Translate, field: string): string {
 }
 
 /**
+ * What is open with a contact, as a sentence names it where nothing beside it tells it apart: a
+ * document by its number, and anything else by what it is, with its number or, where it has
+ * none, its day. “INV-2027-0012”, “payment 1042”, “the payment of 01/11/2027”.
+ */
+export function describeItem(
+  t: Translate,
+  item: { kind: string; number: string; date: string },
+  locale: string,
+): string {
+  const { kind, number } = item;
+  return number === ""
+    ? t("openItem.said.dated", { kind, date: formatDate(item.date, locale) })
+    : t("openItem.said", { kind, number });
+}
+
+/**
  * Words for a failure. The engine sends a code and its particulars; where the catalogue
  * has a sentence for the code, that is used, and otherwise the engine's own English.
  */
@@ -74,6 +90,11 @@ export function describeError(t: Translate, error: unknown): string {
   // A day the engine names is shown the reader's way.
   if (details.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(details.date)) {
     details.date = formatDate(details.date, readerLocale());
+  }
+  // What more would be set against than is open, which may have no number to be named by.
+  if (failure.code === "payment.exceeds") {
+    const { kind = "", number = "", date = "" } = failure.details;
+    details.item = describeItem(t, { kind, number, date }, readerLocale());
   }
   // What an e-invoice still needs, each by its code, put in words and listed as a sentence does.
   // An issued document keeps what it went out without, which only a new one can carry.

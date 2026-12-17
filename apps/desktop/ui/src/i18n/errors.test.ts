@@ -102,6 +102,24 @@ describe("failures in words", () => {
     );
   });
 
+  it("name what more would be set against than is open: a payment by its day, with no number", () => {
+    const told = (kind: string, number: string) =>
+      describeError(
+        t,
+        failure("payment.exceeds", { kind, number, date: "2027-01-11", open: "20.00" }),
+      );
+    expect(told("invoice", "INV-2027-0001")).toBe(
+      "More would be set against INV-2027-0001 than the 20.00 still open on it.",
+    );
+    expect(told("payment", "1042")).toBe(
+      "More would be set against payment 1042 than the 20.00 still open on it.",
+    );
+    expect(told("payment", "")).toBe(
+      "More would be set against the payment of 01/11/2027 than the 20.00 still open on it.",
+    );
+    expect(told("other", "")).toContain("against the entry of 01/11/2027 than");
+  });
+
   it("say why an account that holds what is owed cannot be replaced", () => {
     const told = (role: string) =>
       describeError(

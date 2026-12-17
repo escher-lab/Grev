@@ -271,7 +271,8 @@ impl App {
                 }),
                 overdue_invoices: count(|found| found.overdue_invoices),
                 bills_due: count(|found| found.bills_due),
-                drafts: count(|found| found.drafts),
+                sales_drafts: count(|found| found.sales_drafts),
+                purchase_drafts: count(|found| found.purchase_drafts),
                 unallocated_payments: count(|found| found.unallocated_payments),
             },
             investments: investments.map(|view| OverviewInvestments {

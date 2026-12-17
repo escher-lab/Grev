@@ -6,8 +6,8 @@
 import { Link } from "@tanstack/react-router";
 import { Figure } from "../../components/Figure";
 import { Icon, type IconName } from "../../components/Icon";
-import type { OpenItemKind, OpenItemView, PaymentKind } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import type { CommodityView, OpenItemKind, OpenItemView, PaymentKind } from "../../engine";
+import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
 
@@ -37,9 +37,51 @@ export function itemName(t: Translate, item: { kind: OpenItemKind; number: strin
   return item.number === "" ? kind : t("openItem.titled", { kind, number: item.number });
 }
 
+/**
+ * An item's name where it has to tell it from others by itself, as a field's does for a screen
+ * reader: what has no number has its day, such as “Payment of 01/11/2027”.
+ */
+export function itemNameAlone(
+  t: Translate,
+  item: { kind: OpenItemKind; number: string; date: string },
+  locale: string,
+): string {
+  if (item.number !== "") {
+    return itemName(t, item);
+  }
+  const kind = t(OPEN_KIND_WORDS[item.kind]);
+  return t("openItem.dated", { kind, date: formatDate(item.date, locale) });
+}
+
+/**
+ * What an item goes by in a list that gives no more of it: a document by its number, and
+ * anything else by its name alone.
+ */
+export function itemLabel(
+  t: Translate,
+  item: { kind: OpenItemKind; number: string; date: string; invoice: string | null },
+  locale: string,
+): string {
+  return item.invoice !== null && item.number !== "" ? item.number : itemNameAlone(t, item, locale);
+}
+
 /** Whether decimal text is nought, whatever its sign and places. */
 export function isNought(amount: string): boolean {
   return /^-?0*\.?0*$/.test(amount);
+}
+
+/**
+ * An amount to go in a line of words. It names its currency where that is not the one the
+ * page's own figures are in, and the two are kept together on one line.
+ */
+export function amountWords(
+  amount: string,
+  currency: CommodityView,
+  page: CommodityView,
+  locale: string,
+): string {
+  const { text } = formatAmount(amount, currency, { locale });
+  return currency.id === page.id ? text : `${text}\u00a0${currency.code}`;
 }
 
 /** Where an item stands: settled, a credit waiting, overdue by so many days, or not yet due. */
@@ -90,7 +132,12 @@ export function ItemLink(props: {
 }
 
 /** A list of open items, in a table. */
-export function OpenItemsTable(props: { items: readonly OpenItemView[]; caption: string }) {
+export function OpenItemsTable(props: {
+  items: readonly OpenItemView[];
+  /** What the figures over the table are in: an item in any other currency says which. */
+  currency: CommodityView;
+  caption: string;
+}) {
   const t = useT();
   const locale = readerLocale();
   return (
@@ -115,7 +162,9 @@ export function OpenItemsTable(props: { items: readonly OpenItemView[]; caption:
           {props.items.map((item) => (
             <tr key={`${item.transaction}-${item.account.id}`} className="table-row-h">
               <td>
-                <ItemLink item={item} />
+                <span className="item-name">
+                  <ItemLink item={item} />
+                </span>
                 {/* A payment's words, unless they only repeat who it is with. */}
                 {item.description !== "" &&
                   item.invoice === null &&
@@ -128,10 +177,18 @@ export function OpenItemsTable(props: { items: readonly OpenItemView[]; caption:
                 {item.dueDate ? formatDate(item.dueDate, locale) : ""}
               </td>
               <td className="num">
-                <Figure amount={item.amount} commodity={item.currency} />
+                <Figure
+                  amount={item.amount}
+                  commodity={item.currency}
+                  showCode={item.currency.id !== props.currency.id}
+                />
               </td>
               <td className="num">
-                <Figure amount={item.open} commodity={item.currency} />
+                <Figure
+                  amount={item.open}
+                  commodity={item.currency}
+                  showCode={item.currency.id !== props.currency.id}
+                />
               </td>
               <td>
                 <OpenItemStatus item={item} />

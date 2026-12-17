@@ -714,15 +714,16 @@ dated today, beside the business's details and its numbering.
 
 **Invoices and credit notes.** The Sales tab lists them, the latest first, each with its status
 and what is still owed on it, under tiles for what customers owe, what is overdue, what was issued
-this month and the drafts. The amounts are in the book's currency, and the overdue tile says how
-many invoices in other currencies are overdue too. A new invoice is a draft, written on its own
-page line by line as the register is: a description, a quantity, a price, a discount, the account
-and the tax code, with Enter for the next line. A line's amount is its quantity times its price,
-less its discount, rounded to the cent once, half away from nought. Tax is worked out for each tax
-code and each rate it adds up, on the sum of the lines it covers, and rounded once, as the
-European standard for e-invoices sets out, so that an e-invoice will say exactly what the paper
-says. Prices can include tax; then each code's tax is taken out of its lines, and a cent left over
-is the document's rounding.
+this month and the drafts. The tiles count every document, however the list is narrowed. Their
+amounts are in the book's currency, and the overdue tile says how many invoices in other
+currencies are overdue too; in the list, a figure in another currency has its code beside it. A
+new invoice is a draft, written on its own page line by line as the register is: a description, a
+quantity, a price, a discount, the account and the tax code, with Enter for the next line. A
+line's amount is its quantity times its price, less its discount, rounded to the cent once, half
+away from nought. Tax is worked out for each tax code and each rate it adds up, on the sum of the
+lines it covers, and rounded once, as the European standard for e-invoices sets out, so that an
+e-invoice will say exactly what the paper says. Prices can include tax; then each code's tax is
+taken out of its lines, and a cent left over is the document's rounding.
 
 Issuing gives a draft the next number in its series and year, and posts one transaction: the
 total the customer owes, each account's share, and each rate's tax. The drawer says beforehand
@@ -804,45 +805,66 @@ links back to it.
 
 **Payments.** The Payments tab lists money received from customers and paid to suppliers and
 employees, and refunds either way, the latest first, each with what it settled and what is left of
-it, under tiles for what came in and went out this month and what waits to be set against anything.
-"Record a payment", there, on a contact's page or on a document's page, opens a drawer that proposes
-what the money settles: a document it matches exactly first, then the oldest due, as far as the
-money goes. Each share can be changed, and what is not set against anything waits on account, as a
-credit. Paid within the days its terms allow, a document's early-payment discount is taken, and
+it, under tiles for what came in and went out this month and what waits to be set against
+anything. The tiles count every payment, however the list is narrowed. Their amounts are in the
+book's currency, and the last says how many payments in other currencies wait too; in the list, a
+figure in another currency has its code beside it. A refund says which payment it pays back: by
+its number, or by its day where it has none, as the inbox and the command line do. "Record a
+payment", there, on a contact's page or on a document's page, opens a drawer that proposes what
+the money settles: the document it was opened from first, for a part payment too; then, or where
+it was opened from none, one the money matches exactly, or else the oldest due, as far as the
+money goes. One payment settles items in one currency. Where a contact has something open in
+several, the drawer says how many are in each and starts with the contact's own, where anything is
+open in it, and a click settles another's instead. Each share can be changed, and once any is, the
+drawer ticks nothing that was not, as the amount or the day is put right. What is not set against
+anything waits on account, as a credit; what a refund pays back beyond a credit is money owed, and
+the drawer says by whom. An amount or a day that cannot be taken is said to be, and the form stays
+as it is. Paid within the days its terms allow, a document's early-payment discount is taken, and
 lowers the tax it was charged where its tax code says so, as VAT does and US sales tax does not. A
-small difference can be written off, and money in another currency settles at the price list's rate
-on its day, or one typed. Discounts and write-offs go to accounts the business's details name.
+small difference can be written off, and settles as the money does. Money in another currency
+settles what it is worth at the price list's rate on its day, or at one typed, and the drawer
+proposes again as the rate or the difference is typed. Discounts and write-offs go to accounts the
+business's details name.
 
 A payment is one transaction, between the bank and what the contact owes, and can be changed
-later, what it settles with it. Nothing is cut up or moved to settle a document: a payment and
-what it settles are paired, and what is open on each is what is left. "Apply credit" pairs a
-credit note, or money waiting on account, with what is open with the same contact, and no money
-moves. A document's page says what settled it, and "Take apart" undoes a pairing, leaving both
-open again. A transaction cannot be changed so that it no longer covers what is set against it,
-nor given another contact or account, until that is taken apart; deleting it takes its pairings
-with it, and undo brings them back.
+later, what it settles with it. It opens with what it was recorded with: what was written off,
+which stays in the account it went to while it is as much, and a rate typed for it, which is its
+own until another is typed or the field is emptied. Given another amount, it goes first to what it
+settled; made a refund, or another kind of payment, it is offered what that settles instead. What
+was written on its lines in the register stays on them. Nothing is cut up or moved to settle a
+document: a payment and what it settles are paired, and what is open on each is what is left.
+"Apply credit" pairs a credit note, or money waiting on account, with what is open with the same
+contact, and no money moves. A document's page says what settled it, and "Take apart" undoes a
+pairing, leaving both open again. A transaction cannot be changed so that it no longer covers what
+is set against it, nor given another contact or account, until that is taken apart; deleting it
+takes its pairings with it, and undo brings them back.
 
 **A contact's page** leads with what they owe or are owed, what of it is overdue, any credit of
 theirs waiting, and this year's sales or purchases; then what is open with them, their documents
-and their payments.
+and their payments. Its figures are in the contact's own currency, or else the book's, and say how
+many items are overdue, and how many credits wait, in others; below them, a figure in another
+currency has its code beside it.
 
 **Payments from the bank.** The inbox proposes a statement line as a payment when its amount is
 what one of a contact's documents still owes, or several, or when it names a document's number or
 the contact. It is ready to enter only when both the amount and a number agree, and waits to be
-checked otherwise. Entering it records the payment with what it settles. A line that would go to a
-receivable or payable account without a contact asks for one, and "Record as a payment" opens the
-drawer with the line's date, amount and account.
+checked otherwise. The list names the items it would settle, up to three; of more, it names the
+first two and counts the rest, and the line seen in full names them all. Entering it records the
+payment with what it settles. A line that would go to a receivable or payable account without a
+contact asks for one, and "Record as a payment" opens the drawer with the line's date, amount and
+account, and with the items the inbox proposed, if any.
 
-**Jobs.** A job is a piece of work for a customer, or with a supplier: its name, a number from
-the job series unless one is typed, the customer's own reference, a rate and notes. A document
-can name a job of its contact's, and each line can name one of its own; a line for a job typed
-with no price takes the job's rate. A credit note is for the job of the invoice it credits. The
-Jobs tab lists the jobs with what each has earned less what it has cost, before tax: its invoices
-less its credit notes, and the lines of bills and vouchers that name it, in the book's currency,
-saying how many documents in other currencies are left out. A job's page leads with those
-figures and the costs it has waiting to be charged on, then lists its documents, and "New invoice
-for this job" starts a draft for it. A closed job keeps everything that names it but takes
-nothing new; one that nothing names can be deleted.
+**Jobs.** A job is a piece of work for a customer, or with a supplier: its name, a number from the
+job series unless one is typed, the customer's own reference, a rate and notes. A document can
+name a job of its contact's, and each line can name one of its own; a line for a job typed with no
+price takes the job's rate. A credit note is for the job of the invoice it credits. The Jobs tab
+lists the jobs with what each has earned less what it has cost, before tax: its invoices less its
+credit notes, and the lines of bills and vouchers that name it, in the book's currency, saying how
+many documents in other currencies are left out. The tiles over them count every open job, and
+every cost waiting to be charged on, for a job or for none, however the list is narrowed. A job's
+page leads with those figures and the costs it has waiting to be charged on, then lists its
+documents, and "New invoice for this job" starts a draft for it. A closed job keeps everything
+that names it but takes nothing new; one that nothing names can be deleted.
 
 **Costs charged on.** A bill's or voucher's line can be charged on to a customer, and name one of
 their jobs. It then waits as a cost to charge on, and a draft invoice to that customer, in the
@@ -893,9 +915,10 @@ listed.
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
 Overview gains "Owed to you" and "You owe", each saying what of it is overdue, and points to
-overdue invoices, bills due within seven days, drafts and payments not yet set against anything. Ageing puts what is open on a day in
-buckets of days past due, or since issued, by contact, with credits apart; for now it is asked for
-at the command line, and its report comes with the business reports.
+overdue invoices, bills due within seven days, the drafts on each of the Sales and Purchases tabs,
+and payments not yet set against anything. Ageing puts what is open on a day in buckets of days
+past due, or since issued, by contact, with credits apart; for now it is asked for at the command
+line, and its report comes with the business reports.
 
 `verify` checks that each issued document's figures add up and agree with its transaction, that
 no number is missing from a series, and that every pairing is of one contact's debit and credit in
@@ -1482,13 +1505,15 @@ invoice. `undo` refuses to take back a document marked as sent until it is given
 
 `pay` records money `--from` a customer or `--to` a supplier or employee, or with `--refund` money
 paid back, through `--account` (the last one used when left out), on `--date`. Each `--for` names
-what it settles by number or transaction, with `:amount` and `:discount` where they are not as
-proposed; left out, it settles as the drawer proposes, and `--on-account` settles nothing yet.
-`--write-off` writes off a small difference and `--rate` gives the rate for money in another
-currency. `allocate` sets a credit or a payment against what it settles, or with `--release`
-takes a pairing apart by the id `invoice --show` gives. `open-items` lists what is still open,
-everyone's or one contact's, `--sales` or `--purchases`, `--on` a day; `ageing` puts it in buckets
-of days past due, or `--by-date` since issued.
+what it settles by number or transaction, all in one currency, whichever that is, in full or as
+far as the money goes, with `:amount` and `:discount` where that is not what is meant. Left out,
+it settles as the drawer proposes, and says what else is open in other currencies; `--on-account`
+settles nothing yet. `--write-off` writes off a small difference and `--rate` gives the rate for
+money in another currency, where the price list has none or not that one; what is proposed counts
+both. `allocate` sets a credit or a payment against what it settles, or with `--release` takes a
+pairing apart by the id `invoice --show` gives. `open-items` lists what is still open, everyone's
+or one contact's, `--sales` or `--purchases`, `--on` a day; `ageing` puts it in buckets of days
+past due, or `--by-date` since issued.
 
 `invoice-file` sets a document as a PDF at `--out`. An issued invoice's or credit note's file is
 kept with the book as the copy sent, and the send recorded, unless `--preview` says only to write
@@ -1503,17 +1528,18 @@ sets documents with a Typst file once it has set a made-up invoice, and `--built
 `job` takes `--add` a name `--for` a customer or supplier, or `--edit`, `--close`, `--reopen`,
 `--show` or `--delete` a job by its number or name, with `--number`, `--name`, `--reference`,
 `--rate` and `--notes`; `jobs` lists the jobs with their figures, `--for` one contact, and
-`--closed` ones too. `bill` and `voucher` take `--job` and `--charge-to`, which every line they
-are given takes, and `costs` lists what waits to be charged on, `--for` one customer or `--job`
-one job.
-`invoice --job` names the job a document is for, and `--charge-costs` adds every cost waiting
-for the customer to a new invoice, with `--markup` a percentage on each. `quote` writes, issues,
-shows, marks as sent and deletes quotes as `invoice` does invoices, with `--valid-until` for the
-last day one holds; `--accept`, `--decline` and `--invoice` take a quote's number. `invoice
---repeat` makes an invoice repeat, or changes how a repeating invoice does: `--every` daily,
-weekly, monthly or yearly, `--interval`, from `--starts`, for `--times` or `--until` a date, each
-issued unless `--draft-each`, and made when the book opens unless `--ask`. `invoices --kind`
-lists one kind, quotes among them, and `--job` one job's documents.
+`--closed` ones too, and says how many documents in other currencies the figures leave out. `bill`
+and `voucher` take `--job` and `--charge-to`, which every line they are given takes, and `costs`
+lists what waits to be charged on, `--for` one customer or `--job` one job. `invoice --job` names
+the job a document is for, and `--charge-costs` adds every cost waiting for the customer to a new
+invoice, with `--markup` a percentage on each. `quote` writes, issues, shows, marks as sent and
+deletes quotes as `invoice` does invoices, with `--valid-until` for the last day one holds;
+`--accept`, `--decline` and `--invoice` take a quote's number. `invoice --repeat` makes an invoice
+repeat, or changes how a repeating invoice does: `--every` daily, weekly, monthly or yearly,
+`--interval`, from `--starts`, for `--times` or `--until` a date, each issued unless
+`--draft-each`, and made when the book opens unless `--ask`. `invoices --kind` lists one kind,
+quotes among them, and `--job` one job's documents. The figures over the list stay those of the
+whole side, or of every quote, whatever `--kind`, `--state` or `--search` leaves out of it.
 
 ### Notes
 

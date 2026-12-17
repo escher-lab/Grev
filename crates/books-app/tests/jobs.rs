@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use books_app::api::{
     BusinessDetailsInput, Command, CommandResult, ContactInput, CostToCharge, CostsQuery,
     DocumentFormat, EditSchedule, Frequency, InvoiceKind, InvoiceLineInput, InvoicePage,
-    InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, IssueInvoice, JobRef, JobsQuery,
-    RepeatInvoice, RepeatView, SaveInvoice, SaveJob, SaveTaxCode, SaveTaxRate, ScheduleDay,
-    ScheduleEntryKind, ScheduleInput, ScheduleRef, ScheduledDate, ScheduledDates, TaxCodeInput,
-    TaxRateInput, TaxRateValueInput, WeekendRule,
+    InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, IssueInvoice, JobRef, JobTiles,
+    JobsQuery, RepeatInvoice, RepeatView, SaveInvoice, SaveJob, SaveTaxCode, SaveTaxRate,
+    ScheduleDay, ScheduleEntryKind, ScheduleInput, ScheduleRef, ScheduledDate, ScheduledDates,
+    TaxCodeInput, TaxRateInput, TaxRateValueInput, WeekendRule,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -517,6 +517,68 @@ fn a_closed_job_takes_nothing_new_and_one_in_use_is_not_deleted() {
         })
         .unwrap();
     assert_eq!(every.jobs.len(), 2);
+}
+
+#[test]
+fn the_jobs_figures_are_of_every_job_however_its_list_is_narrowed() {
+    let mut app = studio();
+    let fit_out = job(&mut app, BAKERY, "Shop fit-out", "");
+    let boards = job(&mut app, CAFE, "Menu boards", "");
+    // A cost for each job waits to be charged on, and one for no job.
+    for (customer, of_job) in [
+        (BAKERY, fit_out.as_str()),
+        (CAFE, boards.as_str()),
+        (CAFE, ""),
+    ] {
+        let mut cost = line("Card stock", "1", "20", COSTS);
+        cost.charge_to = customer.into();
+        cost.job = of_job.into();
+        let bill = save(
+            &mut app,
+            draft(InvoiceKind::Bill, PAPER, "2027-01-05", vec![cost]),
+        );
+        enter(&mut app, &bill);
+    }
+    // The cafe's job is closed while its cost still waits.
+    let mut closing = job_input(CAFE, "Menu boards", "");
+    closing.id = Some(boards);
+    closing.open = false;
+    dispatch(&mut app, Command::SaveJob(closing)).unwrap();
+
+    // How many are listed, under which figures.
+    let shown = |contact: Option<&str>, closed: bool, search: &str| {
+        let view = app
+            .jobs_view(&JobsQuery {
+                contact: contact.map(Into::into),
+                closed,
+                search: search.into(),
+            })
+            .unwrap();
+        (view.jobs.len(), view.tiles)
+    };
+    let every = |open: u32, closed: u32, costs_waiting: u32, costs_without_job: u32| JobTiles {
+        open,
+        closed,
+        costs_waiting,
+        costs_without_job,
+    };
+    for (closed, search, found) in [
+        (true, "", 2),
+        (false, "", 1),
+        (true, "boards", 1),
+        (false, "boards", 0),
+        (true, "nothing of that name", 0),
+    ] {
+        assert_eq!(
+            shown(None, closed, search),
+            (found, every(1, 1, 3, 1)),
+            "{closed}, {search:?}"
+        );
+    }
+    // A contact says whose jobs these are, so it narrows the figures too, but words do not.
+    assert_eq!(shown(Some(CAFE), true, ""), (1, every(0, 1, 2, 1)));
+    assert_eq!(shown(Some(CAFE), false, "fit-out"), (0, every(0, 1, 2, 1)));
+    assert_eq!(shown(Some(BAKERY), false, ""), (1, every(1, 0, 1, 0)));
 }
 
 #[test]

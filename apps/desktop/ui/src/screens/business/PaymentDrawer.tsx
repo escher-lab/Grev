@@ -1,9 +1,15 @@
 // Recording a payment, or changing one: who it is with, what it is, the money and the account
-// it went through, and what it settles. The engine proposes what it settles: an item the money
-// matches exactly first, then the oldest due as far as the money goes, taking an early-payment
-// discount where the date earns one. Each share can be changed, and what is not set against
-// anything waits on account, as a credit. Opened from a statement line in the inbox, the line's
-// date, amount and account are the payment's, and recording it enters the line.
+// it went through, and what it settles. The engine proposes what it settles: what the drawer was
+// opened from, or what a payment being changed settled, comes first; then an item the money
+// matches exactly, then the oldest due as far as the money goes, taking an early-payment discount
+// where the date earns one. Each share can be changed, and once any is, the form ticks nothing
+// that was not. What is not set against anything waits on account: as a credit, or of a refund as
+// money owed. One payment settles items in one currency: where something is open in several, it
+// says how much is in each, and which to settle is chosen. Money in another currency counts for
+// what it is worth there, at the rate on the form: the one typed, a recorded payment's own, or
+// the price list's on the day. What is written off settles with it. Opened from a statement line
+// in the inbox, the line's date, amount and account are the payment's, and recording it enters
+// the line.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
@@ -11,19 +17,28 @@ import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import type {
+  AccountRef,
   CommodityView,
   ContactSummary,
   PaymentDraftItem,
   PaymentDraftQuery,
   PaymentDraftView,
   PaymentKind,
+  PaymentOwed,
   PaymentShare,
   RecordPayment,
 } from "../../engine";
 import { readerLocale } from "../../format/amount";
-import { canonical, evaluateFigure, formatDate, numberMarks, toMinor } from "../../format/entry";
+import {
+  canonical,
+  evaluateFigure,
+  formatDate,
+  numberMarks,
+  toMinor,
+  tooLarge,
+} from "../../format/entry";
 import { type MessageId, useT } from "../../i18n";
-import { itemName } from "./openItems";
+import { itemName, itemNameAlone } from "./openItems";
 import { DrawerHead, ProblemNote, SideDrawer } from "./parts";
 
 /** How the drawer opens: as much as is known of the payment to be recorded or changed. */
@@ -33,6 +48,8 @@ export interface PaymentStart {
   kind?: PaymentKind;
   /** Items to settle first, by transaction, such as the document it was opened from. */
   items?: readonly string[];
+  /** The receivable or payable account it goes through, by id, where that is known. */
+  owedAccount?: string;
   /** A statement line waiting in the inbox that the payment is to be. */
   line?: string;
   /** For a change: the payment's transaction. */
@@ -81,25 +98,47 @@ function trimmed(decimal: string): string {
   return decimal.includes(".") ? decimal.replace(/0+$/, "").replace(/\.$/, "") : decimal;
 }
 
-/** `minor` at `from` places, in a currency of `to` places, at `rate`, half away from nought. */
-function converted(minor: bigint, from: number, to: number, rate: string): bigint | null {
-  const match = /^(\d*)(?:\.(\d*))?$/.exec(rate);
-  if (!match) {
-    return null;
+/** A rate as typed, as decimal text: empty where the field is, and null where it is no rate,
+ * which is more than nought. */
+function rateFrom(text: string, locale: string): string | null {
+  if (text.trim() === "") {
+    return "";
   }
-  const fraction = match[2] ?? "";
-  const numerator = BigInt(`${match[1] || "0"}${fraction}`) * 10n ** BigInt(to);
-  const denominator = 10n ** BigInt(fraction.length) * 10n ** BigInt(from);
-  const scaled = minor * numerator;
-  const magnitude = scaled < 0n ? -scaled : scaled;
-  const rounded = (magnitude * 2n + denominator) / (2n * denominator);
-  return scaled < 0n ? -rounded : rounded;
+  const read = evaluateFigure(text, 10, locale);
+  return read === null || !/^[\d.]*[1-9][\d.]*$/.test(read) ? null : trimmed(read);
+}
+
+/** An amount that can be left out, as typed: empty where the field is, and null where it cannot
+ * be read. */
+function amountFrom(text: string, scale: number, locale: string): string | null {
+  return text.trim() === "" ? "" : evaluateFigure(text, scale, locale);
+}
+
+/** What tells an account from the others a payment could go through: its currency, or its path
+ * where another is in the same one. */
+function toldApart(account: AccountRef, among: PaymentOwed[]): string {
+  const alike = among.filter((one) => one.account.commodity.id === account.commodity.id);
+  return alike.length > 1 ? account.path : account.commodity.code;
 }
 
 /** A share as the person left it: the figure typed, and whether its discount is taken. */
 interface ShareEdit {
   text: string;
   take: boolean;
+}
+
+/** Whether a share as typed settles anything: it is neither empty nor nought. */
+function settles(share: ShareEdit): boolean {
+  return !/^[0\s.,]*$/.test(share.text);
+}
+
+/** The items in the places given, with any that have none after them. */
+function inPlaces(items: PaymentDraftItem[], places: readonly string[]): PaymentDraftItem[] {
+  const placeOf = (item: PaymentDraftItem) => {
+    const place = places.indexOf(item.item.transaction);
+    return place === -1 ? places.length : place;
+  };
+  return items.toSorted((a, b) => placeOf(a) - placeOf(b));
 }
 
 function PaymentForm(props: {
@@ -126,9 +165,10 @@ function PaymentForm(props: {
   const { start } = props;
   const editing = start.transaction !== undefined;
 
+  // Those no longer active are asked for too: the payment may be with one of them.
   const contacts = useQuery({
-    queryKey: keys.contacts("", "", false),
-    queryFn: () => engine.contacts({ search: "", inactive: false }),
+    queryKey: keys.contacts("", "", true),
+    queryFn: () => engine.contacts({ search: "", inactive: true }),
   });
   const line = useQuery({
     queryKey: keys.inboxLine(start.line ?? ""),
@@ -138,6 +178,8 @@ function PaymentForm(props: {
 
   const [contact, setContact] = useState(start.contact ?? "");
   const [chosenKind, setKind] = useState<PaymentKind>(start.kind ?? "received");
+  // The account whose items it settles, once chosen: null leaves it to the engine.
+  const [owedAccount, setOwedAccount] = useState(start.owedAccount ?? null);
   // Each detail is the engine's proposal until it is typed: null stands for "as proposed".
   const [date, setDate] = useState<string | null>(null);
   const [account, setAccount] = useState<string | null>(null);
@@ -145,72 +187,155 @@ function PaymentForm(props: {
   // The amount last typed that could be read, which the proposal is made for.
   const [amount, setAmount] = useState<string | null>(null);
   const [shares, setShares] = useState<Record<string, ShareEdit> | null>(null);
-  const [writeOffText, setWriteOffText] = useState("");
+  // The items chosen by hand, once another amount or day is given: a proposal is for those
+  // alone. The engine lists them first, but each row keeps the place it had.
+  const [byHand, setByHand] = useState<{ items: string[]; places: string[] }>();
+  // The rate and what is written off are kept as the amount is: as typed, and as last read.
   const [rateText, setRateText] = useState<string | null>(null);
+  const [rate, setRate] = useState<string | null>(null);
+  const [rateLeft, setRateLeft] = useState(false);
+  const [writeOffText, setWriteOffText] = useState<string | null>(null);
+  const [writeOff, setWriteOff] = useState<string | null>(null);
   const [number, setNumber] = useState<string | null>(null);
   const [description, setDescription] = useState<string | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
-  const listed = contacts.data?.contacts ?? [];
-  const chosen = listed.find((candidate) => candidate.id === contact);
+  // Whoever it was opened for can be chosen, active or not, and beside them only the active.
+  const offered = (contacts.data?.contacts ?? []).filter(
+    (candidate) => candidate.active || candidate.id === start.contact,
+  );
+  const chosen = offered.find((candidate) => candidate.id === contact);
   const kinds = kindsFor(chosen);
+  // It stays what it was opened for, though its contact may have lost the role for that: the
+  // engine then says so, where another kind would turn the money round.
+  if (start.kind !== undefined && contact === start.contact && !kinds.includes(start.kind)) {
+    kinds.unshift(start.kind);
+  }
   const kind = kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? "received");
 
   const request: PaymentDraftQuery = {
     contact,
     kind,
-    items: [...(start.items ?? [])],
+    items: byHand?.items ?? [...(start.items ?? [])],
     ...(date !== null && { date }),
     ...(amount !== null && { amount }),
     ...(account !== null && { account }),
+    ...(owedAccount !== null && { owedAccount }),
+    ...(rate !== null && { rate }),
+    ...(writeOff !== null && { writeOff }),
     ...(start.transaction !== undefined && { transaction: start.transaction }),
     ...(start.line !== undefined && { line: start.line }),
   };
+  // What kind of payment it can be is known only once the contacts are.
   const draftQuery = useQuery({
     queryKey: keys.paymentDraft(JSON.stringify(request)),
     queryFn: () => engine.paymentDraft(request),
-    enabled: contact !== "",
-    // The last proposal stays while the next is worked out, so the form never empties under
-    // the person typing in it.
-    placeholderData: (previous) => previous,
+    enabled: contact !== "" && !contacts.isPending,
   });
-  const draft = contact === "" ? undefined : draftQuery.data;
+  // The last proposal stays while the next is worked out, so the form never empties under the
+  // person typing in it. Where there can be no other, it stays if it was for the same contact
+  // and kind of payment.
+  const [last, setLast] = useState<PaymentDraftView>();
+  if (draftQuery.data !== undefined && draftQuery.data !== last) {
+    setLast(draftQuery.data);
+  }
+  const lastForThis = last?.contact.id === contact && last.kind === kind;
+  const draft =
+    contact === "" || (draftQuery.isError && !lastForThis) ? undefined : (draftQuery.data ?? last);
+  const items = inPlaces(draft?.items ?? [], byHand?.places ?? []);
 
   const accountId = account ?? draft?.account?.id ?? "";
   const moneyCurrency: CommodityView | undefined =
     draft?.accounts.find((candidate) => candidate.id === accountId)?.commodity ??
     draft?.currency ??
     undefined;
+  const moneyScale = moneyCurrency?.scale ?? 2;
   const owed = draft?.currency ?? undefined;
+  const scale = owed?.scale ?? 2;
+  const otherCurrency =
+    moneyCurrency !== undefined && owed !== undefined && moneyCurrency.id !== owed.id;
+  const through = draft?.owedAccounts ?? [];
+  // Where more than one currency is about, a figure names its own.
+  const named = otherCurrency || through.length > 1;
   const fromLine = start.line !== undefined;
 
-  /** Reads an amount typed, at the money account's places, and proposes again for it. */
-  function typeAmount(text: string, scale = moneyCurrency?.scale ?? 2) {
-    setAmountText(text);
-    const read = text.trim() === "" ? null : evaluateFigure(text, scale, locale);
-    if (read !== null && !read.startsWith("-")) {
-      setAmount(read);
+  /** Starts again on what it settles, in the account chosen or the one the engine starts with:
+   * what was typed for the items there were goes with them. */
+  function settleAnew(account: string | null) {
+    setOwedAccount(account);
+    setByHand(undefined);
+    setShares(null);
+    forgetRate();
+    setWriteOffText(null);
+    setWriteOff(null);
+  }
+
+  /** Proposes again, for another day or other money: where anything was chosen by hand, for that
+   * alone. With everything unticked there is nothing to propose for, and it stays so. */
+  function proposeAgain() {
+    const places = items.map((item) => item.item.transaction);
+    const ticked = places.filter((item) => shares?.[item] && settles(shares[item]));
+    if (ticked.length > 0) {
+      setByHand({ items: ticked, places });
       setShares(null);
+    }
+  }
+
+  /** Reads an amount typed, at the money account's places, and proposes again for it. */
+  function typeAmount(text: string, places = moneyScale) {
+    setAmountText(text);
+    const read = text.trim() === "" ? null : evaluateFigure(text, places, locale);
+    if (read !== null && !read.startsWith("-") && !tooLarge(read, places)) {
+      setAmount(read);
+      proposeAgain();
+    }
+  }
+
+  /** Reads a rate typed, and proposes again for what the money is worth at it. */
+  function typeRate(text: string) {
+    setRateText(text);
+    setRateLeft(false);
+    const read = rateFrom(text, locale);
+    if (read !== null) {
+      setRate(read);
+      proposeAgain();
+    }
+  }
+
+  function forgetRate() {
+    setRateText(null);
+    setRate(null);
+  }
+
+  /** Reads what is to be written off, and proposes again with it. What was typed against an item
+   * stays: a difference is often the last thing to be put right. */
+  function typeWriteOff(text: string) {
+    setWriteOffText(text);
+    const read = amountFrom(text, scale, locale);
+    if (read !== null && !tooLarge(read, scale)) {
+      setWriteOff(read);
     }
   }
 
   // --- what the form now says, in figures ----------------------------------------------
 
+  // Nothing is proposed where that takes a rate and there is none.
   const amountToSave =
-    amountText === null
-      ? (draft?.amount ?? null)
-      : evaluateFigure(amountText, moneyCurrency?.scale ?? 2, locale);
+    amountText === null ? draft?.amount || null : evaluateFigure(amountText, moneyScale, locale);
+  const amountTooLarge = amountToSave !== null && tooLarge(amountToSave, moneyScale);
   const amountInvalid =
-    amountText !== null && (amountToSave === null || amountToSave.startsWith("-"));
+    amountText !== null &&
+    (amountToSave === null || amountToSave.startsWith("-") || amountTooLarge);
   const proposal: Record<string, ShareEdit> = Object.fromEntries(
-    (draft?.items ?? []).map((item) => [
-      item.item.transaction,
-      { text: item.share === "" ? "" : entryText(item.share, locale), take: item.takeDiscount },
-    ]),
+    items
+      .filter((item) => byHand?.items.includes(item.item.transaction) ?? true)
+      .map((item) => [
+        item.item.transaction,
+        { text: item.share === "" ? "" : entryText(item.share, locale), take: item.takeDiscount },
+      ]),
   );
   const current = shares ?? proposal;
-  const scale = owed?.scale ?? 2;
 
   function shareOf(item: PaymentDraftItem): { minor: bigint | null; take: boolean } {
     const edit = current[item.item.transaction] ?? { text: "", take: false };
@@ -225,7 +350,7 @@ function PaymentForm(props: {
   let sharedMinor = 0n;
   let discountMinor = 0n;
   let sharesValid = true;
-  for (const item of draft?.items ?? []) {
+  for (const item of items) {
     const share = shareOf(item);
     if (share.minor === null) {
       sharesValid = false;
@@ -237,36 +362,27 @@ function PaymentForm(props: {
     }
   }
   const writeOffRead =
-    writeOffText.trim() === "" ? "" : evaluateFigure(writeOffText, scale, locale);
-  const writeOffMinor =
-    writeOffRead === null || writeOffRead === "" ? 0n : toMinor(writeOffRead, scale);
-  const writeOffInvalid = writeOffRead === null || (writeOffMinor !== null && writeOffMinor < 0n);
-  const otherCurrency =
-    moneyCurrency !== undefined && owed !== undefined && moneyCurrency.id !== owed.id;
-  const rateTyped =
-    rateText === null || rateText.trim() === "" ? null : evaluateFigure(rateText, 10, locale);
-  const rateInvalid = rateText !== null && rateText.trim() !== "" && rateTyped === null;
-  const rate = rateTyped !== null ? trimmed(rateTyped) : (draft?.rate ?? null);
-  let paidOwed: bigint | null = null;
-  if (amountToSave !== null && moneyCurrency !== undefined) {
-    const paidMinor = toMinor(amountToSave, moneyCurrency.scale);
-    if (paidMinor !== null) {
-      paidOwed = !otherCurrency
-        ? paidMinor
-        : rate === null
-          ? null
-          : converted(paidMinor, moneyCurrency.scale, scale, rate);
-    }
-  }
+    writeOffText === null ? (draft?.writeOff ?? "") : amountFrom(writeOffText, scale, locale);
+  // The engine refuses less than nought, but for what was recorded so. Its field says as much.
+  const belowNought = writeOffRead?.startsWith("-") && writeOffRead !== draft?.writeOff;
+  const writeOffTooLarge = writeOffRead !== null && tooLarge(writeOffRead, scale);
+  const writeOffInvalid = writeOffRead === null || belowNought || writeOffTooLarge;
+  const writeOffMinor = writeOffInvalid ? null : toMinor(writeOffRead || "0", scale);
+  const rateUnread = rateText !== null && rateFrom(rateText, locale) === null;
+  // Many a rate begins with nought, so one is only said to be wrong once its field is left.
+  const rateInvalid = rateUnread && rateLeft;
+  // What the money is worth in the currency of what it settles, as the engine works it out.
+  const worthMinor =
+    amountInvalid || draftQuery.isError || !draft?.worth ? null : toMinor(draft.worth, scale);
   const onAccount =
-    paidOwed !== null && sharesValid && writeOffMinor !== null
-      ? paidOwed + discountMinor + writeOffMinor - sharedMinor
+    worthMinor !== null && sharesValid && writeOffMinor !== null
+      ? worthMinor + discountMinor + writeOffMinor - sharedMinor
       : null;
   const over = onAccount !== null && onAccount < 0n;
 
   const ready =
     draft !== undefined &&
-    !draftQuery.isPlaceholderData &&
+    draftQuery.isSuccess &&
     !draftQuery.isFetching &&
     draft.problem === null &&
     accountId !== "" &&
@@ -274,7 +390,7 @@ function PaymentForm(props: {
     !amountInvalid &&
     sharesValid &&
     !writeOffInvalid &&
-    !rateInvalid &&
+    !rateUnread &&
     !over;
 
   async function save(event: FormEvent) {
@@ -283,7 +399,7 @@ function PaymentForm(props: {
       return;
     }
     const paid: PaymentShare[] = [];
-    for (const item of draft.items) {
+    for (const item of items) {
       const share = shareOf(item);
       if (share.minor === null || share.minor === 0n) {
         continue;
@@ -303,7 +419,8 @@ function PaymentForm(props: {
       ...(draft.owedAccount !== null && { owedAccount: draft.owedAccount.id }),
       shares: paid,
       writeOff: writeOffRead ?? "",
-      ...(otherCurrency && rateTyped !== null && { rate: trimmed(rateTyped) }),
+      // Left out, a payment being changed keeps its own.
+      ...(otherCurrency && rate !== null && { rate }),
       number: number ?? draft.number,
       description: description ?? draft.description,
       ...(start.line !== undefined && { line: start.line }),
@@ -333,6 +450,10 @@ function PaymentForm(props: {
   const money = (minor: bigint) =>
     owed ? <Figure amount={canonical(minor, scale)} commodity={owed} withSymbol /> : null;
   const lineView = line.data?.row;
+  // A difference can be written off a payment of what is owed. What one was recorded with is
+  // shown whatever it is, and wherever it went.
+  const canWriteOff = kind === "received" || kind === "paid";
+  const wroteOff = writeOffText !== null || (draft !== undefined && draft.writeOff !== "");
 
   return (
     <>
@@ -347,13 +468,15 @@ function PaymentForm(props: {
             <span>
               {t("paymentDrawer.line", {
                 payee: lineView.payee || lineView.memo,
-                amount: entryText(lineView.amount.replace("-", ""), locale),
+                amount: `${entryText(lineView.amount.replace("-", ""), locale)}${
+                  named ? `\u00a0${lineView.account.commodity.code}` : ""
+                }`,
                 date: formatDate(lineView.date, locale),
               })}
             </span>
           </p>
         )}
-        {contacts.data && listed.length === 0 ? (
+        {contacts.data && offered.length === 0 ? (
           <div className="banner banner-warning" role="status">
             <Icon name="warning" />
             <span>{t("paymentDrawer.contact.none")}</span>
@@ -367,14 +490,17 @@ function PaymentForm(props: {
                 // biome-ignore lint/a11y/noAutofocus: the drawer was opened to fill this in.
                 autoFocus={!editing}
                 disabled={editing}
-                value={contact}
+                value={chosen?.id ?? ""}
                 onChange={(event) => {
                   setContact(event.target.value);
-                  setShares(null);
+                  settleAnew(null);
                 }}
               >
-                {contact === "" && <option value="">{t("paymentDrawer.contact.choose")}</option>}
-                {listed.map((candidate) => (
+                {/* One who is not there is nobody, where a list left to itself shows its first. */}
+                {!chosen && (contact === "" || contacts.data) && (
+                  <option value="">{t("paymentDrawer.contact.choose")}</option>
+                )}
+                {offered.map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
                     {candidate.name}
                   </option>
@@ -388,7 +514,7 @@ function PaymentForm(props: {
                 value={kind}
                 onChange={(event) => {
                   setKind(event.target.value as PaymentKind);
-                  setShares(null);
+                  settleAnew(null);
                 }}
               >
                 {kinds.map((each) => (
@@ -401,11 +527,12 @@ function PaymentForm(props: {
           </div>
         )}
 
-        {contact !== "" && !draft && (
+        {contact !== "" && !draft && !draftQuery.isError && (
           <p className="muted" role="status">
             {t("paymentDrawer.working")}
           </p>
         )}
+        {!draft && <ProblemNote problem={draftQuery.error} />}
 
         {draft && (
           <>
@@ -415,11 +542,13 @@ function PaymentForm(props: {
                 <input
                   id={ids.date}
                   type="date"
+                  // Without it, a browser lets a year of six figures be typed.
+                  max="9999-12-31"
                   required
                   value={date ?? draft.date}
                   onChange={(event) => {
                     setDate(event.target.value === "" ? null : event.target.value);
-                    setShares(null);
+                    proposeAgain();
                   }}
                 />
               </div>
@@ -434,11 +563,16 @@ function PaymentForm(props: {
                     onChange={(event) => {
                       const next = event.target.value;
                       setAccount(next);
+                      const there = draft.accounts.find(
+                        (candidate) => candidate.id === next,
+                      )?.commodity;
+                      // A rate typed was for the money of the account before.
+                      if (there?.id !== moneyCurrency?.id) {
+                        forgetRate();
+                      }
                       // The amount typed is read again at the new account's places.
-                      const scaleThere = draft.accounts.find((candidate) => candidate.id === next)
-                        ?.commodity.scale;
-                      if (amountText !== null && scaleThere !== undefined) {
-                        typeAmount(amountText, scaleThere);
+                      if (amountText !== null && there !== undefined) {
+                        typeAmount(amountText, there.scale);
                       }
                     }}
                   >
@@ -473,43 +607,65 @@ function PaymentForm(props: {
                     className={amountInvalid ? "field-error" : "field-hint"}
                   >
                     {amountInvalid
-                      ? t("paymentDrawer.amount.invalid")
+                      ? t(amountTooLarge ? "error.amount.overflow" : "paymentDrawer.amount.invalid")
                       : t("paymentDrawer.amount.hint", { currency: moneyCurrency?.code ?? "" })}
                   </span>
                 </div>
               )}
             </div>
 
-            {otherCurrency && moneyCurrency && owed && (
-              <div className="field">
-                <label htmlFor={ids.rate}>{t("paymentDrawer.rate")}</label>
-                <input
-                  id={ids.rate}
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={rateInvalid || undefined}
-                  aria-describedby={`${ids.rate}-hint`}
-                  value={rateText ?? (draft.rate ? entryText(draft.rate, locale) : "")}
-                  onChange={(event) => setRateText(event.target.value)}
-                />
-                <span id={`${ids.rate}-hint`} className="field-hint">
-                  {t("paymentDrawer.rate.hint", { from: moneyCurrency.code, to: owed.code })}
-                </span>
-              </div>
-            )}
-
-            <ProblemNote problem={draft.problem} />
-
             <section className="payment-items" aria-labelledby={`${formId}-items`}>
               <h3 id={`${formId}-items`}>{t("paymentDrawer.items")}</h3>
-              {draft.items.length === 0 ? (
-                <p className="muted">{t("paymentDrawer.items.none")}</p>
+              {through.length > 1 && (
+                <OwedChoice
+                  among={through}
+                  chosen={owedAccount ?? draft.owedAccount?.id}
+                  onChoose={settleAnew}
+                />
+              )}
+              {/* Under the choice, which stays put while the rate comes and goes with it. */}
+              {otherCurrency && moneyCurrency && owed && (
+                <div className="field">
+                  <label htmlFor={ids.rate}>{t("paymentDrawer.rate")}</label>
+                  <input
+                    id={ids.rate}
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={rateInvalid || undefined}
+                    aria-describedby={`${ids.rate}-hint`}
+                    value={rateText ?? (draft.rate ? entryText(draft.rate, locale) : "")}
+                    onChange={(event) => typeRate(event.target.value)}
+                    onBlur={() => setRateLeft(true)}
+                  />
+                  <span
+                    id={`${ids.rate}-hint`}
+                    className={rateInvalid ? "field-error" : "field-hint"}
+                  >
+                    {rateInvalid
+                      ? t("paymentDrawer.rate.invalid")
+                      : t("paymentDrawer.rate.hint", { from: moneyCurrency.code, to: owed.code })}
+                  </span>
+                </div>
+              )}
+              <ProblemNote problem={draftQuery.error ?? (belowNought ? null : draft.problem)} />
+              {items.length === 0 ? (
+                draft.owedAccount && (
+                  <p className="muted">
+                    {through.length > 1
+                      ? t("paymentDrawer.items.noneIn", {
+                          kind,
+                          place: toldApart(draft.owedAccount, through),
+                        })
+                      : t("paymentDrawer.items.none", { kind })}
+                  </p>
+                )
               ) : (
                 <ItemsTable
-                  draft={draft}
+                  items={items}
                   current={current}
+                  named={named}
                   locale={locale}
                   onChange={(transaction, edit) => setShares({ ...current, [transaction]: edit })}
                 />
@@ -543,33 +699,45 @@ function PaymentForm(props: {
                 </div>
               )}
               {onAccount !== null && onAccount > 0n && (
-                <p className="field-hint">{t("paymentDrawer.onAccount.note")}</p>
+                <p className="field-hint">{t("paymentDrawer.onAccount.note", { kind })}</p>
               )}
             </section>
 
-            {(kind === "received" || kind === "paid") &&
-              (draft.writeOffAccount ? (
-                <div className="field">
-                  <label htmlFor={ids.writeOff}>{t("paymentDrawer.writeOff")}</label>
-                  <input
-                    id={ids.writeOff}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="num"
-                    aria-invalid={writeOffInvalid || undefined}
-                    aria-describedby={`${ids.writeOff}-hint`}
-                    value={writeOffText}
-                    onChange={(event) => setWriteOffText(event.target.value)}
-                  />
-                  <span id={`${ids.writeOff}-hint`} className="field-hint">
-                    {t("paymentDrawer.writeOff.hint", { account: draft.writeOffAccount.path })}
-                  </span>
-                </div>
-              ) : (
-                <p className="field-hint">{t("paymentDrawer.writeOff.noAccount")}</p>
-              ))}
+            {wroteOff || (canWriteOff && draft.writeOffAccount) ? (
+              <div className="field">
+                <label htmlFor={ids.writeOff}>{t("paymentDrawer.writeOff")}</label>
+                <input
+                  id={ids.writeOff}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="num"
+                  aria-invalid={writeOffInvalid || undefined}
+                  aria-describedby={`${ids.writeOff}-hint`}
+                  value={writeOffText ?? entryText(draft.writeOff, locale)}
+                  onChange={(event) => typeWriteOff(event.target.value)}
+                />
+                <span
+                  id={`${ids.writeOff}-hint`}
+                  className={writeOffInvalid ? "field-error" : "field-hint"}
+                >
+                  {writeOffInvalid
+                    ? t(
+                        writeOffTooLarge
+                          ? "error.amount.overflow"
+                          : belowNought
+                            ? "paymentDrawer.writeOff.belowNought"
+                            : "paymentDrawer.amount.invalid",
+                      )
+                    : draft.writeOffAccount
+                      ? t("paymentDrawer.writeOff.hint", { account: draft.writeOffAccount.path })
+                      : t("paymentDrawer.writeOff.kept")}
+                </span>
+              </div>
+            ) : (
+              canWriteOff && <p className="field-hint">{t("paymentDrawer.writeOff.noAccount")}</p>
+            )}
 
             <div className="form-row">
               <div className="field">
@@ -618,17 +786,56 @@ function PaymentForm(props: {
   );
 }
 
+/** Which account's items a payment settles, where something is open in more than one: how many
+ * are in each, told apart by currency. */
+function OwedChoice(props: {
+  among: PaymentOwed[];
+  chosen: string | undefined;
+  onChoose: (account: string) => void;
+}) {
+  const t = useT();
+  const hint = useId();
+  const { among, chosen } = props;
+  return (
+    <div className="payment-owed">
+      <fieldset className="segmented" aria-describedby={hint}>
+        <legend className="sr-only">{t("paymentDrawer.owed")}</legend>
+        {among.map(({ account, items }) => (
+          <button
+            key={account.id}
+            type="button"
+            aria-pressed={account.id === chosen}
+            onClick={() => {
+              if (account.id !== chosen) {
+                props.onChoose(account.id);
+              }
+            }}
+          >
+            {t("paymentDrawer.owed.items", { count: items, place: toldApart(account, among) })}
+          </button>
+        ))}
+      </fieldset>
+      <p id={hint} className="field-hint">
+        {t("paymentDrawer.owed.hint")}
+      </p>
+    </div>
+  );
+}
+
 /** The items a payment can settle, each with how much of it this payment settles. */
 function ItemsTable(props: {
-  draft: PaymentDraftView;
+  items: PaymentDraftItem[];
   current: Record<string, ShareEdit>;
+  /** Whether a figure names its currency. */
+  named: boolean;
   locale: string;
   onChange: (transaction: string, edit: ShareEdit) => void;
 }) {
   const t = useT();
-  const { draft, current, locale } = props;
+  const id = useId();
+  const { items, current, locale } = props;
   // The discount's column is there only when the date earns one on something.
-  const discounts = draft.items.some((item) => item.discount !== "");
+  const discounts = items.some((item) => item.discount !== "");
   return (
     <div className="table-scroll">
       <table className="table payment-items-table">
@@ -637,7 +844,7 @@ function ItemsTable(props: {
           <tr>
             <th scope="col">{t("paymentDrawer.column.item")}</th>
             <th scope="col">{t("paymentDrawer.column.due")}</th>
-            <th scope="col" className="num">
+            <th scope="col" className="num" id={`${id}-open`}>
               {t("paymentDrawer.column.open")}
             </th>
             <th scope="col" className="num">
@@ -647,11 +854,15 @@ function ItemsTable(props: {
           </tr>
         </thead>
         <tbody>
-          {draft.items.map((item) => {
+          {items.map((item) => {
             const key = item.item.transaction;
             const edit = current[key] ?? { text: "", take: false };
             const name = itemName(t, item.item);
-            const settling = edit.text.trim() !== "" && !/^[0\s.,]*$/.test(edit.text);
+            // What a screen reader hears of each field: the item, and what is open on it, which
+            // tells two apart that have no number and are of one day.
+            const label = itemNameAlone(t, item.item, locale);
+            const open = `${id}-open ${id}-${key}`;
+            const settling = settles(edit);
             const invalid =
               edit.text.trim() !== "" &&
               evaluateFigure(edit.text, item.item.currency.scale, locale) === null;
@@ -662,7 +873,8 @@ function ItemsTable(props: {
                     <input
                       type="checkbox"
                       checked={settling}
-                      aria-label={t("paymentDrawer.settle", { number: name })}
+                      aria-label={t("paymentDrawer.settle", { number: label })}
+                      aria-describedby={open}
                       onChange={(event) =>
                         props.onChange(
                           key,
@@ -684,8 +896,12 @@ function ItemsTable(props: {
                 <td className="invoice-date">
                   {item.item.dueDate ? formatDate(item.item.dueDate, locale) : ""}
                 </td>
-                <td className="num">
-                  <Figure amount={item.settleable} commodity={item.item.currency} />
+                <td className="num" id={`${id}-${key}`}>
+                  <Figure
+                    amount={item.settleable}
+                    commodity={item.item.currency}
+                    showCode={props.named}
+                  />
                 </td>
                 <td className="num">
                   <input
@@ -694,7 +910,8 @@ function ItemsTable(props: {
                     autoComplete="off"
                     spellCheck={false}
                     className="num share-input"
-                    aria-label={t("paymentDrawer.share", { number: name })}
+                    aria-label={t("paymentDrawer.share", { number: label })}
+                    aria-describedby={open}
                     aria-invalid={invalid || undefined}
                     value={edit.text}
                     onChange={(event) => props.onChange(key, { ...edit, text: event.target.value })}
@@ -710,8 +927,9 @@ function ItemsTable(props: {
                           disabled={!settling}
                           aria-label={t("paymentDrawer.takeDiscount.label", {
                             amount: entryText(item.discount, locale),
-                            number: name,
+                            number: label,
                           })}
+                          aria-describedby={open}
                           onChange={(event) =>
                             props.onChange(key, { ...edit, take: event.target.checked })
                           }

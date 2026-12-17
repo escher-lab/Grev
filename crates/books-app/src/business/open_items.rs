@@ -16,7 +16,7 @@ use books_domain::{
 };
 use books_store::{AllocationRow, PostedRow, Queries, RolePart};
 
-use super::invoices::{kind_of, money, state_of, summary_of};
+use super::invoices::{Tally, kind_of, money, state_of, summary_of};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
@@ -27,6 +27,44 @@ use crate::api::{
 };
 use crate::app::App;
 use crate::error::AppError;
+
+impl OpenItemKind {
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            OpenItemKind::Invoice => "invoice",
+            OpenItemKind::CreditNote => "credit_note",
+            OpenItemKind::Bill => "bill",
+            OpenItemKind::SupplierCredit => "supplier_credit",
+            OpenItemKind::Voucher => "voucher",
+            OpenItemKind::Payment => "payment",
+            OpenItemKind::Refund => "refund",
+            OpenItemKind::Other => "other",
+        }
+    }
+
+    /// What an item of this kind goes by in an English sentence, where nothing beside it tells
+    /// it apart: a document by its number, and anything else by what it is, with its number or,
+    /// where it has none, its day. `INV-2027-0012`, `payment 1042`, `the payment of 2027-01-10`.
+    pub fn named(self, number: &str, date: &str) -> String {
+        let what = match self {
+            OpenItemKind::Invoice => "invoice",
+            OpenItemKind::CreditNote => "credit note",
+            OpenItemKind::Bill => "bill",
+            OpenItemKind::SupplierCredit => "supplier's credit",
+            OpenItemKind::Voucher => "expense voucher",
+            OpenItemKind::Payment => "payment",
+            OpenItemKind::Refund => "refund",
+            OpenItemKind::Other => "entry",
+        };
+        match self {
+            _ if number.is_empty() => format!("the {what} of {date}"),
+            OpenItemKind::Payment | OpenItemKind::Refund | OpenItemKind::Other => {
+                format!("{what} {number}")
+            }
+            _ => number.to_owned(),
+        }
+    }
+}
 
 /// How many things may have changed before open items are better worked out afresh than kept
 /// up.
@@ -55,7 +93,8 @@ pub(crate) struct AtAGlance {
     pub(crate) figures: OverviewBusiness,
     pub(crate) overdue_invoices: u32,
     pub(crate) bills_due: u32,
-    pub(crate) drafts: u32,
+    pub(crate) sales_drafts: u32,
+    pub(crate) purchase_drafts: u32,
     pub(crate) unallocated_payments: u32,
 }
 
@@ -691,8 +730,8 @@ impl App {
             names: HashMap::from([(party.id, party.name.clone())]),
         };
 
-        let (mut owes_you, mut you_owe, mut overdue, mut credit) = (0_i128, 0_i128, 0_i128, 0_i128);
-        let mut overdue_count = 0_u32;
+        let (mut owes_you, mut you_owe) = (0_i128, 0_i128);
+        let (mut overdue, mut credit) = (Tally::default(), Tally::default());
         let mut open_items = Vec::new();
         for part in book
             .parts
@@ -708,19 +747,19 @@ impl App {
                 continue;
             }
             let view = item_view(&book, part, left, &viewing, today)?;
-            if index.commodity_of(part.account)?.id == currency.id {
-                let owed = i128::from(book.sign(part.account) * left);
+            let owed = book.sign(part.account) * left;
+            let in_theirs = index.commodity_of(part.account)?.id == currency.id;
+            if in_theirs {
                 match book.side_of(part.account) {
-                    Some(InvoiceSide::Sales) => owes_you += owed,
-                    _ => you_owe += owed,
+                    Some(InvoiceSide::Sales) => owes_you += i128::from(owed),
+                    _ => you_owe += i128::from(owed),
                 }
-                if owed < 0 {
-                    credit -= owed;
-                }
-                if view.overdue {
-                    overdue += owed;
-                    overdue_count += 1;
-                }
+            }
+            if owed < 0 {
+                credit.add(-owed, in_theirs);
+            }
+            if view.overdue {
+                overdue.add(owed, in_theirs);
             }
             open_items.push(view);
         }
@@ -794,7 +833,7 @@ impl App {
         }
 
         let payments = self
-            .payment_figures(&book, &viewing, Some(party.id), None, &[])?
+            .payment_figures(&book, &viewing, Some(party.id))?
             .into_iter()
             .map(|figures| figures.view)
             .collect();
@@ -805,9 +844,11 @@ impl App {
             tiles: ContactTiles {
                 owes_you: text(owes_you),
                 you_owe: text(you_owe),
-                overdue: text(overdue),
-                overdue_count,
-                credit: text(credit),
+                overdue: text(overdue.amount),
+                overdue_count: overdue.count,
+                overdue_other_currencies: overdue.other_currencies,
+                credit: text(credit.amount),
+                credit_other_currencies: credit.other_currencies,
                 sales_this_year: text(sales),
                 purchases_this_year: text(purchases),
             },
@@ -884,6 +925,14 @@ impl App {
                 }
             }
         }
+        // Each side's drafts, as its own tab lists them: a template is in neither.
+        let drafts = |side: InvoiceSide| -> Result<u32, AppError> {
+            let kinds: Vec<&str> = InvoiceKind::of_side(side)
+                .iter()
+                .map(|kind| kind.code())
+                .collect();
+            Ok(u32::try_from(read.draft_count(&kinds)?).unwrap_or(u32::MAX))
+        };
         let text = |sum: i128| money(i64::try_from(sum).unwrap_or(i64::MAX), base.scale);
         Ok(Some(AtAGlance {
             figures: OverviewBusiness {
@@ -895,7 +944,8 @@ impl App {
             },
             overdue_invoices,
             bills_due,
-            drafts: u32::try_from(read.draft_count()?).unwrap_or(u32::MAX),
+            sales_drafts: drafts(InvoiceSide::Sales)?,
+            purchase_drafts: drafts(InvoiceSide::Purchases)?,
             unallocated_payments,
         }))
     }
@@ -920,16 +970,14 @@ impl App {
             index: &index,
             names: names_of(&read)?,
         };
-        let figures = self.payment_figures(&book, &viewing, contact, query.side, &words)?;
         let today = self.local_today();
         let month = (today.year(), today.month());
-        let (mut received, mut paid, mut unallocated) = (0_i128, 0_i128, 0_i128);
-        let mut unallocated_count = 0_u32;
-        for payment in &figures {
-            if payment.commodity != base.id {
-                continue;
-            }
-            if (payment.date.year(), payment.date.month()) == month {
+        let (mut received, mut paid) = (0_i128, 0_i128);
+        let mut unallocated = Tally::default();
+        let mut payments = Vec::new();
+        for payment in self.payment_figures(&book, &viewing, contact)? {
+            let in_base = payment.commodity == base.id;
+            if in_base && (payment.date.year(), payment.date.month()) == month {
                 match payment.kind {
                     PaymentKind::Received => received += i128::from(payment.amount),
                     PaymentKind::Paid => paid += i128::from(payment.amount),
@@ -937,9 +985,22 @@ impl App {
                 }
             }
             if payment.unallocated > 0 {
-                unallocated += i128::from(payment.unallocated);
-                unallocated_count += 1;
+                unallocated.add(payment.unallocated, in_base);
             }
+            // Counted; now, whether it is one of those asked for.
+            if query.side.is_some_and(|side| side != payment.kind.side()) {
+                continue;
+            }
+            let view = payment.view;
+            if !words.is_empty() {
+                let haystack =
+                    format!("{} {} {}", view.contact_name, view.number, view.description)
+                        .to_lowercase();
+                if !words.iter().all(|word| haystack.contains(word.as_str())) {
+                    continue;
+                }
+            }
+            payments.push(view);
         }
         let text = |sum: i128| money(i64::try_from(sum).unwrap_or(i64::MAX), base.scale);
         Ok(PaymentsView {
@@ -947,22 +1008,20 @@ impl App {
             tiles: PaymentTiles {
                 received_this_month: text(received),
                 paid_this_month: text(paid),
-                unallocated_count,
-                unallocated: text(unallocated),
+                unallocated_count: unallocated.count,
+                unallocated: text(unallocated.amount),
+                unallocated_other_currencies: unallocated.other_currencies,
             },
-            payments: figures.into_iter().map(|figures| figures.view).collect(),
+            payments,
         })
     }
 
-    /// The payments of one contact or everyone's, one side or both, whose contact, number or
-    /// description has every word, newest first.
+    /// The payments of one contact or everyone's, newest first.
     fn payment_figures(
         &self,
         book: &OpenBook,
         viewing: &Viewing<'_>,
         contact: Option<PartyId>,
-        side: Option<InvoiceSide>,
-        words: &[String],
     ) -> Result<Vec<PaymentFigures>, AppError> {
         let by_item = book.allocations_by_item();
         let mut found = Vec::new();
@@ -971,24 +1030,13 @@ impl App {
             {
                 continue;
             }
-            let Some(part_side) = book.side_of(part.account) else {
+            let Some(side) = book.side_of(part.account) else {
                 continue;
             };
-            if side.is_some_and(|side| side != part_side) {
-                continue;
-            }
-            let name = viewing.name_of(part.party);
-            let number = part.number.clone().unwrap_or_default();
-            if !words.is_empty() {
-                let haystack = format!("{name} {number} {}", part.description).to_lowercase();
-                if !words.iter().all(|word| haystack.contains(word.as_str())) {
-                    continue;
-                }
-            }
             let currency = viewing.index.commodity_of(part.account)?;
             let scale = currency.scale;
             let owed = book.sign(part.account) * part.quantity;
-            let kind = payment_kind(part_side, owed);
+            let kind = payment_kind(side, owed);
             let key = (part.txn, part.account);
             let settled = book.settled_views(
                 part.txn,
@@ -1008,8 +1056,8 @@ impl App {
                     kind,
                     date: part.date.to_string(),
                     contact: part.party.map(|party| party.to_string()),
-                    contact_name: name,
-                    number,
+                    contact_name: viewing.name_of(part.party),
+                    number: part.number.clone().unwrap_or_default(),
                     description: part.description.clone(),
                     account: part
                         .money

@@ -83,6 +83,12 @@ export function fakeInbox(
   options: {
     /** Whether a fifth line is the bakery paying INV-2027-0001, proposed as its payment. */
     payment?: boolean;
+    /** The receivable account in euros, where a line in the euro account is the bakery paying
+     * INV-2026-0008, proposed as its payment. */
+    abroad?: AccountRef;
+    /** The same account, where a line in the euro account pays the bakery back what is left of
+     * its payment of 2027-01-11, which has no number. */
+    paidBack?: AccountRef;
   } = {},
 ): FakeInbox {
   const ruled = (account: string, rule: string): Proposal => ({
@@ -177,13 +183,83 @@ export function fakeInbox(
                 {
                   transaction: "txn-doc-january",
                   invoice: "doc-january",
+                  kind: "invoice",
                   number: "INV-2027-0001",
+                  date: "2027-01-05",
                   amount: "850.00",
                   discount: "",
                 },
               ],
               onAccount: "0.00",
               confidence: 90,
+            },
+          } satisfies FakeLine,
+        ]
+      : []),
+    ...(options.abroad
+      ? [
+          {
+            id: "l6",
+            account: "Assets:Euro account",
+            date: "2027-01-14",
+            payee: "HARBOR LANE ABROAD",
+            memo: "INV-2026-0008",
+            amount: "500.00",
+            state: "waiting",
+            level: "ready",
+            proposal: {
+              type: "payment",
+              contact: "contact-bakery",
+              contactName: "Harbor Lane Bakery (made up)",
+              kind: "received",
+              account: options.abroad,
+              items: [
+                {
+                  transaction: "txn-doc-abroad",
+                  invoice: "doc-abroad",
+                  kind: "invoice",
+                  number: "INV-2026-0008",
+                  date: "2026-11-20",
+                  amount: "500.00",
+                  discount: "",
+                },
+              ],
+              onAccount: "0.00",
+              confidence: 90,
+            },
+          } satisfies FakeLine,
+        ]
+      : []),
+    ...(options.paidBack
+      ? [
+          {
+            id: "l7",
+            account: "Assets:Euro account",
+            date: "2027-01-14",
+            payee: "BAKERY PAID BACK",
+            memo: "",
+            amount: "-20.00",
+            state: "waiting",
+            level: "check",
+            proposal: {
+              type: "payment",
+              contact: "contact-bakery",
+              contactName: "Harbor Lane Bakery (made up)",
+              kind: "refund_to_them",
+              account: options.paidBack,
+              items: [
+                {
+                  transaction: "txn-pay-abroad",
+                  invoice: null,
+                  kind: "payment",
+                  number: "",
+                  date: "2027-01-11",
+                  amount: "20.00",
+                  discount: "",
+                },
+              ],
+              onAccount: "0.00",
+              confidence: 60,
             },
           } satisfies FakeLine,
         ]
@@ -385,7 +461,8 @@ export function fakeInbox(
           entry: 1,
           date: "2026-11-14",
           payee: "WEEKLY SHOP",
-          memo: "",
+          // A CSV file of the bank's has no memo column.
+          memo: csv ? "" : "Card payment",
           amount: "-54.20",
           status: "already_imported",
         },

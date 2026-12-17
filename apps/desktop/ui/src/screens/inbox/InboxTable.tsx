@@ -1,12 +1,18 @@
 // The lines in the inbox, one row each: when, what the bank says, where the money would
 // go, and how sure the inbox is. Only the rows on screen are drawn, so ten thousand lines
-// from a year of statements scroll as easily as ten.
+// from a year of statements scroll as easily as ten. What the bank says, where the money
+// would go and why are shown in full, so a row takes as many lines as they need.
 //
 // The keyboard does everything. Up and down move between lines, Enter enters one as
 // proposed, A chooses its account, D puts it aside, Space selects it, R makes a rule from
 // it and I shows it in full.
 
-import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  measureElement,
+  type Range,
+  useVirtualizer,
+} from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -27,7 +33,7 @@ import { type Translate, useT } from "../../i18n";
 import { Combobox } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { useInboxRows } from "./data";
-import { destinationFor, LevelStatus, reasonFor } from "./proposal";
+import { Destination, LevelStatus, reasonFor } from "./proposal";
 
 const COLUMNS = 8;
 
@@ -72,7 +78,8 @@ export function InboxTable(
     setHeadHeight(headRef.current?.offsetHeight ?? 0);
   }, []);
 
-  // The row with the cursor, and the one whose account is being chosen, stay drawn.
+  // A screenful more is drawn on each side, so that Page Up and Page Down know how tall the rows
+  // they pass are. The row with the cursor, and the one whose account is being chosen, stay drawn.
   const pinned = [activeIndex, choosing?.index ?? null].filter(
     (index): index is number => index !== null,
   );
@@ -80,7 +87,8 @@ export function InboxTable(
   // biome-ignore lint/correctness/useExhaustiveDependencies: pinnedKey stands for pinned.
   const rangeExtractor = useCallback(
     (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
+      const overscan = Math.ceil((scrollRef.current?.clientHeight ?? 0) / rowHeight);
+      const indexes = new Set(defaultRangeExtractor({ ...range, overscan }));
       for (const index of pinned) {
         if (index < range.count) {
           indexes.add(index);
@@ -88,13 +96,13 @@ export function InboxTable(
       }
       return [...indexes].sort((a, b) => a - b);
     },
-    [pinnedKey],
+    [pinnedKey, rowHeight],
   );
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
     count,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
-    overscan: 8,
+    measureElement: exactHeight,
     scrollMargin: headHeight,
     scrollPaddingStart: headHeight,
     rangeExtractor,
@@ -149,9 +157,39 @@ export function InboxTable(
     }
   }, [count]);
 
-  function rowsPerScreen(): number {
-    const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;
-    return Math.max(1, Math.floor(height / rowHeight) - 1);
+  // The row with the cursor stays whole in sight when its words take more room: as a line is
+  // entered and the next takes its place, as an account is chosen, or as a far row arrives.
+  const cursorHeight =
+    activeIndex === null ? undefined : virtualizer.measurementsCache[activeIndex]?.size;
+  const drawnCursor = useRef({ index: activeIndex, height: cursorHeight });
+  useLayoutEffect(() => {
+    const before = drawnCursor.current;
+    drawnCursor.current = { index: activeIndex, height: cursorHeight };
+    if (
+      rowHadFocus.current &&
+      activeIndex !== null &&
+      activeIndex === before.index &&
+      cursorHeight !== before.height
+    ) {
+      virtualizer.scrollToIndex(activeIndex, { align: "auto" });
+    }
+  }, [activeIndex, cursorHeight, virtualizer]);
+
+  /** The furthest row that fits on screen with another, down or up from it. Their heights
+   * differ as their words do. */
+  function screenfulFrom(index: number, step: 1 | -1): number {
+    const room = (scrollRef.current?.clientHeight ?? 0) - headHeight;
+    const rows = virtualizer.measurementsCache;
+    const fits = (other: number) => {
+      const first = rows[Math.min(index, other)];
+      const last = rows[Math.max(index, other)];
+      return first !== undefined && last !== undefined && last.end - first.start <= room;
+    };
+    let furthest = index + step;
+    while (fits(furthest + step)) {
+      furthest += step;
+    }
+    return furthest;
   }
 
   function startChoosing(index: number, row: InboxRow) {
@@ -205,10 +243,10 @@ export function InboxTable(
         focusRow(index - 1);
         break;
       case "PageDown":
-        focusRow(index + rowsPerScreen());
+        focusRow(screenfulFrom(index, 1));
         break;
       case "PageUp":
-        focusRow(index - rowsPerScreen());
+        focusRow(screenfulFrom(index, -1));
         break;
       case "Home":
         focusRow(0);
@@ -346,7 +384,7 @@ export function InboxTable(
   return (
     <div className="register-scroll inbox-scroll" ref={scrollRef} data-scroll-root="">
       <table
-        className="table register-table inbox-table"
+        className={`table register-table inbox-table${dismissedView ? " inbox-aside" : ""}`}
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard.
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an ARIA data grid.
@@ -517,21 +555,30 @@ const LineRow = memo(function LineRow(props: {
         </td>
         <td>{formatDate(row.date, locale)}</td>
         <td className="register-text">
-          {row.description}
-          {row.memo && row.memo !== row.description && <span className="muted"> · {row.memo}</span>}
+          <div className="inbox-words">
+            {row.description}
+            {/* The dot keeps to the words before it, should the memo start a line of its own. */}
+            {row.memo && row.memo !== row.description && (
+              <span className="muted">
+                {"\u00a0·"} {row.memo}
+              </span>
+            )}
+          </div>
         </td>
         <td
           className="register-text inbox-account"
           data-action={props.dismissedView ? undefined : "choose"}
         >
           {props.chooser ?? (
-            <span className={nothing ? "muted" : undefined}>
-              {destinationFor(t, row.proposal, locale)}
-            </span>
+            <div className={nothing ? "inbox-words muted" : "inbox-words"}>
+              <Destination proposal={row.proposal} t={t} locale={locale} />
+            </div>
           )}
         </td>
         <td className="register-text">
-          <ProposalCell row={row} t={t} />
+          <div className="inbox-words">
+            <ProposalCell row={row} t={t} />
+          </div>
         </td>
         <td className="num">{!shown.negative && shown.magnitude}</td>
         <td className="num neg">{shown.negative && shown.magnitude}</td>
@@ -558,11 +605,19 @@ function ProposalCell({ row, t }: { row: InboxRow; t: Translate }) {
   }
   return (
     <>
-      <LevelStatus level={row.level} t={t} />
-      <span className="muted inbox-reason"> {reasonFor(t, row.proposal)}</span>
+      <LevelStatus level={row.level} t={t} />{" "}
+      <span className="muted inbox-reason">{reasonFor(t, row.proposal)}</span>
     </>
   );
 }
+
+/**
+ * A row's height, with the fraction of a pixel that wrapped words give it. Were it rounded, as
+ * the list does by itself, the fractions would add up over many rows, and a row scrolled to would
+ * stop a little out of sight.
+ */
+const exactHeight: typeof measureElement = (element, entry, instance) =>
+  entry?.borderBoxSize[0]?.blockSize ?? measureElement(element, entry, instance);
 
 /** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
 function rowHeightInPixels(): number {

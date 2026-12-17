@@ -90,7 +90,7 @@ export function ContactScreen() {
                   <Icon name="payment" />
                   {t("contactPage.recordPayment")}
                 </button>
-                {!isNought(view.tiles.credit) && (
+                {(!isNought(view.tiles.credit) || view.tiles.creditOtherCurrencies > 0) && (
                   <button type="button" className="btn" onClick={() => setCrediting(true)}>
                     <Icon name="link" />
                     {t("contactPage.applyCredit")}
@@ -109,7 +109,11 @@ export function ContactScreen() {
               {view.openItems.length === 0 ? (
                 <p className="muted">{t("contactPage.openItems.none")}</p>
               ) : (
-                <OpenItemsTable items={view.openItems} caption={t("contactPage.openItems")} />
+                <OpenItemsTable
+                  items={view.openItems}
+                  currency={view.currency}
+                  caption={t("contactPage.openItems")}
+                />
               )}
             </section>
 
@@ -120,6 +124,7 @@ export function ContactScreen() {
               ) : (
                 <InvoiceTable
                   invoices={view.documents}
+                  currency={view.currency}
                   caption={t("contactPage.documents")}
                   oneContact
                 />
@@ -133,6 +138,7 @@ export function ContactScreen() {
               ) : (
                 <PaymentsTable
                   payments={view.payments}
+                  currency={view.currency}
                   oneContact
                   onChange={(payment) =>
                     setPaying({
@@ -149,7 +155,7 @@ export function ContactScreen() {
       </div>
       <PaymentDrawer start={paying} onClose={() => setPaying(null)} onDone={announce} />
       <ApplyCreditDrawer
-        contact={crediting && view ? view.contact : null}
+        page={crediting && view ? view : null}
         onClose={() => setCrediting(false)}
         onDone={announce}
       />
@@ -182,6 +188,9 @@ function Tiles(props: { t: Translate; view: ContactPageView }) {
   const { tiles, currency, contact } = view;
   const buys = contact.customer;
   const sells = contact.supplier || contact.employee;
+  const lateOthers = tiles.overdueOtherCurrencies;
+  const creditOthers = tiles.creditOtherCurrencies;
+  const credit = isNought(tiles.credit) ? "none" : "note";
   return (
     <div className="tiles tiles-fit">
       {buys && (
@@ -194,15 +203,24 @@ function Tiles(props: { t: Translate; view: ContactPageView }) {
         label={t("contactPage.tile.overdue")}
         amount={tiles.overdue}
         commodity={currency}
-        note={t("contactPage.tile.overdue.count", { count: tiles.overdueCount })}
+        note={
+          lateOthers === 0
+            ? t("contactPage.tile.overdue.count", { count: tiles.overdueCount })
+            : t("contactPage.tile.overdue.others", {
+                count: tiles.overdueCount,
+                others: lateOthers,
+              })
+        }
       />
       <Tile
         label={t("contactPage.tile.credit")}
         amount={tiles.credit}
         commodity={currency}
-        note={t(
-          isNought(tiles.credit) ? "contactPage.tile.credit.none" : "contactPage.tile.credit.note",
-        )}
+        note={
+          creditOthers === 0
+            ? t(`contactPage.tile.credit.${credit}`)
+            : t(`contactPage.tile.credit.${credit}.others`, { others: creditOthers })
+        }
       />
       {buys && (
         <Tile

@@ -56,6 +56,64 @@ describe("jobs", () => {
     expect(within(tile("Costs")).getByText("$120.00")).toBeVisible();
   });
 
+  it("keep the figures of every job while the list is narrowed", async () => {
+    const { user } = await openBusiness();
+    await user.click(screen.getByRole("link", { name: "Jobs" }));
+    await screen.findByRole("table", { name: "Jobs, by number" });
+    await user.type(screen.getByLabelText("Find jobs"), "nothing of that name");
+    expect(await screen.findByText("No open job matches.")).toBeVisible();
+    expect(within(tile("Open jobs")).getByText("1")).toBeVisible();
+    expect(within(tile("Costs to charge on")).getByText("1")).toBeVisible();
+  });
+
+  it("say that every job is closed, not that there are none", async () => {
+    const { user } = await openBusiness();
+    await user.click(screen.getByRole("link", { name: "Jobs" }));
+    await user.click(await screen.findByRole("link", { name: "J-0001" }));
+    await user.click(await screen.findByRole("button", { name: "Close the job" }));
+    expect(await screen.findByText("Closed “Shop fit-out”.")).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Back to jobs" }));
+    expect(
+      await screen.findByText("Every job is closed. Tick “Show closed jobs” to list them."),
+    ).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "No jobs yet" })).toBeNull();
+    // Its cost still waits to be charged on.
+    expect(within(tile("Open jobs")).getByText("0")).toBeVisible();
+    expect(within(tile("Costs to charge on")).getByText("1")).toBeVisible();
+
+    await user.click(screen.getByLabelText("Show closed jobs"));
+    expect(await screen.findByRole("link", { name: "J-0001" })).toBeVisible();
+    await user.type(screen.getByLabelText("Find jobs"), "nothing of that name");
+    expect(await screen.findByText("No job matches.")).toBeVisible();
+  });
+
+  it("say how many documents in other currencies a job's figures leave out", async () => {
+    const { user } = await openBusiness({ jobs: true, jobsInEuros: true });
+    await user.click(screen.getByRole("link", { name: "Jobs" }));
+    const table = within(await screen.findByRole("table", { name: "Jobs, by number" }));
+    const row = within(table.getByRole("row", { name: /J-0001/ }));
+    // An invoice and a bill, each in euros; the bill in dollars is in its costs.
+    expect(
+      row.getByText("2 documents in other currencies are not in these figures."),
+    ).toBeVisible();
+    expect(row.getByText("120.00")).toBeVisible();
+    // A cost waits to be charged on whatever its currency, and whether or not it is for a job.
+    const waiting = within(tile("Costs to charge on"));
+    expect(waiting.getByText("3")).toBeVisible();
+    expect(
+      waiting.getByText("On bills and vouchers, not yet invoiced; 1 for no job"),
+    ).toBeVisible();
+
+    await user.click(row.getByRole("link", { name: "J-0001" }));
+    const costs = within(
+      await screen.findByRole("table", { name: "Costs waiting to be charged on" }),
+    );
+    expect(
+      within(costs.getByRole("row", { name: /Postage abroad/ })).getByText("30.00 EUR"),
+    ).toBeVisible();
+    expect(within(costs.getByRole("row", { name: /Shelving/ })).getByText("120.00")).toBeVisible();
+  });
+
   it("make a new job for a contact, and open it", async () => {
     const { user, dispatched } = await openBusiness();
     await user.click(screen.getByRole("link", { name: "Jobs" }));

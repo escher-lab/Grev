@@ -10,14 +10,15 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
-import type { InvoiceSide, PaymentSummary, PaymentsView } from "../../engine";
-import { formatAmount, readerLocale } from "../../format/amount";
+import { WithNumbers, WithPath } from "../../components/Words";
+import type { CommodityView, InvoiceSide, PaymentSummary, PaymentsView } from "../../engine";
+import { readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { BusinessDrawer } from "./BusinessDrawer";
 import { BusinessHead, useBusiness } from "./BusinessHead";
-import { isNought, PAYMENT_KIND_WORDS } from "./openItems";
+import { amountWords, isNought, itemLabel, PAYMENT_KIND_WORDS } from "./openItems";
 import { PaymentDrawer, type PaymentStart } from "./PaymentDrawer";
 import { SetUpCard } from "./parts";
 
@@ -147,6 +148,7 @@ export function PaymentsScreen() {
             ) : (
               <PaymentsTable
                 payments={view.payments}
+                currency={view.currency}
                 onChange={(payment) =>
                   setPaying({
                     contact: payment.contact ?? undefined,
@@ -185,7 +187,14 @@ function Tiles(props: { view: PaymentsView }) {
         label={t("payments.tile.unallocated")}
         amount={tiles.unallocated}
         commodity={currency}
-        note={t("payments.tile.unallocated.count", { count: tiles.unallocatedCount })}
+        note={
+          tiles.unallocatedOtherCurrencies === 0
+            ? t("payments.tile.unallocated.count", { count: tiles.unallocatedCount })
+            : t("payments.tile.unallocated.others", {
+                count: tiles.unallocatedCount,
+                others: tiles.unallocatedOtherCurrencies,
+              })
+        }
       />
     </div>
   );
@@ -194,6 +203,8 @@ function Tiles(props: { view: PaymentsView }) {
 /** Payments, each with what it settled and what is left of it on account. */
 export function PaymentsTable(props: {
   payments: readonly PaymentSummary[];
+  /** What the figures over the table are in: a payment in any other currency says which. */
+  currency: CommodityView;
   onChange: (payment: PaymentSummary) => void;
   /** Leave out the column of who each is with, where every one is with the same contact. */
   oneContact?: boolean;
@@ -241,44 +252,55 @@ export function PaymentsTable(props: {
                 {t(PAYMENT_KIND_WORDS[payment.kind])}
                 {payment.number !== "" && <span className="muted"> · {payment.number}</span>}
               </td>
-              <td>{payment.account ? <AccountPath path={payment.account.path} /> : ""}</td>
+              <td>{payment.account ? <WithPath text={payment.account.path} /> : ""}</td>
               <td className="num">
-                <Figure amount={payment.amount} commodity={payment.currency} />
+                <Figure
+                  amount={payment.amount}
+                  commodity={payment.currency}
+                  showCode={payment.currency.id !== props.currency.id}
+                />
               </td>
               <td>
                 {payment.settled.length === 0 ? (
                   <span className="muted">{t("payments.settled.none")}</span>
                 ) : (
-                  payment.settled.map((settled, at) => (
-                    <Fragment key={settled.allocation}>
-                      {at > 0 && ", "}
-                      {settled.invoice ? (
-                        <Link to="/business/invoice/$id" params={{ id: settled.invoice }}>
-                          <NumberKeptWhole
-                            text={t("payments.settled", {
-                              number: settled.number,
-                              amount: formatAmount(settled.amount, payment.currency, { locale })
-                                .text,
-                            })}
-                            number={settled.number}
-                          />
-                        </Link>
-                      ) : (
-                        <NumberKeptWhole
-                          text={t("payments.settled", {
-                            number: settled.number,
-                            amount: formatAmount(settled.amount, payment.currency, { locale }).text,
-                          })}
-                          number={settled.number}
-                        />
-                      )}
-                    </Fragment>
-                  ))
+                  payment.settled.map((settled, at) => {
+                    const words = (
+                      <WithNumbers
+                        text={t("payments.settled", {
+                          item: itemLabel(t, settled, locale),
+                          amount: amountWords(
+                            settled.amount,
+                            payment.currency,
+                            props.currency,
+                            locale,
+                          ),
+                        })}
+                        numbers={[settled.number || formatDate(settled.date, locale)]}
+                      />
+                    );
+                    return (
+                      <Fragment key={settled.allocation}>
+                        {at > 0 && ", "}
+                        {settled.invoice ? (
+                          <Link to="/business/invoice/$id" params={{ id: settled.invoice }}>
+                            {words}
+                          </Link>
+                        ) : (
+                          words
+                        )}
+                      </Fragment>
+                    );
+                  })
                 )}
               </td>
               <td className="num">
                 {!isNought(payment.unallocated) && (
-                  <Figure amount={payment.unallocated} commodity={payment.currency} />
+                  <Figure
+                    amount={payment.unallocated}
+                    commodity={payment.currency}
+                    showCode={payment.currency.id !== props.currency.id}
+                  />
                 )}
               </td>
               <td>
@@ -304,39 +326,5 @@ export function PaymentsTable(props: {
         </tbody>
       </table>
     </div>
-  );
-}
-
-/** An account's path, free to break after each colon rather than in the middle of a name. */
-function AccountPath(props: { path: string }) {
-  const parts = props.path.split(":");
-  return parts.map((part, at) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: a path's parts keep their order.
-    <Fragment key={at}>
-      {part}
-      {at < parts.length - 1 && (
-        <>
-          :<wbr />
-        </>
-      )}
-    </Fragment>
-  ));
-}
-
-/**
- * Words that hold a document's number, with the number kept on one line: broken at its
- * hyphens, INV-2026-0004 would read as three. The words around it may still wrap.
- */
-function NumberKeptWhole(props: { text: string; number: string }) {
-  const at = props.number === "" ? -1 : props.text.indexOf(props.number);
-  if (at < 0) {
-    return props.text;
-  }
-  return (
-    <>
-      {props.text.slice(0, at)}
-      <span className="number-whole">{props.number}</span>
-      {props.text.slice(at + props.number.length)}
-    </>
   );
 }

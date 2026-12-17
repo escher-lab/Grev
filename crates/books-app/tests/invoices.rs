@@ -975,3 +975,115 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
         .unwrap();
     assert_eq!(found.invoices.len(), 1);
 }
+
+#[test]
+fn tiles_are_of_the_whole_tab_however_its_list_is_narrowed() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const ROBIN: &str = "Robin Vale (made up)";
+    let mut app = studio();
+    let work = |price| vec![line("Design work", "1", price, "Income:Other income", "")];
+    let costs = |price| vec![line("Paper", "1", price, "Expenses:Other expenses", "")];
+    // Sales: an invoice past due, a credit not yet set against it, a quote out, and a draft.
+    let mut late = draft(InvoiceKind::Invoice, BAKERY, "2026-11-01", work("100"));
+    late.due_date = Some("2026-12-01".into());
+    let late = save(&mut app, late);
+    issue(&mut app, &late);
+    let credit = draft(InvoiceKind::CreditNote, BAKERY, "2027-01-10", work("30"));
+    let credit = save(&mut app, credit);
+    issue(&mut app, &credit);
+    let mut quote = draft(InvoiceKind::Quote, BAKERY, "2027-01-10", work("500"));
+    quote.due_date = Some("2027-02-15".into());
+    let quote = save(&mut app, quote);
+    dispatch(&mut app, Command::IssueQuote(InvoiceRef { id: quote })).unwrap();
+    save(
+        &mut app,
+        draft(InvoiceKind::Invoice, BAKERY, "2027-01-15", vec![]),
+    );
+    // Purchases: a bill, and a voucher owed to an employee.
+    for (kind, contact, price) in [
+        (InvoiceKind::Bill, "Northmill Paper (made up)", "200"),
+        (InvoiceKind::Voucher, ROBIN, "25.50"),
+    ] {
+        let id = save(&mut app, draft(kind, contact, "2027-01-12", costs(price)));
+        enter(&mut app, &id);
+    }
+
+    let query = |side, kind, state, search: &str| InvoicesQuery {
+        side,
+        kind,
+        state,
+        contact: None,
+        job: None,
+        search: search.into(),
+    };
+    let ask = |query: &InvoicesQuery| app.invoices_view(query).unwrap();
+    let sales = ask(&query(InvoiceSide::Sales, None, None, "")).tiles;
+    assert_eq!(
+        (sales.open.as_str(), sales.overdue.as_str(), sales.drafts),
+        ("70.00", "100.00", 1)
+    );
+    let purchases = ask(&query(InvoiceSide::Purchases, None, None, "")).tiles;
+    assert_eq!(
+        (purchases.open.as_str(), purchases.to_reimburse.as_str()),
+        ("225.50", "25.50")
+    );
+    // Quotes ask for nothing to be paid, so they have tiles of their own, of every quote.
+    let quotes = ask(&query(
+        InvoiceSide::Sales,
+        Some(InvoiceKind::Quote),
+        None,
+        "",
+    ))
+    .tiles;
+    assert_eq!(
+        (quotes.waiting.as_str(), quotes.open.as_str(), quotes.drafts),
+        ("500.00", "0.00", 0)
+    );
+
+    let (invoice, credit_note) = (Some(InvoiceKind::Invoice), Some(InvoiceKind::CreditNote));
+    let (quote, bill) = (Some(InvoiceKind::Quote), Some(InvoiceKind::Bill));
+    let (drafts, cancelled) = (Some(InvoiceState::Draft), Some(InvoiceState::Cancelled));
+    for (narrowed, listed, tiles) in [
+        (query(InvoiceSide::Sales, None, drafts, ""), 1, &sales),
+        (query(InvoiceSide::Sales, None, cancelled, ""), 0, &sales),
+        (query(InvoiceSide::Sales, None, None, "nobody"), 0, &sales),
+        (query(InvoiceSide::Sales, invoice, None, ""), 2, &sales),
+        (query(InvoiceSide::Sales, credit_note, None, ""), 1, &sales),
+        (query(InvoiceSide::Sales, quote, drafts, ""), 0, &quotes),
+        (query(InvoiceSide::Sales, quote, None, "nobody"), 0, &quotes),
+        (query(InvoiceSide::Purchases, bill, None, ""), 1, &purchases),
+        (
+            query(InvoiceSide::Purchases, None, drafts, ""),
+            0,
+            &purchases,
+        ),
+        // A side has no documents of the other's kinds, quotes included.
+        (query(InvoiceSide::Sales, bill, None, ""), 0, &sales),
+        (
+            query(InvoiceSide::Purchases, invoice, None, ""),
+            0,
+            &purchases,
+        ),
+        (
+            query(InvoiceSide::Purchases, quote, None, ""),
+            0,
+            &purchases,
+        ),
+    ] {
+        let view = ask(&narrowed);
+        assert_eq!(
+            (view.invoices.len(), &view.tiles),
+            (listed, tiles),
+            "{narrowed:?}"
+        );
+    }
+
+    // A contact says whose documents they are, so the tiles are of theirs alone.
+    let mut of_robin = query(InvoiceSide::Purchases, None, drafts, "");
+    of_robin.contact = Some(ROBIN.into());
+    let of_robin = ask(&of_robin);
+    assert_eq!(
+        (of_robin.invoices.len(), of_robin.tiles.open.as_str()),
+        (0, "25.50")
+    );
+}

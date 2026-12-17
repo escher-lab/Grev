@@ -56,8 +56,6 @@ export function JobsScreen() {
   const [settingUp, setSettingUp] = useState(false);
   const view = jobs.data;
   const setUp = business.data?.setUp;
-  const open = (view?.jobs ?? []).filter((job) => job.open).length;
-  const waiting = (view?.jobs ?? []).reduce((sum, job) => sum + job.costsWaiting, 0);
   return (
     <main className="main">
       <div className="page business-page">
@@ -93,11 +91,19 @@ export function JobsScreen() {
         ) : (
           <>
             <div className="tiles tiles-fit">
-              <CountTile label={t("jobs.tile.open")} count={open} note={t("jobs.tile.open.note")} />
+              <CountTile
+                label={t("jobs.tile.open")}
+                count={view.tiles.open}
+                note={t("jobs.tile.open.note")}
+              />
               <CountTile
                 label={t("jobs.tile.waiting")}
-                count={waiting}
-                note={t("jobs.tile.waiting.note")}
+                count={view.tiles.costsWaiting}
+                note={
+                  view.tiles.costsWithoutJob === 0
+                    ? t("jobs.tile.waiting.note")
+                    : t("jobs.tile.waiting.noJob", { count: view.tiles.costsWithoutJob })
+                }
               />
             </div>
             <div className="control-strip">
@@ -137,7 +143,7 @@ export function JobsScreen() {
               </label>
             </div>
             {view.jobs.length === 0 ? (
-              words === "" && !closed ? (
+              view.tiles.open + view.tiles.closed === 0 ? (
                 <div className="card pattern-blocks">
                   <div className="empty">
                     <h3>{t("jobs.empty.title")}</h3>
@@ -153,7 +159,15 @@ export function JobsScreen() {
                   </div>
                 </div>
               ) : (
-                <p>{t("jobs.none")}</p>
+                <p>
+                  {t(
+                    closed
+                      ? "jobs.none"
+                      : words === "" && view.tiles.open === 0
+                        ? "jobs.allClosed"
+                        : "jobs.none.open",
+                  )}
+                </p>
               )
             ) : (
               <JobsTable jobs={view.jobs} currency={view.currency} />
@@ -223,7 +237,14 @@ export function JobsTable(props: {
                   {job.number === "" ? job.name : job.number}
                 </Link>
               </td>
-              <td>{job.name}</td>
+              <td>
+                {job.name}
+                {job.figures.otherCurrencies > 0 && (
+                  <span className="job-left-out">
+                    {t("jobs.otherCurrencies", { count: job.figures.otherCurrencies })}
+                  </span>
+                )}
+              </td>
               {!props.oneContact && (
                 <td>
                   <Link to="/business/contact/$id" params={{ id: job.contact }}>

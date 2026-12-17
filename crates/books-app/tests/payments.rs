@@ -362,6 +362,48 @@ fn splits(app: &App, id: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What is written on a transaction's splits, as (account path, memo), in order.
+fn memos(app: &App, id: &str) -> Vec<(String, String)> {
+    let view = app.transaction_view(id).unwrap();
+    view.splits
+        .into_iter()
+        .map(|split| (split.account_path, split.memo))
+        .collect()
+}
+
+/// Writes on each of a transaction's splits in turn, as a person does in the register.
+fn write_on(app: &mut App, id: &str, words: &[&str]) {
+    let view = app.transaction_view(id).unwrap();
+    assert_eq!(view.splits.len(), words.len());
+    dispatch(
+        app,
+        Command::EditTransaction(EditTransaction {
+            id: id.into(),
+            date: view.date,
+            description: view.description,
+            number: None,
+            notes: None,
+            currency: None,
+            splits: view
+                .splits
+                .into_iter()
+                .zip(words)
+                .map(|(split, memo)| NewSplit {
+                    id: Some(split.id),
+                    account: split.account_id,
+                    quantity: split.quantity,
+                    value: Some(split.value),
+                    memo: Some((*memo).into()),
+                    action: None,
+                })
+                .collect(),
+            confirm_reconciled: false,
+            contact: None,
+        }),
+    )
+    .unwrap();
+}
+
 fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
     expected
         .iter()
@@ -450,10 +492,168 @@ fn received_draft(date: &str, amount: Option<&str>) -> PaymentDraftQuery {
         date: Some(date.into()),
         amount: amount.map(Into::into),
         account: None,
+        owed_account: None,
         transaction: None,
         line: None,
         items: Vec::new(),
+        rate: None,
+        write_off: None,
     }
+}
+
+/// What a recorded payment is listed as.
+fn kind_of(app: &App, paid: &str) -> PaymentKind {
+    let everything = PaymentsQuery {
+        side: None,
+        contact: None,
+        search: String::new(),
+    };
+    let listed = app.payments_view(&everything).unwrap().payments;
+    let found = listed.iter().find(|payment| payment.transaction == paid);
+    found.unwrap().kind
+}
+
+/// What the drawer asks for as it opens on money recorded from the bakery, to change it.
+fn changing(paid: &str) -> PaymentDraftQuery {
+    PaymentDraftQuery {
+        date: None,
+        transaction: Some(paid.into()),
+        ..received_draft("2027-01-10", None)
+    }
+}
+
+/// What a proposal comes to: what the money is worth, each item's share in turn, what is written
+/// off, and what waits on account.
+fn comes_to(view: &PaymentDraftView) -> (Option<&str>, Vec<&str>, &str, &str) {
+    (
+        view.worth.as_deref(),
+        view.items.iter().map(|item| item.share.as_str()).collect(),
+        view.write_off.as_str(),
+        view.on_account.as_str(),
+    )
+}
+
+/// What the drawer sends to save a proposal as it stands.
+fn as_offered(view: &PaymentDraftView) -> RecordPayment {
+    RecordPayment {
+        contact: view.contact.id.clone(),
+        kind: view.kind,
+        date: view.date.clone(),
+        account: view.account.as_ref().unwrap().id.clone(),
+        amount: view.amount.clone(),
+        owed_account: view.owed_account.as_ref().map(|account| account.id.clone()),
+        shares: view
+            .items
+            .iter()
+            .filter(|item| !item.share.is_empty())
+            .map(|item| PaymentShare {
+                item: item.item.transaction.clone(),
+                amount: item.share.clone(),
+                discount: if item.take_discount {
+                    item.discount.clone()
+                } else {
+                    String::new()
+                },
+            })
+            .collect(),
+        write_off: view.write_off.clone(),
+        rate: None,
+        number: view.number.clone(),
+        description: view.description.clone(),
+        line: None,
+    }
+}
+
+fn change(app: &mut App, paid: &str, payment: RecordPayment) {
+    dispatch(
+        app,
+        Command::EditPayment(Box::new(EditPayment {
+            transaction: paid.into(),
+            payment,
+        })),
+    )
+    .unwrap();
+}
+
+/// Opens a payment and saves it just as it opened, which must leave it as it was, but for the
+/// order of its splits: its money comes first.
+fn saved_as_opened(app: &mut App, paid: &str) {
+    let as_it_is = |app: &App| {
+        let mut view = app.transaction_view(paid).unwrap();
+        view.splits.sort_by(|a, b| a.id.cmp(&b.id));
+        let open: Vec<(String, String)> = open_items(app, BAKERY, true)
+            .into_iter()
+            .map(|item| (item.transaction, item.open))
+            .collect();
+        (view, open)
+    };
+    let before = as_it_is(app);
+    let opening = PaymentDraftQuery {
+        kind: kind_of(app, paid),
+        ..changing(paid)
+    };
+    let opened = as_offered(&drawer(app, opening));
+    change(app, paid, opened);
+    assert_eq!(as_it_is(app), before);
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+/// Enters a transaction with the bakery in the register: each split's account, what went into
+/// it, what that is worth in the transaction's currency where the account's is another, and its
+/// memo.
+fn entered(app: &mut App, currency: &str, splits: &[(&str, &str, Option<&str>, &str)]) -> String {
+    let posted = dispatch(
+        app,
+        Command::PostTransaction(PostTransaction {
+            contact: Some(BAKERY.into()),
+            date: "2027-01-10".into(),
+            description: "Bakery, by transfer".into(),
+            number: None,
+            currency: Some(currency.into()),
+            notes: None,
+            splits: splits
+                .iter()
+                .map(|(account, quantity, value, memo)| NewSplit {
+                    id: None,
+                    account: (*account).into(),
+                    quantity: (*quantity).into(),
+                    value: value.map(Into::into),
+                    memo: Some((*memo).into()),
+                    action: None,
+                })
+                .collect(),
+        }),
+    );
+    match posted.unwrap() {
+        CommandResult::TransactionPosted(posted) => posted.id,
+        other => panic!("expected a transaction, got {other:?}"),
+    }
+}
+
+const EUROS: &str = "Assets:Euro account";
+
+/// What a euro is worth from a day on.
+fn euro(app: &mut App, date: &str, price: &str) {
+    dispatch(
+        app,
+        Command::SetPrice(SetPrice {
+            commodity: "EUR".into(),
+            currency: Some("USD".into()),
+            date: date.into(),
+            price: price.into(),
+            replaces: None,
+        }),
+    )
+    .unwrap();
+}
+
+/// The studio with a bank account in euros, each worth 1.10 dollars from the first of 2027.
+fn euro_studio() -> App {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    account(&mut app, "Euro account", "Assets", Some("EUR"));
+    euro(&mut app, "2027-01-01", "1.10");
+    app
 }
 
 fn register(app: &App, account: &str) -> books_app::api::RegisterView {
@@ -863,6 +1063,12 @@ fn an_early_payment_discount_lowers_the_tax_it_was_charged() {
         (again.write_off.as_str(), again.on_account.as_str()),
         ("", "0.00")
     );
+    // Saved so, it stays as it was, though the studio has come to keep discounts elsewhere.
+    account(&mut app, "Off for paying early", "Expenses", None);
+    let mut elsewhere = details(true);
+    elsewhere.discount_allowed = "Expenses:Off for paying early".into();
+    dispatch(&mut app, Command::SetBusinessDetails(elsewhere)).unwrap();
+    saved_as_opened(&mut app, &paid);
 
     // After the tenth day no discount is offered, and settling the rest takes it all.
     let late = drawer(&app, received_draft("2027-01-16", None));
@@ -877,6 +1083,31 @@ fn an_early_payment_discount_lowers_the_tax_it_was_charged() {
         ("1190.00", "", false)
     );
     assert_eq!(late.amount, "1190.00");
+
+    // Another invoice asks just what the second does when it is paid early: the money is for the
+    // one it is recorded from.
+    let (_, other_txn) = invoice_for(&mut app, BAKERY, "2027-01-06", "1166.20");
+    for (from, share, discount) in [
+        (&second_txn, "1190.00", true),
+        (&other_txn, "1166.20", false),
+    ] {
+        let offer = drawer(
+            &app,
+            PaymentDraftQuery {
+                items: vec![from.clone()],
+                ..received_draft("2027-01-12", Some("1166.20"))
+            },
+        );
+        let [item, other] = offer.items.as_slice() else {
+            panic!("expected two items, got {:?}", offer.items);
+        };
+        assert_eq!(item.item.transaction, *from);
+        assert_eq!((item.share.as_str(), item.take_discount), (share, discount));
+        assert_eq!(
+            (other.share.as_str(), offer.on_account.as_str()),
+            ("", "0.00")
+        );
+    }
 }
 
 #[test]
@@ -998,17 +1229,32 @@ fn money_in_another_currency_settles_at_the_rate_on_its_day() {
     let mut euro = contact("Rhine Bindery (made up)", true, false, false);
     euro.currency = "EUR".into();
     dispatch(&mut app, Command::CreateContact(euro)).unwrap();
-    let problem = app
-        .payment_draft(&PaymentDraftQuery {
-            contact: "Rhine Bindery (made up)".into(),
-            ..received_draft("2027-01-10", None)
-        })
-        .unwrap()
-        .problem;
+    let theirs = PaymentDraftQuery {
+        contact: "Rhine Bindery (made up)".into(),
+        account: Some("Assets:Checking".into()),
+        ..received_draft("2027-01-10", None)
+    };
+    let problem = app.payment_draft(&theirs).unwrap().problem;
     assert_eq!(
         problem.map(|problem| problem.code).as_deref(),
         Some("invoice.account")
     );
+    // What they owe in dollars can be paid without one.
+    let mut dollars = draft(
+        InvoiceKind::Invoice,
+        "Rhine Bindery (made up)",
+        "2027-01-07",
+        vec![line("Design work", "1", "75", "Income:Other income", "")],
+    );
+    dollars.currency = Some("USD".into());
+    let dollars = save(&mut app, dollars);
+    issue(&mut app, &dollars);
+    let offer = drawer(&app, theirs);
+    assert_eq!(
+        (offer.currency.unwrap().code.as_str(), offer.amount.as_str()),
+        ("USD", "75.00")
+    );
+    assert_eq!(offer.owed_accounts.len(), 1);
 }
 
 #[test]
@@ -1123,6 +1369,1023 @@ fn a_payment_changed_keeps_its_transaction_and_settles_anew() {
     assert_eq!(
         code_of(dispatch(&mut app, change(&transfer))),
         "payment.not_found"
+    );
+}
+
+#[test]
+fn a_payment_changed_to_another_amount_stays_with_what_it_settled() {
+    let mut app = studio();
+    let (large, large_txn) = invoice_for(&mut app, BAKERY, "2027-01-01", "500");
+    let (small, small_txn) = invoice_for(&mut app, BAKERY, "2027-01-02", "90");
+    let paid = pay(
+        &mut app,
+        payment(
+            BAKERY,
+            PaymentKind::Received,
+            "2027-01-10",
+            "500",
+            &[(&large_txn, "500")],
+        ),
+    );
+    let with = |app: &App, amount: &str, items: &[&str]| {
+        drawer(
+            app,
+            PaymentDraftQuery {
+                amount: Some(amount.into()),
+                items: items.iter().map(|item| (*item).to_owned()).collect(),
+                ..changing(&paid)
+            },
+        )
+    };
+    let shares = |view: &PaymentDraftView| -> Vec<(String, String)> {
+        view.items
+            .iter()
+            .map(|item| (item.item.transaction.clone(), item.share.clone()))
+            .collect()
+    };
+    // 90.00 is just what the other invoice asks, but the payment was for this one.
+    let part = with(&app, "90", &[]);
+    assert_eq!(
+        shares(&part),
+        pairs(&[(&large_txn, "90.00"), (&small_txn, "")])
+    );
+    // What it settled comes first, and what is left then goes to the other.
+    assert_eq!(
+        shares(&with(&app, "590", &[])),
+        pairs(&[(&large_txn, "500.00"), (&small_txn, "90.00")])
+    );
+    // Where another is asked for, that one does, whatever the money was.
+    for (amount, rest) in [("100", "10.00"), ("500", "410.00")] {
+        assert_eq!(
+            shares(&with(&app, amount, &[&small_txn])),
+            pairs(&[(&small_txn, "90.00"), (&large_txn, rest)])
+        );
+    }
+    change(&mut app, &paid, as_offered(&part));
+    assert_eq!(page(&app, &large).open, "410.00");
+    assert_eq!(page(&app, &small).open, "90.00");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_payment_changed_keeps_what_was_written_on_its_splits() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    let mut short = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "98.50",
+        &[(&txn, "100")],
+    );
+    short.write_off = "1.50".into();
+    let paid = pay(&mut app, short);
+    write_on(
+        &mut app,
+        &paid,
+        &["Counter slip 12", "Their note", "Kept by their bank"],
+    );
+    saved_as_opened(&mut app, &paid);
+
+    // Another day, another account for the money and other figures, and the words are still there.
+    let mut other = as_offered(&drawer(&app, changing(&paid)));
+    other.date = "2027-01-11".into();
+    other.account = "Assets:Savings".into();
+    other.amount = "98".into();
+    other.write_off = "2".into();
+    change(&mut app, &paid, other);
+    assert_eq!(
+        splits(&app, &paid),
+        pairs(&[
+            ("Assets:Savings", "98.00"),
+            ("Assets:Accounts receivable", "-100.00"),
+            ("Expenses:Write-offs", "2.00"),
+        ])
+    );
+    assert_eq!(
+        memos(&app, &paid),
+        pairs(&[
+            ("Assets:Savings", "Counter slip 12"),
+            ("Assets:Accounts receivable", "Their note"),
+            ("Expenses:Write-offs", "Kept by their bank"),
+        ])
+    );
+
+    // What is owed can be in more splits than one, which a change makes one of: what each said
+    // is said once.
+    let parts = entered(
+        &mut app,
+        "USD",
+        &[
+            ("Assets:Checking", "60", None, "Cheque 12"),
+            ("Assets:Accounts receivable", "-30", None, "For January"),
+            ("Assets:Accounts receivable", "-20", None, "On account"),
+            ("Assets:Accounts receivable", "-9", None, "For January"),
+            ("Assets:Accounts receivable", "-1", None, ""),
+        ],
+    );
+    let opened = as_offered(&drawer(&app, changing(&parts)));
+    change(&mut app, &parts, opened);
+    assert_eq!(
+        memos(&app, &parts),
+        pairs(&[
+            ("Assets:Checking", "Cheque 12"),
+            ("Assets:Accounts receivable", "For January; On account"),
+        ])
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_payment_changed_to_another_kind_is_offered_what_that_settles() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    let (id, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "40");
+    let credit = pay(
+        &mut app,
+        payment(BAKERY, PaymentKind::Received, "2027-01-08", "60", &[]),
+    );
+    let mut wrong = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "39.50",
+        &[(&txn, "40")],
+    );
+    wrong.write_off = "0.50".into();
+    let paid = pay(&mut app, wrong);
+    let shares = |view: &PaymentDraftView| -> Vec<(String, String)> {
+        view.items
+            .iter()
+            .map(|item| (item.item.transaction.clone(), item.share.clone()))
+            .collect()
+    };
+    let as_a = |app: &App, kind: PaymentKind| {
+        drawer(
+            app,
+            PaymentDraftQuery {
+                kind,
+                ..changing(&paid)
+            },
+        )
+    };
+
+    // It turns out to have been paid back to them, out of what they had on account: for the same
+    // money, which wrote nothing off.
+    let refund = as_a(&app, PaymentKind::RefundToThem);
+    assert_eq!(refund.kind, PaymentKind::RefundToThem);
+    assert_eq!(refund.amount, "39.50");
+    assert_eq!(shares(&refund), pairs(&[(&credit, "39.50")]));
+    assert_eq!(
+        (refund.write_off.as_str(), refund.on_account.as_str()),
+        ("", "0.00")
+    );
+    change(&mut app, &paid, as_offered(&refund));
+    assert_eq!(
+        splits(&app, &paid),
+        pairs(&[
+            ("Assets:Checking", "-39.50"),
+            ("Assets:Accounts receivable", "39.50"),
+        ])
+    );
+    assert_eq!(page(&app, &id).open, "40.00");
+
+    // And the other way about.
+    let received = as_a(&app, PaymentKind::Received);
+    assert_eq!(shares(&received), pairs(&[(&txn, "39.50")]));
+    change(&mut app, &paid, as_offered(&received));
+    assert_eq!(page(&app, &id).open, "0.50");
+
+    // Money from someone who is a supplier too can have been money paid to them. What was
+    // written on it goes with it, to the account for what is owed to them.
+    const BOTH: &str = "Tidewater Print (made up)";
+    dispatch(
+        &mut app,
+        Command::CreateContact(contact(BOTH, true, true, false)),
+    )
+    .unwrap();
+    let bill = save(
+        &mut app,
+        draft(
+            InvoiceKind::Bill,
+            BOTH,
+            "2027-01-04",
+            vec![line("Cards", "1", "25", "Expenses:Other expenses", "")],
+        ),
+    );
+    let (_, bill_txn) = enter(&mut app, &bill);
+    let from_them = pay(
+        &mut app,
+        payment(BOTH, PaymentKind::Received, "2027-01-10", "25", &[]),
+    );
+    write_on(&mut app, &from_them, &["Transfer 9", "Cards"]);
+    let opened = drawer(
+        &app,
+        PaymentDraftQuery {
+            contact: BOTH.into(),
+            kind: PaymentKind::Paid,
+            ..changing(&from_them)
+        },
+    );
+    assert_eq!(shares(&opened), pairs(&[(&bill_txn, "25.00")]));
+    change(&mut app, &from_them, as_offered(&opened));
+    assert_eq!(page(&app, &bill).open, "0.00");
+    assert_eq!(
+        memos(&app, &from_them),
+        pairs(&[
+            ("Assets:Checking", "Transfer 9"),
+            ("Liabilities:Accounts payable", "Cards"),
+        ])
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_rate_typed_says_what_the_money_settles() {
+    let mut app = euro_studio();
+    let (first, first_txn) = invoice_for(&mut app, BAKERY, "2026-12-20", "120");
+    invoice_for(&mut app, BAKERY, "2026-12-21", "110");
+    let query = |date: &str, amount: Option<&str>, rate: Option<&str>| PaymentDraftQuery {
+        account: Some(EUROS.into()),
+        rate: rate.map(Into::into),
+        ..received_draft(date, amount)
+    };
+
+    // A hundred euros are exactly the second invoice at the price list's 1.10, which an empty
+    // rate stands for too, and exactly the first at 1.2.
+    for rate in [None, Some("")] {
+        let offer = drawer(&app, query("2027-01-10", Some("100"), rate));
+        assert_eq!(offer.rate.as_deref(), Some("1.1"));
+        assert_eq!(
+            comes_to(&offer),
+            (Some("110.00"), vec!["", "110.00"], "", "0.00")
+        );
+    }
+    let offer = drawer(&app, query("2027-01-10", Some("100"), Some("1.2")));
+    assert_eq!(offer.rate.as_deref(), Some("1.2"));
+    assert_eq!(
+        comes_to(&offer),
+        (Some("120.00"), vec!["120.00", ""], "", "0.00")
+    );
+    // With no amount typed, the money asked for is what settles everything at that rate.
+    let offer = drawer(&app, query("2027-01-10", None, Some("1.15")));
+    assert_eq!(offer.amount, "200.00");
+    assert_eq!(
+        comes_to(&offer),
+        (Some("230.00"), vec!["120.00", "110.00"], "", "0.00")
+    );
+
+    // Before the price list's first rate, nothing says what the money is worth: until one is
+    // typed, which is then all it needs.
+    let unknown = app
+        .payment_draft(&query("2026-12-28", Some("100"), None))
+        .unwrap();
+    assert_eq!(
+        unknown
+            .problem
+            .as_ref()
+            .map(|problem| problem.code.as_str()),
+        Some("invoice.rate")
+    );
+    assert_eq!(unknown.rate, None);
+    assert_eq!(comes_to(&unknown), (None, vec!["", ""], "", ""));
+    let offer = drawer(&app, query("2026-12-28", Some("100"), Some("1.2")));
+    assert_eq!(
+        comes_to(&offer),
+        (Some("120.00"), vec!["120.00", ""], "", "0.00")
+    );
+    let mut early = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2026-12-28",
+        "100",
+        &[(&first_txn, "120")],
+    );
+    early.account = EUROS.into();
+    early.rate = Some("1.2".into());
+    pay(&mut app, early);
+    assert_eq!(page(&app, &first).open, "0.00");
+
+    // One that cannot be a rate is named as what is wrong, and the rest of the form stands.
+    for (rate, wrong) in [
+        ("0", "price.invalid"),
+        ("one", "price.invalid"),
+        ("1.2345678901234567891", "price.too_precise"),
+        ("9999999999999999", "price.overflow"),
+    ] {
+        let view = app
+            .payment_draft(&query("2027-01-10", Some("100"), Some(rate)))
+            .unwrap();
+        assert_eq!(
+            view.problem.map(|problem| problem.code).as_deref(),
+            Some(wrong),
+            "{rate}"
+        );
+        assert_eq!((view.amount.as_str(), view.worth), ("100.00", None));
+    }
+}
+
+#[test]
+fn the_money_asked_for_is_worth_what_it_settles() {
+    let mut app = euro_studio();
+    let (id, _) = invoice_for(&mut app, BAKERY, "2027-01-05", "100.09");
+    // 87.03 euros at 1.15 are a cent short of it.
+    let offer = drawer(
+        &app,
+        PaymentDraftQuery {
+            account: Some(EUROS.into()),
+            rate: Some("1.15".into()),
+            ..received_draft("2027-01-10", None)
+        },
+    );
+    assert_eq!(offer.amount, "87.04");
+    assert_eq!(
+        comes_to(&offer),
+        (Some("100.10"), vec!["100.09"], "", "0.01")
+    );
+    let mut request = as_offered(&offer);
+    request.rate = Some("1.15".into());
+    pay(&mut app, request);
+    assert_eq!(page(&app, &id).open, "0.00");
+}
+
+#[test]
+fn a_payment_keeps_the_rate_typed_for_it() {
+    let mut app = euro_studio();
+    let (_, first) = invoice_for(&mut app, BAKERY, "2026-12-20", "500");
+    // It would go to this one, were what it settles worked out afresh.
+    invoice_for(&mut app, BAKERY, "2026-12-21", "129.99");
+    let mut typed = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "99.99",
+        &[(&first, "119.99")],
+    );
+    typed.account = EUROS.into();
+    typed.rate = Some("1.2".into());
+    let paid = pay(&mut app, typed);
+
+    // The rate is worked out from the two figures, and told as it was typed.
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(
+        (opened.amount.as_str(), opened.rate.as_deref()),
+        ("99.99", Some("1.2"))
+    );
+    assert_eq!(
+        comes_to(&opened),
+        (Some("119.99"), vec!["119.99", ""], "", "0.00")
+    );
+    saved_as_opened(&mut app, &paid);
+
+    // On another day it keeps its rate.
+    let later = drawer(
+        &app,
+        PaymentDraftQuery {
+            date: Some("2027-01-12".into()),
+            ..changing(&paid)
+        },
+    );
+    assert_eq!(later.rate.as_deref(), Some("1.2"));
+    assert_eq!(
+        comes_to(&later),
+        (Some("119.99"), vec!["119.99", ""], "", "0.00")
+    );
+    let worth = |app: &App| splits(app, &paid)[0].1.clone();
+    change(&mut app, &paid, as_offered(&later));
+    assert_eq!(worth(&app), "119.99");
+
+    // At another rate it settles more or less of what it settled, and nothing else; and an empty
+    // one is the price list's.
+    let at = |app: &App, rate: &str| {
+        drawer(
+            app,
+            PaymentDraftQuery {
+                rate: Some(rate.into()),
+                ..changing(&paid)
+            },
+        )
+    };
+    assert_eq!(
+        comes_to(&at(&app, "1.3")),
+        (Some("129.99"), vec!["129.99", ""], "", "0.00")
+    );
+    let listed = at(&app, "");
+    assert_eq!(listed.rate.as_deref(), Some("1.1"));
+    assert_eq!(
+        comes_to(&listed),
+        (Some("109.99"), vec!["109.99", ""], "", "0.00")
+    );
+    let mut cleared = as_offered(&listed);
+    cleared.rate = Some(String::new());
+    change(&mut app, &paid, cleared);
+    assert_eq!(worth(&app), "109.99");
+}
+
+#[test]
+fn a_payment_at_the_price_list_s_rate_takes_another_day_s_but_not_a_later_price() {
+    let mut app = euro_studio();
+    euro(&mut app, "2027-01-12", "1.15");
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2026-12-20", "500");
+    let mut listed = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "100",
+        &[(&txn, "110")],
+    );
+    listed.account = EUROS.into();
+    let paid = pay(&mut app, listed);
+    saved_as_opened(&mut app, &paid);
+
+    // Moved to a day with another rate, it settles what it is worth there.
+    let later = drawer(
+        &app,
+        PaymentDraftQuery {
+            date: Some("2027-01-12".into()),
+            ..changing(&paid)
+        },
+    );
+    assert_eq!(later.rate.as_deref(), Some("1.15"));
+    assert_eq!(
+        comes_to(&later),
+        (Some("115.00"), vec!["115.00"], "", "0.00")
+    );
+    change(&mut app, &paid, as_offered(&later));
+    assert_eq!(splits(&app, &paid)[0].1, "115.00");
+
+    // A price put right since says nothing of what the payment was recorded at.
+    euro(&mut app, "2027-01-12", "1.25");
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(opened.rate.as_deref(), Some("1.15"));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("115.00"), vec!["115.00"], "", "0.00")
+    );
+    saved_as_opened(&mut app, &paid);
+}
+
+#[test]
+fn a_difference_written_off_settles_as_the_money_does() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    invoice_for(&mut app, BAKERY, "2027-01-04", "50");
+    invoice_for(&mut app, BAKERY, "2027-01-05", "20");
+    let query = |amount: Option<&str>, write_off: &str| PaymentDraftQuery {
+        write_off: Some(write_off.into()),
+        ..received_draft("2027-01-10", amount)
+    };
+    // 19.60 with 0.40 written off is exactly the second invoice.
+    assert_eq!(
+        comes_to(&drawer(&app, query(Some("19.60"), "0.40"))),
+        (Some("19.60"), vec!["", "20.00"], "0.40", "0.00")
+    );
+    // With no amount typed, the money asked for is what is then left to settle, if anything.
+    let offer = drawer(&app, query(None, "0.40"));
+    assert_eq!(offer.amount, "69.60");
+    assert_eq!(
+        comes_to(&offer),
+        (Some("69.60"), vec!["50.00", "20.00"], "0.40", "0.00")
+    );
+    let offer = drawer(&app, query(None, "75"));
+    assert_eq!(offer.amount, "0.00");
+    assert_eq!(
+        comes_to(&offer),
+        (Some("0.00"), vec!["50.00", "20.00"], "75.00", "5.00")
+    );
+    // One that cannot be written off is named as what is wrong, and the rest of the form stands.
+    for (write_off, wrong) in [
+        ("-1", "payment.amount"),
+        ("99999999999999999999", "amount.overflow"),
+    ] {
+        let view = app.payment_draft(&query(Some("19.60"), write_off)).unwrap();
+        assert_eq!(
+            view.problem.map(|problem| problem.code).as_deref(),
+            Some(wrong)
+        );
+        assert_eq!((view.amount.as_str(), view.items.len()), ("19.60", 2));
+    }
+}
+
+#[test]
+fn an_amount_that_cannot_be_taken_is_what_is_wrong_and_the_rest_of_the_form_stands() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-04", "50");
+    let paid = pay(
+        &mut app,
+        payment(
+            BAKERY,
+            PaymentKind::Received,
+            "2027-01-10",
+            "20",
+            &[(&txn, "20")],
+        ),
+    );
+    let wrong = |view: &PaymentDraftView| view.problem.as_ref().map(|problem| problem.code.clone());
+    for (amount, code) in [
+        ("99999999999999999999", "amount.overflow"),
+        ("12.345", "amount.too_precise"),
+        ("twelve", "amount.invalid"),
+    ] {
+        for query in [received_draft("2027-01-10", None), changing(&paid)] {
+            let view = app
+                .payment_draft(&PaymentDraftQuery {
+                    amount: Some(amount.into()),
+                    ..query
+                })
+                .unwrap();
+            assert_eq!(wrong(&view).as_deref(), Some(code), "{amount}");
+            // What is open is listed, and nothing is proposed for it.
+            assert_eq!(view.amount, "", "{amount}");
+            assert_eq!(comes_to(&view), (None, vec![""], "", ""), "{amount}");
+        }
+    }
+
+    // The most that can be kept is taken, though not with a difference beside it.
+    const MOST: &str = "92233720368547758.07";
+    let most = received_draft("2027-01-10", Some(MOST));
+    assert_eq!(
+        comes_to(&drawer(&app, most.clone())),
+        (Some(MOST), vec!["30.00"], "", "92233720368547728.07")
+    );
+    let view = app
+        .payment_draft(&PaymentDraftQuery {
+            write_off: Some("0.01".into()),
+            ..most
+        })
+        .unwrap();
+    assert_eq!(wrong(&view).as_deref(), Some("amount.overflow"));
+    assert_eq!(view.amount, MOST);
+    assert_eq!(comes_to(&view), (None, vec![""], "0.01", ""));
+
+    // Nor is it recorded so, or as more than one part of an item.
+    let mut over = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        MOST,
+        &[(&txn, "30")],
+    );
+    over.write_off = "0.01".into();
+    assert_eq!(refused(&mut app, over), "amount.overflow");
+    let twice = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "30",
+        &[(&txn, MOST), (&txn, MOST)],
+    );
+    assert_eq!(refused(&mut app, twice), "amount.overflow");
+}
+
+#[test]
+fn a_write_off_stays_where_it_was_put_as_the_payment_changes() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    let (id, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "20");
+    let mut short = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "19.60",
+        &[(&txn, "20")],
+    );
+    short.write_off = "0.40".into();
+    let paid = pay(&mut app, short);
+    // From now on the studio keeps its write-offs somewhere else.
+    account(&mut app, "Small differences", "Expenses", None);
+    let mut elsewhere = details(true);
+    elsewhere.write_off = "Expenses:Small differences".into();
+    dispatch(&mut app, Command::SetBusinessDetails(elsewhere)).unwrap();
+    let kept_in = |view: &PaymentDraftView| {
+        view.write_off_account
+            .as_ref()
+            .map(|account| account.path.clone())
+    };
+    assert_eq!(
+        kept_in(&drawer(&app, received_draft("2027-01-10", None))).as_deref(),
+        Some("Expenses:Small differences")
+    );
+
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("19.60"), vec!["20.00"], "0.40", "0.00")
+    );
+    assert_eq!(kept_in(&opened).as_deref(), Some("Expenses:Write-offs"));
+    saved_as_opened(&mut app, &paid);
+
+    // Typed again, the same amount is the same payment. With another, what to write off is for
+    // whoever types it to say.
+    let with = |app: &App, amount: &str, write_off: Option<&str>| {
+        drawer(
+            app,
+            PaymentDraftQuery {
+                amount: Some(amount.into()),
+                write_off: write_off.map(Into::into),
+                ..changing(&paid)
+            },
+        )
+    };
+    assert_eq!(
+        comes_to(&with(&app, "19.60", None)),
+        (Some("19.60"), vec!["20.00"], "0.40", "0.00")
+    );
+    assert_eq!(
+        comes_to(&with(&app, "20", None)),
+        (Some("20.00"), vec!["20.00"], "", "0.00")
+    );
+    // With less written off, the same money settles less of what it settled.
+    assert_eq!(
+        comes_to(&with(&app, "19.60", Some("0.30"))),
+        (Some("19.60"), vec!["19.90"], "0.30", "0.00")
+    );
+    let less = with(&app, "19.50", Some("0.50"));
+    assert_eq!(
+        comes_to(&less),
+        (Some("19.50"), vec!["20.00"], "0.50", "0.00")
+    );
+    // Another difference goes where the last one did.
+    change(&mut app, &paid, as_offered(&less));
+    assert_eq!(
+        splits(&app, &paid),
+        pairs(&[
+            ("Assets:Checking", "19.50"),
+            ("Assets:Accounts receivable", "-20.00"),
+            ("Expenses:Write-offs", "0.50"),
+        ])
+    );
+    // And none at all leaves the rest open again.
+    let mut none = as_offered(&less);
+    none.write_off = String::new();
+    none.shares[0].amount = "19.50".into();
+    change(&mut app, &paid, none);
+    assert_eq!(splits(&app, &paid).len(), 2);
+    assert_eq!(page(&app, &id).open, "0.50");
+
+    // Written off anew, it goes where the studio now says; and the other way about where it turns
+    // out to have been a refund.
+    let mut refund = as_offered(&less);
+    change(&mut app, &paid, refund.clone());
+    refund.kind = PaymentKind::RefundToThem;
+    refund.shares.clear();
+    change(&mut app, &paid, refund);
+    assert_eq!(
+        splits(&app, &paid),
+        pairs(&[
+            ("Assets:Checking", "-19.50"),
+            ("Assets:Accounts receivable", "20.00"),
+            ("Expenses:Small differences", "-0.50"),
+        ])
+    );
+}
+
+#[test]
+fn a_discount_and_a_write_off_kept_in_one_account_stay_two_splits() {
+    let mut app = studio();
+    discount_accounts(&mut app);
+    let mut business = details(true);
+    business.write_off = "Expenses:Discounts allowed".into();
+    dispatch(&mut app, Command::SetBusinessDetails(business)).unwrap();
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    let mut paid = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-10",
+        "94.60",
+        &[(&txn, "100")],
+    );
+    paid.shares[0].discount = "5".into();
+    paid.write_off = "0.40".into();
+    let mut less = paid.clone();
+    let paid = pay(&mut app, paid);
+    let each = |app: &App| -> Vec<String> {
+        let view = app.transaction_view(&paid).unwrap();
+        view.splits.into_iter().map(|split| split.id).collect()
+    };
+    let before = each(&app);
+
+    // More is written off, and the discount is what it was.
+    less.amount = "94.50".into();
+    less.write_off = "0.50".into();
+    change(&mut app, &paid, less.clone());
+    assert_eq!(
+        splits(&app, &paid),
+        pairs(&[
+            ("Assets:Checking", "94.50"),
+            ("Assets:Accounts receivable", "-100.00"),
+            ("Expenses:Discounts allowed", "5.00"),
+            ("Expenses:Discounts allowed", "0.50"),
+        ])
+    );
+    assert_eq!(each(&app), before);
+
+    // All of it is written off instead: the number the discount was known by goes with it.
+    less.shares[0].discount = String::new();
+    less.write_off = "5.50".into();
+    change(&mut app, &paid, less);
+    assert_eq!(
+        memos(&app, &paid),
+        pairs(&[
+            ("Assets:Checking", ""),
+            ("Assets:Accounts receivable", ""),
+            ("Expenses:Discounts allowed", ""),
+        ])
+    );
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("94.50"), vec!["100.00"], "5.50", "0.00")
+    );
+    assert!(!opened.items[0].take_discount);
+}
+
+#[test]
+fn what_the_bank_kept_of_a_payment_stays_what_it_was() {
+    // Nowhere is said for write-offs to go.
+    let mut app = studio();
+    account(&mut app, "Bank charges", "Expenses", None);
+    account(&mut app, "Postage", "Expenses", None);
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    let (_, next) = invoice_for(&mut app, BAKERY, "2027-01-06", "200");
+
+    // What a payment entered in the register did beside its money is kept split by split, in
+    // the accounts and the words it was entered in.
+    let paid = entered(
+        &mut app,
+        "USD",
+        &[
+            ("Assets:Checking", "98.50", None, ""),
+            ("Expenses:Bank charges", "1.25", None, "Kept back"),
+            ("Expenses:Postage", "0.25", None, "For the letter"),
+            ("Assets:Accounts receivable", "-100", None, ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&paid, &[(&txn, "100")])).unwrap();
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("98.50"), vec!["100.00", ""], "1.50", "0.00")
+    );
+    assert_eq!(opened.write_off_account, None);
+    saved_as_opened(&mut app, &paid);
+
+    // So is one the other way, though none can be typed so.
+    let over = entered(
+        &mut app,
+        "USD",
+        &[
+            ("Assets:Checking", "200.05", None, ""),
+            ("Income:Other income", "-0.05", None, "Rounded up"),
+            ("Assets:Accounts receivable", "-200", None, ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&over, &[(&next, "200")])).unwrap();
+    let opened = drawer(&app, changing(&over));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("200.05"), vec!["200.00"], "-0.05", "0.00")
+    );
+    saved_as_opened(&mut app, &over);
+    let mut other = as_offered(&opened);
+    other.write_off = "-0.04".into();
+    assert_eq!(
+        code_of(dispatch(
+            &mut app,
+            Command::EditPayment(Box::new(EditPayment {
+                transaction: over,
+                payment: other,
+            }))
+        )),
+        "payment.amount"
+    );
+
+    // What names the item it was kept from is a discount on it: but not more than was settled of
+    // it, nor on a refund, which takes none.
+    let (number, large) = {
+        let id = bakery_invoice(&mut app, "2027-01-07");
+        issue(&mut app, &id)
+    };
+    let part = entered(
+        &mut app,
+        "USD",
+        &[
+            ("Assets:Checking", "7", None, ""),
+            ("Expenses:Bank charges", "5", None, &number),
+            ("Assets:Accounts receivable", "-12", None, ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&part, &[(&large, "4")])).unwrap();
+    let opened = drawer(&app, changing(&part));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("7.00"), vec!["4.00"], "5.00", "8.00")
+    );
+    saved_as_opened(&mut app, &part);
+    // Another amount kept back is still no discount, so it no longer names the item.
+    let mut less = as_offered(&opened);
+    less.write_off = "3".into();
+    change(&mut app, &part, less);
+    let opened = drawer(&app, changing(&part));
+    assert_eq!(
+        comes_to(&opened),
+        (Some("7.00"), vec!["4.00"], "3.00", "6.00")
+    );
+    let (number, credit) = {
+        let goodwill = line("Goodwill", "1", "8", "Income:Other income", "");
+        let note = draft(
+            InvoiceKind::CreditNote,
+            BAKERY,
+            "2027-01-09",
+            vec![goodwill],
+        );
+        let id = save(&mut app, note);
+        issue(&mut app, &id)
+    };
+    let refund = entered(
+        &mut app,
+        "USD",
+        &[
+            ("Assets:Checking", "-6", None, ""),
+            ("Income:Other income", "-2", None, &number),
+            ("Assets:Accounts receivable", "8", None, ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&credit, &[(&refund, "8")])).unwrap();
+    let kind = kind_of(&app, &refund);
+    assert_eq!(kind, PaymentKind::RefundToThem);
+    let opened = drawer(
+        &app,
+        PaymentDraftQuery {
+            kind,
+            ..changing(&refund)
+        },
+    );
+    assert_eq!(
+        comes_to(&opened),
+        (Some("6.00"), vec!["8.00", ""], "2.00", "0.00")
+    );
+    saved_as_opened(&mut app, &refund);
+}
+
+#[test]
+fn a_payment_entered_in_its_money_s_currency_is_worth_what_it_settles() {
+    let mut app = euro_studio();
+    account(&mut app, "Bank charges", "Expenses", None);
+    account(&mut app, "Euro charges", "Expenses", Some("EUR"));
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "120");
+    // A hundred euros for an invoice in dollars, entered in euros, of which the bank kept one:
+    // half of it counted in dollars, at a rate of the bank's.
+    let paid = entered(
+        &mut app,
+        "EUR",
+        &[
+            (EUROS, "99", None, ""),
+            ("Expenses:Bank charges", "0.61", Some("0.50"), "Half"),
+            ("Expenses:Euro charges", "0.50", None, "The other half"),
+            ("Assets:Accounts receivable", "-120", Some("-100"), ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&paid, &[(&txn, "120")])).unwrap();
+    let opened = drawer(&app, changing(&paid));
+    assert_eq!(
+        (opened.amount.as_str(), opened.rate.as_deref()),
+        ("99.00", Some("1.1999"))
+    );
+    assert_eq!(
+        comes_to(&opened),
+        (Some("118.79"), vec!["120.00"], "1.21", "0.00")
+    );
+
+    // Saved as it opened, it is counted in dollars now, and each account holds what it did.
+    let held = |app: &App| -> Vec<(String, String, String)> {
+        let mut splits = app.transaction_view(&paid).unwrap().splits;
+        splits.sort_by(|a, b| a.id.cmp(&b.id));
+        splits
+            .into_iter()
+            .map(|split| (split.account_path, split.quantity, split.memo))
+            .collect()
+    };
+    let before = held(&app);
+    change(&mut app, &paid, as_offered(&opened));
+    assert_eq!(held(&app), before);
+    assert_eq!(splits(&app, &paid)[0].1, "118.79");
+    saved_as_opened(&mut app, &paid);
+}
+
+#[test]
+fn a_difference_kept_in_the_money_s_currency_goes_at_the_payment_s_rate() {
+    let mut app = euro_studio();
+    account(&mut app, "Euro differences", "Expenses", Some("EUR"));
+    let mut business = details(true);
+    business.write_off = "Expenses:Euro differences".into();
+    dispatch(&mut app, Command::SetBusinessDetails(business)).unwrap();
+    let (id, txn) = invoice_for(&mut app, BAKERY, "2026-12-20", "120");
+    // On a day the price list has no rate for.
+    let mut short = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2026-12-28",
+        "99.50",
+        &[(&txn, "120")],
+    );
+    short.account = EUROS.into();
+    short.rate = Some("1.2".into());
+    short.write_off = "0.60".into();
+    let paid = pay(&mut app, short);
+    let view = app.transaction_view(&paid).unwrap();
+    let written = view.splits.last().unwrap();
+    assert_eq!(
+        (
+            written.account_path.as_str(),
+            written.quantity.as_str(),
+            written.value.as_str()
+        ),
+        ("Expenses:Euro differences", "0.50", "0.60")
+    );
+    assert_eq!(page(&app, &id).open, "0.00");
+    saved_as_opened(&mut app, &paid);
+
+    // One entered as something else stays that, while the money is what it was; and follows the
+    // rate once that is another.
+    let (_, next) = invoice_for(&mut app, BAKERY, "2027-01-05", "120");
+    let odd = entered(
+        &mut app,
+        "USD",
+        &[
+            (EUROS, "99", Some("118.80"), ""),
+            ("Expenses:Euro differences", "0.95", Some("1.20"), ""),
+            ("Assets:Accounts receivable", "-120", None, ""),
+        ],
+    );
+    dispatch(&mut app, allocate(&odd, &[(&next, "120")])).unwrap();
+    saved_as_opened(&mut app, &odd);
+    let mut dearer = as_offered(&drawer(
+        &app,
+        PaymentDraftQuery {
+            rate: Some("1.25".into()),
+            ..changing(&odd)
+        },
+    ));
+    dearer.rate = Some("1.25".into());
+    change(&mut app, &odd, dearer);
+    let splits = app.transaction_view(&odd).unwrap().splits;
+    assert_eq!(
+        (splits[2].quantity.as_str(), splits[2].value.as_str()),
+        ("0.96", "1.20")
+    );
+}
+
+#[test]
+fn a_payment_moved_to_an_account_in_another_currency_brings_its_figure() {
+    let mut app = euro_studio();
+    account(&mut app, "Yen account", "Assets", Some("JPY"));
+    let (_, txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "500");
+    let paid = pay(
+        &mut app,
+        payment(
+            BAKERY,
+            PaymentKind::Received,
+            "2027-01-10",
+            "100",
+            &[(&txn, "100")],
+        ),
+    );
+    // A hundred dollars typed for a hundred yen, which have no smaller coin.
+    let moved = drawer(
+        &app,
+        PaymentDraftQuery {
+            account: Some("Assets:Yen account".into()),
+            rate: Some("0.0065".into()),
+            ..changing(&paid)
+        },
+    );
+    assert_eq!(moved.amount, "100");
+    assert_eq!(comes_to(&moved), (Some("0.65"), vec!["0.65"], "", "0.00"));
+
+    // A rate euros were recorded at was for euros: yen have none here, so one is asked for.
+    let mut euros = payment(
+        BAKERY,
+        PaymentKind::Received,
+        "2027-01-11",
+        "100",
+        &[(&txn, "120")],
+    );
+    euros.account = EUROS.into();
+    euros.rate = Some("1.2".into());
+    let euros = pay(&mut app, euros);
+    let moved = app
+        .payment_draft(&PaymentDraftQuery {
+            account: Some("Assets:Yen account".into()),
+            ..changing(&euros)
+        })
+        .unwrap();
+    assert_eq!((moved.amount.as_str(), moved.rate), ("100", None));
+    assert_eq!(
+        moved.problem.map(|problem| problem.code).as_deref(),
+        Some("invoice.rate")
     );
 }
 
@@ -1453,6 +2716,88 @@ fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
 }
 
 #[test]
+fn the_payments_figures_are_of_every_payment_however_its_list_is_narrowed() {
+    let mut app = studio();
+    let (_, invoice) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    // The bakery pays 40.00 more than it owes; the florist and the studio pay for nothing yet.
+    for (contact, kind, date, amount, shares) in [
+        (
+            BAKERY,
+            PaymentKind::Received,
+            "2027-01-08",
+            "140",
+            vec![(invoice.as_str(), "100")],
+        ),
+        (
+            FLORIST,
+            PaymentKind::Received,
+            "2027-01-09",
+            "60",
+            Vec::new(),
+        ),
+        (PAPER, PaymentKind::Paid, "2027-01-10", "25", Vec::new()),
+    ] {
+        pay(&mut app, payment(contact, kind, date, amount, &shares));
+    }
+    // How many are listed, under which figures.
+    let shown = |contact: Option<&str>, side: Option<InvoiceSide>, search: &str| {
+        let view = app
+            .payments_view(&PaymentsQuery {
+                side,
+                contact: contact.map(Into::into),
+                search: search.into(),
+            })
+            .unwrap();
+        (view.payments.len(), view.tiles)
+    };
+    let (listed, whole) = shown(None, None, "");
+    assert_eq!(listed, 3);
+    assert_eq!(
+        (
+            whole.received_this_month.as_str(),
+            whole.paid_this_month.as_str()
+        ),
+        ("200.00", "25.00")
+    );
+    assert_eq!(
+        (whole.unallocated.as_str(), whole.unallocated_count),
+        ("125.00", 3)
+    );
+
+    // A side or words narrow the list alone. One that finds nothing must not say that every
+    // payment is set against something.
+    for (side, search, found) in [
+        (Some(InvoiceSide::Sales), "", 2),
+        (Some(InvoiceSide::Purchases), "", 1),
+        (None, "florist", 1),
+        (Some(InvoiceSide::Purchases), "florist", 0),
+        (None, "nobody of that name", 0),
+    ] {
+        assert_eq!(
+            shown(None, side, search),
+            (found, whole.clone()),
+            "{side:?}, {search:?}"
+        );
+    }
+
+    // A contact says whose payments these are, so it narrows the figures too, but words do not.
+    for (search, found) in [("", 1), ("florist", 0)] {
+        let (listed, bakery) = shown(Some(BAKERY), None, search);
+        assert_eq!(listed, found, "{search:?}");
+        assert_eq!(
+            (
+                bakery.received_this_month.as_str(),
+                bakery.paid_this_month.as_str(),
+                bakery.unallocated.as_str(),
+                bakery.unallocated_count
+            ),
+            ("140.00", "0.00", "40.00", 1),
+            "{search:?}"
+        );
+    }
+}
+
+#[test]
 fn ageing_puts_what_is_open_in_buckets_of_days_past_due_with_credit_apart() {
     let mut app = studio();
     for (date, price) in [
@@ -1621,6 +2966,43 @@ fn the_drawer_proposes_an_exact_match_first_then_the_oldest_due() {
             .iter()
             .all(|account| account.path != "Assets:Accounts receivable")
     );
+}
+
+#[test]
+fn what_is_asked_for_is_settled_before_what_the_money_matches() {
+    let mut app = studio();
+    let (_, large) = invoice_for(&mut app, BAKERY, "2027-01-01", "500");
+    let (_, middle) = invoice_for(&mut app, BAKERY, "2027-01-02", "200");
+    let (_, small) = invoice_for(&mut app, BAKERY, "2027-01-03", "90");
+    let settles = |amount: &str, items: &[&str]| {
+        let view = drawer(
+            &app,
+            PaymentDraftQuery {
+                items: items.iter().map(|item| (*item).to_owned()).collect(),
+                ..received_draft("2027-01-10", Some(amount))
+            },
+        );
+        [&large, &middle, &small].map(|txn| {
+            view.items
+                .iter()
+                .find(|item| item.item.transaction == *txn)
+                .unwrap()
+                .share
+                .clone()
+        })
+    };
+    // 90.00 is just what the small invoice asks, but it is a part payment of the large one.
+    assert_eq!(settles("90", &[&large]), ["90.00", "", ""]);
+    // What that leaves goes to the rest as money does where nothing is asked for: to one it
+    // settles exactly, or else to the oldest due.
+    assert_eq!(settles("590", &[&large]), ["500.00", "", "90.00"]);
+    assert_eq!(settles("600", &[&large]), ["500.00", "100.00", ""]);
+    assert_eq!(settles("500", &[&small]), ["410.00", "", "90.00"]);
+    // Of several asked for, one the money settles exactly comes first, or else each in the order
+    // they were asked for.
+    assert_eq!(settles("90", &[&middle, &small]), ["", "", "90.00"]);
+    assert_eq!(settles("100", &[&middle, &small]), ["", "100.00", ""]);
+    assert_eq!(settles("100", &[&small, &middle]), ["", "10.00", "90.00"]);
 }
 
 #[test]
@@ -1831,7 +3213,8 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
         (
             waiting.overdue_invoices,
             waiting.bills_due,
-            waiting.drafts,
+            waiting.sales_drafts,
+            waiting.purchase_drafts,
             waiting.unallocated_payments,
         )
     };
@@ -1843,7 +3226,7 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             .map(|figures| figures.owed_to_you.as_str()),
         Some("0.00")
     );
-    assert_eq!(counts(&quiet), (0, 0, 0, 0));
+    assert_eq!(counts(&quiet), (0, 0, 0, 0, 0));
 
     let income = "Income:Other income";
     let costs = "Expenses:Other expenses";
@@ -1908,15 +3291,15 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
         );
         enter(&mut app, &bill);
     }
-    save(
-        &mut app,
-        draft(
-            InvoiceKind::Invoice,
-            BAKERY,
-            "2027-01-15",
-            vec![line("Next month", "1", "90", income, "")],
-        ),
-    );
+    // An invoice still to issue, and two bills still to enter.
+    for (kind, contact, account) in [
+        (InvoiceKind::Invoice, BAKERY, income),
+        (InvoiceKind::Bill, PAPER, costs),
+        (InvoiceKind::Bill, PAPER, costs),
+    ] {
+        let lines = vec![line("Next month", "1", "90", account, "")];
+        save(&mut app, draft(kind, contact, "2027-01-15", lines));
+    }
 
     let busy = overview(&app);
     let figures = busy.business.clone().unwrap();
@@ -1930,8 +3313,9 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
         ),
         ("430.00", "300.00", "225.00", "40.00", "125.00")
     );
-    // One invoice is late; two bills are to pay within the week, one of them already late.
-    assert_eq!(counts(&busy), (1, 2, 1, 1));
+    // One invoice is late; two bills are to pay within the week, one of them already late. The
+    // drafts are counted by side, for each side lists only its own.
+    assert_eq!(counts(&busy), (1, 2, 1, 2, 1));
 
     // The Sales and Purchases tabs say the same.
     let tiles = |side: InvoiceSide| {
@@ -2203,6 +3587,144 @@ fn the_inbox_proposes_payments_and_only_amount_and_number_together_are_ready() {
     app.dispatch(Command::Undo).unwrap();
     assert_eq!(app.content_digest().unwrap(), before);
     assert_eq!(page(&app, &invoice).open, "1009.15");
+}
+
+#[test]
+fn a_payment_paid_back_goes_by_its_number_or_else_by_its_day() {
+    let mut app = studio();
+    let received = PaymentKind::Received;
+    let back = PaymentKind::RefundToThem;
+    // Two payments wait on account: one with no number, and a cheque.
+    let unnumbered = pay(&mut app, payment(BAKERY, received, "2027-01-12", "40", &[]));
+    let mut cheque = payment(BAKERY, received, "2027-01-13", "25", &[]);
+    cheque.number = "1042".into();
+    let cheque = pay(&mut app, cheque);
+    statement(
+        &mut app,
+        "back",
+        &[
+            ("20270114", "-40.00", "HARBOR LANE BAKERY", "PAID BACK"),
+            ("20270114", "-25.00", "HARBOR LANE BAKERY CHEQUE", "CHEQUE"),
+        ],
+    );
+
+    // The inbox says what each was, and when, where it has no number to go by.
+    for (payee, transaction, number, date, amount) in [
+        ("HARBOR LANE BAKERY", &unnumbered, "", "2027-01-12", "40.00"),
+        (
+            "HARBOR LANE BAKERY CHEQUE",
+            &cheque,
+            "1042",
+            "2027-01-13",
+            "25.00",
+        ),
+    ] {
+        let row = waiting_from(&app, payee);
+        let Proposal::Payment(proposed) = &row.proposal else {
+            panic!("{payee}: {:?}", row.proposal);
+        };
+        assert_eq!(proposed.kind, back, "{payee}");
+        assert_eq!(proposed.items.len(), 1, "{payee}");
+        let item = &proposed.items[0];
+        assert_eq!(&item.transaction, transaction, "{payee}");
+        assert_eq!(item.invoice, None, "{payee}");
+        assert_eq!(item.kind, OpenItemKind::Payment, "{payee}");
+        assert_eq!(
+            (
+                item.number.as_str(),
+                item.date.as_str(),
+                item.amount.as_str()
+            ),
+            (number, date, amount),
+            "{payee}"
+        );
+    }
+
+    // So does the refusal to set more against one than it has, from either side.
+    let (_, owed) = invoice_for(&mut app, BAKERY, "2027-01-14", "60");
+    let before = app.content_digest().unwrap();
+    let more = |app: &mut App, command: Command| dispatch(app, command).unwrap_err().report();
+    let refund = |item: &str| {
+        let shares = [(item, "50")];
+        Command::RecordPayment(Box::new(payment(BAKERY, back, "2027-01-14", "50", &shares)))
+    };
+    for (command, kind, number, date, words) in [
+        (
+            refund(&unnumbered),
+            "payment",
+            "",
+            "2027-01-12",
+            "the payment of 2027-01-12 than the 40.00",
+        ),
+        (
+            refund(&cheque),
+            "payment",
+            "1042",
+            "2027-01-13",
+            "payment 1042 than the 25.00",
+        ),
+        (
+            allocate(&unnumbered, &[(&owed, "50")]),
+            "payment",
+            "",
+            "2027-01-12",
+            "the payment of 2027-01-12 than the 40.00",
+        ),
+        (
+            allocate(&unnumbered, &[(&owed, "70")]),
+            "invoice",
+            "INV-2027-0001",
+            "2027-01-14",
+            "INV-2027-0001 than the 60.00",
+        ),
+    ] {
+        let report = more(&mut app, command);
+        assert_eq!(report.code, "payment.exceeds");
+        assert_eq!(
+            report.message,
+            format!("more would be set against {words} still open on it")
+        );
+        let told = |name: &str| report.details[name].as_str();
+        assert_eq!(
+            (told("kind"), told("number"), told("date")),
+            (kind, number, date)
+        );
+    }
+    assert_eq!(app.content_digest().unwrap(), before);
+}
+
+#[test]
+fn an_item_goes_by_its_number_and_by_what_it_is_where_no_document_holds_it() {
+    let named = |kind: OpenItemKind, number: &str| kind.named(number, "2027-01-12");
+    for (kind, unnumbered) in [
+        (OpenItemKind::Invoice, "the invoice of 2027-01-12"),
+        (OpenItemKind::CreditNote, "the credit note of 2027-01-12"),
+        (OpenItemKind::Bill, "the bill of 2027-01-12"),
+        (
+            OpenItemKind::SupplierCredit,
+            "the supplier's credit of 2027-01-12",
+        ),
+        (OpenItemKind::Voucher, "the expense voucher of 2027-01-12"),
+    ] {
+        assert_eq!(named(kind, "A-17"), "A-17");
+        assert_eq!(named(kind, ""), unnumbered);
+    }
+    for (kind, numbered, unnumbered) in [
+        (
+            OpenItemKind::Payment,
+            "payment A-17",
+            "the payment of 2027-01-12",
+        ),
+        (
+            OpenItemKind::Refund,
+            "refund A-17",
+            "the refund of 2027-01-12",
+        ),
+        (OpenItemKind::Other, "entry A-17", "the entry of 2027-01-12"),
+    ] {
+        assert_eq!(named(kind, "A-17"), numbered);
+        assert_eq!(named(kind, ""), unnumbered);
+    }
 }
 
 #[test]

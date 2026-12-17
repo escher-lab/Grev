@@ -130,7 +130,6 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.9375em; }
 }
 
 .btn:hover { background: var(--raised); color: var(--ink); }
-.btn:disabled { opacity: 0.5; cursor: default; }
 
 .btn-primary {
   background: var(--accent);
@@ -144,6 +143,18 @@ code, kbd, samp, pre { font-family: var(--font-mono); font-size: 0.9375em; }
 
 .btn-danger { color: var(--negative); border-color: var(--negative); }
 .btn-danger:hover { background: var(--negative-soft); color: var(--negative); }
+
+/* Switched off: flat and grey, with hardly an edge, but still there to be read. It comes after the
+ * kinds of button, or a pointer over one would bring its colours back. The look waits a moment, so
+ * that a button which is off only while something is saved doesn't blink. */
+.btn:disabled {
+  background: var(--raised);
+  border-color: var(--border);
+  color: var(--muted);
+  cursor: default;
+  transition: background 0s var(--dur-fast), border-color 0s var(--dur-fast), color 0s var(--dur-fast);
+}
+.btn-ghost:disabled { background: transparent; border-color: transparent; }
 
 .btn-sm { min-height: var(--control-h-sm); padding: 0 var(--space-3); font-size: var(--text-sm); }
 .btn-lg { min-height: var(--control-h-lg); padding: 0 var(--space-5); }
@@ -172,7 +183,8 @@ textarea {
 
 textarea { padding: var(--space-2) var(--space-3); line-height: var(--leading-normal); }
 input::placeholder, textarea::placeholder { color: var(--faint); }
-input:disabled, select:disabled, textarea:disabled { background: var(--raised); color: var(--muted); }
+/* Browsers fade a list that is switched off, to well under 7:1. It is still there to be read. */
+input:disabled, select:disabled, textarea:disabled { background: var(--raised); color: var(--muted); opacity: 1; }
 
 /* A choice of a few, side by side: a period, a view. The chosen one takes the accent.
  * Mark it with aria-pressed (buttons) or aria-checked (radios). */

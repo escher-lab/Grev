@@ -124,10 +124,11 @@ fn net_worth_income_and_spending_go_back_twelve_calendar_months() {
         (
             view.attention.overdue_invoices,
             view.attention.bills_due,
-            view.attention.drafts,
+            view.attention.sales_drafts,
+            view.attention.purchase_drafts,
             view.attention.unallocated_payments
         ),
-        (0, 0, 0, 0)
+        (0, 0, 0, 0, 0)
     );
     assert_eq!(
         (view.months[0].from.as_str(), view.months[0].to.as_str()),

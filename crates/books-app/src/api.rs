@@ -1917,7 +1917,10 @@ pub struct PaymentProposalItem {
     pub transaction: String,
     /// The document holding it, by id, where one does.
     pub invoice: Option<String>,
+    pub kind: OpenItemKind,
+    /// Its number, which a payment it pays back may have none of; its day then tells it apart.
     pub number: String,
+    pub date: String,
     /// How much of it would be settled, as decimal text.
     pub amount: String,
     /// Of that, the early-payment discount taken, as decimal text; empty for none.
@@ -3752,8 +3755,9 @@ pub struct OverviewAttention {
     pub overdue_invoices: u32,
     /// Bills with something still to pay that fall due within seven days, or are overdue.
     pub bills_due: u32,
-    /// Documents of any kind waiting as drafts.
-    pub drafts: u32,
+    /// Documents waiting as drafts, as the Sales tab and the Purchases tab each count theirs.
+    pub sales_drafts: u32,
+    pub purchase_drafts: u32,
     /// Payments and refunds with something not yet set against anything.
     pub unallocated_payments: u32,
 }
@@ -7841,7 +7845,8 @@ pub struct IssuedInvoice {
     pub transaction: String,
 }
 
-/// Which documents to list.
+/// Which documents to list. A kind, a state or words narrow the list alone, and not the figures
+/// it leads with; a contact or a job narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoicesQuery {
@@ -7936,7 +7941,10 @@ pub struct InvoiceTiles {
 #[serde(rename_all = "camelCase")]
 pub struct InvoicesView {
     pub side: InvoiceSide,
+    /// The book's own currency.
     pub currency: CommodityView,
+    /// Of every document on the side, not only of those listed. Where quotes alone are listed,
+    /// of every quote.
     pub tiles: InvoiceTiles,
     pub invoices: Vec<InvoiceSummary>,
 }
@@ -8212,7 +8220,8 @@ pub struct JobRef {
     pub id: String,
 }
 
-/// Which jobs to list.
+/// Which jobs to list. Leaving out closed ones, or words, narrows the list alone, and not the
+/// figures it leads with; a contact narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct JobsQuery {
@@ -8260,11 +8269,26 @@ pub struct JobSummary {
     pub costs_waiting: u32,
 }
 
+/// The figures the Jobs tab leads with: of every job, not only of those listed.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobTiles {
+    /// How many jobs are open.
+    pub open: u32,
+    /// How many are closed, which are listed only when asked for.
+    pub closed: u32,
+    /// How many costs wait to be charged on, in any currency.
+    pub costs_waiting: u32,
+    /// How many of those are for no job, and so are counted with none of the jobs.
+    pub costs_without_job: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct JobsView {
-    /// The book's currency, which the figures are in.
+    /// The book's currency, which each job's figures are in.
     pub currency: CommodityView,
+    pub tiles: JobTiles,
     pub jobs: Vec<JobSummary>,
 }
 
@@ -8764,20 +8788,24 @@ pub struct RecordPayment {
     pub account: String,
     /// What moved through it, as positive decimal text in its currency.
     pub amount: String,
-    /// The receivable or payable account; leave out for the one in the contact's currency.
+    /// The receivable or payable account; leave out for the one the payment being changed, or the
+    /// first item it settles, is in, or else the one in the contact's currency.
     #[serde(default)]
     #[ts(optional)]
     pub owed_account: Option<String>,
-    /// What it settles. What is not shared out stays on account, as a credit.
+    /// What it settles. What is not shared out stays on account: as a credit, or of a refund as
+    /// money owed.
     #[serde(default)]
     pub shares: Vec<PaymentShare>,
     /// A small difference written off, as decimal text in the owed account's currency: what is
-    /// settled beyond the money that moved and the discounts taken.
+    /// settled beyond the money that moved and the discounts taken. Where a payment being
+    /// changed was recorded with the same, it stays in the accounts it was put in.
     #[serde(default)]
     pub write_off: String,
     /// Where the money account's currency is not the owed account's: what one unit of the
-    /// money account's currency is worth in the owed account's, as decimal text. Leave out for
-    /// the rate the price list gives on the day.
+    /// money account's currency is worth in the owed account's, as decimal text; empty for the
+    /// rate the price list gives on the day. Leave out for the rate a payment being changed was
+    /// recorded at, where that is its own, or else for the price list's.
     #[serde(default)]
     #[ts(optional)]
     pub rate: Option<String>,
@@ -8829,6 +8857,7 @@ pub struct Unallocate {
 #[serde(rename_all = "camelCase")]
 pub struct PaymentDraftQuery {
     pub contact: String,
+    /// What it is: for an edit, what the payment was recorded as, or what it is to be instead.
     pub kind: PaymentKind,
     #[serde(default)]
     #[ts(optional)]
@@ -8840,6 +8869,12 @@ pub struct PaymentDraftQuery {
     #[serde(default)]
     #[ts(optional)]
     pub account: Option<String>,
+    /// The receivable or payable account whose items it is to settle, by id or path. Leave out
+    /// for the one the payment being changed, or the first item asked for, is in; or else the
+    /// one in the contact's currency or, while nothing is open there, another where something is.
+    #[serde(default)]
+    #[ts(optional)]
+    pub owed_account: Option<String>,
     /// For an edit: the payment's transaction, whose own shares are open to it again.
     #[serde(default)]
     #[ts(optional)]
@@ -8849,8 +8884,22 @@ pub struct PaymentDraftQuery {
     #[ts(optional)]
     pub line: Option<String>,
     /// Items to settle first, by transaction, such as the invoice the drawer was opened from.
+    /// Leave empty for what a payment being changed settled.
     #[serde(default)]
     pub items: Vec<String>,
+    /// For money in another currency than the owed account's: what one unit of it is worth
+    /// there, as decimal text; empty for the rate the price list gives on the day. Leave out
+    /// for the rate a payment being changed was recorded at, where that is its own, or else for
+    /// the price list's.
+    #[serde(default)]
+    #[ts(optional)]
+    pub rate: Option<String>,
+    /// A small difference to write off, as decimal text in the owed account's currency, which
+    /// settles as the money does; empty for none. Leave out for what a payment being changed
+    /// was recorded with, while the same money moves, or else for none.
+    #[serde(default)]
+    #[ts(optional)]
+    pub write_off: Option<String>,
 }
 
 /// An item the drawer offers to settle.
@@ -8871,6 +8920,16 @@ pub struct PaymentDraftItem {
     pub take_discount: bool,
 }
 
+/// A receivable or payable account a payment could go through, and so the currency of what it
+/// settles.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentOwed {
+    pub account: AccountRef,
+    /// How many of the contact's items are open there that the payment could settle.
+    pub items: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentDraftView {
@@ -8881,26 +8940,40 @@ pub struct PaymentDraftView {
     pub account: Option<AccountRef>,
     /// The money accounts to choose from.
     pub accounts: Vec<AccountRef>,
-    /// The money that moved, as decimal text.
+    /// The money that moved, as decimal text: the amount asked for, or what would settle
+    /// everything asked for. Empty where that takes a rate and there is none, and where the
+    /// amount asked for cannot be taken.
     pub amount: String,
+    /// What that money is worth in the owed account's currency, as decimal text, where there is
+    /// a rate to say.
+    pub worth: Option<String>,
     /// The receivable or payable account it would go through.
     pub owed_account: Option<AccountRef>,
     /// That account's currency.
     pub currency: Option<CommodityView>,
+    /// The accounts it could go through, that one among them: the one in the contact's currency
+    /// first, then any other where something is open that it could settle. One payment settles
+    /// items in one of them.
+    pub owed_accounts: Vec<PaymentOwed>,
     pub items: Vec<PaymentDraftItem>,
-    /// What the shares leave over, which stays on account, as decimal text.
+    /// What the shares leave over, which stays on account, as decimal text. Empty where there
+    /// is no rate to say what the money is worth.
     pub on_account: String,
     pub number: String,
     pub description: String,
+    /// What is written off, as decimal text; empty for nothing.
     pub write_off: String,
-    /// For money in another currency than the owed account's: the rate on the date, as decimal
-    /// text, where the price list has one.
+    /// For money in another currency than the owed account's: what one unit of it is worth
+    /// there, as decimal text, to ten places. It is the rate asked for, the one a payment being
+    /// changed was recorded at, or the price list's on the date, where it has one.
     pub rate: Option<String>,
-    /// Where the business keeps discounts and write-offs, where it has said.
+    /// Where the business keeps discounts, where it has said.
     pub discount_account: Option<AccountRef>,
+    /// Where a difference typed would be written off: the account a payment being changed wrote
+    /// one off to, or else where the business keeps them, where it has said.
     pub write_off_account: Option<AccountRef>,
     /// What stops a payment being recorded, such as no receivable account in the contact's
-    /// currency.
+    /// currency, or an amount too large to keep.
     pub problem: Option<ErrorReport>,
 }
 
@@ -8963,7 +9036,7 @@ pub struct AgeingView {
 }
 
 /// The figures a contact's page leads with, in the contact's own currency, or else the
-/// book's.
+/// book's. What is past due or waiting in any other is counted apart.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactTiles {
@@ -8974,8 +9047,12 @@ pub struct ContactTiles {
     /// Of either, what is past due, and on how many items.
     pub overdue: String,
     pub overdue_count: u32,
+    /// How many more items are past due in other currencies.
+    pub overdue_other_currencies: u32,
     /// Credits of theirs waiting to be set against something, as a positive figure.
     pub credit: String,
+    /// How many more credits wait in other currencies.
+    pub credit_other_currencies: u32,
     pub sales_this_year: String,
     pub purchases_this_year: String,
 }
@@ -8992,7 +9069,8 @@ pub struct ContactPageView {
     pub payments: Vec<PaymentSummary>,
 }
 
-/// Which payments to list.
+/// Which payments to list. A side or words narrow the list alone, and not the figures it leads
+/// with; a contact narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentsQuery {
@@ -9044,7 +9122,8 @@ pub struct PaymentSummary {
     pub unallocated: String,
 }
 
-/// The figures the Payments tab leads with, in the book's currency.
+/// The figures the Payments tab leads with: of every payment, not only of those listed. Amounts,
+/// and the count that goes with one, are in the book's currency.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentTiles {
@@ -9053,6 +9132,8 @@ pub struct PaymentTiles {
     /// Payments with something not yet set against anything, and how much.
     pub unallocated_count: u32,
     pub unallocated: String,
+    /// How many more there are in other currencies.
+    pub unallocated_other_currencies: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]

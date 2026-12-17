@@ -7,7 +7,7 @@ use books_domain::{
 };
 use books_store::StoreError;
 
-use crate::api::ErrorReport;
+use crate::api::{ErrorReport, OpenItemKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -520,8 +520,14 @@ pub enum AppError {
         /// What is wrong, as a code: positive, share, discount or write_off.
         why: &'static str,
     },
-    #[error("more would be set against {number} than the {open} still open on it")]
-    PaymentExceeds { number: String, open: String },
+    #[error("more would be set against {} than the {open} still open on it", kind.named(number, date))]
+    PaymentExceeds {
+        /// The item: what it is, its number, which a payment may have none of, and its day.
+        kind: OpenItemKind,
+        number: String,
+        date: String,
+        open: String,
+    },
     #[error("the shares come to {shared}, more than the {paid} the payment settles")]
     PaymentShares { shared: String, paid: String },
     #[error("{}", payment_account_words(why))]
@@ -1249,9 +1255,17 @@ impl AppError {
             }
             AppError::UndoSent { detail } => vec![("detail", detail.clone())],
             AppError::PaymentAmount { why } => vec![("why", (*why).to_owned())],
-            AppError::PaymentExceeds { number, open } => {
-                vec![("number", number.clone()), ("open", open.clone())]
-            }
+            AppError::PaymentExceeds {
+                kind,
+                number,
+                date,
+                open,
+            } => vec![
+                ("kind", kind.code().to_owned()),
+                ("number", number.clone()),
+                ("date", date.clone()),
+                ("open", open.clone()),
+            ],
             AppError::PaymentShares { shared, paid } => {
                 vec![("shared", shared.clone()), ("paid", paid.clone())]
             }

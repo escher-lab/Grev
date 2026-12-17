@@ -1233,11 +1233,14 @@ impl App {
         let index = AccountIndex::load(read)?;
         let book = self.book()?;
         let base = index.commodity(book.base_currency)?.clone();
-        let kinds: Vec<&str> = InvoiceKind::of_side(query.side)
-            .iter()
-            .filter(|kind| query.kind.is_none_or(|wanted| wanted == **kind))
-            .map(|kind| kind.code())
-            .collect();
+        // The figures are of every document on the side, however the list is narrowed: a list of
+        // drafts must not say that nothing is overdue. Quotes ask for nothing to be paid, so a
+        // list of them has figures of its own.
+        let counted: &[InvoiceKind] = match (query.side, query.kind) {
+            (InvoiceSide::Sales, Some(InvoiceKind::Quote)) => &[InvoiceKind::Quote],
+            _ => InvoiceKind::of_side(query.side),
+        };
+        let kinds: Vec<&str> = counted.iter().map(|kind| kind.code()).collect();
         let names: HashMap<PartyId, String> = read
             .parties()?
             .into_iter()
@@ -1278,24 +1281,13 @@ impl App {
         for invoice in read.invoices(&kinds)? {
             let kind = kind_of(&invoice)?;
             let state = state_of(&invoice)?;
-            if query.state.is_some_and(|wanted| wanted != state)
-                || contact.is_some_and(|wanted| wanted != invoice.party)
+            // A contact or a job says whose documents these are, so it narrows the figures too.
+            if contact.is_some_and(|wanted| wanted != invoice.party)
                 || of_job
                     .as_ref()
                     .is_some_and(|ids| !ids.contains(&invoice.id))
             {
                 continue;
-            }
-            let name = names.get(&invoice.party).cloned().unwrap_or_default();
-            if !words.is_empty() {
-                let haystack = format!(
-                    "{} {} {} {} {}",
-                    invoice.number, invoice.their_number, name, invoice.notes, invoice.order_ref
-                )
-                .to_lowercase();
-                if !words.iter().all(|word| haystack.contains(word.as_str())) {
-                    continue;
-                }
             }
             let open = match (state, invoice.txn) {
                 // A quote asks for nothing to be paid.
@@ -1362,6 +1354,23 @@ impl App {
                         invoice.total.abs()
                     };
                     tiles.this_month += i128::from(total);
+                }
+            }
+            // Counted; now, whether it is one of those asked for.
+            if query.kind.is_some_and(|wanted| wanted != kind)
+                || query.state.is_some_and(|wanted| wanted != state)
+            {
+                continue;
+            }
+            let name = names.get(&invoice.party).cloned().unwrap_or_default();
+            if !words.is_empty() {
+                let haystack = format!(
+                    "{} {} {} {} {}",
+                    invoice.number, invoice.their_number, name, invoice.notes, invoice.order_ref
+                )
+                .to_lowercase();
+                if !words.iter().all(|word| haystack.contains(word.as_str())) {
+                    continue;
                 }
             }
             invoices.push(InvoiceSummary {
@@ -1728,19 +1737,19 @@ struct TileSums {
     expired_count: u32,
 }
 
-/// One tile's documents: what those in the book's currency come to and how many they are, and how
-/// many more there are in other currencies, which the amount leaves out.
+/// What one tile counts: what those in its currency come to and how many they are, and how many
+/// more there are in other currencies, which the amount leaves out.
 #[derive(Default)]
-struct Tally {
-    amount: i128,
-    count: u32,
-    other_currencies: u32,
+pub(super) struct Tally {
+    pub(super) amount: i128,
+    pub(super) count: u32,
+    pub(super) other_currencies: u32,
 }
 
 impl Tally {
-    /// Counts a document, and adds what it comes to where that is in the book's currency.
-    fn add(&mut self, amount: i64, in_base: bool) {
-        if in_base {
+    /// Counts one, and adds what it comes to where that is in the tile's currency.
+    pub(super) fn add(&mut self, amount: i64, in_its_currency: bool) {
+        if in_its_currency {
             self.amount += i128::from(amount);
             self.count += 1;
         } else {

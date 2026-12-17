@@ -18,7 +18,7 @@ use crate::accounts::AccountIndex;
 use crate::api::{
     CommandResult, CommodityView, ContactLink, CostView, CostsQuery, CostsView, Created,
     InvoiceKind, InvoiceSide, InvoiceState, InvoicesQuery, JobFigures, JobLink, JobPage, JobRef,
-    JobSummary, JobsQuery, JobsView, SaveJob,
+    JobSummary, JobTiles, JobsQuery, JobsView, SaveJob,
 };
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
@@ -214,15 +214,29 @@ impl App {
             .map(str::to_lowercase)
             .collect();
         let sums = self.job_sums(&read.job_lines(None)?, base.id)?;
+        let mut tiles = JobTiles::default();
         let mut waiting: HashMap<JobId, u32> = HashMap::new();
         for cost in read.costs_to_charge(None)? {
+            if contact.is_none_or(|customer| cost.line.charge_to == Some(customer)) {
+                tiles.costs_waiting += 1;
+                tiles.costs_without_job += u32::from(cost.line.job.is_none());
+            }
             if let Some(job) = cost.line.job {
                 *waiting.entry(job).or_default() += 1;
             }
         }
         let mut jobs = Vec::new();
         for job in read.jobs()? {
-            if (!query.closed && !job.open) || contact.is_some_and(|wanted| wanted != job.party) {
+            if contact.is_some_and(|wanted| wanted != job.party) {
+                continue;
+            }
+            if job.open {
+                tiles.open += 1;
+            } else {
+                tiles.closed += 1;
+            }
+            // Counted; now, whether it is one of those asked for.
+            if !query.closed && !job.open {
                 continue;
             }
             let contact_name = names.get(&job.party).cloned().unwrap_or_default();
@@ -254,6 +268,7 @@ impl App {
         }
         Ok(JobsView {
             currency: CommodityView::from(&base),
+            tiles,
             jobs,
         })
     }

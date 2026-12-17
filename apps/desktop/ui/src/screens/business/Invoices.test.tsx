@@ -74,6 +74,31 @@ describe("sales", () => {
     expect(overdue.queryByText("Nothing past due")).not.toBeInTheDocument();
   });
 
+  it("say which currency an amount is in, where it is not the book's", async () => {
+    const { user } = await openSales({ lateInEuros: true, quotesInEuros: true });
+    const sales = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    const abroad = within(sales.getByRole("row", { name: /INV-2026-0008/ }));
+    // Its total, and all of it still open.
+    expect(abroad.getAllByText("500.00 EUR")).toHaveLength(2);
+    const quoted = within(sales.getByRole("row", { name: /Q-2027-0003/ }));
+    expect(quoted.getByText("200.00 EUR")).toBeVisible();
+    // One in the book's own currency needs no more than its figures.
+    const home = within(sales.getByRole("row", { name: /INV-2026-0007/ }));
+    expect(home.getAllByText("100.00")).toHaveLength(2);
+
+    // The customer's own page lists the same documents, under figures in dollars.
+    await user.click(abroad.getByRole("link", { name: "Harbor Lane Bakery (made up)" }));
+    const theirs = within(await screen.findByRole("table", { name: "Documents" }));
+    expect(
+      within(theirs.getByRole("row", { name: /INV-2026-0008/ })).getAllByText("500.00 EUR"),
+    ).toHaveLength(2);
+    expect(
+      within(theirs.getByRole("row", { name: /INV-2026-0007/ })).getAllByText("100.00"),
+    ).toHaveLength(2);
+  });
+
   it("write a draft line by line from the keyboard, and issue it with its number", async () => {
     const { user, dispatched } = await openSales();
     await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));

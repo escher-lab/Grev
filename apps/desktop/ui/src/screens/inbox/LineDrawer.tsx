@@ -9,7 +9,7 @@ import { Icon } from "../../components/Icon";
 import type { AccountProposal, Command, Proposal } from "../../engine";
 import { formatAmount, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate, listOf } from "../../format/entry";
-import { describeError, type Translate, useT } from "../../i18n";
+import { describeError, describeItem, type Translate, useT } from "../../i18n";
 import { useBusiness } from "../business/BusinessHead";
 import type { PaymentStart } from "../business/PaymentDrawer";
 import { conditionFor } from "./data";
@@ -294,6 +294,8 @@ function LineDetails(props: {
                             line: row.lineId,
                             contact: row.proposal.contact,
                             kind: row.proposal.kind,
+                            items: row.proposal.items.map((item) => item.transaction),
+                            owedAccount: row.proposal.account.id,
                           }
                         : {
                             line: row.lineId,
@@ -387,7 +389,10 @@ function why(t: Translate, proposal: Proposal, locale: string): string {
           t("line.why.payment.settles", {
             items: listOf(
               proposal.items.map((item) =>
-                t("line.why.payment.item", { number: item.number, amount: money(item.amount) }),
+                t("line.why.payment.item", {
+                  item: describeItem(t, item, locale),
+                  amount: money(item.amount),
+                }),
               ),
               locale,
             ),

@@ -1063,7 +1063,11 @@ export type PaymentProposalItem = { transaction: string,
 /**
  * The document holding it, by id, where one does.
  */
-invoice: string | null, number: string, 
+invoice: string | null, kind: OpenItemKind, 
+/**
+ * Its number, which a payment it pays back may have none of; its day then tells it apart.
+ */
+number: string, date: string, 
 /**
  * How much of it would be settled, as decimal text.
  */
@@ -2068,9 +2072,9 @@ overdueInvoices: number,
  */
 billsDue: number, 
 /**
- * Documents of any kind waiting as drafts.
+ * Documents waiting as drafts, as the Sales tab and the Purchases tab each count theirs.
  */
-drafts: number, 
+salesDrafts: number, purchaseDrafts: number, 
 /**
  * Payments and refunds with something not yet set against anything.
  */
@@ -3842,7 +3846,16 @@ toInvoiceOtherCurrencies: number,
  */
 expiredCount: number, };
 
-export type InvoicesView = { side: InvoiceSide, currency: CommodityView, tiles: InvoiceTiles, invoices: Array<InvoiceSummary>, };
+export type InvoicesView = { side: InvoiceSide, 
+/**
+ * The book's own currency.
+ */
+currency: CommodityView, 
+/**
+ * Of every document on the side, not only of those listed. Where quotes alone are listed,
+ * of every quote.
+ */
+tiles: InvoiceTiles, invoices: Array<InvoiceSummary>, };
 
 export type InvoicePageLine = { id: string, description: string, quantity: string, price: string, unit: string, 
 /**
@@ -4137,22 +4150,26 @@ account: string,
  */
 amount: string, 
 /**
- * The receivable or payable account; leave out for the one in the contact's currency.
+ * The receivable or payable account; leave out for the one the payment being changed, or the
+ * first item it settles, is in, or else the one in the contact's currency.
  */
 owedAccount?: string, 
 /**
- * What it settles. What is not shared out stays on account, as a credit.
+ * What it settles. What is not shared out stays on account: as a credit, or of a refund as
+ * money owed.
  */
 shares: Array<PaymentShare>, 
 /**
  * A small difference written off, as decimal text in the owed account's currency: what is
- * settled beyond the money that moved and the discounts taken.
+ * settled beyond the money that moved and the discounts taken. Where a payment being
+ * changed was recorded with the same, it stays in the accounts it was put in.
  */
 writeOff: string, 
 /**
  * Where the money account's currency is not the owed account's: what one unit of the
- * money account's currency is worth in the owed account's, as decimal text. Leave out for
- * the rate the price list gives on the day.
+ * money account's currency is worth in the owed account's, as decimal text; empty for the
+ * rate the price list gives on the day. Leave out for the rate a payment being changed was
+ * recorded at, where that is its own, or else for the price list's.
  */
 rate?: string, 
 /**
@@ -4194,11 +4211,21 @@ export type Unallocate = {
  */
 ids: Array<string>, };
 
-export type PaymentDraftQuery = { contact: string, kind: PaymentKind, date?: string, 
+export type PaymentDraftQuery = { contact: string, 
+/**
+ * What it is: for an edit, what the payment was recorded as, or what it is to be instead.
+ */
+kind: PaymentKind, date?: string, 
 /**
  * The money that moved, as decimal text; leave out to settle everything open.
  */
 amount?: string, account?: string, 
+/**
+ * The receivable or payable account whose items it is to settle, by id or path. Leave out
+ * for the one the payment being changed, or the first item asked for, is in; or else the
+ * one in the contact's currency or, while nothing is open there, another where something is.
+ */
+owedAccount?: string, 
 /**
  * For an edit: the payment's transaction, whose own shares are open to it again.
  */
@@ -4209,8 +4236,22 @@ transaction?: string,
 line?: string, 
 /**
  * Items to settle first, by transaction, such as the invoice the drawer was opened from.
+ * Leave empty for what a payment being changed settled.
  */
-items: Array<string>, };
+items: Array<string>, 
+/**
+ * For money in another currency than the owed account's: what one unit of it is worth
+ * there, as decimal text; empty for the rate the price list gives on the day. Leave out
+ * for the rate a payment being changed was recorded at, where that is its own, or else for
+ * the price list's.
+ */
+rate?: string, 
+/**
+ * A small difference to write off, as decimal text in the owed account's currency, which
+ * settles as the money does; empty for none. Leave out for what a payment being changed
+ * was recorded with, while the same money moves, or else for none.
+ */
+writeOff?: string, };
 
 export type PaymentDraftItem = { item: OpenItemView, 
 /**
@@ -4235,6 +4276,12 @@ discountUntil: string | null,
  */
 takeDiscount: boolean, };
 
+export type PaymentOwed = { account: AccountRef, 
+/**
+ * How many of the contact's items are open there that the payment could settle.
+ */
+items: number, };
+
 export type PaymentDraftView = { contact: ContactSummary, kind: PaymentKind, date: string, 
 /**
  * The money account proposed: the line's, the edited payment's, or the last one used.
@@ -4245,9 +4292,16 @@ account: AccountRef | null,
  */
 accounts: Array<AccountRef>, 
 /**
- * The money that moved, as decimal text.
+ * The money that moved, as decimal text: the amount asked for, or what would settle
+ * everything asked for. Empty where that takes a rate and there is none, and where the
+ * amount asked for cannot be taken.
  */
 amount: string, 
+/**
+ * What that money is worth in the owed account's currency, as decimal text, where there is
+ * a rate to say.
+ */
+worth: string | null, 
 /**
  * The receivable or payable account it would go through.
  */
@@ -4255,23 +4309,40 @@ owedAccount: AccountRef | null,
 /**
  * That account's currency.
  */
-currency: CommodityView | null, items: Array<PaymentDraftItem>, 
+currency: CommodityView | null, 
 /**
- * What the shares leave over, which stays on account, as decimal text.
+ * The accounts it could go through, that one among them: the one in the contact's currency
+ * first, then any other where something is open that it could settle. One payment settles
+ * items in one of them.
  */
-onAccount: string, number: string, description: string, writeOff: string, 
+owedAccounts: Array<PaymentOwed>, items: Array<PaymentDraftItem>, 
 /**
- * For money in another currency than the owed account's: the rate on the date, as decimal
- * text, where the price list has one.
+ * What the shares leave over, which stays on account, as decimal text. Empty where there
+ * is no rate to say what the money is worth.
+ */
+onAccount: string, number: string, description: string, 
+/**
+ * What is written off, as decimal text; empty for nothing.
+ */
+writeOff: string, 
+/**
+ * For money in another currency than the owed account's: what one unit of it is worth
+ * there, as decimal text, to ten places. It is the rate asked for, the one a payment being
+ * changed was recorded at, or the price list's on the date, where it has one.
  */
 rate: string | null, 
 /**
- * Where the business keeps discounts and write-offs, where it has said.
+ * Where the business keeps discounts, where it has said.
  */
-discountAccount: AccountRef | null, writeOffAccount: AccountRef | null, 
+discountAccount: AccountRef | null, 
+/**
+ * Where a difference typed would be written off: the account a payment being changed wrote
+ * one off to, or else where the business keeps them, where it has said.
+ */
+writeOffAccount: AccountRef | null, 
 /**
  * What stops a payment being recorded, such as no receivable account in the contact's
- * currency.
+ * currency, or an amount too large to keep.
  */
 problem: ErrorReport | null, };
 
@@ -4320,9 +4391,17 @@ youOwe: string,
  */
 overdue: string, overdueCount: number, 
 /**
+ * How many more items are past due in other currencies.
+ */
+overdueOtherCurrencies: number, 
+/**
  * Credits of theirs waiting to be set against something, as a positive figure.
  */
-credit: string, salesThisYear: string, purchasesThisYear: string, };
+credit: string, 
+/**
+ * How many more credits wait in other currencies.
+ */
+creditOtherCurrencies: number, salesThisYear: string, purchasesThisYear: string, };
 
 export type ContactPageView = { contact: ContactSummary, currency: CommodityView, tiles: ContactTiles, openItems: Array<OpenItemView>, documents: Array<InvoiceSummary>, payments: Array<PaymentSummary>, };
 
@@ -4364,7 +4443,11 @@ export type PaymentTiles = { receivedThisMonth: string, paidThisMonth: string,
 /**
  * Payments with something not yet set against anything, and how much.
  */
-unallocatedCount: number, unallocated: string, };
+unallocatedCount: number, unallocated: string, 
+/**
+ * How many more there are in other currencies.
+ */
+unallocatedOtherCurrencies: number, };
 
 export type PaymentsView = { currency: CommodityView, tiles: PaymentTiles, payments: Array<PaymentSummary>, };
 
@@ -4511,11 +4594,29 @@ rate: string, open: boolean, figures: JobFigures,
  */
 costsWaiting: number, };
 
+export type JobTiles = { 
+/**
+ * How many jobs are open.
+ */
+open: number, 
+/**
+ * How many are closed, which are listed only when asked for.
+ */
+closed: number, 
+/**
+ * How many costs wait to be charged on, in any currency.
+ */
+costsWaiting: number, 
+/**
+ * How many of those are for no job, and so are counted with none of the jobs.
+ */
+costsWithoutJob: number, };
+
 export type JobsView = { 
 /**
- * The book's currency, which the figures are in.
+ * The book's currency, which each job's figures are in.
  */
-currency: CommodityView, jobs: Array<JobSummary>, };
+currency: CommodityView, tiles: JobTiles, jobs: Array<JobSummary>, };
 
 export type JobPage = { id: string, number: string, name: string, contact: ContactSummary, reference: string, rate: string, notes: string, open: boolean, 
 /**

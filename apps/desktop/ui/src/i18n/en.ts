@@ -338,7 +338,9 @@ export const english = {
   "proposal.account.duplicate": "Repeats a line from {file}",
   "proposal.account.nothing": "Choose an account",
   "proposal.account.payment":
-    "{kind, select, received {Payment from {contact}} paid {Payment to {contact}} refund_to_them {Refund to {contact}} other {Refund from {contact}}} for {numbers}",
+    "{kind, select, received {Payment from {contact}} paid {Payment to {contact}} refund_to_them {Refund to {contact}} other {Refund from {contact}}} for {items}",
+  // After the first it names, where it settles more than a list has room to name.
+  "proposal.account.payment.more": "{count, plural, one {# more} other {# more}}",
   "proposal.account.paymentOnAccount":
     "{kind, select, received {Payment from {contact}} paid {Payment to {contact}} refund_to_them {Refund to {contact}} other {Refund from {contact}}}, on account",
 
@@ -374,7 +376,7 @@ export const english = {
   "line.why.payment.check":
     "It seems to be with {contact}, but its amount and a number it gives do not both agree with what is open with them, so check it. {confidence}% sure.",
   "line.why.payment.settles": "Entered, it settles {items}.",
-  "line.why.payment.item": "{number} ({amount})",
+  "line.why.payment.item": "{item} ({amount})",
   "line.why.payment.onAccount": "{amount} would wait on account.",
   "line.recordPayment": "Record as a payment",
   "line.otherwise": "Were it not that, it would go to {account}.",
@@ -1110,8 +1112,10 @@ export const english = {
     "{count, plural, one {# invoice is overdue} other {# invoices are overdue}}",
   "overview.attention.billsDue":
     "{count, plural, one {# bill is due within seven days, or overdue} other {# bills are due within seven days, or overdue}}",
-  "overview.attention.drafts":
-    "{count, plural, one {# business document waits as a draft} other {# business documents wait as drafts}}",
+  "overview.attention.salesDrafts":
+    "{count, plural, one {# sales document waits as a draft} other {# sales documents wait as drafts}}",
+  "overview.attention.purchaseDrafts":
+    "{count, plural, one {# purchase document waits as a draft} other {# purchase documents wait as drafts}}",
   "overview.attention.unallocated":
     "{count, plural, one {# payment has money not yet set against anything} other {# payments have money not yet set against anything}}",
   "overview.attention.investments":
@@ -1577,6 +1581,7 @@ export const english = {
   "error.transaction.account_not_involved": "That transaction has no split in {account}.",
   "error.amount.invalid": "{text} can’t be read as a figure.",
   "error.amount.too_precise": "{text} has more decimal places than the {allowed} this allows.",
+  "error.amount.overflow": "That figure is too large to keep.",
   "error.account.not_found": "There is no account called {reference}.",
   "error.account.ambiguous": "{reference} could be any of: {candidates}.",
   "error.statement.unrecognised":
@@ -3296,7 +3301,7 @@ export const english = {
     "Only a debit and a credit of one contact, in one account, can be set against each other.",
   "error.payment.amount":
     "{why, select, positive {A payment must be of more than nought.} share {Each amount set against something must be more than nought.} discount {A discount must be nought or more, no more than what it settles, and only on a payment.} write_off {What is written off cannot be below nought.} other {A figure is out of range.}}",
-  "error.payment.exceeds": "More would be set against {number} than the {open} still open on it.",
+  "error.payment.exceeds": "More would be set against {item} than the {open} still open on it.",
   "error.payment.shares":
     "What is set against the items comes to {shared}, more than the {paid} the payment settles.",
   "error.payment.account":
@@ -3666,6 +3671,12 @@ export const english = {
   "openItem.kind.refund": "Refund",
   "openItem.kind.other": "Other entry",
   "openItem.titled": "{kind} {number}",
+  "openItem.dated": "{kind} of {date}",
+  // In a sentence.
+  "openItem.said":
+    "{kind, select, payment {payment {number}} refund {refund {number}} other {entry {number}} invoice {{number}} credit_note {{number}} bill {{number}} supplier_credit {{number}} voucher {{number}}}",
+  "openItem.said.dated":
+    "{kind, select, payment {the payment of {date}} refund {the refund of {date}} other {the entry of {date}} invoice {the invoice of {date}} credit_note {the credit note of {date}} bill {the bill of {date}} supplier_credit {the supplier’s credit of {date}} voucher {the expense voucher of {date}}}",
   "openItem.status.due": "Not yet due",
   "openItem.status.overdue": "{days, plural, one {# day overdue} other {# days overdue}}",
   "openItem.status.credit": "Credit waiting",
@@ -3688,6 +3699,8 @@ export const english = {
   "payments.tile.unallocated": "Not yet set against anything",
   "payments.tile.unallocated.count":
     "{count, plural, =0 {Every payment is set against something} one {On # payment} other {On # payments}}",
+  "payments.tile.unallocated.others":
+    "{count, plural, =0 {{others, plural, one {# payment in another currency is waiting} other {# payments in other currencies are waiting}}} one {On # payment, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # payments, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "payments.search": "Find payments",
   "payments.show": "Show",
   "payments.side.all": "All",
@@ -3702,7 +3715,7 @@ export const english = {
   "payments.column.settled": "What it settled",
   "payments.column.onAccount": "On account",
   "payments.column.actions": "Actions",
-  "payments.settled": "{number} ({amount})",
+  "payments.settled": "{item} ({amount})",
   "payments.settled.none": "Nothing yet",
   "payments.change": "Change",
   "payments.change.label": "Change the payment with {name} of {date}",
@@ -3731,7 +3744,14 @@ export const english = {
   "paymentDrawer.line": "From the bank: {payee}, {amount} on {date}.",
   "paymentDrawer.working": "Working out what it settles",
   "paymentDrawer.items": "What it settles",
-  "paymentDrawer.items.none": "Nothing is open with them now, so all of it waits on account.",
+  "paymentDrawer.items.none":
+    "{kind, select, refund_to_them {They have no credit waiting now, so it settles nothing.} refund_from_them {You have no credit waiting with them now, so it settles nothing.} other {Nothing is open with them now, so all of it waits on account.}}",
+  "paymentDrawer.items.noneIn":
+    "{kind, select, refund_to_them {They have no credit waiting in {place} now, so it settles nothing.} refund_from_them {You have no credit waiting with them in {place} now, so it settles nothing.} other {Nothing is open with them in {place} now, so all of it waits on account.}}",
+  "paymentDrawer.owed": "Which to settle",
+  "paymentDrawer.owed.items":
+    "{count, plural, =0 {Nothing in {place}} one {# item in {place}} other {# items in {place}}}",
+  "paymentDrawer.owed.hint": "One payment can settle items in one of these only.",
   "paymentDrawer.column.item": "Item",
   "paymentDrawer.column.due": "Due",
   "paymentDrawer.column.open": "Open",
@@ -3745,7 +3765,7 @@ export const english = {
   "paymentDrawer.discountTotal": "Of that, discounts taken",
   "paymentDrawer.onAccount": "Left on account",
   "paymentDrawer.onAccount.note":
-    "What is not set against anything waits as a credit, to set against what comes later.",
+    "{kind, select, refund_to_them {What is not set against a credit is money they owe you.} refund_from_them {What is not set against a credit is money you owe them.} other {What is not set against anything waits as a credit, to set against what comes later.}}",
   "paymentDrawer.over": "What is set against the items is {amount} more than the payment settles.",
   "paymentDrawer.more": "More details",
   "paymentDrawer.writeOff": "Written off",
@@ -3753,9 +3773,13 @@ export const english = {
     "A small difference settled without money moving. It is kept in {account}.",
   "paymentDrawer.writeOff.noAccount":
     "To write off a difference, first choose where write-offs are kept, in the business’s details.",
+  "paymentDrawer.writeOff.kept":
+    "It stays where it was kept. To write off another amount, first choose where write-offs are kept, in the business’s details.",
+  "paymentDrawer.writeOff.belowNought": "What is written off cannot be below nought.",
   "paymentDrawer.rate": "Rate",
   "paymentDrawer.rate.hint":
     "What one {from} is worth in {to}. Left empty, the price list’s rate on the day.",
+  "paymentDrawer.rate.invalid": "Type a rate above nought, such as 0.92.",
   "paymentDrawer.number": "Number",
   "paymentDrawer.number.hint": "A cheque number or the bank’s reference.",
   "paymentDrawer.description": "Description",
@@ -3785,9 +3809,15 @@ export const english = {
   "contactPage.tile.overdue": "Overdue",
   "contactPage.tile.overdue.count":
     "{count, plural, =0 {Nothing past due} one {On # item} other {On # items}}",
+  "contactPage.tile.overdue.others":
+    "{count, plural, =0 {{others, plural, one {# item in another currency is overdue} other {# items in other currencies are overdue}}} one {On # item, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # items, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "contactPage.tile.credit": "Their credit on account",
   "contactPage.tile.credit.note": "Waiting to be set against something",
+  "contactPage.tile.credit.note.others":
+    "Waiting, not counting {others, plural, one {# in another currency} other {# in other currencies}}",
   "contactPage.tile.credit.none": "Nothing waiting",
+  "contactPage.tile.credit.none.others":
+    "{others, plural, one {# credit in another currency is waiting} other {# credits in other currencies are waiting}}",
   "contactPage.tile.sales": "Sales this year",
   "contactPage.tile.purchases": "Purchases this year",
   "contactPage.recordPayment": "Record a payment",
@@ -3806,6 +3836,7 @@ export const english = {
   "jobs.tile.open.note": "Taking new documents and costs",
   "jobs.tile.waiting": "Costs to charge on",
   "jobs.tile.waiting.note": "On bills and vouchers, not yet invoiced",
+  "jobs.tile.waiting.noJob": "On bills and vouchers, not yet invoiced; {count, number} for no job",
   "jobs.caption": "Jobs, by number",
   "jobs.column.number": "Number",
   "jobs.column.name": "Name",
@@ -3819,6 +3850,8 @@ export const english = {
   "jobs.status.open": "Open",
   "jobs.status.closed": "Closed",
   "jobs.none": "No job matches.",
+  "jobs.none.open": "No open job matches.",
+  "jobs.allClosed": "Every job is closed. Tick “Show closed jobs” to list them.",
   "jobs.empty.title": "No jobs yet",
   "jobs.empty.body":
     "A job gathers a customer’s documents and what was spent on it, to show what it earned less what it cost. A cost on a bill can be charged on to the job’s customer.",

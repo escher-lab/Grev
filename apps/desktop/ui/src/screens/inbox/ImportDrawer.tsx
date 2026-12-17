@@ -517,7 +517,12 @@ function Lines({ view, t, locale }: { view: StatementPreview; t: Translate; loca
                 <td>{formatDate(line.date, locale)}</td>
                 <td className="register-text">
                   {line.payee || line.memo}
-                  {line.payee && line.memo && <span className="muted"> · {line.memo}</span>}
+                  {/* The dot keeps to the words before it, should the memo start a new line. */}
+                  {line.payee && line.memo && (
+                    <span className="muted">
+                      {"\u00a0·"} {line.memo}
+                    </span>
+                  )}
                 </td>
                 <td className={shown.negative ? "num neg" : "num"}>{shown.text}</td>
                 <td>
@@ -600,16 +605,23 @@ function LayoutEditor(props: {
         <tbody>
           {roles.map((role, column) => {
             const label = csv.header[column] || t("layout.column", { number: column + 1 });
+            const firstValues = csv.rows
+              .slice(0, 3)
+              .map((row) => row[column] ?? "")
+              .filter((value) => value !== "");
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: a column's place is what it is.
               <tr key={column}>
                 <th scope="row">{label}</th>
                 <td className="layout-samples muted">
-                  {csv.rows
-                    .slice(0, 3)
-                    .map((row) => row[column] ?? "")
-                    .filter((value) => value !== "")
-                    .join(" · ")}
+                  {firstValues.length > 0 && (
+                    <ul>
+                      {firstValues.map((value, place) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: values may repeat.
+                        <li key={place}>{value}</li>
+                      ))}
+                    </ul>
+                  )}
                 </td>
                 <td>
                   <select

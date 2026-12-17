@@ -1,6 +1,6 @@
 //! The `books` command, run as a person or a script would run it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// A throwaway folder for one test: a place for a book, and a place for the settings the
@@ -486,7 +486,91 @@ fn a_gnucash_book_s_documents_come_across_saying_where_their_tax_is_gnucash_s() 
             .contains("; overdue 174.14 on 1, not counting 1 in other currencies; "),
         "{listed}"
     );
+    // Each document says which currency it is in.
+    assert!(
+        line_for(&listed, "000001").ends_with("  1074.14  174.14 USD  Issued, overdue"),
+        "{listed}"
+    );
+    assert!(
+        line_for(&listed, "INV-00012").ends_with("   500.00  500.00 EUR  Issued, overdue"),
+        "{listed}"
+    );
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_narrowed_list_of_documents_keeps_the_figures_over_it() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    let whole = sandbox.ok(&["invoices", &book]);
+
+    // The figures, an empty line, the heads, and the one draft under them.
+    let drafts = sandbox.ok(&["invoices", &book, "--state", "draft"]);
+    assert_eq!(drafts.lines().next(), whole.lines().next());
+    assert_eq!(drafts.lines().count(), 4, "{drafts}");
+    assert_eq!(
+        line_for(&drafts, "(draft)").find("Draft"),
+        line_for(&drafts, "Number").find("State"),
+        "{drafts}"
+    );
+
+    // With nothing to list, it does not say the book has no documents.
+    let none = sandbox.ok(&["invoices", &book, "--state", "cancelled"]);
+    assert_eq!(none.lines().next(), whole.lines().next());
+    assert!(none.ends_with("\nNo document matches.\n"), "{none}");
+}
+
+#[test]
+fn a_list_of_jobs_says_what_its_figures_and_the_list_itself_leave_out() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    let listed = sandbox.ok(&["jobs", &book]);
+    assert!(
+        line_for(&listed, "JOB-001")
+            .ends_with("  863.10  124.40             738.70        1  Open"),
+        "{listed}"
+    );
+    assert!(!listed.contains("not counted"), "{listed}");
+
+    // An invoice for the job in euros, where the figures are in dollars.
+    sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        "Quarry Hill Books",
+        "--currency",
+        "EUR",
+        "--job",
+        "JOB-001",
+        "--line",
+        "Poster for abroad;1;90;Income:Design",
+        "--rate",
+        "1.1",
+        "--issue",
+    ]);
+    let listed = sandbox.ok(&["jobs", &book]);
+    assert!(
+        listed.ends_with("  Open\n\nJOB-001: 1 document(s) in other currencies are not counted.\n"),
+        "{listed}"
+    );
+
+    // With nothing to list, it does not say the book has no jobs.
+    for narrowed in [
+        ["--search", "nothing of that name"],
+        ["--for", "Harbor Lane Bakery"],
+    ] {
+        let none = sandbox.ok(&[&["jobs", &book], &narrowed[..]].concat());
+        assert_eq!(none, "No job matches.\n", "{narrowed:?}");
+    }
+    sandbox.ok(&["job", &book, "--close", "JOB-001"]);
+    assert_eq!(
+        sandbox.ok(&["jobs", &book]),
+        "No open job matches. Add --closed to look among closed ones too.\n"
+    );
+    assert!(line_for(&sandbox.ok(&["jobs", &book, "--closed"]), "JOB-001").ends_with("  Closed"));
 }
 
 #[test]
@@ -839,6 +923,345 @@ fn a_payment_settles_an_invoice_and_what_is_left_is_listed_aged_and_set_against_
     sandbox.ok(&["allocate", &book, "--release", &allocation]);
     let shown = sandbox.ok(&["invoice", &book, "--show", "INV-2026-0001"]);
     assert!(shown.contains("Still open 400.00 USD"), "{shown}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn money_paid_back_says_which_payment_it_is_set_against() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let bakery = "Harbor Lane Bakery (made up)";
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Studio (made up)",
+        "--country",
+        "US",
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+    ]);
+    sandbox.ok(&["contact", &book, "--add", bakery]);
+    // Two payments wait on account: one with no number, and one by a cheque.
+    let pay = |given: &[&str]| {
+        let mut arguments = vec!["pay", &book, "--account", "Checking"];
+        arguments.extend_from_slice(given);
+        sandbox.run(&arguments)
+    };
+    for given in [
+        ["--amount", "85", "--date", "2027-01-10", "--number", ""],
+        ["--amount", "40", "--date", "2027-01-11", "--number", "1042"],
+    ] {
+        let paid = pay(&[&["--from", bakery], given.as_slice()].concat());
+        assert!(
+            paid.status.success(),
+            "{}",
+            String::from_utf8_lossy(&paid.stderr)
+        );
+    }
+
+    // The inbox says so of a line from the bank that pays one back.
+    let statement = sandbox.path("back.qif");
+    std::fs::write(
+        &statement,
+        "!Type:Bank\nD01/13/2027\nT-85.00\nPHARBOR LANE BAKERY\nMPaid back\n^\n",
+    )
+    .unwrap();
+    sandbox.ok(&[
+        "import-statement",
+        &book,
+        &statement,
+        "--account",
+        "Assets:Checking",
+    ]);
+    let waiting = sandbox.ok(&["inbox", &book]);
+    assert!(
+        line_for(&waiting, "2027-01-13")
+            .ends_with("refund to Harbor Lane Bakery (made up) for the payment of 2027-01-10"),
+        "{waiting}"
+    );
+
+    // More than there is of one cannot be set against it, whichever it is.
+    let back = ["--to", bakery, "--refund", "--date", "2027-01-12"];
+    let open: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["open-items", &book, "--json"])).unwrap();
+    let unnumbered = open["items"][0]["transaction"].as_str().unwrap();
+    for (item, named, left) in [
+        (unnumbered, "the payment of 2027-01-10", "85.00"),
+        ("1042", "payment 1042", "40.00"),
+    ] {
+        let more = format!("{item}:86");
+        let refused = pay(&[&back, ["--amount", "90", "--for", &more].as_slice()].concat());
+        let message = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            message.contains(&format!(
+                "more would be set against {named} than the {left} still open on it"
+            )),
+            "{message}"
+        );
+    }
+
+    let refunded = pay(&[&back, ["--amount", "130"].as_slice()].concat());
+    let said = String::from_utf8_lossy(&refunded.stdout);
+    assert!(
+        said.contains(
+            "  Settles the payment of 2027-01-10: 85.00 USD\n  Settles payment 1042: 40.00 USD\n"
+        ),
+        "{said}"
+    );
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_payment_settles_what_is_named_in_any_currency_one_at_a_time() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    // A customer who owes an invoice in euros, their own currency, is sent one in dollars.
+    let customer = "Ostwind Möbel GmbH";
+    sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        customer,
+        "--currency",
+        "USD",
+        "--line",
+        "Price cards;1;45;Income:Design",
+        "--issue",
+    ]);
+    let pay = |amount: &str, settles: &[&str]| {
+        let mut arguments = vec![
+            "pay",
+            &book,
+            "--from",
+            customer,
+            "--amount",
+            amount,
+            "--account",
+            "Checking",
+        ];
+        for item in settles {
+            arguments.extend(["--for", *item]);
+        }
+        sandbox.run(&arguments)
+    };
+
+    let recorded = |amount: &str, settles: &[&str]| {
+        let paid = pay(amount, settles);
+        assert!(
+            paid.status.success(),
+            "{}",
+            String::from_utf8_lossy(&paid.stderr)
+        );
+        String::from_utf8_lossy(&paid.stdout).into_owned()
+    };
+
+    // Told nothing, it settles what is open in their own currency, and says what else is.
+    sandbox.ok(&["price", &book, "EUR", "2026-01-01", "1.10"]);
+    let said = recorded("11", &[]);
+    let settled = line_for(&said, "Settles INV-00012:");
+    assert!(settled.ends_with(" EUR"), "{said}");
+    assert!(
+        said.contains(
+            "Also open with them: 1 item in USD. Say with --for what a payment is for.\n"
+        ),
+        "{said}"
+    );
+
+    // One payment is in one currency.
+    let refused = pay("600", &["INV-00012", "INV-00013"]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains(
+            "one payment cannot settle both `INV-00012`, in EUR, and `INV-00013`, in USD: \
+             record a payment for each"
+        ),
+        "{message}"
+    );
+
+    let said = recorded("45", &["INV-00013"]);
+    assert!(said.contains("  Settles INV-00013: 45.00 USD\n"), "{said}");
+    assert!(!said.contains("Also open"), "{said}");
+    let open = sandbox.ok(&["open-items", &book, "--contact", customer]);
+    assert!(
+        open.contains("INV-00012") && !open.contains("INV-00013"),
+        "{open}"
+    );
+
+    // What is open with somebody else is still not theirs to pay.
+    let refused = pay("10", &["000001"]);
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains("nothing open with Ostwind Möbel GmbH is numbered `000001`"),
+        "{message}"
+    );
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_part_payment_settles_what_it_is_for_though_another_is_open_for_as_much() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    let customer = "Ostwind Möbel GmbH";
+    // Two more invoices in dollars: INV-00013 for 90.00, and INV-00014 for 500.00.
+    for price in ["90", "500"] {
+        let line = format!("Price cards;1;{price};Income:Design");
+        sandbox.ok(&[
+            "invoice",
+            &book,
+            "--new",
+            "--to",
+            customer,
+            "--currency",
+            "USD",
+            "--line",
+            &line,
+            "--issue",
+        ]);
+    }
+    let pay = |amount: &str| {
+        sandbox.run(&[
+            "pay",
+            &book,
+            "--from",
+            customer,
+            "--amount",
+            amount,
+            "--account",
+            "Checking",
+            "--for",
+            "INV-00014",
+        ])
+    };
+
+    let paid = pay("90");
+    assert!(
+        paid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&paid.stderr)
+    );
+    let said = String::from_utf8_lossy(&paid.stdout).into_owned();
+    assert!(said.contains("  Settles INV-00014: 90.00 USD\n"), "{said}");
+    let open = sandbox.ok(&["open-items", &book, "--contact", customer]);
+    for (number, left) in [("INV-00013", " 90.00 USD"), ("INV-00014", " 410.00 USD")] {
+        let item = open.lines().find(|line| line.contains(number));
+        assert!(item.is_some_and(|item| item.ends_with(left)), "{open}");
+    }
+
+    // An amount that cannot be taken is said to be, and nothing is recorded.
+    for (amount, wrong) in [
+        ("99999999999999999999", "error[amount.overflow]"),
+        ("1.234", "error[amount.too_precise]"),
+    ] {
+        let refused = pay(amount);
+        assert!(!refused.status.success());
+        let message = String::from_utf8_lossy(&refused.stderr);
+        assert!(message.contains(wrong), "{message}");
+    }
+    assert_eq!(
+        sandbox.ok(&["open-items", &book, "--contact", customer]),
+        open
+    );
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_rate_and_a_write_off_given_count_in_what_a_payment_settles() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["import", &fixture("business.gnucash"), &book]);
+    // Where differences go is said on screen only.
+    let identity = books_app::Identity {
+        device_id: "a test".into(),
+        actor: "owner".into(),
+    };
+    let details = serde_json::json!({
+        "type": "setBusinessDetails", "name": "Studio (made up)", "writeOff": "Expenses:Supplies",
+    });
+    books_app::App::open(Path::new(&book), identity)
+        .unwrap()
+        .dispatch(serde_json::from_value(details).unwrap())
+        .unwrap();
+
+    // A customer who owes 500 euros pays in dollars.
+    let customer = "Ostwind Möbel GmbH";
+    let pay = |amount: &str, more: &[&str]| {
+        let mut arguments = vec![
+            "pay",
+            &book,
+            "--from",
+            customer,
+            "--amount",
+            amount,
+            "--account",
+            "Checking",
+            "--for",
+            "INV-00012",
+        ];
+        arguments.extend(more);
+        sandbox.run(&arguments)
+    };
+    let settles = |amount: &str, more: &[&str]| {
+        let paid = pay(amount, more);
+        assert!(
+            paid.status.success(),
+            "{}",
+            String::from_utf8_lossy(&paid.stderr)
+        );
+        let said = String::from_utf8_lossy(&paid.stdout).into_owned();
+        line_for(&said, "Settles INV-00012:").trim().to_owned()
+    };
+
+    // On a day before the price list's first rate there is only the one given.
+    let refused = pay("100", &["--date", "2025-03-01"]);
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.contains("error[invoice.rate]"), "{message}");
+    assert_eq!(
+        settles("100", &["--date", "2025-03-01", "--rate", "0.95"]),
+        "Settles INV-00012: 95.00 EUR"
+    );
+    // On any other it comes before the price list's: 0.80, with the euro at 1.25.
+    sandbox.ok(&["price", &book, "EUR", "2026-01-01", "1.25"]);
+    let later = ["--date", "2026-01-10"];
+    assert_eq!(settles("100", &later), "Settles INV-00012: 80.00 EUR");
+    assert_eq!(
+        settles("100", &[&later[..], &["--rate", "0.75"]].concat()),
+        "Settles INV-00012: 75.00 EUR"
+    );
+    // What is written off settles with the money, which here is the last of it.
+    assert_eq!(
+        settles(
+            "250",
+            &[&later[..], &["--rate", "0.99", "--write-off", "2.50"]].concat()
+        ),
+        "Settles INV-00012: 250.00 EUR"
+    );
+    let open = sandbox.ok(&["open-items", &book]);
+    assert!(!open.contains("Ostwind"), "{open}");
+
+    // A rate that is none is said to be.
+    let refused = sandbox.run(&[
+        "pay",
+        &book,
+        "--from",
+        customer,
+        "--amount",
+        "1",
+        "--account",
+        "Checking",
+        "--rate",
+        "0",
+    ]);
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.contains("error[price.invalid]"), "{message}");
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
 }
 

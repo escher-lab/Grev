@@ -258,6 +258,7 @@ function InvoiceList(props: {
             ) : (
               <InvoiceTable
                 invoices={view.invoices}
+                currency={view.currency}
                 caption={t(sales ? "invoices.caption.sales" : "invoices.caption.purchases")}
                 quotes={search.kind === "quote"}
               />
@@ -377,6 +378,8 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
 /** Documents, each opening on its own page. */
 export function InvoiceTable(props: {
   invoices: readonly InvoiceSummary[];
+  /** What the figures over the table are in: a document in any other currency says which. */
+  currency: CommodityView;
   caption: string;
   /** Leave out the column of who each is with, where every one is with the same contact. */
   oneContact?: boolean;
@@ -435,13 +438,21 @@ export function InvoiceTable(props: {
                 {invoice.dueDate ? formatDate(invoice.dueDate, locale) : ""}
               </td>
               <td className="num">
-                <Figure amount={invoice.total} commodity={invoice.currency} />
+                <Figure
+                  amount={invoice.total}
+                  commodity={invoice.currency}
+                  showCode={invoice.currency.id !== props.currency.id}
+                />
               </td>
               {!props.quotes && (
                 <td className="num">
                   {/* A draft is owed nothing until it is issued, and a quote never is. */}
                   {invoice.state !== "draft" && posts(invoice.kind) && (
-                    <Figure amount={invoice.open} commodity={invoice.currency} />
+                    <Figure
+                      amount={invoice.open}
+                      commodity={invoice.currency}
+                      showCode={invoice.currency.id !== props.currency.id}
+                    />
                   )}
                 </td>
               )}

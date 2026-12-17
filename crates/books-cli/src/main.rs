@@ -1500,8 +1500,9 @@ enum Commands {
         #[arg(long)]
         date: Option<String>,
         /// What it settles: a document's number or a transaction's id, then :amount and
-        /// :discount where not as the app proposes. Give one for each. Leave out to settle as
-        /// the app proposes: an exact match first, then the oldest due.
+        /// :discount where not as the app proposes. Give one for each, all in one currency.
+        /// Leave out to settle as the app proposes, in the contact's own currency where
+        /// anything is open in it: an exact match first, then the oldest due.
         #[arg(long = "for")]
         settles: Vec<String>,
         /// Settle nothing yet: all of it waits on account.
@@ -4245,23 +4246,21 @@ fn render_inbox(view: &InboxView) -> String {
             Proposal::Transfer(transfer) => format!("transfer with {}", transfer.account.path),
             Proposal::Duplicate(duplicate) => format!("repeats a line of {}", duplicate.file_name),
             Proposal::Payment(payment) => {
-                let numbers: Vec<&str> = payment
+                let items: Vec<String> = payment
                     .items
                     .iter()
-                    .map(|item| item.number.as_str())
+                    .map(|item| item.kind.named(&item.number, &item.date))
                     .collect();
-                let direction = match payment.kind {
-                    PaymentKind::Received | PaymentKind::RefundFromThem => "from",
-                    PaymentKind::Paid | PaymentKind::RefundToThem => "to",
+                let what = match payment.kind {
+                    PaymentKind::Received => "payment from",
+                    PaymentKind::Paid => "payment to",
+                    PaymentKind::RefundToThem => "refund to",
+                    PaymentKind::RefundFromThem => "refund from",
                 };
-                if numbers.is_empty() {
-                    format!("payment {direction} {}, on account", payment.contact_name)
+                if items.is_empty() {
+                    format!("{what} {}, on account", payment.contact_name)
                 } else {
-                    format!(
-                        "payment {direction} {} for {}",
-                        payment.contact_name,
-                        numbers.join(", ")
-                    )
+                    format!("{what} {} for {}", payment.contact_name, items.join(", "))
                 }
             }
             Proposal::Nothing => "choose an account".to_owned(),

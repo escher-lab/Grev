@@ -1,9 +1,9 @@
 /* This app's own layout, written against the Nordic Light tokens.
  *
- * tokens.css and base.css are the design system, copied in unchanged. This file adds only
- * what the design system has no component for. It names no colour of its own: every
- * colour is a token. Sides are logical (inline, block) so that a right-to-left language
- * mirrors the layout without further work.
+ * tokens.css and base.css are the design system, copied in. This file adds only what the
+ * design system has no component for. It names no colour of its own: every colour is a token.
+ * Sides are logical (inline, block) so that a right-to-left language mirrors the layout without
+ * further work.
  */
 
 /* --- the ink bar -------------------------------------------------------------- */
@@ -75,9 +75,9 @@
 .bar-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--on-bar) 18%, transparent);
 }
+/* Switched off: dimmer than a section's name, which can be pressed, but still there to be read. */
 .bar-button:disabled {
-  color: var(--on-bar-muted);
-  opacity: 0.6;
+  color: color-mix(in srgb, var(--on-bar-muted) 85%, var(--bar));
   cursor: default;
 }
 
@@ -791,8 +791,12 @@ fieldset.segmented {
   border-left: 0;
 }
 
-/* Where the inbox's lines go. Description and account share what the fixed columns leave;
- * at this width the table fits the window the app opens in, beside the inbox's sidebar. */
+/* Where the inbox's lines go. Description and account share what the fixed columns leave. The
+ * proposal's column holds how sure the inbox is and why, side by side; where the list is too
+ * narrow for that, the reason goes under. The last holds the one button there is. */
+.inbox-scroll {
+  container-type: inline-size;
+}
 .inbox-table {
   min-inline-size: 56rem;
 }
@@ -800,17 +804,40 @@ fieldset.segmented {
   inline-size: 3rem;
 }
 .inbox-table .col-proposal {
-  inline-size: 12rem;
+  inline-size: 13.25rem;
+}
+@container (max-width: 64rem) {
+  .inbox-table .col-proposal {
+    inline-size: 9.75rem;
+  }
 }
 .inbox-table .col-action {
-  inline-size: 8rem;
+  inline-size: 5.25rem;
+}
+.inbox-aside .col-action {
+  inline-size: 8.25rem;
 }
 
-/* The select box fills its cell, so the whole cell takes the click. */
+/* What the bank says, where a line would go, and why, in full: the words wrap, and the row
+ * grows with them. A number or a file's name keeps to one line, unless it is longer than a
+ * line of its own. */
+.inbox-words {
+  padding-block: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.inbox-words .number-whole,
+.inbox-reason {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+
+/* The select box fills its cell, so the whole cell takes the click, however tall the row. */
 .inbox-check {
   display: flex;
   align-items: center;
   justify-content: center;
+  block-size: 100%;
   min-block-size: 2.75rem;
   cursor: pointer;
 }
@@ -828,7 +855,7 @@ fieldset.segmented {
   overflow: visible;
 }
 
-/* How sure the inbox is, then why, on one line and centred on it. */
+/* How sure the inbox is, then why: beside each other where there is room, centred on the line. */
 .inbox-level,
 .inbox-reason {
   vertical-align: middle;
@@ -885,13 +912,14 @@ fieldset.segmented {
   font-variant-numeric: tabular-nums;
 }
 
+/* A line's date, amount and how it stands keep to one line each. What the bank says is shown in
+ * full: it wraps, and the row grows with it. */
 .import-lines {
   white-space: nowrap;
 }
 .import-lines td.register-text {
-  max-inline-size: 18rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .layout-editor {
@@ -911,11 +939,18 @@ fieldset.segmented {
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
 }
+/* A column's first values, one to a line and each in full. A value too long for its line wraps,
+ * and a little space sets each value apart from the next. */
 .layout-samples {
   max-inline-size: 14rem;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+.layout-samples ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 /* Two to a row in the drawer, wide enough for a choice to show in full. */
 .layout-options {
@@ -3038,9 +3073,8 @@ a.ranked-row:hover .ranked-name {
 
 /* --- business documents ------------------------------------------------------------- */
 
-/* The way back from a document or a contact to its list, a full-size target. */
-.invoice-page .back-link,
-.contact-page .back-link {
+/* The way back from a document, a contact or a job to its list, a full-size target. */
+.back-link {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -3052,19 +3086,27 @@ a.ranked-row:hover .ranked-name {
   min-inline-size: 16rem;
 }
 
-/* A document's number, and under it its kind where that is not the side's usual one. */
-.invoice-kind {
+/* A document's number, and under it its kind where that is not the side's usual one; a job's
+ * name, and under it how many documents its figures leave out. */
+.invoice-kind,
+.job-left-out {
   display: block;
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.job-left-out {
+  min-inline-size: 11rem;
+}
 
-/* A number, a date and a status are each kept whole: a number broken at its hyphens reads as
- * three. Names have room for a few words a line, and a list too wide for the window scrolls
- * within its region. */
+/* A number, a date, a figure with its currency and a status are each kept whole: a number broken
+ * at its hyphens reads as three. Names have room for a few words a line, and a list too wide for
+ * the window scrolls within its region. */
 .invoices-table .invoice-number,
 .invoices-table .invoice-date,
-.invoices-table .status {
+.invoices-table td.num,
+.invoices-table .status,
+.jobs-table .invoice-number,
+.jobs-table .status {
   white-space: nowrap;
 }
 .invoices-table .invoice-contact {
@@ -3295,6 +3337,29 @@ a.ranked-row:hover .ranked-name {
 .payment-items h3 {
   margin: 0;
 }
+
+/* What is open in each currency, to choose which to settle: side by side where there is room,
+ * and in rows where there is not, with one hairline between any two. */
+.payment-owed {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.payment-owed > .segmented {
+  flex-wrap: wrap;
+  gap: var(--border-width);
+  background: var(--border);
+}
+.payment-owed button {
+  flex: 1 1 auto;
+  min-block-size: var(--target-min);
+  padding-block: var(--space-2);
+  border-left: 0;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
 .share-input {
   inline-size: 9rem;
   min-block-size: var(--target-min);
@@ -3322,13 +3387,17 @@ a.ranked-row:hover .ranked-name {
   font-weight: var(--weight-strong);
 }
 
-/* Dates, statuses, items' names and documents' numbers are each kept whole; what a payment
- * settled wraps between items and before their amounts, and an account's path after its
- * colons. */
+/* Dates, figures with their currencies, statuses, items' names and documents' numbers are each
+ * kept whole; what a payment settled wraps between items and before their amounts, and an
+ * account's path after its colons. */
 .payments-table .invoice-date,
+.payments-table td.num,
 .open-items-table .invoice-date,
+.open-items-table td.num,
+.open-items-table .item-name,
 .open-items-table .status,
 .payment-items-table .invoice-date,
+.payment-items-table td.num,
 .payment-items-table .item-name,
 .payments-table .number-whole {
   white-space: nowrap;

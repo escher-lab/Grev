@@ -7,22 +7,28 @@ import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
-import type { ContactSummary, OpenItemView } from "../../engine";
-import { formatAmount, readerLocale } from "../../format/amount";
+import type { CommodityView, ContactPageView, ContactSummary, OpenItemView } from "../../engine";
+import { readerLocale } from "../../format/amount";
 import { canonical, evaluateFigure, formatDate, numberMarks, toMinor } from "../../format/entry";
 import { useT } from "../../i18n";
-import { itemName } from "./openItems";
+import { amountWords, itemName, itemNameAlone } from "./openItems";
 import { DrawerHead, ProblemNote, SideDrawer } from "./parts";
 
 export function ApplyCreditDrawer(props: {
-  contact: ContactSummary | null;
+  /** The contact's page it opens over, or null while it is closed. */
+  page: ContactPageView | null;
   onClose: () => void;
   onDone: (text: string) => void;
 }) {
   return (
-    <SideDrawer isOpen={props.contact !== null} onClose={props.onClose} widest>
-      {props.contact && (
-        <ApplyForm contact={props.contact} onClose={props.onClose} onDone={props.onDone} />
+    <SideDrawer isOpen={props.page !== null} onClose={props.onClose} widest>
+      {props.page && (
+        <ApplyForm
+          contact={props.page.contact}
+          currency={props.page.currency}
+          onClose={props.onClose}
+          onDone={props.onDone}
+        />
       )}
     </SideDrawer>
   );
@@ -61,6 +67,8 @@ function proposed(credit: bigint, targets: readonly OpenItemView[]): Map<string,
 
 function ApplyForm(props: {
   contact: ContactSummary;
+  /** What the page's figures are in: an amount in any other currency says which. */
+  currency: CommodityView;
   onClose: () => void;
   onDone: (text: string) => void;
 }) {
@@ -162,8 +170,8 @@ function ApplyForm(props: {
     }
   }
 
-  const money = (amount: string) =>
-    credit ? formatAmount(amount, credit.currency, { locale }).text : amount;
+  const money = (amount: string, currency: CommodityView) =>
+    amountWords(amount, currency, props.currency, locale);
 
   return (
     <>
@@ -196,7 +204,7 @@ function ApplyForm(props: {
                     {t("applyCredit.from.option", {
                       item: itemName(t, item),
                       date: formatDate(item.date, locale),
-                      open: money(item.open.replace("-", "")),
+                      open: money(item.open.replace("-", ""), item.currency),
                     })}
                   </option>
                 ))}
@@ -214,7 +222,7 @@ function ApplyForm(props: {
                       <tr>
                         <th scope="col">{t("paymentDrawer.column.item")}</th>
                         <th scope="col">{t("paymentDrawer.column.due")}</th>
-                        <th scope="col" className="num">
+                        <th scope="col" className="num" id={`${formId}-open`}>
                           {t("paymentDrawer.column.open")}
                         </th>
                         <th scope="col" className="num">
@@ -225,18 +233,21 @@ function ApplyForm(props: {
                     <tbody>
                       {targets.map((target) => {
                         const key = keyOf(target);
-                        const name = itemName(t, target);
                         return (
                           <tr key={key}>
                             <td>
-                              <span className="item-name">{name}</span>
+                              <span className="item-name">{itemName(t, target)}</span>
                               <span className="muted"> · {formatDate(target.date, locale)}</span>
                             </td>
                             <td className="invoice-date">
                               {target.dueDate ? formatDate(target.dueDate, locale) : ""}
                             </td>
-                            <td className="num">
-                              <Figure amount={target.open} commodity={target.currency} />
+                            <td className="num" id={`${formId}-${key}`}>
+                              <Figure
+                                amount={target.open}
+                                commodity={target.currency}
+                                showCode={target.currency.id !== props.currency.id}
+                              />
                             </td>
                             <td className="num">
                               <input
@@ -245,7 +256,10 @@ function ApplyForm(props: {
                                 autoComplete="off"
                                 spellCheck={false}
                                 className="num share-input"
-                                aria-label={t("paymentDrawer.share", { number: name })}
+                                aria-label={t("paymentDrawer.share", {
+                                  number: itemNameAlone(t, target, locale),
+                                })}
+                                aria-describedby={`${formId}-open ${formId}-${key}`}
                                 aria-invalid={shareOf(target) === null || undefined}
                                 value={current[key] ?? ""}
                                 onChange={(event) =>
@@ -275,7 +289,11 @@ function ApplyForm(props: {
               {left < 0n && (
                 <div className="banner banner-warning" role="status">
                   <Icon name="warning" />
-                  <span>{t("applyCredit.over", { amount: money(canonical(-left, scale)) })}</span>
+                  <span>
+                    {t("applyCredit.over", {
+                      amount: money(canonical(-left, scale), credit.currency),
+                    })}
+                  </span>
                 </div>
               )}
             </section>

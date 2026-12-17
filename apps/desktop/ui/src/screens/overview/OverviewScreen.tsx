@@ -276,12 +276,22 @@ function Attention(props: { t: Translate; view: OverviewView }) {
       </li>,
     );
   }
-  if (attention.drafts > 0) {
+  if (attention.salesDrafts > 0) {
     items.push(
-      <li key="drafts">
+      <li key="sales-drafts">
         <Icon name="edit" />
         <Link to="/business" search={{ state: "draft" }}>
-          {t("overview.attention.drafts", { count: attention.drafts })}
+          {t("overview.attention.salesDrafts", { count: attention.salesDrafts })}
+        </Link>
+      </li>,
+    );
+  }
+  if (attention.purchaseDrafts > 0) {
+    items.push(
+      <li key="purchase-drafts">
+        <Icon name="edit" />
+        <Link to="/business/purchases" search={{ state: "draft" }}>
+          {t("overview.attention.purchaseDrafts", { count: attention.purchaseDrafts })}
         </Link>
       </li>,
     );

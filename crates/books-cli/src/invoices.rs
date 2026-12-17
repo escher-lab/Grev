@@ -11,9 +11,9 @@ use books_app::App;
 use books_app::api::{
     CancelInvoice, Command, CommandResult, CostToCharge, CostsQuery, Frequency, InvoiceFileQuery,
     InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide,
-    InvoiceState, InvoicesQuery, InvoicesView, IssueInvoice, IssuePreview, MarkSent, Outcome,
-    RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile, ScheduleEntryKind, SetTemplate,
-    TemplateFile, TemplateKind, TemplateQuery, TemplateView, WeekendRule,
+    InvoiceState, InvoiceSummary, InvoicesQuery, InvoicesView, IssueInvoice, IssuePreview,
+    MarkSent, Outcome, RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile, ScheduleEntryKind,
+    SetTemplate, TemplateFile, TemplateKind, TemplateQuery, TemplateView, WeekendRule,
 };
 use serde::Serialize;
 
@@ -564,15 +564,16 @@ pub(crate) fn invoices(dir: &Path, json: bool, given: &ListArguments<'_>) -> Res
         None if given.purchases => InvoiceSide::Purchases,
         None => InvoiceSide::Sales,
     };
-    let view = app.invoices_view(&InvoicesQuery {
+    let query = InvoicesQuery {
         side,
         kind,
         state,
         contact: given.contact.map(str::to_owned),
         job: given.job.map(str::to_owned),
         search: given.search.unwrap_or_default().to_owned(),
-    })?;
-    print(json, &view, || render_list(&view, kind));
+    };
+    let view = app.invoices_view(&query)?;
+    print(json, &view, || render_list(&view, &query));
     Ok(())
 }
 
@@ -603,12 +604,21 @@ pub(crate) fn state_words(kind: InvoiceKind, state: InvoiceState) -> &'static st
     }
 }
 
+/// A document's number as a list shows it.
+fn number_text(invoice: &InvoiceSummary) -> &str {
+    if invoice.number.is_empty() {
+        "(draft)"
+    } else {
+        &invoice.number
+    }
+}
+
 /// The list, under what is owed; quotes alone, which ask for nothing to be paid, under where
 /// they stand.
-fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
+fn render_list(view: &InvoicesView, query: &InvoicesQuery) -> String {
     let code = &view.currency.code;
     let tiles = &view.tiles;
-    let quotes = kind == Some(InvoiceKind::Quote);
+    let quotes = query.kind == Some(InvoiceKind::Quote);
     // An amount is in the book's currency alone, so its count says how many more it leaves out.
     let counted = |count: u32, others: u32| match others {
         0 => count.to_string(),
@@ -638,10 +648,20 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
         ),
     };
     if view.invoices.is_empty() {
-        out.push_str("No documents yet.\n");
+        // The line above is of every document, so a list of none need not mean that there are none.
+        let narrowed = query.kind.is_some()
+            || query.state.is_some()
+            || query.contact.is_some()
+            || query.job.is_some()
+            || !query.search.trim().is_empty();
+        out.push_str(if narrowed {
+            "No document matches.\n"
+        } else {
+            "No documents yet.\n"
+        });
         return out;
     }
-    let number = widest(view.invoices.iter().map(|invoice| invoice.number.as_str())).max(6);
+    let number = widest(view.invoices.iter().map(number_text)).max(6);
     let name = widest(
         view.invoices
             .iter()
@@ -650,6 +670,12 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
     .max(4);
     let total = widest(view.invoices.iter().map(|invoice| invoice.total.as_str())).max(5);
     let open = widest(view.invoices.iter().map(|invoice| invoice.open.as_str())).max(4);
+    // The figures above are in the book's currency; a document's are in its own.
+    let currency = widest(
+        view.invoices
+            .iter()
+            .map(|invoice| invoice.currency.code.as_str()),
+    );
     // Quotes alone have nothing open on them, and their date is the last day each holds.
     let open_head = if quotes {
         String::new()
@@ -658,19 +684,15 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
     };
     let _ = writeln!(
         out,
-        "{:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_head}  State",
+        "{:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_head} {:<currency$}  State",
         "Number",
         "Date",
         "With",
         if quotes { "Until" } else { "Due" },
         "Total",
+        "",
     );
     for invoice in &view.invoices {
-        let number_text = if invoice.number.is_empty() {
-            "(draft)"
-        } else {
-            invoice.number.as_str()
-        };
         let mut state = state_words(invoice.kind, invoice.state).to_owned();
         if invoice.overdue {
             // A quote past the date it holds until has expired; anything else is overdue.
@@ -696,11 +718,13 @@ fn render_list(view: &InvoicesView, kind: Option<InvoiceKind>) -> String {
         };
         let _ = writeln!(
             out,
-            "{number_text:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_cell}  {state}",
+            "{:<number$}  {:<10}  {:<name$}  {:<10}  {:>total$}{open_cell} {:<currency$}  {state}",
+            number_text(invoice),
             invoice.date,
             invoice.contact_name,
             invoice.due_date.as_deref().unwrap_or("-"),
             invoice.total,
+            invoice.currency.code,
         );
     }
     out

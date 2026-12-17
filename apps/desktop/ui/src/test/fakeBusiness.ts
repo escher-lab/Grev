@@ -156,6 +156,14 @@ export function fakeBusiness(
     lateIn?: CommodityView;
     /** Another currency the bakery has two quotes in, one of them accepted. */
     quotesIn?: CommodityView;
+    /** Another currency the bakery has paid in, with something left on account. */
+    paymentsIn?: CommodityView;
+    /** Another currency the bakery's job has an invoice and a cost in. */
+    jobsIn?: CommodityView;
+    /** Whether the business has said where differences are written off. */
+    writesOff?: boolean;
+    /** Whether the bakery has been paid something back, less a charge. */
+    refundCharged?: boolean;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -471,6 +479,10 @@ export function fakeBusiness(
       fromGnucash: options.fromGnucash === true,
       lateIn: options.lateIn,
       quotesIn: options.quotesIn,
+      paymentsIn: options.paymentsIn,
+      jobsIn: options.jobsIn,
+      writesOff: options.writesOff,
+      refundCharged: options.refundCharged,
       formatOf: (contactId) =>
         contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
     },

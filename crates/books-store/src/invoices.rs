@@ -639,14 +639,16 @@ impl Queries<'_> {
         self.collect_invoices(&sql, params_from_iter(kinds.iter()))
     }
 
-    /// How many documents of any kind are drafts. A template is never issued, so it is not
-    /// one waiting.
-    pub fn draft_count(&self) -> Result<i64, StoreError> {
-        Ok(self.conn.query_row(
-            "SELECT count(*) FROM invoice WHERE state = 'draft' AND kind <> 'template'",
-            [],
-            |row| row.get(0),
-        )?)
+    /// How many documents of the kinds given are drafts.
+    pub fn draft_count(&self, kinds: &[&str]) -> Result<i64, StoreError> {
+        let marks: Vec<String> = (1..=kinds.len()).map(|n| format!("?{n}")).collect();
+        let sql = format!(
+            "SELECT count(*) FROM invoice WHERE state = 'draft' AND kind IN ({})",
+            marks.join(", ")
+        );
+        Ok(self
+            .conn
+            .query_row(&sql, params_from_iter(kinds.iter()), |row| row.get(0))?)
     }
 
     /// A contact's documents, newest first.

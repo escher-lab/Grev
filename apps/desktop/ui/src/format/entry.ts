@@ -42,6 +42,15 @@ export function toMinor(decimal: string, scale: number): bigint | null {
   return match[1] === "-" ? -magnitude : magnitude;
 }
 
+/** The most smallest units the engine keeps a figure in. */
+const MOST = 2n ** 63n - 1n;
+
+/** Whether canonical decimal text is of more than the engine can keep, above nought or below. */
+export function tooLarge(decimal: string, scale: number): boolean {
+  const minor = toMinor(decimal, scale) ?? 0n;
+  return minor > MOST || minor < -MOST;
+}
+
 /** An exact fraction, for working a sum someone typed. */
 interface Rational {
   n: bigint;

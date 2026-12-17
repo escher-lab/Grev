@@ -50,7 +50,8 @@ export interface Waiting {
     figures: OverviewBusiness;
     overdueInvoices: number;
     billsDue: number;
-    drafts: number;
+    salesDrafts: number;
+    purchaseDrafts: number;
     unallocatedPayments: number;
   } | null;
 }
@@ -840,7 +841,8 @@ export function fakeReports(
         investments: counts.investmentAttention ?? 0,
         overdueInvoices: counts.business?.overdueInvoices ?? 0,
         billsDue: counts.business?.billsDue ?? 0,
-        drafts: counts.business?.drafts ?? 0,
+        salesDrafts: counts.business?.salesDrafts ?? 0,
+        purchaseDrafts: counts.business?.purchaseDrafts ?? 0,
         unallocatedPayments: counts.business?.unallocatedPayments ?? 0,
       },
       investments: counts.investments ?? null,

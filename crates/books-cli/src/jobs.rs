@@ -5,7 +5,7 @@ use std::path::Path;
 
 use books_app::api::{
     Command, CommandResult, CostView, CostsQuery, CostsView, InvoiceRef, JobPage, JobRef,
-    JobsQuery, JobsView, SaveJob,
+    JobSummary, JobsQuery, JobsView, SaveJob,
 };
 
 use crate::invoices::{kind_words, state_words};
@@ -165,18 +165,27 @@ pub(crate) fn jobs(
     search: Option<&str>,
 ) -> Result<(), Failure> {
     let app = open(dir)?;
-    let view = app.jobs_view(&JobsQuery {
+    let query = JobsQuery {
         contact: contact.map(str::to_owned),
         closed,
         search: search.unwrap_or_default().to_owned(),
-    })?;
-    print(json, &view, || render_jobs(&view));
+    };
+    let view = app.jobs_view(&query)?;
+    print(json, &view, || render_jobs(&view, &query));
     Ok(())
 }
 
-fn render_jobs(view: &JobsView) -> String {
+fn render_jobs(view: &JobsView, query: &JobsQuery) -> String {
     if view.jobs.is_empty() {
-        return "No jobs yet.\n".to_owned();
+        // Jobs the list leaves out are not jobs the book is without.
+        return if !query.closed && view.tiles.closed > 0 {
+            "No open job matches. Add --closed to look among closed ones too.\n"
+        } else if query.contact.is_some() || view.tiles.open + view.tiles.closed > 0 {
+            "No job matches.\n"
+        } else {
+            "No jobs yet.\n"
+        }
+        .to_owned();
     }
     let code = &view.currency.code;
     let number = widest(view.jobs.iter().map(|job| job.number.as_str())).max(6);
@@ -203,6 +212,27 @@ fn render_jobs(view: &JobsView) -> String {
             job.figures.margin,
             job.costs_waiting,
             if job.open { "Open" } else { "Closed" }
+        );
+    }
+    // What the figures leave out, under the table.
+    let left_out: Vec<&JobSummary> = view
+        .jobs
+        .iter()
+        .filter(|job| job.figures.other_currencies > 0)
+        .collect();
+    if !left_out.is_empty() {
+        out.push('\n');
+    }
+    for job in left_out {
+        let name = if job.number.is_empty() {
+            &job.name
+        } else {
+            &job.number
+        };
+        let _ = writeln!(
+            out,
+            "{name}: {} document(s) in other currencies are not counted.",
+            job.figures.other_currencies
         );
     }
     out

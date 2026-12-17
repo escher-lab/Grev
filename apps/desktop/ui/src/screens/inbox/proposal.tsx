@@ -1,10 +1,11 @@
-// How a line's proposal is shown: where it would go, and how sure the inbox is, always as
-// an icon and a word, never by colour alone.
+// How a line's proposal is shown: where it would go, in words that may wrap, and how sure the
+// inbox is, always as an icon and a word, never by colour alone.
 
 import { Icon, type IconName } from "../../components/Icon";
+import { WithNumbers, WithPath } from "../../components/Words";
 import type { Proposal, ProposalLevel } from "../../engine";
 import { formatDate, listOf } from "../../format/entry";
-import type { MessageId, Translate } from "../../i18n";
+import { describeItem, type MessageId, type Translate } from "../../i18n";
 
 const LEVELS: Record<ProposalLevel, { icon: IconName; word: MessageId; tone: string }> = {
   ready: { icon: "checkCircle", word: "level.ready", tone: "status-positive" },
@@ -52,34 +53,45 @@ export function reasonFor(t: Translate, proposal: Proposal): string {
   }
 }
 
+/** The most items a payment in the list names. Of more, it names the first and counts the rest,
+ * which the line in full lists. */
+const NAMED = 3;
+
 /** Where a line's money would go, as the account column shows it. */
-export function destinationFor(t: Translate, proposal: Proposal, locale: string): string {
+export function Destination(props: { proposal: Proposal; t: Translate; locale: string }) {
+  const { proposal, t, locale } = props;
   switch (proposal.type) {
     case "account":
-      return proposal.account.path;
-    case "match":
-      return t("proposal.account.match", {
-        description: proposal.description,
-        date: formatDate(proposal.date, locale),
-      });
+      return <WithPath text={proposal.account.path} />;
+    case "match": {
+      const date = formatDate(proposal.date, locale);
+      const text = t("proposal.account.match", { description: proposal.description, date });
+      return <WithNumbers text={text} numbers={[date]} />;
+    }
     case "transfer":
-      return t("proposal.account.transfer", { account: proposal.account.path });
-    case "duplicate":
-      return t("proposal.account.duplicate", { file: proposal.fileName });
-    case "payment":
-      return proposal.items.length === 0
-        ? t("proposal.account.paymentOnAccount", {
-            kind: proposal.kind,
-            contact: proposal.contactName,
-          })
-        : t("proposal.account.payment", {
-            kind: proposal.kind,
-            contact: proposal.contactName,
-            numbers: listOf(
-              proposal.items.map((item) => item.number),
-              locale,
-            ),
-          });
+      return <WithPath text={t("proposal.account.transfer", { account: proposal.account.path })} />;
+    case "duplicate": {
+      const text = t("proposal.account.duplicate", { file: proposal.fileName });
+      return <WithNumbers text={text} numbers={[proposal.fileName]} />;
+    }
+    case "payment": {
+      const { kind, contactName: contact, items } = proposal;
+      if (items.length === 0) {
+        return t("proposal.account.paymentOnAccount", { kind, contact });
+      }
+      const named = items.length > NAMED ? items.slice(0, NAMED - 1) : items;
+      const words = named.map((item) => describeItem(t, item, locale));
+      if (named.length < items.length) {
+        const count = items.length - named.length;
+        words.push(t("proposal.account.payment.more", { count }));
+      }
+      return (
+        <WithNumbers
+          text={t("proposal.account.payment", { kind, contact, items: listOf(words, locale) })}
+          numbers={named.map((item) => item.number || formatDate(item.date, locale))}
+        />
+      );
+    }
     case "nothing":
       return t("proposal.account.nothing");
   }

@@ -110,12 +110,20 @@ interface Payment {
   date: string;
   /** The money account, by path. */
   account: string;
-  /** What moved through it, in cents. */
+  /** What moved through it, in cents of the currency of what it settles. */
   amount: number;
+  /** The same in cents of the account's own currency, where that is another. */
+  moved?: number;
+  /** The rate typed for it, where one was. */
+  rate?: string;
   /** Discounts taken and a difference written off, in cents. */
   beyond: number;
+  /** Of that, the difference written off. */
+  writeOff?: number;
   number: string;
   description: string;
+  /** The currency of what it settles, where that is not the book's. */
+  currency?: CommodityView;
 }
 
 /** Two of one contact's items set against each other, by transaction, for so many cents. */
@@ -143,6 +151,8 @@ interface Item {
   amount: number;
   /** For a payment: its money account, by path. */
   money: string | null;
+  /** The currency it is in, where that is not the book's. */
+  currency?: CommodityView;
 }
 
 /** What the Overview says of the business. */
@@ -150,7 +160,8 @@ export interface BusinessAtAGlance {
   figures: OverviewBusiness;
   overdueInvoices: number;
   billsDue: number;
-  drafts: number;
+  salesDrafts: number;
+  purchaseDrafts: number;
   unallocatedPayments: number;
 }
 
@@ -205,6 +216,14 @@ function paymentSide(kind: PaymentKind): InvoiceSide {
   return kind === "received" || kind === "refund_to_them" ? "sales" : "purchases";
 }
 
+/** What is wrong with a payment of a kind that a contact, for want of a role, cannot have. */
+function misfitOf(contact: ContactSummary, kind: PaymentKind): ErrorReport | null {
+  const sales = paymentSide(kind) === "sales";
+  return (sales ? contact.customer : contact.supplier || contact.employee)
+    ? null
+    : failure("payment.contact", { name: contact.name, role: sales ? "customer" : "supplier" });
+}
+
 /** Whether a payment settles what is owed, rather than paying back a credit. */
 function settlesOwed(kind: PaymentKind): boolean {
   return kind === "received" || kind === "paid";
@@ -231,6 +250,17 @@ function amountOf(line: InvoiceLineInput): number {
 
 /** The accounts money moves through, as the fake engine's chart has them. */
 const MONEY = ["Assets:Checking", "Assets:Cash", "Liabilities:Credit card"];
+/** One more, in the other currency something is owed in. */
+const MONEY_ABROAD = "Assets:Euro account";
+
+/** What one of the book's currency is worth in any other, and the other way about, every day
+ * from the first the price list has. */
+const RATE_ABROAD = "0.8";
+const RATE_HOME = "1.25";
+const RATES_FROM = "2026-01-01";
+
+/** Where differences are written off, for a business that has said. */
+const WRITE_OFFS = "Expenses:Rounding";
 
 export function fakeInvoices(
   usd: CommodityView,
@@ -251,6 +281,16 @@ export function fakeInvoices(
     /** Another currency the bakery has two quotes in: one waiting for an answer, and one accepted
      * and not yet invoiced. */
     quotesIn?: CommodityView;
+    /** Another currency the bakery has paid 120.00 in: 100.00 against the invoice it owes in that
+     * currency, where it owes one, and the rest on account. */
+    paymentsIn?: CommodityView;
+    /** Another currency the bakery's job has an invoice in, and a cost waiting to be charged on,
+     * beside one for no job. */
+    jobsIn?: CommodityView;
+    /** Whether the business has said where differences are written off. */
+    writesOff?: boolean;
+    /** Whether the bakery has been paid back 20.00 of what it paid, of which 1.50 was a charge. */
+    refundCharged?: boolean;
     /** What a contact takes their documents as; PDF where not said. */
     formatOf?: (contactId: string) => DocumentFormat;
   },
@@ -411,6 +451,51 @@ export function fakeInvoices(
       },
     );
   }
+  if (options.seeded && options.jobs && options.jobsIn) {
+    const common = {
+      state: "issued" as const,
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      currency: options.jobsIn,
+    };
+    seeds.push(
+      {
+        ...common,
+        id: "doc-sign-abroad",
+        kind: "invoice",
+        contact: "contact-bakery",
+        date: "2027-01-09",
+        dueDate: "2027-02-08",
+        number: "INV-2027-0002",
+        lines: [line("Sign for the shop abroad", "1", "90")],
+        sends: [],
+        job: "job-fitout",
+      },
+      {
+        ...common,
+        id: "doc-postage-abroad",
+        kind: "bill",
+        contact: "contact-mill",
+        date: "2027-01-13",
+        dueDate: "2027-02-12",
+        number: "BILL-2027-0003",
+        lines: [
+          {
+            ...line("Postage abroad", "1", "30"),
+            chargeTo: "contact-bakery",
+            job: "job-fitout",
+          },
+          { ...line("Samples", "1", "15"), chargeTo: "contact-bakery" },
+        ],
+        sends: [],
+      },
+    );
+  }
   if (options.seeded && options.fromGnucash) {
     const fee = (amount: string): InvoicePageTax => ({
       code: "RECYCLING",
@@ -566,6 +651,64 @@ export function fakeInvoices(
         },
       ]
     : [];
+  if (options.seeded && options.paymentsIn) {
+    payments = [
+      ...payments,
+      {
+        transaction: "txn-pay-abroad",
+        kind: "received",
+        contact: "contact-bakery",
+        date: "2027-01-11",
+        account: "Assets:Checking",
+        amount: 12000,
+        moved: 15000,
+        beyond: 0,
+        number: "",
+        description: "",
+        currency: options.paymentsIn,
+      },
+    ];
+    if (options.lateIn) {
+      allocations = [
+        ...allocations,
+        {
+          id: "alloc-abroad",
+          first: "txn-pay-abroad",
+          second: "txn-doc-abroad",
+          amount: 10000,
+          discount: 0,
+        },
+      ];
+    }
+  }
+
+  if (paying && options.refundCharged) {
+    payments = [
+      ...payments,
+      {
+        transaction: "txn-refund-bakery",
+        kind: "refund_to_them",
+        contact: "contact-bakery",
+        date: "2027-01-13",
+        account: "Assets:Checking",
+        amount: 1850,
+        beyond: 150,
+        writeOff: 150,
+        number: "",
+        description: "",
+      },
+    ];
+    allocations = [
+      ...allocations,
+      {
+        id: "alloc-refund",
+        first: "txn-refund-bakery",
+        second: "txn-pay-bakery",
+        amount: 2000,
+        discount: 0,
+      },
+    ];
+  }
 
   const find = (reference: string) => {
     const found = documents.find((one) => one.id === reference || one.number === reference);
@@ -585,14 +728,15 @@ export function fakeInvoices(
     id: path,
     path,
     kind: path.startsWith("Liabilities") ? "liability" : "asset",
-    commodity: usd,
+    commodity: path === MONEY_ABROAD && options.lateIn ? options.lateIn : usd,
   });
-  const owedAccount = (side: InvoiceSide): AccountRef =>
-    account(side === "sales" ? "receivable" : "payable") ?? {
-      id: `acc-${side}`,
-      path: side,
+  /** What is owed on a side is kept in an account for each currency. */
+  const owedAccount = (side: InvoiceSide, currency: CommodityView = usd): AccountRef =>
+    (currency.id === usd.id ? account(side === "sales" ? "receivable" : "payable") : null) ?? {
+      id: `acc-${side}-${currency.id}`,
+      path: `${side}:${currency.code}`,
       kind: side === "sales" ? "asset" : "liability",
-      commodity: usd,
+      commodity: currency,
     };
   const netOf = (document: Document) => document.lines.reduce((sum, one) => sum + amountOf(one), 0);
   const taxOf = (document: Document) =>
@@ -628,6 +772,7 @@ export function fakeInvoices(
     dueDate: isCredit(one.kind) ? null : (one.dueDate ?? one.date),
     amount: isCredit(one.kind) ? -totalOf(one) : totalOf(one),
     money: null,
+    currency: one.currency,
   });
   const paymentItem = (one: Payment): Item => ({
     transaction: one.transaction,
@@ -641,6 +786,7 @@ export function fakeInvoices(
     dueDate: null,
     amount: settlesOwed(one.kind) ? -(one.amount + one.beyond) : one.amount + one.beyond,
     money: one.account,
+    currency: one.currency,
   });
   const items = (): Item[] => [
     ...documents.filter((one) => one.state !== "draft" && posts(one.kind)).map(documentItem),
@@ -686,7 +832,7 @@ export function fakeInvoices(
     const late = open > 0 && item.dueDate !== null && item.dueDate < TODAY;
     return {
       transaction: item.transaction,
-      account: owedAccount(item.side),
+      account: owedAccount(item.side, item.currency),
       contact: item.contact,
       contactName: contactOf(item.contact).name,
       kind: item.kind,
@@ -695,7 +841,7 @@ export function fakeInvoices(
       description: item.description,
       date: item.date,
       dueDate: item.dueDate,
-      currency: usd,
+      currency: item.currency ?? usd,
       amount: text(item.amount),
       open: text(open),
       overdue: late,
@@ -773,7 +919,7 @@ export function fakeInvoices(
             quantity: one.quantity === "" ? "1" : one.quantity,
             unit: one.unit,
             net: text(amountOf(one)),
-            currency: usd,
+            currency: bill.currency ?? usd,
           })),
       );
   /** Documents for a job: named on them, or on one of their lines. */
@@ -784,12 +930,17 @@ export function fakeInvoices(
   const figuresOf = (job: Job) => {
     let income = 0;
     let costs = 0;
-    for (const one of documentsOf(job).filter((other) => other.state === "issued")) {
+    const others = new Set<string>();
+    for (const one of documentsOf(job).filter(
+      (other) => other.state === "issued" && posts(other.kind),
+    )) {
       for (const other of one.lines) {
         if ((other.job === "" ? one.job : other.job) !== job.id) {
           continue;
         }
-        if (one.kind === "invoice") {
+        if (one.currency) {
+          others.add(one.id);
+        } else if (one.kind === "invoice") {
           income += amountOf(other);
         } else if (one.kind === "credit_note") {
           income -= amountOf(other);
@@ -802,7 +953,7 @@ export function fakeInvoices(
       income: text(income),
       costs: text(costs),
       margin: text(income - costs),
-      otherCurrencies: 0,
+      otherCurrencies: others.size,
     };
   };
   const jobSummary = (job: Job): JobSummary => ({
@@ -863,7 +1014,7 @@ export function fakeInvoices(
       number: one.number,
       description: item.description,
       account: moneyRef(one.account),
-      currency: usd,
+      currency: one.currency ?? usd,
       amount: text(one.amount + one.beyond),
       settled: settledFor(one.transaction),
       unallocated: text(Math.abs(openOfItem(item))),
@@ -965,7 +1116,9 @@ export function fakeInvoices(
       repeatIssues: false,
       costsWaiting:
         document.kind === "invoice" && document.state === "draft"
-          ? costsFor(document.contact).length
+          ? costsFor(document.contact).filter(
+              (cost) => cost.currency.id === (document.currency ?? usd).id,
+            ).length
           : 0,
     };
   };
@@ -1020,6 +1173,54 @@ export function fakeInvoices(
 
   // --- payments ---------------------------------------------------------------------------
 
+  /** Every currency something is owed in, the book's first. */
+  const currenciesOwed = (): CommodityView[] => {
+    const found = new Map([[usd.id, usd]]);
+    for (const { currency } of items()) {
+      if (currency) {
+        found.set(currency.id, currency);
+      }
+    }
+    return [...found.values()];
+  };
+  /** The currency of a receivable or payable account, by the account's id. */
+  const currencyOf = (side: InvoiceSide, id: string | undefined) =>
+    currenciesOwed().find((one) => owedAccount(side, one).id === id);
+  /** The rate a payment's money goes at, where what it settles is in another currency: the one
+   * typed; with nothing said, its own, where it is being changed and has one; or the price
+   * list's on the day. */
+  const rateOf = (
+    money: CommodityView,
+    owed: CommodityView,
+    date: string,
+    typed: string | undefined,
+    editing: Payment | undefined,
+  ): string | null => {
+    if (money.id === owed.id) {
+      return null;
+    }
+    if (typed) {
+      if (!(Number(typed) > 0)) {
+        throw failure("price.invalid");
+      }
+      return typed;
+    }
+    if (typed === undefined && editing?.rate && (editing.currency ?? usd).id === owed.id) {
+      return editing.rate;
+    }
+    if (date < RATES_FROM) {
+      throw failure("invoice.rate", { from: money.code, to: owed.code, date });
+    }
+    return money.id === usd.id ? RATE_ABROAD : RATE_HOME;
+  };
+  const at = (rate: string | null, figure: number) =>
+    rate === null ? figure : Math.round(figure * Number(rate));
+  /** The money that is worth so much, and never a cent less. */
+  const moneyFor = (rate: string | null, figure: number) => {
+    const near = rate === null ? figure : Math.round(figure / Number(rate));
+    return at(rate, near) < figure ? near + 1 : near;
+  };
+
   /** A payment as the engine proposes it: what it can settle, and how much of each. */
   const draftOf = (query: PaymentDraftQuery): PaymentDraftView => {
     const contact = contactOf(query.contact);
@@ -1032,10 +1233,43 @@ export function fakeInvoices(
       throw failure("payment.not_found");
     }
     const date = query.date ?? editing?.date ?? TODAY;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw failure("transaction.invalid_date", { text: date });
+    }
     // A payment settles what is owed; a refund pays back a credit.
     const toward = settlesOwed(query.kind) ? 1 : -1;
     const first = (item: Item) => (query.items.includes(item.transaction) ? 0 : 1);
-    const candidates = items()
+    const about = {
+      contact,
+      kind: query.kind,
+      date,
+      account: moneyRef(query.account ?? editing?.account ?? "Assets:Checking"),
+      accounts: [...MONEY, ...(options.lateIn ? [MONEY_ABROAD] : [])].map(moneyRef),
+      number: editing?.number ?? "",
+      description: editing?.description ?? "",
+      discountAccount: null,
+      writeOffAccount: options.writesOff
+        ? { id: WRITE_OFFS, path: WRITE_OFFS, kind: "expense" as const, commodity: usd }
+        : null,
+    };
+    // Where it cannot be with the contact at all, nothing more is worked out.
+    const misfit = misfitOf(contact, query.kind);
+    if (misfit) {
+      return {
+        ...about,
+        amount: "",
+        worth: null,
+        owedAccount: null,
+        currency: null,
+        owedAccounts: [],
+        items: [],
+        onAccount: "",
+        writeOff: "",
+        rate: null,
+        problem: misfit,
+      };
+    }
+    const everything = items()
       .filter(
         (item) =>
           item.contact === contact.id &&
@@ -1050,6 +1284,33 @@ export function fakeInvoices(
           (a.item.dueDate ?? a.item.date).localeCompare(b.item.dueDate ?? b.item.date) ||
           a.item.date.localeCompare(b.item.date),
       );
+    // One payment settles items in one account, so in one currency: the one asked for; its own,
+    // where it is being changed; an item's that was asked for; or else the book's or, with
+    // nothing open in that, another.
+    const own = editing && (editing.currency ?? usd);
+    const asked = everything.find((one) => query.items.includes(one.item.transaction));
+    const openIn = (currency: CommodityView) =>
+      everything.filter((one) => (one.item.currency ?? usd).id === currency.id);
+    const currencies = currenciesOwed().filter(
+      (one) => one.id === usd.id || one.id === own?.id || openIn(one).length > 0,
+    );
+    const owed =
+      currencyOf(side, query.owedAccount) ??
+      own ??
+      (asked && (asked.item.currency ?? usd)) ??
+      currencies.find((one) => openIn(one).length > 0) ??
+      usd;
+    const candidates = openIn(owed);
+    const { account } = about;
+    // What is wrong with the rate or the write-off is said beside the rest.
+    let problem: ErrorReport | null = null;
+    let rate: string | null = null;
+    try {
+      rate = rateOf(account.commodity, owed, date, query.rate, editing);
+    } catch (thrown) {
+      problem = thrown as ErrorReport;
+    }
+    const rated = problem === null;
     const discountOf = (item: Item, settleable: number) => {
       const document =
         item.invoice === null ? undefined : documents.find((one) => one.id === item.invoice);
@@ -1063,55 +1324,89 @@ export function fakeInvoices(
     };
 
     const shares = new Map<string, { share: number; take: boolean }>();
-    let amount = 0;
-    if (editing && query.amount === undefined) {
-      // A change opens with what the payment was recorded with.
-      amount = editing.amount;
-      for (const one of allocations) {
-        if (one.first === editing.transaction || one.second === editing.transaction) {
-          const other = one.first === editing.transaction ? one.second : one.first;
-          shares.set(other, { share: one.amount, take: one.discount > 0 });
-        }
-      }
-    } else if (query.amount === undefined) {
+    // The money: as said, or as it moved, for a payment being changed. While that is the same,
+    // for a payment of the same kind and what is owed in the same currency, what it wrote off
+    // stands too. One moved to another currency brings its money with it, and nothing of what it
+    // settled.
+    const moved = editing && (editing.moved ?? editing.amount);
+    const given = query.amount === undefined ? moved : (cents(query.amount) ?? 0);
+    const before = editing?.kind === query.kind && own?.id === owed.id ? editing : undefined;
+    const same = given === moved ? before : undefined;
+    const wroteOff = same?.writeOff ?? 0;
+    let writeOff =
+      query.writeOff === undefined ? wroteOff : query.writeOff === "" ? 0 : cents(query.writeOff);
+    if (writeOff === null || (writeOff < 0 && writeOff !== wroteOff)) {
+      problem ??= failure("payment.amount", { why: "write_off" });
+      writeOff = 0;
+    }
+    let paid = given ?? null;
+    let worth: number | null = null;
+    if (paid === null) {
       // No money said: the items asked for, or everything, in full, with any discount earned.
-      const chosen =
-        query.items.length > 0
-          ? candidates.filter((one) => query.items.includes(one.item.transaction))
-          : candidates;
-      for (const one of chosen) {
+      let sum = 0;
+      const chosen = candidates.filter((one) => query.items.includes(one.item.transaction));
+      for (const one of chosen.length > 0 ? chosen : candidates) {
         const discount = discountOf(one.item, one.settleable).amount;
         shares.set(one.item.transaction, { share: one.settleable, take: discount > 0 });
-        amount += one.settleable - discount;
+        sum += one.settleable - discount;
       }
-    } else {
-      // The money said: an item it matches exactly first, then the oldest due.
-      amount = cents(query.amount) ?? 0;
-      const exact = candidates.find(
-        (one) =>
-          one.settleable === amount ||
-          one.settleable - discountOf(one.item, one.settleable).amount === amount,
+      if (rated) {
+        paid = moneyFor(rate, Math.max(sum - writeOff, 0));
+        worth = at(rate, paid);
+      }
+    } else if (rated) {
+      worth = at(rate, paid);
+      const settled = new Map(
+        allocations.flatMap((one) =>
+          one.first === before?.transaction
+            ? [[one.second, one] as const]
+            : one.second === before?.transaction
+              ? [[one.first, one] as const]
+              : [],
+        ),
       );
-      if (exact) {
-        const discount = discountOf(exact.item, exact.settleable).amount;
-        shares.set(exact.item.transaction, {
-          share: exact.settleable,
-          take: discount > 0 && exact.settleable - discount === amount,
-        });
+      // What it settles with what is written off: what is asked for first, or else what a
+      // payment being changed settled, and then the rest; but for one whose money is the same,
+      // with nothing asked for, only what it settled.
+      const asks = candidates.some((one) => query.items.includes(one.item.transaction));
+      const comesFirst = ({ item: { transaction } }: { item: Item }) =>
+        asks ? query.items.includes(transaction) : settled.has(transaction);
+      const among = [candidates.filter(comesFirst)];
+      if (!same || asks) {
+        among.push(candidates.filter((one) => !comesFirst(one)));
+      }
+      if (same && !asks && worth === same.amount && writeOff === wroteOff) {
+        // A change opens with what the payment was recorded with.
+        for (const [other, one] of settled) {
+          shares.set(other, { share: one.amount, take: one.discount > 0 });
+        }
       } else {
-        let left = amount;
-        for (const one of candidates) {
+        // Of each, an item it matches exactly first, with its discount or without, then the
+        // oldest due.
+        let left = worth + writeOff;
+        const discounted = (one: { item: Item; settleable: number }) =>
+          one.settleable - discountOf(one.item, one.settleable).amount;
+        for (const items of among) {
           if (left <= 0) {
             break;
           }
-          const discount = discountOf(one.item, one.settleable).amount;
-          if (discount > 0 && left >= one.settleable - discount) {
-            shares.set(one.item.transaction, { share: one.settleable, take: true });
-            left -= one.settleable - discount;
-          } else {
-            const share = Math.min(left, one.settleable);
-            shares.set(one.item.transaction, { share, take: false });
-            left -= share;
+          const exact =
+            items.find((one) => discounted(one) === left) ??
+            items.find((one) => one.settleable === left);
+          if (exact) {
+            const { item, settleable } = exact;
+            shares.set(item.transaction, { share: settleable, take: settleable !== left });
+            break;
+          }
+          for (const one of items) {
+            if (left <= 0) {
+              break;
+            }
+            const asks = discounted(one);
+            const take = asks < one.settleable && left >= asks;
+            const share = take ? one.settleable : Math.min(left, one.settleable);
+            shares.set(one.item.transaction, { share, take });
+            left -= take ? asks : share;
           }
         }
       }
@@ -1136,31 +1431,32 @@ export function fakeInvoices(
       };
     });
     return {
-      contact,
-      kind: query.kind,
-      date,
-      account: moneyRef(query.account ?? editing?.account ?? "Assets:Checking"),
-      accounts: MONEY.map(moneyRef),
-      amount: text(amount),
-      owedAccount: account(side === "sales" ? "receivable" : "payable"),
-      currency: usd,
+      ...about,
+      amount: paid === null ? "" : text(paid),
+      worth: worth === null ? null : text(worth),
+      owedAccount: owedAccount(side, owed),
+      currency: owed,
+      owedAccounts: currencies.map((one) => ({
+        account: owedAccount(side, one),
+        items: openIn(one).length,
+      })),
       items: draftItems,
-      onAccount: text(amount + discounts - shared),
-      number: editing?.number ?? "",
-      description: editing?.description ?? "",
-      writeOff: "",
-      rate: null,
-      discountAccount: null,
-      writeOffAccount: null,
-      problem: null,
+      onAccount: worth === null ? "" : text(worth + discounts + writeOff - shared),
+      writeOff: writeOff === 0 ? "" : text(writeOff),
+      rate,
+      problem,
     };
   };
 
   /** Records a payment, or changes one, with what it settles, as the engine checks it. */
   const record = (command: RecordPayment, editing?: Payment): Payment => {
     const contact = contactOf(command.contact);
-    const amount = cents(command.amount);
-    if (amount === null || amount <= 0) {
+    const misfit = misfitOf(contact, command.kind);
+    if (misfit) {
+      throw misfit;
+    }
+    const moved = cents(command.amount);
+    if (moved === null || moved <= 0) {
       throw failure("payment.amount", { why: "positive" });
     }
     if (command.account.trim() === "") {
@@ -1170,8 +1466,16 @@ export function fakeInvoices(
     if (writeOff === null || writeOff < 0) {
       throw failure("payment.amount", { why: "write_off" });
     }
+    // One recorded stays where it is.
+    if (writeOff > 0 && !options.writesOff && writeOff !== editing?.writeOff) {
+      throw failure("payment.account", { why: "write_off" });
+    }
     const side = paymentSide(command.kind);
     const toward = settlesOwed(command.kind) ? 1 : -1;
+    const owed = currencyOf(side, command.owedAccount) ?? editing?.currency ?? usd;
+    const money = moneyRef(command.account).commodity;
+    const rate = rateOf(money, owed, command.date, command.rate, editing);
+    const amount = at(rate, moved);
     const transaction = editing?.transaction ?? id("txn-pay");
     const all = items();
     let shared = 0;
@@ -1179,7 +1483,8 @@ export function fakeInvoices(
     const kept: Allocation[] = [];
     for (const share of command.shares) {
       const item = all.find((one) => one.transaction === share.item);
-      if (!item || item.contact !== contact.id || item.side !== side) {
+      const fits = item?.contact === contact.id && item.side === side;
+      if (!item || !fits || (item.currency ?? usd).id !== owed.id) {
         throw failure("payment.item");
       }
       const value = cents(share.amount);
@@ -1188,7 +1493,8 @@ export function fakeInvoices(
       }
       const open = toward * openOfItem(item, editing?.transaction);
       if (value > open) {
-        throw failure("payment.exceeds", { number: item.number, open: text(open) });
+        const { kind, number, date } = item;
+        throw failure("payment.exceeds", { kind, number, date, open: text(open) });
       }
       const discount = share.discount === "" ? 0 : (cents(share.discount) ?? 0);
       shared += value;
@@ -1214,9 +1520,13 @@ export function fakeInvoices(
       date: command.date,
       account: command.account,
       amount,
+      moved,
+      rate: rate !== null && (command.rate || rate === editing?.rate) ? rate : undefined,
       beyond: discounts + writeOff,
+      writeOff,
       number: command.number,
       description: command.description,
+      currency: owed.id === usd.id ? undefined : owed,
     };
     payments = editing
       ? payments.map((one) => (one === editing ? payment : one))
@@ -1243,11 +1553,13 @@ export function fakeInvoices(
       })
       .sort((a, b) => b.date.localeCompare(a.date));
     const month = TODAY.slice(0, 7);
+    // Of every payment however the list is narrowed, with amounts in the book's currency alone.
     const thisMonth = (kind: PaymentKind) =>
       payments
-        .filter((one) => one.kind === kind && one.date.startsWith(month))
+        .filter((one) => one.kind === kind && one.date.startsWith(month) && !one.currency)
         .reduce((sum, one) => sum + one.amount + one.beyond, 0);
-    const waiting = payments.map(paymentSummary).filter((one) => one.unallocated !== "0.00");
+    const everyWaiting = payments.map(paymentSummary).filter((one) => one.unallocated !== "0.00");
+    const waiting = everyWaiting.filter((one) => one.currency.id === usd.id);
     return {
       currency: usd,
       tiles: {
@@ -1255,6 +1567,7 @@ export function fakeInvoices(
         paidThisMonth: text(thisMonth("paid")),
         unallocatedCount: waiting.length,
         unallocated: text(waiting.reduce((sum, one) => sum + (cents(one.unallocated) ?? 0), 0)),
+        unallocatedOtherCurrencies: everyWaiting.length - waiting.length,
       },
       payments: listed,
     };
@@ -1266,7 +1579,9 @@ export function fakeInvoices(
     let youOwe = 0;
     let late = 0;
     let lateCount = 0;
+    let lateOthers = 0;
     let credit = 0;
+    let creditOthers = 0;
     const open: OpenItemView[] = [];
     for (const item of items()) {
       const left = item.contact === contactId ? openOfItem(item) : 0;
@@ -1275,6 +1590,12 @@ export function fakeInvoices(
       }
       const view = itemView(item);
       open.push(view);
+      // Amounts are in the contact's own currency, here the book's: the rest are only counted.
+      if (item.currency) {
+        lateOthers += view.overdue ? 1 : 0;
+        creditOthers += left < 0 ? 1 : 0;
+        continue;
+      }
       if (item.side === "sales") {
         owesYou += left;
       } else {
@@ -1294,6 +1615,8 @@ export function fakeInvoices(
           (one) =>
             one.contact === contactId &&
             one.state !== "draft" &&
+            posts(one.kind) &&
+            !one.currency &&
             sideOf(one.kind) === side &&
             one.date.startsWith(TODAY.slice(0, 4)),
         )
@@ -1306,7 +1629,9 @@ export function fakeInvoices(
         youOwe: text(youOwe),
         overdue: text(late),
         overdueCount: lateCount,
+        overdueOtherCurrencies: lateOthers,
         credit: text(credit),
+        creditOtherCurrencies: creditOthers,
         salesThisYear: text(year("sales")),
         purchasesThisYear: text(year("purchases")),
       },
@@ -1370,6 +1695,8 @@ export function fakeInvoices(
           dueSoon += due !== null && due >= TODAY && due <= WEEK_ON ? left : 0;
         }
       }
+      const draftsOf = (side: InvoiceSide) =>
+        documents.filter((one) => one.state === "draft" && sideOf(one.kind) === side).length;
       return {
         figures: {
           owedToYou: text(owedToYou),
@@ -1380,7 +1707,8 @@ export function fakeInvoices(
         },
         overdueInvoices,
         billsDue,
-        drafts: documents.filter((one) => one.state === "draft").length,
+        salesDrafts: draftsOf("sales"),
+        purchaseDrafts: draftsOf("purchases"),
         unallocatedPayments: payments.filter((one) => openOfItem(paymentItem(one)) !== 0).length,
       };
     },
@@ -1853,10 +2181,11 @@ export function fakeInvoices(
                   .filter((one) => one.date.startsWith(TODAY.slice(0, 7)))
                   .reduce((all, one) => all + totalOf(one), 0),
               ),
+              // Of the whole side however its list is narrowed, or of quotes where they are listed.
               drafts: documents.filter(
                 (one) =>
                   sideOf(one.kind) === query.side &&
-                  (!query.kind || one.kind === query.kind) &&
+                  (query.kind !== "quote" || one.kind === "quote") &&
                   one.state === "draft",
               ).length,
               dueSoon: sum(
@@ -1959,11 +2288,18 @@ export function fakeInvoices(
             .toLowerCase()
             .split(/\s+/)
             .filter((word) => word !== "");
+          const theirs = jobs.filter((job) => !query.contact || job.contact === query.contact);
           return {
             type: "jobs",
             currency: usd,
-            jobs: jobs
-              .filter((job) => !query.contact || job.contact === query.contact)
+            // Of every job, however the list is narrowed.
+            tiles: {
+              open: theirs.filter((job) => job.open).length,
+              closed: theirs.filter((job) => !job.open).length,
+              costsWaiting: costsFor(query.contact).length,
+              costsWithoutJob: costsFor(query.contact).filter((cost) => !cost.job).length,
+            },
+            jobs: theirs
               .filter((job) => query.closed || job.open)
               .filter((job) => {
                 const haystack =
@@ -1978,9 +2314,9 @@ export function fakeInvoices(
         case "costsToCharge":
           return {
             type: "costsToCharge",
-            costs: costsFor(query.contact).filter(
-              (cost) => !query.job || cost.job?.id === query.job,
-            ),
+            costs: costsFor(query.contact)
+              .filter((cost) => !query.job || cost.job?.id === query.job)
+              .filter((cost) => !query.currency || cost.currency.code === query.currency),
           };
         default:
           return null;

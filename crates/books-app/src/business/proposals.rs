@@ -15,7 +15,7 @@ use books_store::{PartyRow, Queries, StatementLineRow};
 use super::open_items::OpenBook;
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
-use crate::api::{InvoiceSide, PaymentKind};
+use crate::api::{InvoiceSide, OpenItemKind, PaymentKind};
 use crate::error::AppError;
 use crate::learn;
 
@@ -53,7 +53,9 @@ pub(crate) struct ProposedPayment {
 pub(crate) struct ProposedShare {
     pub(crate) txn: TransactionId,
     pub(crate) invoice: Option<InvoiceId>,
+    pub(crate) kind: OpenItemKind,
     pub(crate) number: String,
+    pub(crate) date: Date,
     /// How much of it is settled, as a positive figure.
     pub(crate) amount: i64,
     /// Of that, the early-payment discount taken.
@@ -74,6 +76,7 @@ struct Candidate {
     /// The discount for paying it early, as a positive figure, and its last day.
     early: Option<(i64, Date)>,
     invoice: Option<InvoiceId>,
+    kind: OpenItemKind,
     number: String,
 }
 
@@ -204,6 +207,7 @@ impl PaymentFinder {
                 due: book.due_of(part).unwrap_or(part.date),
                 early,
                 invoice: posted.map(|(posted, _)| posted.invoice),
+                kind: book.kind_of(part),
                 number: book.number_of(part),
             });
         }
@@ -464,7 +468,9 @@ impl PaymentFinder {
             shares.push(ProposedShare {
                 txn: item.key.0,
                 invoice: item.invoice,
+                kind: item.kind,
                 number: item.number.clone(),
+                date: item.date,
                 amount,
                 discount: taken,
             });

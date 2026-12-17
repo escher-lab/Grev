@@ -4,15 +4,16 @@
 //! The book is invented: `books-import/tests/fixtures/business.gnucash`, whose figures are
 //! GnuCash's own, as `tools/gnucash-crosscheck/make_business_fixture.py` works them out.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use books_app::api::{
-    BusinessView, Command, CommandResult, ContactsQuery, CostsQuery, ImportReport,
+    BusinessView, Command, CommandResult, ContactRef, ContactsQuery, CostsQuery, ImportReport,
     InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef,
     InvoiceSide, InvoiceState, InvoiceTiles, InvoicesQuery, JobsQuery, OpenItemsQuery,
-    OverviewQuery, SeriesKind, TaxCodesQuery, TemplateKind,
+    OverviewQuery, PaymentsQuery, SeriesKind, TaxCodesQuery, TemplateKind,
 };
 use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
 use books_domain::ErrorCode;
@@ -83,6 +84,13 @@ fn saved(result: Result<CommandResult, AppError>) -> String {
     match result.unwrap() {
         CommandResult::InvoiceSaved(saved) => saved.id,
         other => panic!("expected a draft, got {other:?}"),
+    }
+}
+
+fn recorded(result: Result<CommandResult, AppError>) -> String {
+    match result.unwrap() {
+        CommandResult::PaymentRecorded(made) => made.id,
+        other => panic!("expected a payment, got {other:?}"),
     }
 }
 
@@ -318,9 +326,15 @@ fn drafts_and_expired_quotes_are_counted_in_every_currency() {
     let sales = tiles(&app, InvoiceSide::Sales, None);
     let purchases = tiles(&app, InvoiceSide::Purchases, None);
     assert_eq!((sales.drafts, purchases.drafts), (3, 1));
-    // The Overview counts the drafts of both.
+    // The Overview says the same of each, so that a link to either leads to as many.
     let overview = app.overview_view(&OverviewQuery { today: None }).unwrap();
-    assert_eq!(overview.attention.drafts, 4);
+    assert_eq!(
+        (
+            overview.attention.sales_drafts,
+            overview.attention.purchase_drafts
+        ),
+        (3, 1)
+    );
     let quotes = tiles(&app, InvoiceSide::Sales, Some(InvoiceKind::Quote));
     assert_eq!((quotes.drafts, quotes.expired_count), (1, 1));
     // An expired quote waits for nothing.
@@ -385,6 +399,376 @@ fn quotes_in_other_currencies_are_counted_beside_the_amounts_that_leave_them_out
     assert_eq!(stand(&app), [one_abroad(), nothing()]);
     send(&mut app, json!({"type": "declineQuote", "id": declined})).unwrap();
     assert_eq!(stand(&app), [nothing(), nothing()]);
+}
+
+#[test]
+fn payments_in_other_currencies_are_counted_beside_the_amount_that_leaves_them_out() {
+    let (_dir, mut app, _) = imported();
+    // What waits to be set against anything, on how many payments, and how many it leaves out.
+    let waiting = |app: &App| {
+        let every = PaymentsQuery {
+            side: None,
+            contact: None,
+            search: String::new(),
+        };
+        let tiles = app.payments_view(&every).unwrap().tiles;
+        (
+            tiles.unallocated,
+            tiles.unallocated_count,
+            tiles.unallocated_other_currencies,
+        )
+    };
+    let overview = |app: &App| {
+        app.overview_view(&OverviewQuery { today: None })
+            .unwrap()
+            .attention
+            .unallocated_payments
+    };
+    let in_dollars = |others: u32| ("274.06".to_owned(), 2, others);
+    assert_eq!((waiting(&app), overview(&app)), (in_dollars(0), 2));
+
+    // 110 dollars, which are 100 euros to the customer abroad, for nothing yet.
+    let paid = recorded(send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "110",
+            "rate": "0.9091",
+        }),
+    ));
+    // The Overview counts payments in any currency.
+    assert_eq!((waiting(&app), overview(&app)), (in_dollars(1), 3));
+
+    // Set against what they owe, it waits no more.
+    let invoice = page(&app, "INV-00012");
+    send(
+        &mut app,
+        json!({
+            "type": "allocate", "from": paid,
+            "to": [{"item": invoice.transaction, "amount": "100"}],
+        }),
+    )
+    .unwrap();
+    assert_eq!((waiting(&app), overview(&app)), (in_dollars(0), 2));
+}
+
+#[test]
+fn a_contact_s_page_counts_what_is_late_or_waiting_in_other_currencies_beside_its_own() {
+    let (_dir, mut app, _) = imported();
+    // What is past due and on how many items, and their credit, each with how many it leaves out.
+    let figures = |app: &App, contact: &str| {
+        let tiles = app
+            .contact_page_view(&ContactRef { id: contact.into() })
+            .unwrap()
+            .tiles;
+        (
+            (
+                tiles.overdue,
+                tiles.overdue_count,
+                tiles.overdue_other_currencies,
+            ),
+            (tiles.credit, tiles.credit_other_currencies),
+        )
+    };
+    // This customer pays in euros, so the page's figures are in euros.
+    let stand =
+        |late: u32, waiting: u32| (("500.00".to_owned(), 1, late), ("0.00".to_owned(), waiting));
+    assert_eq!(figures(&app, ABROAD), stand(0, 0));
+
+    // An invoice in dollars, past due as well.
+    let dollars = draft(
+        &mut app,
+        "invoice",
+        ABROAD,
+        ("310.00", "USD"),
+        Some("2026-12-31"),
+    );
+    send(&mut app, json!({"type": "issueInvoice", "id": dollars})).unwrap();
+    assert_eq!(figures(&app, ABROAD), stand(1, 0));
+
+    // And dollars on account, with nothing to settle yet.
+    send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "50",
+            "owedAccount": "Assets:Accounts Receivable",
+        }),
+    )
+    .unwrap();
+    assert_eq!(figures(&app, ABROAD), stand(1, 1));
+
+    // One whose items are all in the page's currency has nothing left out.
+    assert_eq!(
+        figures(&app, BAKERY),
+        (("174.14".to_owned(), 1, 0), ("12.68".to_owned(), 0))
+    );
+}
+
+/// What the drawer offers for money from the customer abroad, into the dollar account.
+#[derive(Debug, PartialEq)]
+struct Offer {
+    /// The currency of what it would settle, and the money that takes.
+    currency: String,
+    amount: String,
+    /// Each item by its number, with the share proposed for it.
+    items: Vec<(String, String)>,
+    /// How many items are open in each currency it could settle.
+    open: Vec<(String, u32)>,
+}
+
+impl Offer {
+    fn new(
+        (currency, amount): (&str, &str),
+        items: &[(&str, &str)],
+        (euros, dollars): (u32, Option<u32>),
+    ) -> Offer {
+        let mut open = vec![("EUR".to_owned(), euros)];
+        open.extend(dollars.map(|count| ("USD".to_owned(), count)));
+        Offer {
+            currency: currency.into(),
+            amount: amount.into(),
+            items: items
+                .iter()
+                .map(|(number, share)| ((*number).to_owned(), (*share).to_owned()))
+                .collect(),
+            open,
+        }
+    }
+}
+
+fn offer(app: &App, more: Value) -> Offer {
+    let mut query = json!({
+        "contact": ABROAD, "kind": "received", "date": "2027-01-12",
+        "account": "Assets:Checking",
+    });
+    let Value::Object(more) = more else {
+        panic!("expected an object, got {more}");
+    };
+    query.as_object_mut().unwrap().extend(more);
+    let view = app
+        .payment_draft(&serde_json::from_value(query).unwrap())
+        .unwrap();
+    assert!(view.problem.is_none(), "{:?}", view.problem);
+    Offer {
+        currency: view.currency.unwrap().code,
+        amount: view.amount,
+        items: view
+            .items
+            .into_iter()
+            .map(|item| (item.item.number, item.share))
+            .collect(),
+        open: view
+            .owed_accounts
+            .into_iter()
+            .map(|owed| (owed.account.commodity.code, owed.items))
+            .collect(),
+    }
+}
+
+/// The book with an invoice in dollars, for 310.00, to the customer who pays in euros, where a
+/// euro is worth 1.10 dollars.
+fn owed_in_two_currencies() -> (tempfile::TempDir, App, InvoicePage) {
+    let (dir, mut app, _) = imported();
+    send(
+        &mut app,
+        json!({
+            "type": "setPrice", "commodity": "EUR", "currency": "USD", "date": "2027-01-01",
+            "price": "1.10",
+        }),
+    )
+    .unwrap();
+    let id = draft(&mut app, "invoice", ABROAD, ("310.00", "USD"), None);
+    send(&mut app, json!({"type": "issueInvoice", "id": id})).unwrap();
+    let invoice = page(&app, &id);
+    (dir, app, invoice)
+}
+
+const DOLLARS: &str = "Assets:Accounts Receivable";
+
+#[test]
+fn a_payment_is_offered_what_is_open_in_each_currency() {
+    let (_dir, mut app, dollars) = owed_in_two_currencies();
+    let number = dollars.number.as_str();
+    let euros = page(&app, "INV-00012");
+
+    // It starts with the customer's own currency, and says what is open in the other.
+    let in_euros = Offer::new(("EUR", "550.00"), &[("INV-00012", "500.00")], (1, Some(1)));
+    let in_dollars = Offer::new(("USD", "310.00"), &[(number, "310.00")], (1, Some(1)));
+    assert_eq!(offer(&app, json!({})), in_euros);
+    assert_eq!(offer(&app, json!({"owedAccount": DOLLARS})), in_dollars);
+    // An item asked for brings its own currency with it, unless another is chosen.
+    assert_eq!(
+        offer(&app, json!({"items": [dollars.transaction]})),
+        in_dollars
+    );
+    assert_eq!(
+        offer(
+            &app,
+            json!({"items": [euros.transaction], "owedAccount": DOLLARS})
+        ),
+        in_dollars
+    );
+    // An item of somebody else's says nothing of this customer's.
+    let another = page(&app, "invoice 000001");
+    assert_ne!(another.contact.name, ABROAD);
+    assert_eq!(
+        offer(&app, json!({"items": [another.transaction]})),
+        in_euros
+    );
+    // The money goes as far as it can.
+    assert_eq!(
+        offer(&app, json!({"amount": "100", "owedAccount": DOLLARS})),
+        Offer::new(("USD", "100.00"), &[(number, "100.00")], (1, Some(1)))
+    );
+
+    // With nothing left open in euros, it starts with what is open in dollars.
+    recorded(send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "550",
+            "shares": [{"item": euros.transaction, "amount": "500"}],
+        }),
+    ));
+    assert_eq!(
+        offer(&app, json!({})),
+        Offer::new(("USD", "310.00"), &[(number, "310.00")], (0, Some(1)))
+    );
+
+    // And with nothing open at all, with the customer's own again.
+    recorded(send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "310",
+            "shares": [{"item": dollars.transaction, "amount": "310"}],
+        }),
+    ));
+    assert_eq!(
+        offer(&app, json!({})),
+        Offer::new(("EUR", "0.00"), &[], (0, None))
+    );
+}
+
+#[test]
+fn a_payment_changed_can_settle_what_is_open_in_another_currency() {
+    let (_dir, mut app, dollars) = owed_in_two_currencies();
+    let number = dollars.number.as_str();
+    let euros = page(&app, "INV-00012");
+    let paid = recorded(send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "550",
+            "shares": [{"item": euros.transaction, "amount": "500"}],
+        }),
+    ));
+
+    // It opens as it was recorded, and its money can go to the invoice in dollars instead.
+    assert_eq!(
+        offer(&app, json!({"transaction": paid})),
+        Offer::new(("EUR", "550.00"), &[("INV-00012", "500.00")], (1, Some(1)))
+    );
+    assert_eq!(
+        offer(&app, json!({"transaction": paid, "owedAccount": DOLLARS})),
+        Offer::new(("USD", "550.00"), &[(number, "310.00")], (1, Some(1)))
+    );
+    send(
+        &mut app,
+        json!({
+            "type": "editPayment", "transaction": paid,
+            "payment": {
+                "contact": ABROAD, "kind": "received", "date": "2027-01-12",
+                "account": "Assets:Checking", "amount": "550", "owedAccount": DOLLARS,
+                "shares": [{"item": dollars.transaction, "amount": "310"}],
+            },
+        }),
+    )
+    .unwrap();
+    assert_eq!(page(&app, "INV-00012").open, "500.00");
+    assert_eq!(page(&app, number).open, "0.00");
+
+    // What is left of it can be paid back, in dollars.
+    assert_eq!(
+        offer(&app, json!({"kind": "refund_to_them"})),
+        Offer::new(("USD", "240.00"), &[("", "240.00")], (0, Some(1)))
+    );
+    healthy(&app);
+}
+
+#[test]
+fn every_payment_opens_and_saves_as_it_was() {
+    let (_dir, mut app, _) = imported();
+    let everything = PaymentsQuery {
+        side: None,
+        contact: None,
+        search: String::new(),
+    };
+    // What each settles is written anew as it is saved, so under another id.
+    let listed = |app: &App| {
+        let mut payments = app.payments_view(&everything).unwrap().payments;
+        for settled in payments.iter_mut().flat_map(|payment| &mut payment.settled) {
+            settled.allocation.clear();
+        }
+        payments
+    };
+    let payments = listed(&app);
+    assert!(payments.len() > 5, "{}", payments.len());
+    for payment in &payments {
+        let paid = payment.transaction.as_str();
+        let query = json!({
+            "contact": payment.contact, "kind": payment.kind, "transaction": paid,
+        });
+        let opened = app
+            .payment_draft(&serde_json::from_value(query).unwrap())
+            .unwrap();
+        assert!(opened.problem.is_none(), "{:?}", opened.problem);
+        let shares: Vec<Value> = opened
+            .items
+            .iter()
+            .filter(|item| !item.share.is_empty())
+            .map(|item| {
+                let discount = if item.take_discount {
+                    item.discount.as_str()
+                } else {
+                    ""
+                };
+                json!({
+                    "item": item.item.transaction, "amount": item.share, "discount": discount,
+                })
+            })
+            .collect();
+        // GnuCash puts what is owed in a split for each item, and here it is in one.
+        let cents = |text: &str| text.replace('.', "").parse::<i64>().unwrap();
+        let held = |app: &App| {
+            let mut accounts: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+            for split in app.transaction_view(paid).unwrap().splits {
+                let account = accounts.entry(split.account_path).or_default();
+                account.0 += cents(&split.quantity);
+                account.1 += cents(&split.value);
+            }
+            accounts
+        };
+        let before = held(&app);
+        send(
+            &mut app,
+            json!({
+                "type": "editPayment", "transaction": paid,
+                "payment": {
+                    "contact": payment.contact, "kind": opened.kind, "date": opened.date,
+                    "account": opened.account.unwrap().id, "amount": opened.amount,
+                    "owedAccount": opened.owed_account.unwrap().id, "shares": shares,
+                    "writeOff": opened.write_off, "number": opened.number,
+                    "description": opened.description,
+                },
+            }),
+        )
+        .unwrap();
+        assert_eq!(held(&app), before, "{}", payment.description);
+    }
+    assert_eq!(listed(&app), payments);
+    healthy(&app);
 }
 
 #[test]

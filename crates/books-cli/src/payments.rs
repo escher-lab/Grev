@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use books_app::api::{
-    AgeBasis, AgeingQuery, AgeingRow, AgeingView, Allocate, Command, InvoiceSide, OpenItemKind,
-    OpenItemView, OpenItemsQuery, OpenItemsView, PaymentDraftQuery, PaymentKind, PaymentShare,
-    RecordPayment, Unallocate,
+    AccountRef, AgeBasis, AgeingQuery, AgeingRow, AgeingView, Allocate, Command, InvoiceSide,
+    OpenItemKind, OpenItemView, OpenItemsQuery, OpenItemsView, PaymentDraftQuery, PaymentKind,
+    PaymentOwed, PaymentShare, RecordPayment, Unallocate,
 };
 use books_domain::{Amount, Scale};
 
@@ -98,6 +98,20 @@ fn one_named<'a>(
     }
 }
 
+/// What tells an account from the others a payment could go through: its currency, or its path
+/// where another is in the same one.
+fn told_apart(account: &AccountRef, among: &[PaymentOwed]) -> String {
+    let alike = among
+        .iter()
+        .filter(|owed| owed.account.commodity.id == account.commodity.id)
+        .count();
+    if alike > 1 {
+        account.path.clone()
+    } else {
+        account.commodity.code.clone()
+    }
+}
+
 /// Records a payment or refund, settling what it is for: the items asked for, or as the app
 /// proposes, or nothing.
 pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<(), Failure> {
@@ -123,17 +137,20 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
         .map(|text| wanted_of(text))
         .collect::<Result<Vec<_>, _>>()?;
     let mut app = open(dir)?;
-    let query = |items: Vec<String>| PaymentDraftQuery {
+    let query = |through: Option<&AccountRef>, items: Vec<String>| PaymentDraftQuery {
         contact: contact.to_owned(),
         kind,
         date: given.date.map(str::to_owned),
         amount: Some(given.amount.to_owned()),
         account: given.account.map(str::to_owned),
+        owed_account: through.map(|account| account.id.clone()),
         transaction: None,
         line: None,
         items,
+        rate: given.rate.map(str::to_owned),
+        write_off: given.write_off.map(str::to_owned),
     };
-    let draft = app.payment_draft(&query(Vec::new()))?;
+    let draft = app.payment_draft(&query(None, Vec::new()))?;
     // The day given, or today.
     let date = draft.date.clone();
     let account = given
@@ -142,27 +159,49 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
         .or_else(|| draft.account.as_ref().map(|account| account.path.clone()))
         .ok_or_else(|| usage("say which account the money went through: --account"))?;
 
-    // What it settles: nothing; what was asked for, the app's shares where no amount was
-    // given; or everything the app proposes.
-    let mut shares: Vec<(String, PaymentShare)> = Vec::new();
-    if draft.problem.is_none() && !given.on_account {
+    // What was asked for may be open in any account the payment could go through. Where there
+    // is none, recording it says what is wrong.
+    let mut open_with: Vec<OpenItemView> = Vec::new();
+    if !wanted.is_empty() {
+        for owed in &draft.owed_accounts {
+            let there = app.payment_draft(&query(Some(&owed.account), Vec::new()))?;
+            open_with.extend(there.items.into_iter().map(|item| item.item));
+        }
+    }
+    let mut asked: Vec<&OpenItemView> = Vec::new();
+    if !draft.owed_accounts.is_empty() {
         let whose = format!(" with {}", draft.contact.name);
-        let asked = wanted
-            .iter()
-            .map(|want| {
-                one_named(
-                    draft.items.iter().map(|item| &item.item),
-                    &want.reference,
-                    &whose,
-                )
-                .map(|item| item.transaction.clone())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let proposed = if asked.is_empty() {
-            draft
-        } else {
-            app.payment_draft(&query(asked.clone()))?
-        };
+        for want in &wanted {
+            let item = one_named(&open_with, &want.reference, &whose)?;
+            if let Some(first) = asked.first()
+                && first.account.id != item.account.id
+            {
+                return Err(usage(format!(
+                    "one payment cannot settle both `{}`, in {}, and `{}`, in {}: record a \
+                     payment for each",
+                    wanted[0].reference,
+                    told_apart(&first.account, &draft.owed_accounts),
+                    want.reference,
+                    told_apart(&item.account, &draft.owed_accounts),
+                )));
+            }
+            asked.push(item);
+        }
+    }
+    let proposed = match asked.first() {
+        Some(first) => {
+            let items = asked.iter().map(|item| item.transaction.clone()).collect();
+            app.payment_draft(&query(Some(&first.account), items))?
+        }
+        None => draft,
+    };
+
+    // What it settles: nothing; what was asked for, the app's shares where no amount was
+    // given; or everything the app proposes. Each is in the currency it is owed in, with what
+    // the item goes by.
+    let called = |item: &OpenItemView| item.kind.named(&item.number, &item.date);
+    let mut shares: Vec<(String, PaymentShare)> = Vec::new();
+    if proposed.problem.is_none() && !given.on_account {
         let share_of = |txn: &str| {
             proposed
                 .items
@@ -172,7 +211,7 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
         if asked.is_empty() {
             for item in proposed.items.iter().filter(|item| !item.share.is_empty()) {
                 shares.push((
-                    item.item.number.clone(),
+                    called(&item.item),
                     PaymentShare {
                         item: item.item.transaction.clone(),
                         amount: item.share.clone(),
@@ -185,7 +224,10 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
                 ));
             }
         }
-        for (want, txn) in wanted.iter().zip(&asked) {
+        for (want, txn) in wanted
+            .iter()
+            .zip(asked.iter().map(|item| &item.transaction))
+        {
             let Some(item) = share_of(txn) else {
                 continue;
             };
@@ -222,17 +264,19 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
                     },
                 },
             };
-            shares.push((item.item.number.clone(), share));
+            shares.push((called(&item.item), share));
         }
     }
 
+    // Money on account goes to the account in the contact's own currency.
+    let through = proposed.owed_account.as_ref().filter(|_| !given.on_account);
     let outcome = app.dispatch(Command::RecordPayment(Box::new(RecordPayment {
         contact: contact.to_owned(),
         kind,
         date,
         account: account.clone(),
         amount: given.amount.to_owned(),
-        owed_account: None,
+        owed_account: through.map(|account| account.id.clone()),
         shares: shares.iter().map(|(_, share)| share.clone()).collect(),
         write_off: given.write_off.unwrap_or_default().to_owned(),
         rate: given.rate.map(str::to_owned),
@@ -246,12 +290,34 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
         if shares.is_empty() {
             text.push_str("It settles nothing yet: all of it waits on account.\n");
         }
-        for (number, share) in &shares {
-            let _ = write!(text, "  Settles {number}: {}", share.amount);
+        let code = proposed
+            .currency
+            .as_ref()
+            .map_or("", |currency| currency.code.as_str());
+        for (item, share) in &shares {
+            let _ = write!(text, "  Settles {item}: {} {code}", share.amount);
             if !share.discount.is_empty() {
-                let _ = write!(text, ", a discount of {} taken", share.discount);
+                let _ = write!(text, ", a discount of {} {code} taken", share.discount);
             }
             text.push('\n');
+        }
+        // What the app could not weigh up: it proposes for one account at a time.
+        let beside: Vec<String> = proposed
+            .owed_accounts
+            .iter()
+            .filter(|owed| owed.items > 0 && Some(&owed.account) != through)
+            .map(|owed| {
+                let items = if owed.items == 1 { "item" } else { "items" };
+                let place = told_apart(&owed.account, &proposed.owed_accounts);
+                format!("{} {items} in {place}", owed.items)
+            })
+            .collect();
+        if through.is_some() && wanted.is_empty() && !beside.is_empty() {
+            let _ = writeln!(
+                text,
+                "Also open with them: {}. Say with --for what a payment is for.",
+                beside.join(", ")
+            );
         }
         text
     });

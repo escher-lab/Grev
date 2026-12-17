@@ -8,8 +8,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 
-async function openOverview() {
-  const fake = fakeEngine();
+async function openOverview(fake = fakeEngine()) {
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
@@ -148,9 +147,39 @@ describe("the Overview", () => {
     ).toHaveAttribute("href", "/#/business/purchases");
     // Every payment is set against something, so none is said to wait.
     expect(attention.queryByRole("link", { name: /not yet set against anything/ })).toBeNull();
-    await user.click(attention.getByRole("link", { name: "1 business document waits as a draft" }));
+    // No bill waits as a draft, so none is said to.
+    expect(attention.queryByRole("link", { name: /purchase document/ })).toBeNull();
+    await user.click(attention.getByRole("link", { name: "1 sales document waits as a draft" }));
     expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
     expect(await screen.findByRole("link", { name: "Invoice, not yet numbered" })).toBeVisible();
+  });
+
+  it("counts the drafts of each side, each leading to the list that holds as many", async () => {
+    const fake = fakeEngine();
+    // Two bills still to enter, beside the invoice still to issue.
+    for (const theirNumber of ["NP-4519", "NP-4520"]) {
+      await fake.engine.dispatch({
+        type: "saveInvoice",
+        kind: "bill",
+        contact: "contact-mill",
+        theirNumber,
+        orderRef: "",
+        buyerRef: "",
+        notes: "",
+        memo: "",
+        job: "",
+        lines: [],
+        costs: [],
+      });
+    }
+    const { user } = await openOverview(fake);
+    const attention = within(screen.getByRole("region", { name: "Needs attention" }));
+    expect(
+      attention.getByRole("link", { name: "1 sales document waits as a draft" }),
+    ).toHaveAttribute("href", "/#/business?state=draft");
+    await user.click(attention.getByRole("link", { name: "2 purchase documents wait as drafts" }));
+    expect(await screen.findAllByRole("link", { name: "Bill, not yet numbered" })).toHaveLength(2);
+    expect(screen.queryByRole("link", { name: "Invoice, not yet numbered" })).toBeNull();
   });
 
   it("says nothing of a business where the book keeps none", async () => {

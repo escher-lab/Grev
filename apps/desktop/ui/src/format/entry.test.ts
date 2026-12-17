@@ -7,6 +7,7 @@ import {
   formatDate,
   parseDate,
   toMinor,
+  tooLarge,
 } from "./entry";
 
 describe("figures", () => {
@@ -51,6 +52,18 @@ describe("figures", () => {
     expect(canonical(5420n, 2)).toBe("54.20");
     expect(canonical(-5n, 2)).toBe("-0.05");
     expect(canonical(1200n, 0)).toBe("1200");
+  });
+});
+
+describe("figures too large to keep", () => {
+  it("are those past the last the engine can, at the places of their currency", () => {
+    expect(tooLarge("92233720368547758.07", 2)).toBe(false);
+    expect(tooLarge("92233720368547758.08", 2)).toBe(true);
+    expect(tooLarge("-92233720368547758.07", 2)).toBe(false);
+    expect(tooLarge("-92233720368547758.08", 2)).toBe(true);
+    expect(tooLarge("92233720368547759", 2)).toBe(true);
+    expect(tooLarge("92233720368547759", 0)).toBe(false);
+    expect(tooLarge("", 2)).toBe(false);
   });
 });
 

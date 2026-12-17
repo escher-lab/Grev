@@ -598,9 +598,25 @@ export function fakeEngine(
     fromGnucash?: boolean;
     /** Whether the bakery also owes an invoice in euros, past due. */
     lateInEuros?: boolean;
+    /** Whether a line in the euro account is also the bakery paying its invoice in euros. */
+    lineInEuros?: boolean;
     /** Whether the bakery also has two quotes in euros: one waiting for an answer, and one
      * accepted and not yet invoiced. */
     quotesInEuros?: boolean;
+    /** Whether the bakery has also paid 120.00 in euros: 100.00 against its invoice in euros,
+     * where it has one, and the rest on account. */
+    paymentsInEuros?: boolean;
+    /** Whether a line in the euro account pays the bakery back the 20.00 left of that payment,
+     * where it has an invoice in euros. */
+    lineBackInEuros?: boolean;
+    /** Whether the bakery's job also has an invoice in euros, and a cost in euros waiting to be
+     * charged on, beside one for no job. */
+    jobsInEuros?: boolean;
+    /** Whether the business has said where differences are written off. */
+    writesOff?: boolean;
+    /** With payments, whether the bakery has also been paid 20.00 back, of which 1.50 was a
+     * charge. */
+    refundCharged?: boolean;
     /** Holds each business document's file until it settles, as a real engine takes a moment
      * to make one. */
     fileWait?: Promise<void>;
@@ -611,10 +627,20 @@ export function fakeEngine(
   let transactions = ledger();
   let posted = 0;
   let reconciliations: FakeReconciliation[] = [];
+  const owedInEuros: AccountRef = {
+    id: "acc-sales-eur",
+    path: "sales:EUR",
+    kind: "asset",
+    commodity: EUR,
+  };
   const inbox = fakeInbox(
     refOf,
     (statement) => reconciliations.some((reconciliation) => reconciliation.statement === statement),
-    { payment: options.payments === true },
+    {
+      payment: options.payments === true,
+      abroad: options.lineInEuros ? owedInEuros : undefined,
+      paidBack: options.lineBackInEuros ? owedInEuros : undefined,
+    },
   );
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
@@ -629,6 +655,10 @@ export function fakeEngine(
     fromGnucash: options.fromGnucash === true,
     lateIn: options.lateInEuros ? EUR : undefined,
     quotesIn: options.quotesInEuros ? EUR : undefined,
+    paymentsIn: options.paymentsInEuros ? EUR : undefined,
+    jobsIn: options.jobsInEuros ? EUR : undefined,
+    writesOff: options.writesOff,
+    refundCharged: options.refundCharged,
   });
   if (options.receivable) {
     transactions = [

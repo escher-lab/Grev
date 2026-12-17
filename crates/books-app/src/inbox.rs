@@ -1597,7 +1597,9 @@ fn proposal_view(index: &AccountIndex, proposal: &Proposed) -> Result<Proposal, 
                     .map(|share| PaymentProposalItem {
                         transaction: share.txn.to_string(),
                         invoice: share.invoice.map(|invoice| invoice.to_string()),
+                        kind: share.kind,
                         number: share.number.clone(),
+                        date: share.date.to_string(),
                         amount: Amount::from_minor(share.amount).to_decimal(scale),
                         discount: if share.discount > 0 {
                             Amount::from_minor(share.discount).to_decimal(scale)
