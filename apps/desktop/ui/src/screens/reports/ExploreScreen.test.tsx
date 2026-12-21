@@ -81,6 +81,29 @@ describe("the Explorer", () => {
     expect(asked.totals).toEqual(["2"]);
   });
 
+  it("groups by whom the money went to, each contact opening their rows", async () => {
+    const { user } = await openExplorer();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Rows" }),
+      "Customer, supplier or employee",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Columns" }), "One column");
+    expect(await rowOf("Harbor Lane Bakery \\(made up\\)")).toHaveTextContent("54.20");
+    expect(await rowOf("No contact")).toHaveTextContent("80.00");
+    expect(window.location.hash).toContain("rows=contact");
+
+    const bakery = screen.getByRole("link", {
+      name: "Transactions behind 54.20: Harbor Lane Bakery (made up), Total",
+    });
+    const address = decodeURIComponent((bakery.getAttribute("href") ?? "").replace(/\+/g, " "));
+    expect(address).toContain('contact:"Harbor Lane Bakery (made up)"');
+    // Those with no one have no register term, so their figure opens nothing.
+    expect(
+      screen.queryByRole("link", { name: /^Transactions behind 80\.00: No contact/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("saves an exploration by name, renames it and deletes it", async () => {
     const { user, dispatched } = await openExplorer();
 

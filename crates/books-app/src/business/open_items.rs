@@ -20,10 +20,10 @@ use super::invoices::{Tally, kind_of, money, state_of, summary_of};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
-    AgeBasis, AgeingGroup, AgeingQuery, AgeingRow, AgeingView, CommodityView, ContactPageView,
-    ContactRef, ContactTiles, InvoiceKind, InvoiceSide, InvoiceState, InvoiceSummary, OpenItemKind,
-    OpenItemView, OpenItemsQuery, OpenItemsView, OverviewBusiness, PaymentKind, PaymentSummary,
-    PaymentTiles, PaymentsQuery, PaymentsView, SettledView,
+    AgeBasis, AgeingGroup, AgeingQuery, AgeingRow, AgeingView, BusinessSort, CommodityView,
+    ContactPageView, ContactRef, ContactTiles, InvoiceKind, InvoiceSide, InvoiceState,
+    InvoiceSummary, OpenItemKind, OpenItemView, OpenItemsQuery, OpenItemsView, OverviewBusiness,
+    PaymentKind, PaymentSummary, PaymentTiles, PaymentsQuery, PaymentsView, SettledView,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -668,9 +668,10 @@ impl App {
                     .collect(),
                 credit: money(figures.credit, scale),
                 total: money(figures.total(), scale),
+                oldest: figures.oldest.map(|oldest| oldest.to_string()),
             };
             let mut total = Aged::default();
-            let mut rows: Vec<(bool, String, AgeingRow)> = Vec::new();
+            let mut rows: Vec<(bool, String, Aged, AgeingRow)> = Vec::new();
             for ((held, contact), figures) in &aged {
                 if *held != commodity {
                     continue;
@@ -682,13 +683,28 @@ impl App {
                 rows.push((
                     contact.is_none(),
                     name.to_lowercase(),
+                    *figures,
                     row(*contact, name, figures),
                 ));
             }
-            rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            // Items with no contact last, whatever the order; then by name, by the largest
+            // total, or by the longest waiting, each with the name after.
+            rows.sort_by(|a, b| {
+                let order = match query.sort {
+                    BusinessSort::Name => std::cmp::Ordering::Equal,
+                    BusinessSort::Total => b.2.total().cmp(&a.2.total()),
+                    BusinessSort::Oldest => match (a.2.oldest, b.2.oldest) {
+                        (Some(a), Some(b)) => a.cmp(&b),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    },
+                };
+                a.0.cmp(&b.0).then(order).then_with(|| a.1.cmp(&b.1))
+            });
             groups.push(AgeingGroup {
                 currency: CommodityView::from(&currency),
-                rows: rows.into_iter().map(|(_, _, row)| row).collect(),
+                rows: rows.into_iter().map(|(_, _, _, row)| row).collect(),
                 total: row(None, String::new(), &total),
             });
         }
@@ -708,6 +724,7 @@ impl App {
             side: query.side,
             on: on.to_string(),
             basis: query.basis,
+            sort: query.sort,
             groups,
         })
     }

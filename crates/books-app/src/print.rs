@@ -13,7 +13,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::api::{
-    FileFormat, InvoicePrint, PrintedReport, ReportFileQuery, ReportFileView, TemplateKind,
+    FileFormat, InvoicePrint, LetterPrint, PrintedReport, ReportFileQuery, ReportFileView,
+    TemplateKind,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -52,6 +53,14 @@ pub trait PrintReports: Send + Sync {
     ) -> Result<Vec<u8>, PrintFailure> {
         let _ = (print, template, logo, xml);
         Err(PrintFailure::new("documents cannot be set here"))
+    }
+
+    /// A letter to a contact set as a PDF: a statement of their account, or a reminder of what
+    /// is overdue. `logo` is the business's picture, which the letter names in its `logo`. A
+    /// printer that sets no letters refuses.
+    fn letter(&self, print: &LetterPrint, logo: Option<&Picture>) -> Result<Vec<u8>, PrintFailure> {
+        let _ = (print, logo);
+        Err(PrintFailure::new("letters cannot be set here"))
     }
 
     /// The template this printer sets a kind of document with, as Typst's text; none where it

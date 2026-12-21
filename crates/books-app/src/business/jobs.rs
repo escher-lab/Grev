@@ -39,10 +39,10 @@ pub(crate) fn job_label(job: &JobRow) -> String {
 
 /// A job's figures as they are added up, in the book's currency's smallest units.
 #[derive(Default)]
-struct Sums {
-    income: i128,
-    costs: i128,
-    other_currencies: HashSet<InvoiceId>,
+pub(super) struct Sums {
+    pub(super) income: i128,
+    pub(super) costs: i128,
+    pub(super) other_currencies: HashSet<InvoiceId>,
 }
 
 impl App {
@@ -395,7 +395,7 @@ impl App {
     /// Each job's figures, added up from the lines for it: invoices issued, and cancelled ones
     /// with the credit notes that cancelled them, less credit notes; bills and vouchers
     /// entered, less suppliers' credits. Drafts, quotes and templates count for nothing.
-    fn job_sums(
+    pub(super) fn job_sums(
         &self,
         lines: &[JobLineRow],
         base: books_domain::CommodityId,

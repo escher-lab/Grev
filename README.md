@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, payments, and a GnuCash book's business records are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, payments, a GnuCash book's business records, and its reports, statements and reminders are in.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -51,7 +51,12 @@ line by line. Jobs gather a customer's documents and costs, with what each earne
 cost, and a bill's cost can be charged on to the customer, at cost or with a markup. Quotes are
 issued, accepted or declined, and made into invoices, and an invoice can repeat, issued or left
 as a draft on each of its schedule's dates. A GnuCash book's contacts, documents and payments come
-across as well, each document with the figures GnuCash posted and as much still open.
+across as well, each document with the figures GnuCash posted and as much still open. The Reports
+screen gains nine business reports: receivables and payables by age, a contact's statement, sales
+by customer and purchases by supplier, sales tax by jurisdiction, tax by code, job profit and the
+journal of every document, each opening the documents behind its figures. A statement can be sent
+as a letter, and customers with something overdue are sent reminders, a first, a second and a
+final notice, each kept with the book. The Explorer groups by contact.
 
 ## How it is built
 
@@ -362,7 +367,8 @@ The Explorer adds up the book's entries (each account's part of each transaction
 register shows it) grouped down the page by one thing, or by one thing and then another, and
 across it by a third: an account itself or counted at the first, second or third level of the
 tree; the other account money came from or went to; the description; the year, quarter or
-month; whether it is cleared or reconciled; and whether a document is linked. It shows the
+month; whether it is cleared or reconciled; whether a document is linked; and the customer,
+supplier or employee a transaction is with. It shows the
 total, as each account reads (income and spending both positive), money in or out, the number
 of transactions, or the average per transaction, over the accounts and dates chosen and under
 the register's filter. Spending, by category, month by month, is what it shows first.
@@ -372,7 +378,10 @@ grouping is one a register can be opened at, by an account with or without the a
 it, the filter's terms, and the other account a transaction must touch. Two terms joined the
 filter for it, and work in every register: `description:"Corner shop"` keeps transactions
 described just so, case aside, and `split:yes` keeps those split among several other
-accounts, `split:no` those with one. Entries in another currency are converted into the
+accounts, `split:no` those with one. `contact:"Harbor Lane"`, which keeps the transactions with
+a contact whose name holds the words, works in reports and the Explorer as in a register; a
+contact's figure opens their rows unless another contact's name holds theirs whole, when the
+register could not tell them apart. Entries in another currency are converted into the
 figures' currency on their own dates, or, where asked, each stays in its own and only those in
 the currency chosen count, and the Explorer says which; closing entries are left out unless the
 filter asks for them. Past 200
@@ -412,8 +421,9 @@ saving them by name.
 ### Reading the book from other programs
 
 Five views of the ledger, `report_accounts`, `report_transactions`, `report_splits`,
-`report_months` and `report_prices`, let a spreadsheet, a notebook or a query tool read a book without knowing its
-tables. [docs/views.md](docs/views.md) describes them column by column, with examples; a test
+`report_months` and `report_prices`, and three of the business, `report_contacts`,
+`report_invoices` and `report_open_items`, let a spreadsheet, a notebook or a query tool read a
+book without knowing its tables. `report_transactions` also says who each transaction is with. [docs/views.md](docs/views.md) describes them column by column, with examples; a test
 keeps the document and the views in step, and checks that they add up to the engine's figures.
 A later version adds columns to them but never renames or removes one.
 
@@ -911,14 +921,41 @@ number two contacts shared, and what GnuCash's own Check & Repair would mend. Ea
 payment's open amount is checked against the file's lots once written, and any that differ are
 listed.
 
+**Business reports.** The Reports screen's Business group holds nine, each with its dates and
+choices kept in its address, saved by name, and saved as a PDF, an Excel workbook or a CSV file:
+
+- **Receivables ageing** and **payables ageing:** what each contact owes, or is owed, on a day,
+  in buckets of days past due or since issued, with credits apart, sorted by name, by total or
+  with the oldest first. A contact's name opens their statement.
+- **Statement:** a customer's, supplier's or employee's account over dates: the balance before,
+  each document and payment with the balance after it, the balance at the end, and how old what
+  is still open is. A contact's page opens it, and "Save as a letter" sets it as a letter to send,
+  in the contact's language.
+- **Sales by customer** and **purchases by supplier:** how many documents, their net, tax and
+  total, credit notes taken off; sales adds the costs charged on and the margin. A contact opens
+  the journal of their documents.
+- **Sales tax by jurisdiction:** for each rate, a state's, a county's or a city's, what was taxed
+  at it and its tax, from the documents issued, by the date of supply; sales with no tax are
+  listed apart, by why: the customer's exemption, the code's own reason, or no code.
+- **Tax by code:** sales and purchases under each code, net and tax, and what of the purchases'
+  tax is reclaimed: what any return is filled in from, VAT's included.
+- **Job profit:** each job's income, its costs and the margin, open or closed.
+- **The invoice journal:** every document over dates, with its number, date, contact, net, tax,
+  total, what was settled and what is still open. A rate, a code, a contact or a job narrows it,
+  each shown as a choice that can be taken away, and a document opens its page.
+
+**Reminders.** "Send reminders", on receivables ageing, lists each customer with something
+overdue: what, by how many days, when they were last reminded, and which reminder is due next, a
+first, a second or a final notice. Sending one sets the letter in the customer's language, keeps
+it with the book, and records it; Undo asks before taking that back, since the letter has gone.
+The reminders sent are listed below.
+
 **Elsewhere.** A receivable or payable account's register says who each row is with and what is
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
 Overview gains "Owed to you" and "You owe", each saying what of it is overdue, and points to
 overdue invoices, bills due within seven days, the drafts on each of the Sales and Purchases tabs,
-and payments not yet set against anything. Ageing puts what is open on a day in buckets of days
-past due, or since issued, by contact, with credits apart; for now it is asked for at the command
-line, and its report comes with the business reports.
+and payments not yet set against anything.
 
 `verify` checks that each issued document's figures add up and agree with its transaction, that
 no number is missing from a series, and that every pairing is of one contact's debit and credit in
@@ -1002,6 +1039,31 @@ The book takes 226 MB, against 119 MB without the business. Now and then an impo
 50 s instead, twice with this build and more often before the change above. No cause was found:
 nothing else was busy, and it would not happen again on purpose. `tools/perf/make_gnucash_book.py`
 writes these books.
+
+### Business reports
+
+On a bigger invented book of the same kind, 121,859 transactions over eight years: 80,000
+everyday ones, and 20,000 invoices to 300 customers, 4,000 bills and 606 credit notes, with their
+payments. Its last year, 2024, holds 14,637 transactions, 2,132 invoices, 426 bills and 64 credit
+notes. The optimized build, timed over the development server with
+`tools/perf/measure-business.mjs`, each report over that year, three times:
+
+| What                                             | Measured               |
+| ------------------------------------------------ | ---------------------- |
+| Sales tax by jurisdiction                        | 27 to 42 ms            |
+| Tax by code                                      | 22 to 25 ms            |
+| Sales by customer                                | 12 to 26 ms            |
+| Purchases by supplier                            | 9 ms                   |
+| The invoice journal                              | 17 to 18 ms            |
+| The statement of the busiest customer (25 lines) | under 1 ms             |
+| Receivables ageing, the first time, then again   | 332 ms, then 4 to 6 ms |
+| Who is due a reminder                            | 5 to 7 ms              |
+| Upgrading the book to schema 19 (543 MB)         | 0.3 s                  |
+
+The first answer about what is open works it out for every contact, which the ageing above
+pays for; everything after it is read from what the engine keeps. From the command line, where
+each run starts afresh, the three reports over a year take 29 to 50 ms, and the statement 270
+ms, nearly all of it working out every contact's open items first.
 
 ### Documents
 
@@ -1475,6 +1537,13 @@ cargo run -p books-cli -- quote ./my-book --invoice Q-2027-0001
 cargo run -p books-cli -- invoices ./my-book --kind quote
 cargo run -p books-cli -- invoice ./my-book --repeat INV-2027-0001 --every monthly --draft-each
 cargo run -p books-cli -- job ./my-book --close J-0001
+cargo run -p books-cli -- report ./my-book receivables-ageing --on 2027-03-31 --sort oldest
+cargo run -p books-cli -- report ./my-book contact-statement --contact "Harbor Lane Bakery" --period this-year
+cargo run -p books-cli -- report ./my-book sales-tax-by-jurisdiction --period last-quarter --format pdf --out sales-tax.pdf
+cargo run -p books-cli -- report ./my-book invoice-journal --tax-code SEA --period this-year
+cargo run -p books-cli -- statement-letter ./my-book --contact "Harbor Lane Bakery" --period this-year --out statement.pdf
+cargo run -p books-cli -- reminders ./my-book
+cargo run -p books-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out reminder.pdf
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
@@ -1540,6 +1609,19 @@ repeat, or changes how a repeating invoice does: `--every` daily, weekly, monthl
 `--draft-each`, and made when the book opens unless `--ask`. `invoices --kind` lists one kind,
 quotes among them, and `--job` one job's documents. The figures over the list stay those of the
 whole side, or of every quote, whatever `--kind`, `--state` or `--search` leaves out of it.
+
+`report` also gives the business reports: `receivables-ageing` and `payables-ageing` `--on` a
+day, `--by-date` to count days since issued, and `--sort` name, total or oldest;
+`contact-statement` of a `--contact`, with `--side` sales or purchases where they are both a
+customer and a supplier; `sales-by-customer`, `purchases-by-supplier`,
+`sales-tax-by-jurisdiction`, `tax-by-code`, `job-profit` and `invoice-journal` over dates, the
+journal narrowed by `--contact`, `--side`, `--tax-code`, `--jurisdiction` (a rate's code) or
+`--job`. Each takes `--format` and `--out` for a file, as the statements do. `statement-letter`
+sets a contact's statement as a letter in their language at `--out`, and records nothing.
+`reminders` lists each customer with something overdue `--on` a day, the reminder due next, and
+those sent; `remind` writes a customer's next reminder at `--out` and records it, with the
+letter kept with the book, unless `--preview` says only to write it. Undo asks, through
+`undo --confirm`, before taking a reminder back.
 
 ### Notes
 

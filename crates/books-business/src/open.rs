@@ -171,6 +171,9 @@ pub struct Aged {
     /// Credits waiting to be set against something, such as a payment on account or a credit
     /// note not yet used. Never more than nought.
     pub credit: i64,
+    /// The day the longest waiting of what is owed is counted from: when it fell due, or was
+    /// posted.
+    pub oldest: Option<Date>,
 }
 
 impl Aged {
@@ -190,6 +193,9 @@ impl Aged {
             AgeBasis::Issued => owed.date,
         };
         self.buckets[bucket(days_from(from, on))] += owed.amount;
+        if owed.amount > 0 {
+            self.oldest = Some(self.oldest.map_or(from, |oldest| oldest.min(from)));
+        }
     }
 
     /// Adds another's figures to these.
@@ -198,6 +204,10 @@ impl Aged {
             *mine += theirs;
         }
         self.credit += other.credit;
+        self.oldest = match (self.oldest, other.oldest) {
+            (Some(mine), Some(theirs)) => Some(mine.min(theirs)),
+            (mine, theirs) => mine.or(theirs),
+        };
     }
 }
 

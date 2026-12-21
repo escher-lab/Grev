@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use books_domain::{AccountId, AccountKind, CommodityKind, Date, DateRange};
 use jiff::ToSpan;
 
-use super::figures::{Figures, Rules, Screen, add, beginning, span};
+use super::figures::{Figures, Rules, add, beginning, span};
 use crate::accounts::AccountIndex;
 use crate::app::App;
 use crate::convert::{Rates, lots_opened};
@@ -200,7 +200,7 @@ impl App {
         let into = rates.into.id;
         // What the accounts in other commodities moved, in their own, for any left out.
         let mut own = Figures::new();
-        let mut screen = Screen::new(index, rules.filter.trim());
+        let mut screen = self.screen(index, rules.filter.trim())?;
         let ledger = self
             .store
             .read()

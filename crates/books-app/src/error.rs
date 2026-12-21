@@ -594,6 +594,13 @@ pub enum AppError {
     JobNumberTaken { number: String },
     #[error("the job {job} is closed, so nothing new can name it")]
     JobClosed { job: String },
+    #[error("{contact} has nothing overdue on {on}")]
+    NothingOverdue {
+        contact: String,
+        /// The currency asked for, by code, or empty for any.
+        currency: String,
+        on: String,
+    },
     #[error("the job {job} is for another contact than {name}")]
     JobContact { job: String, name: String },
     #[error("{uses} documents and lines name the job {job}, so it can only be closed")]
@@ -928,6 +935,7 @@ impl ErrorCode for AppError {
             AppError::JobNameRequired => "job.name_required",
             AppError::JobNumberTaken { .. } => "job.number_taken",
             AppError::JobClosed { .. } => "job.closed",
+            AppError::NothingOverdue { .. } => "reminder.nothing_overdue",
             AppError::JobContact { .. } => "job.contact",
             AppError::JobInUse { .. } => "job.in_use",
             AppError::QuoteNotOpen { .. } => "quote.not_open",
@@ -1301,6 +1309,15 @@ impl AppError {
                 vec![("number", number.clone()), ("draft", draft.to_string())]
             }
             AppError::JobClosed { job } => vec![("job", job.clone())],
+            AppError::NothingOverdue {
+                contact,
+                currency,
+                on,
+            } => vec![
+                ("contact", contact.clone()),
+                ("currency", currency.clone()),
+                ("on", on.clone()),
+            ],
             AppError::JobContact { job, name } => {
                 vec![("job", job.clone()), ("name", name.clone())]
             }

@@ -184,10 +184,14 @@ pub mod commands {
     pub const QUOTE_CONVERT: &str = "quote.convert";
     /// An invoice made to repeat, or how it repeats changed; the detail is its contact's name.
     pub const INVOICE_REPEAT: &str = "invoice.repeat";
+    /// A reminder of what is overdue sent, and its letter kept; the detail is the customer's
+    /// name.
+    pub const REMINDER_SEND: &str = "reminder.send";
 
     /// The actions that record something going out of the building. Undoing one asks first,
     /// since the number has been seen.
-    pub(crate) const ASK_BEFORE_UNDO: &[&str] = &[INVOICE_MARK_SENT, INVOICE_SAVE_FILE];
+    pub(crate) const ASK_BEFORE_UNDO: &[&str] =
+        &[INVOICE_MARK_SENT, INVOICE_SAVE_FILE, REMINDER_SEND];
 
     /// The actions never offered for undo, so that Undo cannot go back past them. Undoing
     /// the founding of a book would leave a database with no book in it; undoing what came
@@ -536,6 +540,7 @@ impl App {
             Command::DeclineQuote(request) => self.answer_quote(&request, false)?,
             Command::QuoteToInvoice(request) => self.quote_to_invoice(&request)?,
             Command::RepeatInvoice(request) => self.repeat_invoice(&request)?,
+            Command::SendReminder(request) => self.send_reminder(&request)?,
             Command::Undo => self.undo()?,
             Command::UndoConfirmed => self.undo_confirmed()?,
             Command::Redo => self.redo()?,
@@ -669,6 +674,16 @@ impl App {
             Query::Jobs(request) => Answer::Jobs(self.jobs_view(&request)?),
             Query::Job(request) => Answer::Job(Box::new(self.job_view(&request)?)),
             Query::CostsToCharge(request) => Answer::CostsToCharge(self.costs_view(&request)?),
+            Query::BusinessReport(request) => {
+                Answer::BusinessReport(Box::new(self.business_report_view(&request)?))
+            }
+            Query::Reminders(request) => Answer::Reminders(self.reminders_view(&request)?),
+            Query::StatementLetter(request) => {
+                Answer::StatementLetter(self.statement_letter(&request)?)
+            }
+            Query::ReminderLetter(request) => {
+                Answer::ReminderLetter(self.reminder_letter(&request)?)
+            }
         })
     }
 

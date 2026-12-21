@@ -43,6 +43,7 @@ import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
 import { fakeBudgets } from "./fakeBudgets";
 import { fakeBusiness } from "./fakeBusiness";
+import { fakeBusinessReports } from "./fakeBusinessReports";
 import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
@@ -533,6 +534,17 @@ export interface SavedInvoiceFile {
   record: boolean;
 }
 
+/** A letter the stand-in desktop app was asked to save: a statement, or a reminder sent. */
+export interface SavedLetter {
+  kind: "statement" | "reminder";
+  /** Whose it is, by id. */
+  contact: string;
+  /** The dates a statement covers; the day a reminder is dated. */
+  from?: string;
+  to?: string;
+  label: string;
+}
+
 /** A template the stand-in desktop app was asked to save as a file. */
 export interface SavedTemplateFile {
   kind: TemplateKind;
@@ -554,6 +566,8 @@ export interface FakeEngine {
   savedInvoices: SavedInvoiceFile[];
   /** Every template saved as a file, oldest first. */
   savedTemplates: SavedTemplateFile[];
+  /** Every statement or reminder saved as a letter, oldest first. */
+  letters: SavedLetter[];
   /** Every request to create a book. */
   created: NewBookRequest[];
   /** Tells the interface the book has changed, as the real engine does. */
@@ -667,6 +681,7 @@ export function fakeEngine(
     ];
   }
   const investmentReports = fakeInvestmentReports(USD);
+  const businessReports = fakeBusinessReports(USD, (id) => business.contactSummary(id));
   const trading = fakeTrades(USD, { typed: options.typedTrade === true });
   const chart = (): AccountsView => ({
     ...ACCOUNTS,
@@ -690,6 +705,7 @@ export function fakeEngine(
   const saved: SavedFile[] = [];
   const savedInvoices: SavedInvoiceFile[] = [];
   const savedTemplates: SavedTemplateFile[] = [];
+  const letters: SavedLetter[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
   let watched: string | null = null;
@@ -856,6 +872,31 @@ export function fakeEngine(
       }
       return `${SAVE_FOLDER}\\${name}.${format === "xrechnung" ? "xml" : "pdf"}`;
     },
+    saveStatementLetter: async (query, label) => {
+      letters.push({
+        kind: "statement",
+        contact: query.contact,
+        ...(query.from === undefined ? {} : { from: query.from }),
+        ...(query.to === undefined ? {} : { to: query.to }),
+        label,
+      });
+      return `${SAVE_FOLDER}\\Statement.pdf`;
+    },
+    sendReminder: async (request, label) => {
+      // As the desktop app does: the letter is made, the place chosen, the reminder recorded
+      // with its copy kept, and every window hears of the change.
+      const sent = businessReports.sendReminder(request);
+      letters.push({
+        kind: "reminder",
+        contact: request.contact,
+        ...(request.on === undefined ? {} : { to: request.on }),
+        label,
+      });
+      const name = business.contactSummary(request.contact)?.name ?? request.contact;
+      undo = { undo: { command: "reminder.send", detail: name, asks: true }, redo: null };
+      announceChange();
+      return `${SAVE_FOLDER}\\${sent.fileName}`;
+    },
     saveTemplateFile: async (kind, builtIn, name, label) => {
       savedTemplates.push({ kind, builtIn, name, label });
       return `${SAVE_FOLDER}\\${name}.typ`;
@@ -893,6 +934,9 @@ export function fakeEngine(
           const undone = undo.undo ?? SHOP;
           if (undone.command === "invoice.mark_sent" || undone.command === "invoice.save_file") {
             business.undoSend();
+          }
+          if (undone.command === "reminder.send") {
+            businessReports.undoSend();
           }
           undo = { undo: SHOP, redo: undone };
           return done({ type: "undone", ...undone });
@@ -1170,6 +1214,7 @@ export function fakeEngine(
             trading.query(query) ??
             invest.query(query) ??
             investmentReports.query(query) ??
+            businessReports.query(query) ??
             business.query(query) ??
             reports.query(query);
           if (!answer) {
@@ -1195,6 +1240,7 @@ export function fakeEngine(
     saved,
     savedInvoices,
     savedTemplates,
+    letters,
     created,
     announceChange,
     priceKey: fetching.key,

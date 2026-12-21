@@ -125,6 +125,10 @@ export const keys = {
   investments: (asOf: string, sold: boolean) => ["book", "investments", asOf, sold] as const,
   /** One of the investment reports, as asked for. */
   investmentReport: (query: string) => ["book", "investmentReport", query] as const,
+  /** One of the business reports, as asked for. */
+  businessReport: (query: string) => ["book", "businessReport", query] as const,
+  /** Each customer with something past due on a day, and the reminders sent. */
+  reminders: (on: string) => ["book", "reminders", on] as const,
   /** One security's page on a day. */
   securityPage: (security: string, asOf: string) =>
     ["book", "securityPage", security, asOf] as const,

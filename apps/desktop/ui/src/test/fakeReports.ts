@@ -61,10 +61,31 @@ export interface FakeReports {
   query: (query: Query) => Answer | null;
 }
 
-/** What was spent, by account, with the transaction's words, as the ledger holds it. */
-const SPENT = [
-  { account: "Expenses:Groceries", date: "2026-11-14", description: "Weekly shop", cents: 5420 },
-  { account: "Expenses:Dining out", date: "2026-11-15", description: "Dinner", cents: 8000 },
+/**
+ * What was spent, by account, with the transaction's words and whom it was with, as the ledger
+ * holds it.
+ */
+const SPENT: {
+  account: string;
+  date: string;
+  description: string;
+  cents: number;
+  contact: { id: string; name: string } | null;
+}[] = [
+  {
+    account: "Expenses:Groceries",
+    date: "2026-11-14",
+    description: "Weekly shop",
+    cents: 5420,
+    contact: { id: "contact-bakery", name: "Harbor Lane Bakery (made up)" },
+  },
+  {
+    account: "Expenses:Dining out",
+    date: "2026-11-15",
+    description: "Dinner",
+    cents: 8000,
+    contact: null,
+  },
 ];
 
 const decimal = (cents: number): string => (cents / 100).toFixed(2);
@@ -113,8 +134,8 @@ function monthsOf(from: string, to: string): string[] {
 }
 
 /**
- * The stand-in's exploration of what was spent: by account at any level, by description or by
- * month, with months as columns or none.
+ * The stand-in's exploration of what was spent: by account at any level, by description, by
+ * contact or by month, with months as columns or none.
  */
 function exploreOf(
   query: ExploreQuery,
@@ -163,6 +184,16 @@ function exploreOf(
         const first = `${entry.date.slice(0, 7)}-01`;
         return periodKey(first);
       }
+      case "contact":
+        return entry.contact
+          ? {
+              value: { type: "contact", ...entry.contact },
+              terms: `contact:"${entry.contact.name}"`,
+              with: [],
+              register: null,
+              opens: true,
+            }
+          : { value: { type: "noContact" }, terms: "", with: [], register: null, opens: false };
       default: {
         const path = dimension === "account:1" ? "Expenses" : entry.account;
         const subaccounts = dimension !== "account";

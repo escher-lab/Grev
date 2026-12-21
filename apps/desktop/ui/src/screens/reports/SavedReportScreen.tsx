@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { describeError, useT } from "../../i18n";
+import { businessSearchOf } from "./business";
 import { reportSearchOf } from "./data";
 import { exploreSearchOf } from "./explore";
 import { investmentSearchOf } from "./investment";
@@ -34,6 +35,13 @@ export function SavedReportScreen() {
         to: "/reports/$report",
         params: { report: definition.report },
         search: { ...reportSearchOf(definition), saved: id },
+        replace: true,
+      });
+    } else if (definition.kind === "business") {
+      void navigate({
+        to: "/reports/business/$report",
+        params: { report: definition.report },
+        search: { ...businessSearchOf(definition), saved: id },
         replace: true,
       });
     } else if (definition.kind === "investment") {

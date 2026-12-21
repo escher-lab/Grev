@@ -12,19 +12,21 @@ use std::process::ExitCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AccountKind, AccountsView, AddDocuments, AddedDocuments, BookView, BudgetInput,
-    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, ChangeKind, ColumnKind,
-    Command, CommandResult, CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind,
-    DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines,
-    ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation,
-    HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView,
-    InvestmentReportKind, InvestmentReportQuery, NewSplit, OtherSide, Outcome, Paper, PaymentKind,
+    AccountKind, AccountsView, AddDocuments, AddedDocuments, AgeBasis, BookView, BudgetInput,
+    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, BusinessReportKind,
+    BusinessReportQuery, BusinessSort, ChangeKind, ColumnKind, Command, CommandResult,
+    CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind, DocumentOrigin,
+    DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines, ErrorReport,
+    ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation, HistoryView,
+    ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, InvestmentReportKind,
+    InvestmentReportQuery, InvoiceSide, NewSplit, OtherSide, Outcome, Paper, PaymentKind,
     PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
     ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
     RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
     ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
     SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
-    SetYearStart, StatementFile, StatementReading, TargetId, TaxLineInput, VerifyView,
+    SendReminder, SetYearStart, StatementFile, StatementLetterQuery, StatementReading, TargetId,
+    TaxLineInput, VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -35,6 +37,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
 mod business;
+mod business_reports;
 mod fetch;
 mod invest;
 mod invest_reports;
@@ -363,12 +366,15 @@ enum Commands {
         from_last_year: bool,
     },
     /// Work out a statement: balance-sheet, income-statement, cash-flow, trial-balance, budget,
-    /// sales-tax or tax-lines. Without dates, a balance is today's and a flow is this financial
-    /// year's.
+    /// sales-tax or tax-lines; an investment report; or a business report. Without dates, a
+    /// balance is today's and a flow is this financial year's. `books reports` lists them.
     Report {
         dir: PathBuf,
-        /// Which statement, or which investment report: portfolio, lots, realized-gains,
-        /// price-history, cost-basis or performance.
+        /// Which statement; which investment report: portfolio, lots, realized-gains,
+        /// price-history, cost-basis or performance; or which business report:
+        /// receivables-ageing, payables-ageing, contact-statement, sales-by-customer,
+        /// purchases-by-supplier, sales-tax-by-jurisdiction, tax-by-code, job-profit or
+        /// invoice-journal.
         #[arg(required_unless_present = "saved")]
         report: Option<String>,
         /// Open a report saved by name, or by id, with the options it was saved with.
@@ -444,6 +450,31 @@ enum Commands {
         /// For the portfolio and the lots: show holdings sold in full and lots used up too.
         #[arg(long)]
         sold: bool,
+        /// For a contact's statement, whose it is; for the invoice journal, only their
+        /// documents. By name, number or id.
+        #[arg(long)]
+        contact: Option<String>,
+        /// For a contact's statement: what they owe the business, or what it owes them. For the
+        /// invoice journal: one side only.
+        #[arg(long, value_enum)]
+        side: Option<SideArgument>,
+        /// For ageing: count each document's days from its date, not from when it fell due.
+        #[arg(long)]
+        by_date: bool,
+        /// For ageing, and sales and purchases by contact: the order of the rows.
+        #[arg(long, value_enum, default_value = "name")]
+        sort: SortArgument,
+        /// For the invoice journal: only documents taxed under this tax code, with their part
+        /// under it.
+        #[arg(long)]
+        tax_code: Option<String>,
+        /// For the invoice journal: only documents taxed by this jurisdiction, a rate's code,
+        /// with their part taxed by it.
+        #[arg(long, conflicts_with = "tax_code")]
+        jurisdiction: Option<String>,
+        /// For the invoice journal: only documents for this job, by name, number or id.
+        #[arg(long)]
+        job: Option<String>,
         /// Count from this day, as YYYY-MM-DD, instead of today.
         #[arg(long)]
         today: Option<String>,
@@ -486,8 +517,8 @@ enum Commands {
         paper: PaperArgument,
     },
     /// Group the transactions' entries and add them up. Rows by one or two of account,
-    /// account:1, account:2, account:3, other, description, year, quarter, month, state and
-    /// document; columns by one more. Without dates, this financial year.
+    /// account:1, account:2, account:3, other, description, year, quarter, month, state,
+    /// document and contact; columns by one more. Without dates, this financial year.
     Explore {
         dir: PathBuf,
         /// What each row is. Give it twice for rows within rows.
@@ -1568,6 +1599,67 @@ enum Commands {
         #[arg(long)]
         by_date: bool,
     },
+    /// List each customer with something overdue and the reminder due next, and the reminders
+    /// sent.
+    Reminders {
+        dir: PathBuf,
+        /// What is overdue at the end of this day, as YYYY-MM-DD; today when left out.
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Write a customer's reminder of what is overdue, as a PDF letter in their language, and
+    /// record it as sent, with the letter kept with the book: a first reminder, then a second,
+    /// then a final notice.
+    Remind {
+        dir: PathBuf,
+        /// The customer: a name, a number or an id.
+        #[arg(long)]
+        contact: String,
+        /// The currency of what is overdue, by code, where they owe in more than one.
+        #[arg(long)]
+        currency: Option<String>,
+        /// The letter's date, as YYYY-MM-DD: what is overdue at the end of it. Today when left
+        /// out.
+        #[arg(long)]
+        on: Option<String>,
+        /// Where to write the letter.
+        #[arg(long)]
+        out: PathBuf,
+        /// Only write the letter: record no reminder and keep no copy.
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Write a contact's statement of account over dates, as a PDF letter in their language to
+    /// send them. Nothing is recorded. Without dates, this financial year.
+    StatementLetter {
+        dir: PathBuf,
+        /// The contact: a name, a number or an id.
+        #[arg(long)]
+        contact: String,
+        /// What they owe the business (sales), or what it owes them (purchases). Left out, what
+        /// they owe where they are a customer.
+        #[arg(long, value_enum)]
+        side: Option<SideArgument>,
+        /// Which of their accounts, by its currency's code, where they have more than one.
+        #[arg(long)]
+        currency: Option<String>,
+        /// Dates by name, as for `report`.
+        #[arg(long, value_enum, conflicts_with_all = ["from", "to"])]
+        period: Option<PresetArgument>,
+        /// The first date, as YYYY-MM-DD.
+        #[arg(long)]
+        from: Option<String>,
+        /// The last date, as YYYY-MM-DD.
+        #[arg(long)]
+        to: Option<String>,
+        /// The letter's date, and the day the dates count from, as YYYY-MM-DD, instead of
+        /// today.
+        #[arg(long)]
+        today: Option<String>,
+        /// Where to write the letter.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Show or change how cost is worked out, the tax rules, and what accounts are for.
     Investing {
         dir: PathBuf,
@@ -1754,6 +1846,38 @@ impl From<PresetArgument> for DatePreset {
             PresetArgument::LastYear => DatePreset::LastYear,
             PresetArgument::YearToDate => DatePreset::YearToDate,
             PresetArgument::Last12Months => DatePreset::Last12Months,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SideArgument {
+    Sales,
+    Purchases,
+}
+
+impl From<SideArgument> for InvoiceSide {
+    fn from(side: SideArgument) -> Self {
+        match side {
+            SideArgument::Sales => InvoiceSide::Sales,
+            SideArgument::Purchases => InvoiceSide::Purchases,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SortArgument {
+    Name,
+    Total,
+    Oldest,
+}
+
+impl From<SortArgument> for BusinessSort {
+    fn from(sort: SortArgument) -> Self {
+        match sort {
+            SortArgument::Name => BusinessSort::Name,
+            SortArgument::Total => BusinessSort::Total,
+            SortArgument::Oldest => BusinessSort::Oldest,
         }
     }
 }
@@ -2599,6 +2723,13 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             year,
             untaxed,
             sold,
+            contact,
+            side,
+            by_date,
+            sort,
+            tax_code,
+            jurisdiction,
+            job,
             today,
             time,
             format,
@@ -2606,6 +2737,27 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             paper,
         } => {
             let mut app = open(dir)?;
+            if let Some(kind) = report.as_deref().and_then(BusinessReportKind::from_code) {
+                let query = BusinessReportQuery {
+                    report: kind,
+                    preset: period.map(Into::into),
+                    from: from.clone(),
+                    to: on.clone().or_else(|| to.clone()),
+                    basis: if *by_date {
+                        AgeBasis::Issued
+                    } else {
+                        AgeBasis::Due
+                    },
+                    sort: (*sort).into(),
+                    contact: contact.clone(),
+                    side: side.map(Into::into),
+                    tax_code: tax_code.clone(),
+                    jurisdiction: jurisdiction.clone(),
+                    job: job.clone(),
+                    today: today.clone(),
+                };
+                return business_reports::run(&mut app, &query, json, *time, *format, out, *paper);
+            }
             if let Some(kind) = report.as_deref().and_then(InvestmentReportKind::from_code) {
                 let query = InvestmentReportQuery {
                     report: kind,
@@ -2648,6 +2800,12 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     SavedDefinition::Investment(mut query) => {
                         query.today = today.clone();
                         return invest_reports::run(
+                            &mut app, &query, json, *time, *format, out, *paper,
+                        );
+                    }
+                    SavedDefinition::Business(mut query) => {
+                        query.today = today.clone();
+                        return business_reports::run(
                             &mut app, &query, json, *time, *format, out, *paper,
                         );
                     }
@@ -3537,6 +3695,49 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             on,
             by_date,
         } => payments::ageing(dir, json, *purchases, on.as_deref(), *by_date)?,
+        Commands::Reminders { dir, on } => business_reports::reminders(dir, json, on.as_deref())?,
+        Commands::Remind {
+            dir,
+            contact,
+            currency,
+            on,
+            out,
+            preview,
+        } => business_reports::remind(
+            dir,
+            json,
+            &SendReminder {
+                contact: contact.clone(),
+                currency: currency.clone(),
+                on: on.clone(),
+            },
+            out,
+            *preview,
+        )?,
+        Commands::StatementLetter {
+            dir,
+            contact,
+            side,
+            currency,
+            period,
+            from,
+            to,
+            today,
+            out,
+        } => business_reports::statement_letter(
+            dir,
+            json,
+            &StatementLetterQuery {
+                contact: contact.clone(),
+                side: side.map(Into::into),
+                currency: currency.clone(),
+                preset: period.map(Into::into),
+                from: from.clone(),
+                to: to.clone(),
+                today: today.clone(),
+            },
+            out,
+        )?,
         Commands::Reports { dir } => {
             let app = open(dir)?;
             let view = app.reports_view()?;
@@ -3559,6 +3760,15 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                         invest_reports::title(kind)
                     );
                 }
+                text.push_str("\nBusiness:\n");
+                for kind in BusinessReportKind::ALL {
+                    let _ = writeln!(
+                        text,
+                        "  {:<26} {}",
+                        kind.code(),
+                        business_reports::title(kind)
+                    );
+                }
                 if view.saved.is_empty() {
                     text.push_str("\nNo reports are saved by name.\n");
                 } else {
@@ -3569,6 +3779,10 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                             (SavedKind::Investment, Some(report)) => {
                                 InvestmentReportKind::from_code(report)
                                     .map_or("Investment report", invest_reports::title)
+                            }
+                            (SavedKind::Business, Some(report)) => {
+                                BusinessReportKind::from_code(report)
+                                    .map_or("Business report", business_reports::title)
                             }
                             _ => "Exploration",
                         };
@@ -4994,6 +5208,15 @@ fn render_outcome(outcome: &Outcome) -> String {
         CommandResult::InvoiceFileSaved(saved) => format!(
             "Kept {} with the book as the copy of `{detail}` sent.\n",
             saved.file_name
+        ),
+        CommandResult::ReminderSent(sent) => format!(
+            "Sent `{detail}` a {}, and kept {} with the book.\n",
+            match sent.level {
+                1 => "first reminder",
+                2 => "second reminder",
+                _ => "final notice",
+            },
+            sent.file_name
         ),
         CommandResult::TemplateSet(set) => match &set.file_name {
             Some(name) => format!("Documents are now set with {name}.\n"),

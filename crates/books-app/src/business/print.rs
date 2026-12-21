@@ -58,7 +58,7 @@ static LOADED: LazyLock<Vec<WordsPack>> = LazyLock::new(|| {
 });
 
 /// Countries whose businesses print on US Letter; everyone else uses A4.
-const LETTER: &[&str] = &[
+pub(super) const LETTER: &[&str] = &[
     "US", "CA", "MX", "PH", "CL", "CO", "VE", "CR", "DO", "GT", "PA", "PR", "SV",
 ];
 
@@ -80,8 +80,8 @@ pub(crate) struct WordsPack {
     drafts: ByKind,
     numbers: ByKind,
     dates: ByKind,
-    words: Words,
-    sentences: Sentences,
+    pub(super) words: Words,
+    pub(super) sentences: Sentences,
     months: [String; 12],
     /// How a date is written, from `{day}`, `{dd}`, `{month}`, `{mm}` and `{year}`; and how a
     /// business in the United States writes it.
@@ -97,6 +97,85 @@ pub(crate) struct WordsPack {
     always_supply_date: bool,
     /// Countries' names, by their ISO codes, for an address abroad.
     countries: std::collections::BTreeMap<String, String>,
+    /// What statements of account and reminders say.
+    pub(super) letters: Letters,
+}
+
+/// The words of a statement of account and of a reminder.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Letters {
+    pub(super) statement: String,
+    /// The title of a first reminder, a second one, and a final notice.
+    pub(super) reminders: [String; 3],
+    pub(super) letter_date: String,
+    /// How a letter opens, to `{name}`, the person it is for; and to no one by name.
+    pub(super) greeting: String,
+    pub(super) greeting_none: String,
+    pub(super) date: String,
+    pub(super) item: String,
+    pub(super) invoice: String,
+    pub(super) due: String,
+    pub(super) amount: String,
+    pub(super) balance: String,
+    pub(super) days_overdue: String,
+    pub(super) open: String,
+    pub(super) brought_forward: String,
+    pub(super) balance_on: String,
+    pub(super) overdue_total: String,
+    /// The heading over a statement's ageing, what waits in each of its five buckets, and
+    /// credit not yet used.
+    pub(super) ageing_title: String,
+    pub(super) ageing: [String; 5],
+    pub(super) credit: String,
+    pub(super) kinds: ItemKinds,
+    pub(super) statement_sales: String,
+    pub(super) statement_purchases: String,
+    pub(super) statement_owed: String,
+    pub(super) statement_overdue: String,
+    pub(super) statement_settled: String,
+    pub(super) statement_in_credit: String,
+    pub(super) statement_we_owe: String,
+    pub(super) statement_they_owe: String,
+    /// What each level of reminder says first, and last: of several invoices, and of one.
+    pub(super) reminder_opening: [String; 3],
+    pub(super) reminder_opening_one: [String; 3],
+    pub(super) reminder_last: String,
+    pub(super) reminder_last_one: String,
+    pub(super) reminder_pay: String,
+    pub(super) reminder_closing: [String; 3],
+    pub(super) reminder_closing_one: [String; 3],
+    pub(super) sign_off: String,
+}
+
+/// A word for each kind of item a statement lists.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ItemKinds {
+    invoice: String,
+    credit_note: String,
+    bill: String,
+    supplier_credit: String,
+    voucher: String,
+    payment: String,
+    refund: String,
+    other: String,
+}
+
+impl ItemKinds {
+    pub(super) fn of(&self, kind: crate::api::OpenItemKind) -> &str {
+        use crate::api::OpenItemKind;
+        match kind {
+            OpenItemKind::Invoice => &self.invoice,
+            OpenItemKind::CreditNote => &self.credit_note,
+            OpenItemKind::Bill => &self.bill,
+            OpenItemKind::SupplierCredit => &self.supplier_credit,
+            OpenItemKind::Voucher => &self.voucher,
+            OpenItemKind::Payment => &self.payment,
+            OpenItemKind::Refund => &self.refund,
+            OpenItemKind::Other => &self.other,
+        }
+    }
 }
 
 /// A word for each kind of document Books prints.
@@ -122,12 +201,12 @@ impl ByKind {
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
-struct Words {
+pub(super) struct Words {
     draft: String,
     supply_date: String,
     due_date: String,
     valid_until: String,
-    customer_number: String,
+    pub(super) customer_number: String,
     employee_number: String,
     order: String,
     reference: String,
@@ -162,11 +241,11 @@ struct Words {
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
-struct Sentences {
-    page: String,
+pub(super) struct Sentences {
+    pub(super) page: String,
     /// The days a line was for, from one to another; then one day by itself, and a first or a
     /// last day given without the other.
-    period: String,
+    pub(super) period: String,
     period_day: String,
     period_from: String,
     period_until: String,
@@ -202,7 +281,7 @@ pub(crate) fn pack_for(language: &str) -> &'static WordsPack {
 }
 
 /// Fills a pack's `{name}` places.
-fn fill(text: &str, values: &[(&str, &str)]) -> String {
+pub(super) fn fill(text: &str, values: &[(&str, &str)]) -> String {
     let mut filled = text.to_owned();
     for (name, value) in values {
         filled = filled.replace(&format!("{{{name}}}"), value);
@@ -213,7 +292,7 @@ fn fill(text: &str, values: &[(&str, &str)]) -> String {
 impl WordsPack {
     /// Decimal text, such as `-1234.5`, written this language's way: its digits grouped in
     /// thousands, and its own decimal sign.
-    fn decimal(&self, text: &str) -> String {
+    pub(super) fn decimal(&self, text: &str) -> String {
         let (sign, digits) = match text.strip_prefix('-') {
             Some(rest) => ("-", rest),
             None => ("", text),
@@ -237,12 +316,12 @@ impl WordsPack {
     }
 
     /// An amount in a currency's smallest units.
-    fn figure(&self, minor: i64, scale: Scale) -> String {
+    pub(super) fn figure(&self, minor: i64, scale: Scale) -> String {
         self.decimal(&money(minor, scale))
     }
 
     /// An amount with its currency's code.
-    fn money(&self, minor: i64, scale: Scale, currency: &str) -> String {
+    pub(super) fn money(&self, minor: i64, scale: Scale, currency: &str) -> String {
         fill(
             &self.money,
             &[
@@ -263,7 +342,7 @@ impl WordsPack {
         )
     }
 
-    fn date(&self, date: Date, us: bool) -> String {
+    pub(super) fn date(&self, date: Date, us: bool) -> String {
         let month = usize::try_from(date.month() - 1).unwrap_or_default();
         fill(
             if us { &self.date_us } else { &self.date },
@@ -295,6 +374,54 @@ impl WordsPack {
     }
 }
 
+/// The business's ids and how to reach it, for the foot of each page.
+pub(super) fn footer_of(ours: &SideSnapshot, pack: &WordsPack) -> Vec<PrintedFact> {
+    let mut footer = Vec::new();
+    for (label, value) in [
+        (&pack.words.vat_id, &ours.vat_id),
+        (&pack.words.tax_number, &ours.tax_number),
+        (&pack.words.registration, &ours.registration),
+        (&pack.words.sales_tax_permit, &ours.sales_tax_permit),
+        (&pack.words.phone, &ours.phone),
+        (&pack.words.email, &ours.email),
+        (&pack.words.website, &ours.website),
+    ] {
+        if !value.trim().is_empty() {
+            footer.push(PrintedFact {
+                label: label.clone(),
+                value: value.trim().to_owned(),
+            });
+        }
+    }
+    footer
+}
+
+/// The account to pay the business into, each part with its label.
+pub(super) fn bank_of(ours: &SideSnapshot, pack: &WordsPack) -> Vec<PrintedFact> {
+    let mut bank = Vec::new();
+    for (label, value) in [
+        (&pack.words.iban, iban_text(&ours.iban)),
+        (&pack.words.bic, ours.bic.trim().to_owned()),
+    ] {
+        if !value.is_empty() {
+            bank.push(PrintedFact {
+                label: label.clone(),
+                value,
+            });
+        }
+    }
+    bank
+}
+
+/// DIN 5008's return line: the business's name and address on one line.
+pub(super) fn return_address_of(ours: &SideSnapshot, address: &[String]) -> String {
+    std::iter::once(ours.name.trim().to_owned())
+        .chain(address.iter().cloned())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// Exact decimal text with at least `places` after the point, so a price reads as money:
 /// `85.5` as `85.50`, while `0.125` keeps its third place.
 fn at_least(text: &str, places: usize) -> String {
@@ -324,7 +451,7 @@ fn iban_text(iban: &str) -> String {
 
 /// One side's address, line by line: its street lines, then its town written as its country
 /// writes it, then its country where that is not `home`'s.
-fn address_of(side: &SideSnapshot, home: &str, pack: &WordsPack) -> Vec<String> {
+pub(super) fn address_of(side: &SideSnapshot, home: &str, pack: &WordsPack) -> Vec<String> {
     let mut lines: Vec<String> = side
         .lines
         .lines()
@@ -815,17 +942,7 @@ impl App {
                     if !ours.payment_words.trim().is_empty() {
                         payment.push(ours.payment_words.trim().to_owned());
                     }
-                    for (label, value) in [
-                        (&pack.words.iban, iban_text(&ours.iban)),
-                        (&pack.words.bic, ours.bic.trim().to_owned()),
-                    ] {
-                        if !value.is_empty() {
-                            bank.push(PrintedFact {
-                                label: label.clone(),
-                                value,
-                            });
-                        }
-                    }
+                    bank = bank_of(&ours, pack);
                 }
             }
             InvoiceKind::CreditNote => {
@@ -880,30 +997,9 @@ impl App {
             notes.push(invoice.notes.trim().to_owned());
         }
 
-        let mut footer = Vec::new();
-        for (label, value) in [
-            (&pack.words.vat_id, &ours.vat_id),
-            (&pack.words.tax_number, &ours.tax_number),
-            (&pack.words.registration, &ours.registration),
-            (&pack.words.sales_tax_permit, &ours.sales_tax_permit),
-            (&pack.words.phone, &ours.phone),
-            (&pack.words.email, &ours.email),
-            (&pack.words.website, &ours.website),
-        ] {
-            if !value.trim().is_empty() {
-                footer.push(PrintedFact {
-                    label: label.clone(),
-                    value: value.trim().to_owned(),
-                });
-            }
-        }
-
+        let footer = footer_of(&ours, pack);
         let seller_address = address_of(&ours, &home, pack);
-        let return_address = std::iter::once(ours.name.trim().to_owned())
-            .chain(seller_address.iter().cloned())
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let return_address = return_address_of(&ours, &seller_address);
         let logo = self.logo_picture(&business)?;
         let print = InvoicePrint {
             id: invoice.id.to_string(),

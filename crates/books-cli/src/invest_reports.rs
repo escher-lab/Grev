@@ -79,7 +79,7 @@ pub(crate) fn run(
 // Cells and rows
 // ---------------------------------------------------------------------------------------
 
-fn text(words: &str) -> PrintedCell {
+pub(crate) fn text(words: &str) -> PrintedCell {
     PrintedCell {
         text: words.to_owned(),
         negative: false,
@@ -88,7 +88,7 @@ fn text(words: &str) -> PrintedCell {
     }
 }
 
-fn day(date: &str) -> PrintedCell {
+pub(crate) fn day(date: &str) -> PrintedCell {
     PrintedCell {
         text: date.to_owned(),
         negative: false,
@@ -105,7 +105,7 @@ fn places_of(value: &str) -> u8 {
 }
 
 /// A figure, with its unit where it is not the report's own currency; nothing where none.
-fn figure(value: Option<&str>, unit: Option<&str>) -> PrintedCell {
+pub(crate) fn figure(value: Option<&str>, unit: Option<&str>) -> PrintedCell {
     match value {
         Some(value) => {
             let mut words = shown(value);
@@ -160,21 +160,21 @@ fn column(head: &str, kind: PrintedColumnKind) -> PrintedColumn {
     }
 }
 
-fn texts(heads: &[&str]) -> Vec<PrintedColumn> {
+pub(crate) fn texts(heads: &[&str]) -> Vec<PrintedColumn> {
     heads
         .iter()
         .map(|head| column(head, PrintedColumnKind::Text))
         .collect()
 }
 
-fn figures(heads: &[&str]) -> Vec<PrintedColumn> {
+pub(crate) fn figures(heads: &[&str]) -> Vec<PrintedColumn> {
     heads
         .iter()
         .map(|head| column(head, PrintedColumnKind::Figure))
         .collect()
 }
 
-fn row(style: PrintedRowStyle, depth: u32, cells: Vec<PrintedCell>) -> PrintedRow {
+pub(crate) fn row(style: PrintedRowStyle, depth: u32, cells: Vec<PrintedCell>) -> PrintedRow {
     PrintedRow {
         style,
         depth,
@@ -184,7 +184,7 @@ fn row(style: PrintedRowStyle, depth: u32, cells: Vec<PrintedCell>) -> PrintedRo
 }
 
 /// A heading across the table: its words in the first cell, the rest empty.
-fn section(words: &str, width: usize) -> PrintedRow {
+pub(crate) fn section(words: &str, width: usize) -> PrintedRow {
     let mut cells = vec![text(words)];
     cells.extend((1..width).map(|_| text("")));
     row(PrintedRowStyle::Section, 0, cells)

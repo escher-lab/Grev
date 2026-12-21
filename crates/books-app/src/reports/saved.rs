@@ -1,4 +1,5 @@
-//! Reports kept by name: a statement with the options it was shown with, or an exploration.
+//! Reports kept by name: a statement with the options it was shown with, an exploration, or
+//! an investment or business report.
 //! Saving, changing and deleting one are each a change set, undone like anything else.
 
 use books_domain::SavedReportId;
@@ -21,6 +22,7 @@ fn kind_of(definition: &SavedDefinition) -> &'static str {
         SavedDefinition::Statement(_) => "statement",
         SavedDefinition::Exploration(_) => "exploration",
         SavedDefinition::Investment(_) => "investment",
+        SavedDefinition::Business(_) => "business",
     }
 }
 
@@ -49,6 +51,11 @@ fn checked(definition: &SavedDefinition) -> Result<SavedDefinition, AppError> {
             query.today = None;
             Ok(SavedDefinition::Investment(query))
         }
+        SavedDefinition::Business(query) => {
+            let mut query = query.clone();
+            query.today = None;
+            Ok(SavedDefinition::Business(query))
+        }
     }
 }
 
@@ -66,7 +73,7 @@ fn read(row: &SavedReportRow) -> Result<SavedDefinition, AppError> {
     if row.format > FORMAT
         || !matches!(
             row.kind.as_str(),
-            "statement" | "exploration" | "investment"
+            "statement" | "exploration" | "investment" | "business"
         )
     {
         return Err(AppError::NewerDefinition {
@@ -127,6 +134,9 @@ impl App {
                 SavedDefinition::Exploration(_) => (SavedKind::Exploration, None),
                 SavedDefinition::Investment(query) => {
                     (SavedKind::Investment, Some(query.report.code().to_owned()))
+                }
+                SavedDefinition::Business(query) => {
+                    (SavedKind::Business, Some(query.report.code().to_owned()))
                 }
             };
             entries.push(SavedReportEntry {

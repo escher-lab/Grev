@@ -2,7 +2,7 @@
   "format": 1,
   "language": "en",
   "name": "English",
-  "note": "The words Books prints on invoices, credit notes, quotes and expense claims written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
+  "note": "The words Books prints on invoices, credit notes, quotes, expense claims, statements and reminders written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
   "titles": {
     "invoice": "Invoice",
     "credit_note": "Credit note",
@@ -80,6 +80,75 @@
     "credited": "The amount is credited to your account.",
     "prices_include_tax": "Prices include tax.",
     "reimburse": "To be paid to {name}: {amount}."
+  },
+  "letters": {
+    "statement": "Statement of account",
+    "reminders": ["Payment reminder", "Second reminder", "Final notice"],
+    "letter_date": "Date",
+    "greeting": "Dear {name},",
+    "greeting_none": "Dear Sir or Madam,",
+    "date": "Date",
+    "item": "Item",
+    "invoice": "Invoice",
+    "due": "Due",
+    "amount": "Amount",
+    "balance": "Balance",
+    "days_overdue": "Days overdue",
+    "open": "Still open",
+    "brought_forward": "Balance brought forward",
+    "balance_on": "Balance on {date}",
+    "overdue_total": "Total overdue",
+    "ageing_title": "The balance by due date",
+    "ageing": [
+      "Not yet due",
+      "1 to 30 days overdue",
+      "31 to 60 days overdue",
+      "61 to 90 days overdue",
+      "Over 90 days overdue"
+    ],
+    "credit": "Credit not yet used",
+    "kinds": {
+      "invoice": "Invoice",
+      "credit_note": "Credit note",
+      "bill": "Bill",
+      "supplier_credit": "Credit",
+      "voucher": "Expense claim",
+      "payment": "Payment",
+      "refund": "Refund",
+      "other": "Entry"
+    },
+    "statement_sales": "Here is your account with us from {from} to {to}.",
+    "statement_purchases": "Here is your account with us, as our books show it, from {from} to {to}.",
+    "statement_owed": "Please pay the balance of {amount}.",
+    "statement_overdue": "Of this, {amount} is past due.",
+    "statement_settled": "Nothing is owed on your account. Thank you.",
+    "statement_in_credit": "The balance of {amount} is in your favour.",
+    "statement_we_owe": "By our books we owe you {amount}.",
+    "statement_they_owe": "By our books you owe us {amount}.",
+    "reminder_opening": [
+      "Our records show that the invoices below are past due. Perhaps this has been overlooked.",
+      "The invoices below are still unpaid.",
+      "Despite our reminders, the invoices below are still unpaid. This is our final notice."
+    ],
+    "reminder_opening_one": [
+      "Our records show that the invoice below is past due. Perhaps this has been overlooked.",
+      "The invoice below is still unpaid.",
+      "Despite our reminders, the invoice below is still unpaid. This is our final notice."
+    ],
+    "reminder_last": "We last wrote to you about them on {date}.",
+    "reminder_last_one": "We last wrote to you about it on {date}.",
+    "reminder_pay": "Please pay {amount} by {date}.",
+    "reminder_closing": [
+      "If you have paid in the last few days, thank you, and please disregard this letter.",
+      "If there is a problem with any of these invoices, please let us know at once.",
+      "If we have not received payment by then, we will have to take further steps to recover what is owed."
+    ],
+    "reminder_closing_one": [
+      "If you have paid in the last few days, thank you, and please disregard this letter.",
+      "If there is a problem with this invoice, please let us know at once.",
+      "If we have not received payment by then, we will have to take further steps to recover what is owed."
+    ],
+    "sign_off": "Yours sincerely"
   },
   "months": [
     "January",

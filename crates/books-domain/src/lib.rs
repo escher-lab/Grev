@@ -26,9 +26,9 @@ pub use id::{
     AccountId, AllocationId, BookId, BudgetAmountId, BudgetId, BudgetLineId, ChangeSetId,
     CommodityId, CsvLayoutId, DocumentId, DocumentLinkId, IdParseError, InvoiceId, InvoiceLineId,
     InvoiceSentId, InvoiceSnapshotId, InvoiceTaxId, JobId, LotChoiceId, PartyId, PriceId,
-    ReconciliationId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId, ScheduleId,
-    ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId, TaxCodePartId,
-    TaxRateId, TaxRateValueId, TemplateId, TermsId, TransactionId,
+    ReconciliationId, ReminderId, RemovedOriginalId, RetentionRuleId, RuleId, SavedReportId,
+    ScheduleId, ScheduleSplitId, SeriesId, SplitId, StatementId, StatementLineId, TaxCodeId,
+    TaxCodePartId, TaxRateId, TaxRateValueId, TemplateId, TermsId, TransactionId,
 };
 pub use period::{Compare, DateRange, PeriodError, Preset, Step, YearStart};
 pub use price::{Price, PriceError, PriceSource};

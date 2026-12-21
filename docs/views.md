@@ -1,7 +1,7 @@
 # Reading a book from other programs
 
 A book is a folder, and its ledger is the SQLite database `book.db` inside it. Any program
-that reads SQLite can read the book through the five views described here: a spreadsheet's
+that reads SQLite can read the book through the eight views described here: a spreadsheet's
 data import, a notebook, a query tool, a script. The views hold nothing of their own: each is
 worked out from the book's tables whenever it is read, so it is always up to date.
 
@@ -15,8 +15,11 @@ URI names, or copy the file first. Books records every change it makes, and a wr
 another program would bypass that record: Books refuses writes it did not make itself, and
 `books verify` would report the damage.
 
-Edition 2, with schema version 13. Edition 1, with schema version 12, had the first four views;
-this one adds `report_prices`.
+Edition 3, with schema version 19. Edition 1, with schema version 12, had the first four views,
+and edition 2, with schema version 13, added `report_prices`. This one adds the business: its
+contacts in `report_contacts`, its invoices, bills and other documents in `report_invoices`, and
+what is still owed on each of them in `report_open_items`. `report_transactions` gains who each
+transaction is with, in two columns at its end.
 
 ## Conventions
 
@@ -72,6 +75,8 @@ Every transaction, with its date taken apart for grouping.
 | `currency`    | text    | The code of the currency its splits' values are counted in.                                                                       |
 | `closing`     | integer | `1` for a closing entry: a year-end transaction that moves income and expenses into equity. An income statement leaves these out. |
 | `documents`   | integer | How many documents, such as receipts, are linked to it.                                                                           |
+| `contact_id`  | text    | Who it is with, such as the customer an invoice went to: `report_contacts.id`, or nothing.                                        |
+| `contact`     | text    | Their name, or nothing.                                                                                                           |
 
 ## `report_splits`
 
@@ -146,6 +151,97 @@ day from each source.
 | `price`          | real    | The same as a decimal number, such as `187.45`, for a spreadsheet.                                                           |
 | `source`         | text    | Where it came from: `typed`, `file`, `ecb` (the European Central Bank), `eodhd`, or `gnucash` (brought across from GnuCash). |
 
+## `report_contacts`
+
+Every contact of the business: its customers, suppliers and employees. One contact can be more
+than one of them, such as a firm that both buys and sells.
+
+| Column            | Type    | What it holds                                                                                        |
+| ----------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `id`              | text    | The contact's id.                                                                                    |
+| `name`            | text    | Their name, such as `Harbor Lane Bakery`.                                                            |
+| `customer`        | integer | `1` for a customer.                                                                                  |
+| `supplier`        | integer | `1` for a supplier.                                                                                  |
+| `employee`        | integer | `1` for an employee. Every contact is at least one of the three.                                     |
+| `customer_number` | text    | Their number as a customer, such as `C-0012`, or nothing.                                            |
+| `supplier_number` | text    | Their number as a supplier, or nothing.                                                              |
+| `employee_number` | text    | Their number as an employee, or nothing.                                                             |
+| `contact`         | text    | The person to write to there, or empty.                                                              |
+| `email`           | text    | Their email address, or empty.                                                                       |
+| `phone`           | text    | Their phone number, or empty.                                                                        |
+| `address`         | text    | Their street address, with a line break between its lines, or empty.                                 |
+| `postcode`        | text    | Their postcode or ZIP code, or empty.                                                                |
+| `city`            | text    | Their town or city, or empty.                                                                        |
+| `region`          | text    | Their state, province or county, or empty.                                                           |
+| `country`         | text    | Their country's two-letter code, such as `US` or `DE`, or empty.                                     |
+| `vat_id`          | text    | Their VAT id, or empty.                                                                              |
+| `tax_number`      | text    | Their tax number, or empty.                                                                          |
+| `currency`        | text    | The code of the currency their documents are in: their own where one is given, otherwise the book's. |
+| `terms`           | text    | The name of the terms of payment they are given, or nothing for the business's own.                  |
+| `active`          | integer | `1` while they are in use, `0` once made inactive.                                                   |
+
+## `report_invoices`
+
+Every document of the business, whatever its kind: the invoices, credit notes and quotes it
+issues, and the bills, suppliers' credits and expense vouchers it enters, drafts and all. Its
+figures are those written on it, which never change once it is issued.
+
+| Column           | Type    | What it holds                                                                                                                                                                   |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | text    | The document's id.                                                                                                                                                              |
+| `kind`           | text    | `invoice`, `credit_note`, `quote`, `template` (a repeating invoice's), `bill`, `supplier_credit` or `voucher` (an expense voucher).                                             |
+| `state`          | text    | `draft`; `issued`, which for a bill, a supplier's credit or a voucher means entered; `cancelled`, for an invoice credited in full; or for a quote, `accepted` or `declined`.    |
+| `contact_id`     | text    | Who it is with: `report_contacts.id`.                                                                                                                                           |
+| `contact`        | text    | Their name.                                                                                                                                                                     |
+| `number`         | text    | Its number, such as `INV-2027-0012`; empty for a draft.                                                                                                                         |
+| `their_number`   | text    | A bill's number as the supplier wrote it, or empty.                                                                                                                             |
+| `date`           | text    | The day it was issued or entered, or for a draft is to be, `YYYY-MM-DD`.                                                                                                        |
+| `tax_point`      | text    | The day its tax counts from: the day of supply where one is given, otherwise `date`.                                                                                            |
+| `due_date`       | text    | When payment is due, or nothing.                                                                                                                                                |
+| `year`           | integer | The calendar year of `date`.                                                                                                                                                    |
+| `month`          | text    | The month of `date`, `YYYY-MM`.                                                                                                                                                 |
+| `currency`       | text    | The code of its currency.                                                                                                                                                       |
+| `places`         | integer | How many decimal places that currency has.                                                                                                                                      |
+| `sign`           | integer | `-1` for a credit note or a supplier's credit, `1` for anything else. A document's figures are written as they are printed, so multiply by `sign` to add them up with the rest. |
+| `net`            | integer | The total of its lines before tax, in whole smallest units.                                                                                                                     |
+| `tax`            | integer | Its tax.                                                                                                                                                                        |
+| `rounding`       | integer | What its total was rounded by, which only prices that include tax can need; usually nought.                                                                                     |
+| `total`          | integer | What it comes to: `net`, `tax` and `rounding` added up.                                                                                                                         |
+| `decimal_total`  | real    | `total` as a decimal number.                                                                                                                                                    |
+| `transaction_id` | text    | The transaction it posted: `report_transactions.id`. Nothing for a draft, a quote or a template, which post nothing.                                                            |
+| `account_id`     | text    | The receivable or payable account its total was posted to: `report_accounts.id`, or nothing.                                                                                    |
+| `credits_id`     | text    | For a credit note, the invoice it credits; for a supplier's credit, the bill: `report_invoices.id`. Otherwise nothing.                                                          |
+| `job_id`         | text    | The job it is for, or nothing.                                                                                                                                                  |
+| `job`            | text    | That job's name, or nothing.                                                                                                                                                    |
+
+## `report_open_items`
+
+What is owed, item by item. An item is a transaction's part in a receivable account, for what
+customers owe, or a payable one, for what is owed to suppliers and employees: an invoice, a
+credit note, a bill, a payment, a refund, an opening balance. Paying an invoice, or applying a
+credit note to it, sets the one against the other, and what is left of each is open. An account's
+open amounts add up to its balance.
+
+| Column           | Type    | What it holds                                                                                                                                                                                            |
+| ---------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transaction_id` | text    | The transaction: `report_transactions.id`.                                                                                                                                                               |
+| `account_id`     | text    | The receivable or payable account: `report_accounts.id`.                                                                                                                                                 |
+| `account`        | text    | That account's full path.                                                                                                                                                                                |
+| `side`           | text    | `sales` for a receivable account, `purchases` for a payable one.                                                                                                                                         |
+| `contact_id`     | text    | Who it is with: `report_contacts.id`, or nothing.                                                                                                                                                        |
+| `contact`        | text    | Their name, or nothing.                                                                                                                                                                                  |
+| `date`           | text    | The transaction's date.                                                                                                                                                                                  |
+| `due_date`       | text    | When an invoice, a bill or an expense voucher is due; nothing for anything else.                                                                                                                         |
+| `kind`           | text    | The kind of document that posted it, as in `report_invoices`; or `payment` for money paid against what is owed, `refund` for money paid back, and `other` for anything else, such as an opening balance. |
+| `document_id`    | text    | The document that posted it: `report_invoices.id`, or nothing.                                                                                                                                           |
+| `number`         | text    | The document's number, or for anything else the transaction's, or nothing.                                                                                                                               |
+| `description`    | text    | The transaction's description.                                                                                                                                                                           |
+| `currency`       | text    | The code of the account's currency.                                                                                                                                                                      |
+| `places`         | integer | How many decimal places that currency has.                                                                                                                                                               |
+| `amount`         | integer | What it came to, in whole smallest units, read so that what is owed is positive: an invoice or a bill is positive, a payment or a credit note negative.                                                  |
+| `open`           | integer | What of `amount` is still open, read the same way. Nought once it is settled.                                                                                                                            |
+| `decimal_open`   | real    | `open` as a decimal number.                                                                                                                                                                              |
+
 ## Examples
 
 Spending by top-level category in 2025, largest first:
@@ -189,4 +285,27 @@ SELECT COALESCE(other_account, '(split between several)') AS other,
  WHERE account = 'Assets:Checking' AND year = 2025
  GROUP BY other
  ORDER BY moved;
+```
+
+What each customer owes, in each currency, and how much of it is overdue:
+
+```sql
+SELECT contact, currency,
+       SUM(decimal_open) AS owed,
+       SUM(CASE WHEN due_date < date('now') THEN decimal_open ELSE 0 END) AS overdue
+  FROM report_open_items
+ WHERE side = 'sales' AND open <> 0
+ GROUP BY contact_id, currency
+ ORDER BY owed DESC;
+```
+
+Sales by customer in 2025 before tax, with credit notes taken off:
+
+```sql
+SELECT contact, currency, SUM(sign * net) / 100.0 AS sales
+  FROM report_invoices
+ WHERE kind IN ('invoice', 'credit_note') AND state IN ('issued', 'cancelled')
+   AND year = 2025 AND places = 2
+ GROUP BY contact_id, currency
+ ORDER BY sales DESC;
 ```

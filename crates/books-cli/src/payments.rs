@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use books_app::api::{
-    AccountRef, AgeBasis, AgeingQuery, AgeingRow, AgeingView, Allocate, Command, InvoiceSide,
-    OpenItemKind, OpenItemView, OpenItemsQuery, OpenItemsView, PaymentDraftQuery, PaymentKind,
-    PaymentOwed, PaymentShare, RecordPayment, Unallocate,
+    AccountRef, AgeBasis, AgeingQuery, AgeingRow, AgeingView, Allocate, BusinessSort, Command,
+    InvoiceSide, OpenItemKind, OpenItemView, OpenItemsQuery, OpenItemsView, PaymentDraftQuery,
+    PaymentKind, PaymentOwed, PaymentShare, RecordPayment, Unallocate,
 };
 use books_domain::{Amount, Scale};
 
@@ -499,6 +499,7 @@ pub(crate) fn ageing(
         } else {
             AgeBasis::Due
         },
+        sort: BusinessSort::Name,
     })?;
     print(json, &view, || render_ageing(&view));
     Ok(())

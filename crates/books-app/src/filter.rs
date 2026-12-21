@@ -15,10 +15,10 @@
 //! - **`state:cleared`**, **`state:reconciled`** and **`state:unreconciled`**.
 //! - **`money:in`** and **`money:out`** keep amounts that went into the account, or out of
 //!   it: debits and credits, as a bank account sees them.
-//! - In a register, **`document:yes`** and **`document:no`** keep transactions with a
-//!   document linked, or without one: spending with no receipt. **`closing:no`** leaves out
-//!   closing entries, the year-end transactions that move income and expenses into equity, as
-//!   an income statement does; **`closing:yes`** keeps only them.
+//! - In a register, a report or the Explorer, **`document:yes`** and **`document:no`** keep
+//!   transactions with a document linked, or without one: spending with no receipt.
+//!   **`closing:no`** leaves out closing entries, the year-end transactions that move income
+//!   and expenses into equity, as an income statement does; **`closing:yes`** keeps only them.
 //!   **`description:"Corner shop"`** keeps transactions described exactly so, case aside.
 //!   **`split:yes`** keeps transactions split among two or more other accounts, and
 //!   **`split:no`** those with just one other account. **`contact:"Harbor Lane"`** keeps
@@ -44,7 +44,7 @@ pub(crate) enum Language {
     /// An account's register: as for lines, and `document:`, `closing:`, `description:`,
     /// `split:` and `contact:`.
     Register,
-    /// Reports and the Explorer: as for a register, but for `contact:`.
+    /// Reports and the Explorer: as for a register.
     Reports,
     /// Documents.
     Documents,
@@ -57,10 +57,12 @@ impl Language {
                 key,
                 "account" | "amount" | "from" | "to" | "state" | "money"
             ),
-            Language::Register => Language::Reports.knows(key) || key == "contact",
-            Language::Reports => {
+            Language::Register | Language::Reports => {
                 Language::Lines.knows(key)
-                    || matches!(key, "document" | "closing" | "description" | "split")
+                    || matches!(
+                        key,
+                        "document" | "closing" | "description" | "split" | "contact"
+                    )
             }
             Language::Documents => matches!(
                 key,
@@ -920,12 +922,14 @@ mod tests {
         assert!(register("contact:harbor").has_contacts());
         assert!(!register("harbor").has_contacts());
         assert_eq!(register("contact:\"\"").ignored, ["contact:\"\""]);
-        // Statement lines, documents and reports have no contacts, so far.
+        // Reports and the Explorer know contacts as a register does; statement lines and
+        // documents have none, so far.
+        assert!(
+            Filter::parse_in(Language::Reports, "contact:harbor", cents())
+                .ignored
+                .is_empty()
+        );
         assert_eq!(parse("contact:harbor").ignored, ["contact:harbor"]);
         assert_eq!(documents("contact:harbor").ignored, ["contact:harbor"]);
-        assert_eq!(
-            Filter::parse_in(Language::Reports, "contact:harbor", cents()).ignored,
-            ["contact:harbor"]
-        );
     }
 }

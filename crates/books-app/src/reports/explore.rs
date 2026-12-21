@@ -10,19 +10,18 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use books_domain::{
-    AccountId, Amount, AmountError, Commodity, CommodityKind, Date, DateRange, Preset,
+    AccountId, Amount, AmountError, Commodity, CommodityKind, Date, DateRange, PartyId, Preset,
     ReconcileState, Scale, Step, YearStart, period,
 };
 use jiff::ToSpan;
 
-use super::figures::Screen;
 use super::statement::preset_of;
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
-    CommodityView, Counted, EntriesLeftOut, ExploreAccount, ExploreDescription, ExploreDocument,
-    ExploreKey, ExploreLine, ExploreMeasure, ExploreNotes, ExplorePeriod, ExploreQuery,
-    ExploreState, ExploreValue, ExploreView, RegisterDrill, ScheduleDay,
+    CommodityView, ContactLink, Counted, EntriesLeftOut, ExploreAccount, ExploreDescription,
+    ExploreDocument, ExploreKey, ExploreLine, ExploreMeasure, ExploreNotes, ExplorePeriod,
+    ExploreQuery, ExploreState, ExploreValue, ExploreView, RegisterDrill, ScheduleDay,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -50,6 +49,8 @@ pub(crate) enum Dimension {
     State,
     /// Whether a document is linked.
     Document,
+    /// The customer, supplier or employee a transaction is with.
+    Contact,
 }
 
 impl Dimension {
@@ -66,6 +67,7 @@ impl Dimension {
             "month" => Dimension::Period(Step::Month),
             "state" => Dimension::State,
             "document" => Dimension::Document,
+            "contact" => Dimension::Contact,
             _ => {
                 return Err(AppError::ExploreDimension {
                     text: text.to_owned(),
@@ -85,6 +87,7 @@ impl Dimension {
             Dimension::Period(Step::Month) => "month".to_owned(),
             Dimension::State => "state".to_owned(),
             Dimension::Document => "document".to_owned(),
+            Dimension::Contact => "contact".to_owned(),
         }
     }
 }
@@ -135,6 +138,9 @@ enum Group {
     Period(Date),
     State(ReconcileState),
     Document(bool),
+    /// The contact a transaction is with, by their name in lower case, then by id; `None` for
+    /// transactions with no one.
+    Contact(Option<(String, PartyId)>),
 }
 
 /// Where a group comes among the others of its dimension.
@@ -163,6 +169,8 @@ fn rank(group: &Group, position: &HashMap<AccountId, usize>) -> (u8, i64, String
             String::new(),
         ),
         Group::Document(linked) => (0, i64::from(!*linked), String::new()),
+        Group::Contact(Some((name, _))) => (0, 0, name.clone()),
+        Group::Contact(None) => (2, 0, String::new()),
     }
 }
 
@@ -454,7 +462,19 @@ impl App {
 
         let describe =
             rows.contains(&Dimension::Description) || columns == Some(Dimension::Description);
-        let mut screen = Screen::new(&index, filter_text);
+        // Each contact's name, where entries are grouped by whom they are with.
+        let contacts: HashMap<PartyId, (String, String)> =
+            if rows.contains(&Dimension::Contact) || columns == Some(Dimension::Contact) {
+                self.store
+                    .read()
+                    .parties()?
+                    .into_iter()
+                    .map(|party| (party.id, (party.name.to_lowercase(), party.name)))
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+        let mut screen = self.screen(&index, filter_text)?;
         let ledger =
             self.store
                 .read()
@@ -571,6 +591,13 @@ impl App {
                         ),
                         Dimension::State => Group::State(part.state),
                         Dimension::Document => Group::Document(transaction.documents > 0),
+                        Dimension::Contact => Group::Contact(transaction.party.map(|party| {
+                            let lower = contacts
+                                .get(&party)
+                                .map(|(lower, _)| lower.clone())
+                                .unwrap_or_default();
+                            (lower, party)
+                        })),
                     }
                 };
                 let key: Vec<Group> = rows.iter().map(|dimension| group_of(*dimension)).collect();
@@ -667,6 +694,7 @@ impl App {
             index: &index,
             range,
             descriptions: &descriptions,
+            contacts: &contacts,
             columns_step: match columns {
                 Some(Dimension::Period(step)) => Some(step),
                 _ => None,
@@ -852,6 +880,8 @@ struct Keys<'a> {
     index: &'a AccountIndex,
     range: DateRange,
     descriptions: &'a HashMap<String, String>,
+    /// Each contact's name in lower case, and as written.
+    contacts: &'a HashMap<PartyId, (String, String)>,
     columns_step: Option<Step>,
 }
 
@@ -944,6 +974,41 @@ impl Keys<'_> {
                 ExploreValue::Document(ExploreDocument { linked: *linked }),
                 format!("document:{}", if *linked { "yes" } else { "no" }),
             ),
+            Group::Contact(Some((_, party))) => {
+                let name = self
+                    .contacts
+                    .get(party)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_else(|| party.to_string());
+                // The register keeps a contact's transactions by the words of their name, which
+                // a name with a quotation mark in it cannot be written as. Nor can they be told
+                // apart from another contact's whose name holds all of them.
+                let lower = name.to_lowercase();
+                let opens = !name.contains('"')
+                    && !self
+                        .contacts
+                        .iter()
+                        .any(|(other, (theirs, _))| other != party && theirs.contains(&lower));
+                ExploreKey {
+                    opens,
+                    ..plain(
+                        ExploreValue::Contact(ContactLink {
+                            id: party.to_string(),
+                            name: name.clone(),
+                        }),
+                        if opens {
+                            format!("contact:\"{name}\"")
+                        } else {
+                            String::new()
+                        },
+                    )
+                }
+            }
+            // The register has no term for transactions with no one.
+            Group::Contact(None) => ExploreKey {
+                opens: false,
+                ..plain(ExploreValue::NoContact, String::new())
+            },
         })
     }
 

@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use books_app::api::{
-    Command, CommandResult, CreateAccount, DatePreset, EditReport, ExploreKey, ExploreLine,
-    ExploreMeasure, ExploreQuery, ExploreValue, ExploreView, NewSplit, PostTransaction,
-    RegisterQuery, ReportBy, ReportQuery, SaveReport, SavedDefinition, SavedKind, SavedReportRef,
-    SetCleared,
+    Command, CommandResult, ContactInput, CreateAccount, DatePreset, DocumentFormat, EditReport,
+    ExploreKey, ExploreLine, ExploreMeasure, ExploreQuery, ExploreValue, ExploreView, NewSplit,
+    PostTransaction, RegisterQuery, ReportBy, ReportQuery, SaveReport, SavedDefinition, SavedKind,
+    SavedReportRef, SetCleared,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::{Amount, ErrorCode, Scale};
@@ -104,6 +104,26 @@ fn post_in(
     .unwrap();
 }
 
+/// A transaction with someone, or with no one.
+fn post_with(
+    app: &mut App,
+    date: &str,
+    description: &str,
+    contact: Option<&str>,
+    splits: Vec<NewSplit>,
+) {
+    app.dispatch(Command::PostTransaction(PostTransaction {
+        contact: contact.map(Into::into),
+        date: date.into(),
+        description: description.into(),
+        number: None,
+        currency: None,
+        notes: None,
+        splits,
+    }))
+    .unwrap();
+}
+
 /// A year of household money, and a little of the next.
 fn lived_in() -> App {
     let mut app = book();
@@ -173,6 +193,8 @@ fn name(key: &ExploreKey) -> String {
         ExploreValue::Period(period) => format!("{}..{}", period.from, period.to),
         ExploreValue::State(state) => format!("{:?}", state.state),
         ExploreValue::Document(document) => format!("document {}", document.linked),
+        ExploreValue::Contact(contact) => format!("contact {}", contact.name),
+        ExploreValue::NoContact => "no contact".into(),
         ExploreValue::Rest(rest) => format!("{} more", rest.count),
     }
 }
@@ -470,7 +492,22 @@ const ACCOUNTS: &[&str] = &[
     "Dining out",
 ];
 const WORDS: &[&str] = &["Corner shop", "Market", "Pay day", "Transfer"];
-const FILTERS: &[&str] = &["", "amount>50", "state:cleared", "corner", "money:out"];
+/// Whom each of the words' transactions is with, if anyone.
+const CONTACTS: &[Option<&str>] = &[
+    Some("Corner Shop (made up)"),
+    Some("Harbor Lane Bakery (made up)"),
+    // A name the bakery's holds whole, whose figures cannot open apart from the bakery's.
+    Some("Bakery (made up)"),
+    None,
+];
+const FILTERS: &[&str] = &[
+    "",
+    "amount>50",
+    "state:cleared",
+    "corner",
+    "money:out",
+    "contact:bakery",
+];
 const SCOPES: &[&[&str]] = &[&[], &["Expenses"], &["Checking"], &["Groceries", "Housing"]];
 const DIMENSIONS: &[&str] = &[
     "account",
@@ -481,7 +518,132 @@ const DIMENSIONS: &[&str] = &[
     "description",
     "quarter",
     "state",
+    "contact",
 ];
+
+/// A made-up customer, with nothing but a name.
+fn customer(app: &mut App, name: &str) {
+    app.dispatch(Command::CreateContact(ContactInput {
+        name: name.into(),
+        customer: true,
+        supplier: false,
+        employee: false,
+        customer_number: String::new(),
+        supplier_number: String::new(),
+        employee_number: String::new(),
+        contact: String::new(),
+        email: String::new(),
+        phone: String::new(),
+        address: Default::default(),
+        delivery: Default::default(),
+        vat_id: String::new(),
+        tax_number: String::new(),
+        registration: String::new(),
+        endpoint_scheme: String::new(),
+        endpoint_id: String::new(),
+        buyer_reference: String::new(),
+        iban: String::new(),
+        bic: String::new(),
+        currency: String::new(),
+        terms: String::new(),
+        tax_code: String::new(),
+        exempt_reason: String::new(),
+        exempt_certificate: String::new(),
+        exempt_until: String::new(),
+        income_account: String::new(),
+        expense_account: String::new(),
+        card_account: String::new(),
+        prices_include_tax: false,
+        discount: String::new(),
+        credit_limit: String::new(),
+        language: String::new(),
+        document_format: DocumentFormat::Pdf,
+        notes: String::new(),
+        active: true,
+    }))
+    .unwrap();
+}
+
+#[test]
+fn contacts_are_groups_a_register_can_open() {
+    let mut app = lived_in();
+    let bakery = "Harbor Lane Bakery (made up)";
+    let grocer = "Corner \"Best\" Grocer (made up)";
+    // A name the bakery's holds whole.
+    let short = "Bakery (made up)";
+    customer(&mut app, bakery);
+    customer(&mut app, grocer);
+    customer(&mut app, short);
+    let with = |app: &mut App, date: &str, description: &str, contact: &str, amount: &str| {
+        post_with(
+            app,
+            date,
+            description,
+            Some(contact),
+            vec![
+                split("Fresh", amount),
+                split("Checking", &format!("-{amount}")),
+            ],
+        );
+    };
+    with(
+        &mut app,
+        "2025-06-10",
+        "Bread for the office",
+        bakery,
+        "40.00",
+    );
+    with(&mut app, "2025-07-10", "Bread again", bakery, "35.00");
+    with(&mut app, "2025-08-10", "Fruit", grocer, "12.00");
+    with(&mut app, "2025-09-10", "Rolls", short, "9.00");
+
+    let mut asked = query(&["contact"], None);
+    asked.accounts = vec!["Expenses".into()];
+    asked.preset = Some(DatePreset::LastYear);
+    let view = explore(&app, &asked);
+    let named = |wanted: &str| line(&view, &format!("contact {wanted}"));
+    assert_eq!(total(named(bakery)), "75.00");
+    assert_eq!(total(named(grocer)), "12.00");
+    assert_eq!(total(named(short)), "9.00");
+    // By name, and those with no one last.
+    let order: Vec<String> = view.lines.iter().map(|line| name(&line.keys[0])).collect();
+    assert_eq!(
+        order,
+        [
+            format!("contact {short}"),
+            format!("contact {grocer}"),
+            format!("contact {bakery}"),
+            "no contact".to_owned()
+        ]
+    );
+
+    // A contact opens the register of the entries with them, which add up to the figure.
+    let key = &named(bakery).keys[0];
+    assert_eq!(key.terms, format!("contact:\"{bakery}\""));
+    let (account, subaccounts, with, filter) = opened(&view, &[key]).unwrap();
+    let opened_rows = rows(&app, &account, subaccounts, &with, &filter);
+    assert_eq!(opened_rows.len(), 2);
+    assert_eq!(
+        opened_rows.iter().map(|(amount, _)| amount).sum::<i128>(),
+        minor("75.00")
+    );
+    // A name a term cannot hold, a name another's holds whole, and those with no one, open
+    // nothing.
+    assert!(!named(grocer).keys[0].opens);
+    assert!(!named(short).keys[0].opens);
+    assert!(!line(&view, "no contact").keys[0].opens);
+
+    // The Explorer's filter knows contacts as a register's does.
+    asked.filter = "contact:\"harbor lane\"".into();
+    let view = explore(&app, &asked);
+    assert!(view.notes.ignored.is_empty());
+    let order: Vec<String> = view.lines.iter().map(|line| name(&line.keys[0])).collect();
+    assert_eq!(order, [format!("contact {bakery}")]);
+    assert_eq!(
+        view.totals.last().cloned().flatten().as_deref(),
+        Some("75.00")
+    );
+}
 
 /// Whether an account, by the last part of its path, is read as credits.
 fn turned(path: &str) -> bool {
@@ -598,6 +760,9 @@ proptest! {
         ],
     ) {
         let mut app = book();
+        for contact in CONTACTS.iter().flatten() {
+            customer(&mut app, contact);
+        }
         for (day, to, from, amount, word, clear, three) in &moves {
             if to == from {
                 continue;
@@ -615,13 +780,16 @@ proptest! {
                 if third == ACCOUNTS[*from] {
                     continue;
                 }
-                post_splits(&mut app, &date, WORDS[*word], vec![
+                post_with(&mut app, &date, WORDS[*word], CONTACTS[*word], vec![
                     split(ACCOUNTS[*to], &half),
                     split(third, &rest),
                     split(ACCOUNTS[*from], &format!("-{cents}")),
                 ]);
             } else {
-                post(&mut app, &date, WORDS[*word], ACCOUNTS[*to], ACCOUNTS[*from], &cents);
+                post_with(&mut app, &date, WORDS[*word], CONTACTS[*word], vec![
+                    split(ACCOUNTS[*to], &cents),
+                    split(ACCOUNTS[*from], &format!("-{cents}")),
+                ]);
             }
             if *clear {
                 let register = app

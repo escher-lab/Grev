@@ -15,6 +15,8 @@ import type {
   BudgetQuery,
   BudgetsView,
   BudgetView,
+  BusinessReportQuery,
+  BusinessReportView,
   BusinessView,
   Command,
   ContactPageView,
@@ -91,6 +93,8 @@ import type {
   ReconciliationReportView,
   RegisterQuery,
   RegisterView,
+  RemindersQuery,
+  RemindersView,
   ReportFileQuery,
   ReportFileView,
   ReportQuery,
@@ -106,8 +110,10 @@ import type {
   SecuritiesView,
   SecurityPageQuery,
   SecurityPageView,
+  SendReminder,
   SeriesListView,
   Session,
+  StatementLetterQuery,
   StatementPreview,
   StatementsView,
   SuggestionsView,
@@ -233,6 +239,21 @@ export interface Transport {
     label: string,
     record: boolean,
   ): Promise<string | null>;
+
+  /**
+   * Makes a contact's statement of account into a letter and saves it where the person
+   * chooses, offering `label` for a PDF. Nothing is recorded. Resolves with where it went, or
+   * null if they chose nowhere. Only the desktop app can; elsewhere the browser downloads it.
+   */
+  saveStatementLetter?(query: StatementLetterQuery, label: string): Promise<string | null>;
+
+  /**
+   * Sends a customer a reminder of what is overdue: only once the person has chosen where to
+   * save the letter is the reminder recorded, with the letter kept with the book. Resolves with
+   * where it went, or null if they chose nowhere, when nothing is recorded. Only the desktop
+   * app can; elsewhere the browser downloads the letter.
+   */
+  sendReminder?(request: SendReminder, label: string): Promise<string | null>;
 
   /**
    * Saves a template as a Typst file where the person chooses, offering `name` and `label`: with
@@ -630,6 +651,19 @@ export class Engine {
     );
   }
 
+  /** One of the business reports. */
+  async businessReport(request: BusinessReportQuery): Promise<BusinessReportView> {
+    return answerOf(
+      await this.#transport.query({ type: "businessReport", ...request }),
+      "businessReport",
+    );
+  }
+
+  /** Each customer with something overdue on a day, the reminder due next, and those sent. */
+  async reminders(request: RemindersQuery): Promise<RemindersView> {
+    return answerOf(await this.#transport.query({ type: "reminders", ...request }), "reminders");
+  }
+
   async investmentSettings(): Promise<InvestmentSettingsView> {
     return answerOf(
       await this.#transport.query({ type: "investmentSettings" }),
@@ -741,6 +775,58 @@ export class Engine {
     const saved = outcome.result;
     const copy = await this.documentOriginal(saved.copy);
     return download(copy.content, saved.mediaType, saved.fileName);
+  }
+
+  /** A reminder's letter as it would be sent, with nothing recorded. */
+  async reminderLetter(request: SendReminder): Promise<InvoiceFileView> {
+    return answerOf(
+      await this.#transport.query({ type: "reminderLetter", ...request }),
+      "reminderLetter",
+    );
+  }
+
+  /** A contact's statement of account as a letter, with nothing recorded. */
+  async statementLetter(request: StatementLetterQuery): Promise<InvoiceFileView> {
+    return answerOf(
+      await this.#transport.query({ type: "statementLetter", ...request }),
+      "statementLetter",
+    );
+  }
+
+  /**
+   * Makes a contact's statement of account into a letter and saves it: where the person
+   * chooses in the desktop app, and as a download in a browser. Nothing is recorded. Resolves
+   * with where it went, or null if they chose nowhere.
+   */
+  async saveStatementLetter(request: StatementLetterQuery, label: string): Promise<string | null> {
+    if (this.#transport.saveStatementLetter) {
+      return this.#transport.saveStatementLetter(request, label);
+    }
+    const file = await this.statementLetter(request);
+    return download(file.content, file.mediaType, file.fileName);
+  }
+
+  /**
+   * Sends a customer a reminder of what is overdue and saves its letter: where the person
+   * chooses in the desktop app, and as a download in a browser. The reminder is recorded with
+   * the letter kept with the book, and undo asks before taking that back. Resolves with where
+   * it went, or null if they chose nowhere, when nothing is recorded.
+   */
+  async sendReminder(request: SendReminder, label: string): Promise<string | null> {
+    if (this.#transport.sendReminder) {
+      return this.#transport.sendReminder(request, label);
+    }
+    const outcome = await this.dispatch({ type: "sendReminder", ...request });
+    if (outcome.result.type !== "reminderSent") {
+      throw new EngineError({
+        code: "engine.mismatched_answer",
+        message: `The engine answered sendReminder with ${outcome.result.type}.`,
+        details: {},
+      });
+    }
+    const sent = outcome.result;
+    const copy = await this.documentOriginal(sent.copy);
+    return download(copy.content, sent.mediaType, sent.fileName);
   }
 
   /** The book's own template of a kind, if it keeps one, and the one Books comes with. */

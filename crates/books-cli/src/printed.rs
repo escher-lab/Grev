@@ -556,6 +556,8 @@ pub(crate) fn key_words(key: &ExploreKey) -> String {
             "Without a document"
         }
         .to_owned(),
+        ExploreValue::Contact(contact) => contact.name.clone(),
+        ExploreValue::NoContact => "No contact".to_owned(),
         ExploreValue::Rest(rest) => format!("{} more", rest.count),
     }
 }

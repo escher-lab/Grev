@@ -8,8 +8,11 @@
 //!
 //! A Factur-X is the same PDF/A-3b with the invoice's data attached as `factur-x.xml`, the
 //! alternative to its pages, and its metadata finished by [`crate::facturx`].
+//!
+//! A letter to a contact, a statement of account or a reminder, is set the same way, from its
+//! own template and its own JSON.
 
-use books_app::api::InvoicePrint;
+use books_app::api::{InvoicePrint, LetterPrint};
 use books_app::{Picture, PrintFailure};
 use typst::diag::{FileResult, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime, Duration, Smart};
@@ -26,8 +29,12 @@ use crate::pdf::{Typesetter, not_found};
 /// The template Books sets its business documents with.
 pub const INVOICE_TEMPLATE: &str = include_str!("../templates/invoice.typ");
 
-/// Where the template finds the document's JSON.
+/// The template Books sets its letters with: statements of account and reminders.
+pub const LETTER_TEMPLATE: &str = include_str!("../templates/letter.typ");
+
+/// Where the template finds the document's JSON, and a letter's.
 const DATA: &str = "invoice.json";
+const LETTER_DATA: &str = "letter.json";
 
 /// What a Factur-X's template is given at its end: the invoice's data, attached as the
 /// alternative to the pages. Set after the template's last word, it adds nothing to a page.
@@ -77,16 +84,70 @@ fn set_with(
     attached: Option<&[u8]>,
 ) -> Result<(Vec<u8>, usize), PrintFailure> {
     let data = serde_json::to_vec(print).map_err(|error| PrintFailure::new(error.to_string()))?;
-    let path = VirtualPath::new("/invoice.typ").expect("a plain path");
-    let id = FileId::new(RootedPath::new(VirtualRoot::Project, path));
     let mut text = template.unwrap_or(INVOICE_TEMPLATE).to_owned();
     if attached.is_some() {
         text.push_str(ATTACH);
     }
+    set_sheet(
+        setter,
+        Sheet {
+            template: text,
+            data_name: DATA,
+            data,
+            ident: &print.id,
+            date: &print.date,
+        },
+        logo,
+        attached,
+    )
+}
+
+/// A letter set as a PDF/A-3b, with the template Books comes with, and how many pages it took.
+pub(crate) fn set_letter(
+    setter: &Typesetter,
+    print: &LetterPrint,
+    logo: Option<&Picture>,
+) -> Result<(Vec<u8>, usize), PrintFailure> {
+    let data = serde_json::to_vec(print).map_err(|error| PrintFailure::new(error.to_string()))?;
+    set_sheet(
+        setter,
+        Sheet {
+            template: LETTER_TEMPLATE.to_owned(),
+            data_name: LETTER_DATA,
+            data,
+            ident: &print.id,
+            date: &print.date,
+        },
+        logo,
+        None,
+    )
+}
+
+/// What is set: a template's text, the JSON it reads and where, and the id and date the file
+/// takes as its own.
+struct Sheet<'a> {
+    template: String,
+    data_name: &'static str,
+    data: Vec<u8>,
+    ident: &'a str,
+    date: &'a str,
+}
+
+/// A sheet set as a PDF/A-3b with `attached` as its Factur-X data, where there is any, and how
+/// many pages it took.
+fn set_sheet(
+    setter: &Typesetter,
+    sheet: Sheet<'_>,
+    logo: Option<&Picture>,
+    attached: Option<&[u8]>,
+) -> Result<(Vec<u8>, usize), PrintFailure> {
+    let path = VirtualPath::new("/invoice.typ").expect("a plain path");
+    let id = FileId::new(RootedPath::new(VirtualRoot::Project, path));
     let paper = Paper {
         setter,
-        template: Source::new(id, text),
-        data: Bytes::new(data),
+        template: Source::new(id, sheet.template),
+        data_name: sheet.data_name,
+        data: Bytes::new(sheet.data),
         attached: attached.map(|xml| Bytes::new(xml.to_vec())),
         logo: logo.map(|picture| {
             (
@@ -101,8 +162,8 @@ fn set_with(
     let standards = PdfStandards::new(&[PdfStandard::A_3b])
         .map_err(|error| PrintFailure::new(error.message().to_string()))?;
     let options = PdfOptions {
-        ident: Smart::Custom(print.id.clone()),
-        timestamp: timestamp(&print.date),
+        ident: Smart::Custom(sheet.ident.to_owned()),
+        timestamp: timestamp(sheet.date),
         standards,
         ..PdfOptions::default()
     };
@@ -125,6 +186,8 @@ fn timestamp(date: &str) -> Option<Timestamp> {
 struct Paper<'a> {
     setter: &'a Typesetter,
     template: Source,
+    /// Where the template finds its JSON, without the leading slash.
+    data_name: &'static str,
     data: Bytes,
     /// The invoice as data, for a Factur-X.
     attached: Option<Bytes>,
@@ -186,7 +249,7 @@ impl World for Paper<'_> {
             return Err(not_found(id));
         }
         let name = path.vpath().get_without_slash();
-        if name == DATA {
+        if name == self.data_name {
             return Ok(self.data.clone());
         }
         if let Some(xml) = &self.attached
@@ -212,7 +275,7 @@ impl World for Paper<'_> {
 #[cfg(test)]
 mod tests {
     use books_app::api::{
-        InvoiceKind, PrintedFact, PrintedHeads, PrintedLine, PrintedParty, PrintedTotal,
+        InvoiceKind, LetterRow, PrintedFact, PrintedHeads, PrintedLine, PrintedParty, PrintedTotal,
     };
 
     use super::*;
@@ -348,5 +411,136 @@ mod tests {
         assert!(failure.detail.starts_with("line 3:"), "{}", failure.detail);
         let reaching = "#read(\"/etc/passwd\")";
         assert!(pdf(&sample("en", "a4", 1), Some(reaching)).is_err());
+    }
+
+    /// A made-up statement of account from a made-up business, with every place the letter
+    /// template reads filled, and `rows` lines in its table.
+    fn statement(paper: &str, rows: usize) -> LetterPrint {
+        let fact = |label: &str, value: &str| PrintedFact {
+            label: label.to_owned(),
+            value: value.to_owned(),
+        };
+        let mut lines = vec![LetterRow {
+            cells: vec![
+                "1 January 2027".to_owned(),
+                "Balance brought forward".to_owned(),
+                String::new(),
+                String::new(),
+                "1,250.00".to_owned(),
+            ],
+            strong: true,
+        }];
+        lines.extend((1..=rows).map(|number| LetterRow {
+            cells: vec![
+                "15 January 2027".to_owned(),
+                format!("Invoice INV-2027-{number:04}"),
+                "14 February 2027".to_owned(),
+                "910.35".to_owned(),
+                "2,160.35".to_owned(),
+            ],
+            strong: false,
+        }));
+        LetterPrint {
+            id: "0193f4d2-0000-7000-8000-000000000002-statement".to_owned(),
+            date: "2027-03-31".to_owned(),
+            language: "en".to_owned(),
+            kind: "statement".to_owned(),
+            paper: paper.to_owned(),
+            title: "Statement of account".to_owned(),
+            logo: None,
+            seller: PrintedParty {
+                name: "Fjord Studio".to_owned(),
+                contact: "Ana Example".to_owned(),
+                address: vec!["1 Example Road".to_owned(), "Seattle, WA 98101".to_owned()],
+            },
+            buyer: PrintedParty {
+                name: "Harbor Lane Bakery".to_owned(),
+                contact: "Sam Example".to_owned(),
+                address: vec!["2 Harbor Lane".to_owned(), "Tacoma, WA 98402".to_owned()],
+            },
+            return_address: "Fjord Studio · 1 Example Road · Seattle, WA 98101".to_owned(),
+            facts: vec![
+                fact("Date", "31 March 2027"),
+                fact("Customer number", "C-0042"),
+            ],
+            opening: vec![
+                "Dear Sam Example,".to_owned(),
+                "Here is your account with us from 1 January 2027 to 31 March 2027.".to_owned(),
+            ],
+            heads: ["Date", "Item", "Due", "Amount", "Balance"]
+                .map(str::to_owned)
+                .to_vec(),
+            figures: vec![false, false, false, true, true],
+            wide: 1,
+            rows: lines,
+            totals: vec![PrintedTotal {
+                label: "Balance on 31 March 2027".to_owned(),
+                value: "USD 2,160.35".to_owned(),
+                strong: true,
+            }],
+            ageing_title: "The balance by due date".to_owned(),
+            ageing: vec![
+                fact("Not yet due", "910.35"),
+                fact("1 to 30 days overdue", "1,250.00"),
+                fact("31 to 60 days overdue", "0.00"),
+                fact("61 to 90 days overdue", "0.00"),
+                fact("Over 90 days overdue", "0.00"),
+            ],
+            closing: vec![
+                "You owe USD 2,160.35.".to_owned(),
+                "Of this, USD 1,250.00 is overdue.".to_owned(),
+            ],
+            bank: vec![
+                fact("Account", "000123456789"),
+                fact("Routing", "000000000"),
+            ],
+            sign_off: "Kind regards,".to_owned(),
+            signer: "Fjord Studio".to_owned(),
+            footer: vec![fact("Email", "studio@example.com")],
+            page: "Page {page} of {pages}".to_owned(),
+        }
+    }
+
+    /// With `BOOKS_PRINT_SAMPLES` naming a folder, each letter set on either paper is written
+    /// there to be looked at.
+    #[test]
+    fn a_letter_is_set_as_pdf_a_on_either_paper() {
+        for paper in ["a4", "us-letter"] {
+            let (file, pages) = set_letter(&Typesetter::new(), &statement(paper, 3), None).unwrap();
+            assert!(file.starts_with(b"%PDF-"), "{paper}");
+            let text = String::from_utf8_lossy(&file);
+            assert!(
+                text.contains("pdfaid:part"),
+                "{paper}: no PDF/A identification"
+            );
+            assert_eq!(pages, 1, "{paper}");
+            if let Some(folder) = std::env::var_os("BOOKS_PRINT_SAMPLES") {
+                let name = format!("statement-{paper}.pdf");
+                std::fs::write(std::path::PathBuf::from(folder).join(name), &file).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_letter_set_twice_gives_the_same_file() {
+        let letter = statement("a4", 4);
+        let setter = Typesetter::new();
+        assert_eq!(
+            set_letter(&setter, &letter, None).unwrap().0,
+            set_letter(&setter, &letter, None).unwrap().0
+        );
+    }
+
+    #[test]
+    fn a_long_statement_runs_on_and_a_letter_with_no_table_is_set_too() {
+        let (_, pages) = set_letter(&Typesetter::new(), &statement("a4", 60), None).unwrap();
+        assert!(pages >= 2, "{pages} pages");
+        let mut settled = statement("us-letter", 0);
+        settled.rows.clear();
+        settled.totals.clear();
+        settled.ageing.clear();
+        settled.bank.clear();
+        settled.closing = vec!["Your account is settled.".to_owned()];
+        assert!(set_letter(&Typesetter::new(), &settled, None).is_ok());
     }
 }

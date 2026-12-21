@@ -29,6 +29,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (16, include_str!("migrations/0016_documents.sql")),
     (17, include_str!("migrations/0017_templates.sql")),
     (18, include_str!("migrations/0018_jobs.sql")),
+    (19, include_str!("migrations/0019_reminders.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -79,6 +80,7 @@ pub const TRACKED_TABLES: &[&str] = &[
     "invoice_sent",
     "allocation",
     "template",
+    "reminder",
 ];
 
 /// The message a change trigger raises when a write arrives with no change set open.
@@ -252,6 +254,8 @@ fn subject_sql(table: &str, row: &str) -> String {
         "job" => format!("'party:' || {row}.party_id"),
         // A book's own template is known by what it sets, before and after it is replaced.
         "template" => format!("'template:' || {row}.kind"),
+        // A reminder belongs to the customer it went to, as their allocations and jobs do.
+        "reminder" => format!("'party:' || {row}.party_id"),
         _ => "NULL".to_owned(),
     }
 }
@@ -270,7 +274,8 @@ fn subject_sql(table: &str, row: &str) -> String {
 /// series numbers one kind of thing. A document stays the kind it was made as, and its lines,
 /// tax, snapshot and sends are its own for life; a snapshot never changes. An allocation pairs
 /// the same two items of one contact in one account for life. A book's own template sets one
-/// kind of document for life. A job is for one contact for life.
+/// kind of document for life. A job is for one contact for life, and a reminder went to one
+/// customer, at one level, listing what it listed.
 const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("split", "txn_id"),
     ("statement_line", "statement_id"),
@@ -318,6 +323,9 @@ const FIXED_COLUMNS: &[(&str, &str)] = &[
     ("allocation", "credit_txn_id"),
     ("template", "kind"),
     ("job", "party_id"),
+    ("reminder", "party_id"),
+    ("reminder", "level"),
+    ("reminder", "items"),
 ];
 
 fn change_triggers_sql(table: &str, columns: &[String]) -> String {

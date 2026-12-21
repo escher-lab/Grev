@@ -927,6 +927,211 @@ fn a_payment_settles_an_invoice_and_what_is_left_is_listed_aged_and_set_against_
 }
 
 #[test]
+fn business_reports_and_letters_are_shown_and_written_from_the_command_line() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let bakery = "Harbor Lane Bakery (made up)";
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Studio (made up)",
+        "--country",
+        "US",
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+    ]);
+    sandbox.ok(&["contact", &book, "--add", bakery]);
+    for (date, due, line) in [
+        ("2026-11-02", "2026-12-02", "Logo;1;400;Income:Other income"),
+        (
+            "2027-01-05",
+            "2027-02-04",
+            "Design work;10;85;Income:Other income",
+        ),
+    ] {
+        sandbox.ok(&[
+            "invoice", &book, "--new", "--to", bakery, "--date", date, "--due", due, "--line",
+            line, "--issue",
+        ]);
+    }
+    sandbox.ok(&[
+        "pay",
+        &book,
+        "--from",
+        bakery,
+        "--amount",
+        "500",
+        "--account",
+        "Checking",
+        "--date",
+        "2027-01-10",
+        "--for",
+        "INV-2027-0001",
+    ]);
+
+    // The logo, due on 2 December, has waited 44 days; what is left of the design work is not
+    // yet due.
+    let aged = sandbox.ok(&["report", &book, "receivables-ageing", "--on", "2027-01-15"]);
+    assert!(
+        aged.starts_with("Receivables ageing\nOn 2027-01-15\n"),
+        "{aged}"
+    );
+    let row = line_for(&aged, bakery);
+    assert!(
+        row.contains("350.00") && row.contains("400.00") && row.contains("750.00"),
+        "{aged}"
+    );
+    let sales = sandbox.ok(&[
+        "report",
+        &book,
+        "sales-by-customer",
+        "--from",
+        "2026-11-01",
+        "--to",
+        "2027-01-31",
+    ]);
+    assert!(line_for(&sales, bakery).contains("1,250.00"), "{sales}");
+    let journal = sandbox.ok(&[
+        "report",
+        &book,
+        "invoice-journal",
+        "--from",
+        "2026-11-01",
+        "--to",
+        "2027-01-31",
+        "--contact",
+        bakery,
+    ]);
+    let total = line_for(&journal, "Total");
+    assert!(
+        total.contains("2 documents") && total.contains("500.00") && total.contains("750.00"),
+        "{journal}"
+    );
+
+    // A statement needs its contact; with one, it carries the balance through the dates.
+    let refused = sandbox.run(&["report", &book, "contact-statement"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("--contact"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    let statement = sandbox.ok(&[
+        "report",
+        &book,
+        "contact-statement",
+        "--contact",
+        bakery,
+        "--from",
+        "2027-01-01",
+        "--to",
+        "2027-01-31",
+    ]);
+    assert!(
+        line_for(&statement, "Owed before 2027-01-01").contains("400.00"),
+        "{statement}"
+    );
+    assert!(
+        line_for(&statement, "Owed on 2027-01-31").contains("750.00"),
+        "{statement}"
+    );
+    let pdf = sandbox.path("statement.pdf");
+    sandbox.ok(&[
+        "report",
+        &book,
+        "contact-statement",
+        "--contact",
+        bakery,
+        "--format",
+        "pdf",
+        "--out",
+        &pdf,
+        "--paper",
+        "letter",
+    ]);
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
+    let listed = sandbox.ok(&["reports", &book]);
+    assert!(listed.contains("sales-tax-by-jurisdiction"), "{listed}");
+
+    // Reminders: the first is recorded with its letter kept, so a second is due next; a
+    // letter only looked at records nothing.
+    let due = sandbox.ok(&["reminders", &book, "--on", "2027-01-15"]);
+    assert!(due.contains("a first reminder is due next"), "{due}");
+    assert!(
+        line_for(&due, "INV-2026-0001").contains("44 days overdue"),
+        "{due}"
+    );
+    let letter = sandbox.path("reminder.pdf");
+    let sent = sandbox.ok(&[
+        "remind",
+        &book,
+        "--contact",
+        bakery,
+        "--on",
+        "2027-01-15",
+        "--out",
+        &letter,
+    ]);
+    assert!(
+        sent.contains("The first reminder is recorded as sent"),
+        "{sent}"
+    );
+    assert!(std::fs::read(&letter).unwrap().starts_with(b"%PDF"));
+    let preview = sandbox.path("preview.pdf");
+    let looked = sandbox.ok(&[
+        "remind",
+        &book,
+        "--contact",
+        bakery,
+        "--on",
+        "2027-01-29",
+        "--out",
+        &preview,
+        "--preview",
+    ]);
+    assert!(looked.contains("Nothing was recorded"), "{looked}");
+    let due: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["reminders", &book, "--on", "2027-01-29", "--json"]))
+            .unwrap();
+    assert_eq!(due["due"][0]["level"], 2);
+    assert_eq!(due["sent"].as_array().unwrap().len(), 1);
+
+    // Undoing a reminder sent asks first.
+    let asked = sandbox.run(&["undo", &book]);
+    assert!(!asked.status.success());
+    assert!(
+        String::from_utf8_lossy(&asked.stderr).contains("undo.sent"),
+        "{}",
+        String::from_utf8_lossy(&asked.stderr)
+    );
+    sandbox.ok(&["undo", &book, "--confirm"]);
+    let due = sandbox.ok(&["reminders", &book, "--on", "2027-01-15"]);
+    assert!(due.contains("a first reminder is due next"), "{due}");
+
+    let statement = sandbox.path("statement-letter.pdf");
+    sandbox.ok(&[
+        "statement-letter",
+        &book,
+        "--contact",
+        bakery,
+        "--from",
+        "2026-11-01",
+        "--to",
+        "2027-01-31",
+        "--today",
+        "2027-01-31",
+        "--out",
+        &statement,
+    ]);
+    assert!(std::fs::read(&statement).unwrap().starts_with(b"%PDF"));
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
 fn money_paid_back_says_which_payment_it_is_set_against() {
     let sandbox = Sandbox::new();
     let book = sandbox.book();

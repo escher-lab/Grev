@@ -14,6 +14,7 @@ pub(crate) mod tree;
 use books_domain::YearStart;
 
 pub(crate) use figures::Rules;
+pub(crate) use statement::preset_of;
 
 use crate::api::{
     CommandResult, ReportEntry, ReportGroup, ReportMeasure, ReportsView, SetYearStart,

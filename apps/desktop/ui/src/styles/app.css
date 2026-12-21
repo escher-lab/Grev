@@ -2004,11 +2004,14 @@ input[type="month"] {
   background: var(--surface);
   border-block-end: var(--border-width) solid var(--border);
 }
+/* A report's table is paper, as its first column is where it stays put while the rest scrolls:
+ * set straight on the page, the two would read as different shades in dark mode. */
 .report-table {
   inline-size: auto;
   min-inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
+  background: var(--surface);
 }
 .report-head {
   white-space: nowrap;
@@ -2043,6 +2046,10 @@ input[type="month"] {
   min-inline-size: 16rem;
   padding-block: var(--space-2);
   padding-inline-start: calc(var(--space-2) + var(--depth, 0) * var(--space-5));
+}
+/* A date leads some reports' rows, and needs none of the room kept for an account's name. */
+.report-table .report-name.report-date {
+  min-inline-size: 0;
 }
 .report-table .report-section-name {
   font-size: var(--text-lg);
@@ -2904,6 +2911,75 @@ a.ranked-row:hover .ranked-name {
 
 .business-section {
   margin-block-end: var(--space-8);
+}
+
+/* The business reports: each currency's part under its own heading, a statement's ageing
+ * under its table. */
+.business-report-part {
+  margin-block-end: var(--space-6);
+}
+.business-report-currency {
+  margin-block: var(--space-5) var(--space-3);
+}
+.business-report-sub {
+  margin-block: var(--space-5) var(--space-2);
+  font-size: var(--text-base);
+}
+/* A choice another report's row made, held in the strip with a way to let it go. */
+.report-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--target-min);
+  padding-inline-start: var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Send reminders: each customer a bordered row, its invoices listed under its name. */
+.reminder-list {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  border-block-start: var(--border-width) solid var(--border);
+}
+.reminder-row {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+  border-block-end: var(--border-width) solid var(--border);
+}
+.reminder-row p {
+  margin: 0;
+}
+.reminder-head,
+.reminder-items li,
+.reminder-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.reminder-head {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+.reminder-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.reminders-history {
+  margin-block: var(--space-6) var(--space-2);
+}
+/* In the narrow drawer the names wrap, while a figure with its currency's code, and a
+ * reminder's icon and word, each stay on one line. */
+.reminders-sent td.num,
+.reminders-sent .status {
+  white-space: nowrap;
 }
 .business-group-head {
   display: flex;

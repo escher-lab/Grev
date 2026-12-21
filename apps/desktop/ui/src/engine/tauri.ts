@@ -36,6 +36,8 @@ export function tauriTransport(): Transport {
     saveReportFile: (query, name, label) => call("save_report_file", { query, name, label }),
     saveInvoiceFile: (id, format, name, label, record) =>
       call("save_invoice_file", { id, format, name, label, record }),
+    saveStatementLetter: (query, label) => call("save_statement_letter", { query, label }),
+    sendReminder: (request, label) => call("send_reminder", { request, label }),
     saveTemplateFile: (kind, builtIn, name, label) =>
       call("save_template_file", { kind, builtIn, name, label }),
     watchedFolder: () => call("watched_folder"),

@@ -88,8 +88,11 @@ export function describeError(t: Translate, error: unknown): string {
   const id = `error.${failure.code}`;
   const details: Record<string, string> = { ...failure.details };
   // A day the engine names is shown the reader's way.
-  if (details.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(details.date)) {
-    details.date = formatDate(details.date, readerLocale());
+  for (const key of ["date", "on"]) {
+    const value = details[key];
+    if (value !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      details[key] = formatDate(value, readerLocale());
+    }
   }
   // What more would be set against than is open, which may have no number to be named by.
   if (failure.code === "payment.exceeds") {

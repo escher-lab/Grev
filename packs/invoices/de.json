@@ -2,7 +2,7 @@
   "format": 1,
   "language": "de",
   "name": "Deutsch",
-  "note": "The words Books prints on invoices, credit notes, quotes and expense claims written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording should be checked by someone who knows German invoicing before real use.",
+  "note": "The words Books prints on invoices, credit notes, quotes, expense claims, statements and reminders written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording, the reminders' above all, should be checked by someone who knows German invoicing before real use.",
   "titles": {
     "invoice": "Rechnung",
     "credit_note": "Rechnungskorrektur",
@@ -80,6 +80,75 @@
     "credited": "Der Betrag wird Ihrem Konto gutgeschrieben.",
     "prices_include_tax": "Die Preise enthalten die Umsatzsteuer.",
     "reimburse": "Zu erstatten an {name}: {amount}."
+  },
+  "letters": {
+    "statement": "Kontoauszug",
+    "reminders": ["Zahlungserinnerung", "Zweite Mahnung", "Letzte Mahnung"],
+    "letter_date": "Datum",
+    "greeting": "Guten Tag {name},",
+    "greeting_none": "Sehr geehrte Damen und Herren,",
+    "date": "Datum",
+    "item": "Beleg",
+    "invoice": "Rechnung",
+    "due": "Fällig am",
+    "amount": "Betrag",
+    "balance": "Saldo",
+    "days_overdue": "Tage überfällig",
+    "open": "Noch offen",
+    "brought_forward": "Saldovortrag",
+    "balance_on": "Saldo am {date}",
+    "overdue_total": "Überfällig insgesamt",
+    "ageing_title": "Der Saldo nach Fälligkeit",
+    "ageing": [
+      "Noch nicht fällig",
+      "1 bis 30 Tage überfällig",
+      "31 bis 60 Tage überfällig",
+      "61 bis 90 Tage überfällig",
+      "Über 90 Tage überfällig"
+    ],
+    "credit": "Noch nicht verrechnetes Guthaben",
+    "kinds": {
+      "invoice": "Rechnung",
+      "credit_note": "Rechnungskorrektur",
+      "bill": "Eingangsrechnung",
+      "supplier_credit": "Gutschrift",
+      "voucher": "Auslagenabrechnung",
+      "payment": "Zahlung",
+      "refund": "Erstattung",
+      "other": "Buchung"
+    },
+    "statement_sales": "Hier ist Ihr Konto bei uns vom {from} bis zum {to}.",
+    "statement_purchases": "Hier ist Ihr Konto bei uns, wie es unsere Bücher zeigen, vom {from} bis zum {to}.",
+    "statement_owed": "Bitte zahlen Sie den Saldo von {amount}.",
+    "statement_overdue": "Davon sind {amount} überfällig.",
+    "statement_settled": "Ihr Konto ist ausgeglichen. Vielen Dank.",
+    "statement_in_credit": "Der Saldo von {amount} steht zu Ihren Gunsten.",
+    "statement_we_owe": "Nach unseren Büchern schulden wir Ihnen {amount}.",
+    "statement_they_owe": "Nach unseren Büchern schulden Sie uns {amount}.",
+    "reminder_opening": [
+      "Nach unseren Unterlagen sind die folgenden Rechnungen überfällig. Vielleicht ist Ihnen das entgangen.",
+      "Die folgenden Rechnungen sind noch immer nicht bezahlt.",
+      "Trotz unserer Erinnerungen sind die folgenden Rechnungen noch immer nicht bezahlt. Dies ist unsere letzte Mahnung."
+    ],
+    "reminder_opening_one": [
+      "Nach unseren Unterlagen ist die folgende Rechnung überfällig. Vielleicht ist Ihnen das entgangen.",
+      "Die folgende Rechnung ist noch immer nicht bezahlt.",
+      "Trotz unserer Erinnerungen ist die folgende Rechnung noch immer nicht bezahlt. Dies ist unsere letzte Mahnung."
+    ],
+    "reminder_last": "Wir haben Ihnen zuletzt am {date} deswegen geschrieben.",
+    "reminder_last_one": "Wir haben Ihnen zuletzt am {date} deswegen geschrieben.",
+    "reminder_pay": "Bitte zahlen Sie {amount} bis zum {date}.",
+    "reminder_closing": [
+      "Falls Sie in den letzten Tagen bezahlt haben, danken wir Ihnen und bitten Sie, dieses Schreiben als gegenstandslos zu betrachten.",
+      "Sollte es mit einer dieser Rechnungen ein Problem geben, teilen Sie es uns bitte umgehend mit.",
+      "Geht die Zahlung bis dahin nicht ein, werden wir weitere Schritte einleiten müssen, um den offenen Betrag einzuziehen."
+    ],
+    "reminder_closing_one": [
+      "Falls Sie in den letzten Tagen bezahlt haben, danken wir Ihnen und bitten Sie, dieses Schreiben als gegenstandslos zu betrachten.",
+      "Sollte es mit dieser Rechnung ein Problem geben, teilen Sie es uns bitte umgehend mit.",
+      "Geht die Zahlung bis dahin nicht ein, werden wir weitere Schritte einleiten müssen, um den offenen Betrag einzuziehen."
+    ],
+    "sign_off": "Mit freundlichen Grüßen"
   },
   "months": [
     "Januar",

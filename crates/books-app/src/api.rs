@@ -206,6 +206,9 @@ pub enum Command {
     /// Make an invoice repeat, from a template of it and a schedule; or change how a
     /// template's invoices repeat.
     RepeatInvoice(RepeatInvoice),
+    /// Send a customer a reminder of what is overdue: its letter is made and kept with the
+    /// book, and the reminder recorded, so that undoing it asks first.
+    SendReminder(SendReminder),
     /// Reverse the latest action still in effect.
     Undo,
     /// Reverse the latest action even where it recorded something going out, which plain
@@ -484,6 +487,7 @@ pub enum CommandResult {
     /// The draft invoice made from the quote.
     QuoteConverted(Created),
     InvoiceRepeated(RepeatedInvoice),
+    ReminderSent(SentReminder),
     Undone(Reversible),
     Redone(Reversible),
     NothingToUndo,
@@ -681,6 +685,15 @@ pub enum Query {
     Job(JobRef),
     /// The costs of bills and vouchers waiting to be charged on to customers.
     CostsToCharge(CostsQuery),
+    /// One of the business reports.
+    BusinessReport(Box<BusinessReportQuery>),
+    /// Who is owed a reminder of what is overdue, and the reminders sent.
+    Reminders(RemindersQuery),
+    /// A contact's statement of account as a letter to send them, made into a PDF, with nothing
+    /// recorded.
+    StatementLetter(Box<StatementLetterQuery>),
+    /// The reminder a customer would be sent, made into a PDF, with nothing recorded.
+    ReminderLetter(SendReminder),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -816,6 +829,10 @@ pub enum Answer {
     Jobs(JobsView),
     Job(Box<JobPage>),
     CostsToCharge(CostsView),
+    BusinessReport(Box<BusinessReportView>),
+    Reminders(RemindersView),
+    StatementLetter(InvoiceFileView),
+    ReminderLetter(InvoiceFileView),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3110,8 +3127,8 @@ pub enum ExploreMeasure {
 pub struct ExploreQuery {
     /// What each row is, outermost first: one or two of `account` (each account itself),
     /// `account:1`, `account:2` and `account:3` (accounts counted at that level of the
-    /// tree), `other` (the other account), `description`, `year`, `quarter`, `month`, `state`
-    /// and `document` (whether one is linked).
+    /// tree), `other` (the other account), `description`, `year`, `quarter`, `month`, `state`,
+    /// `document` (whether one is linked) and `contact` (whom the transaction is with).
     pub rows: Vec<String>,
     /// What each column is, one of the same. Leave out for a single column.
     #[serde(default)]
@@ -3236,6 +3253,10 @@ pub enum ExploreValue {
     Period(ExplorePeriod),
     State(ExploreState),
     Document(ExploreDocument),
+    /// The customer, supplier or employee transactions are with.
+    Contact(ContactLink),
+    /// Transactions with no contact.
+    NoContact,
     /// The groups past the most shown, put together.
     Rest(Counted),
 }
@@ -3315,6 +3336,8 @@ pub enum SavedDefinition {
     Exploration(ExploreQuery),
     /// An investment report, with its dates, holdings and choices.
     Investment(InvestmentReportQuery),
+    /// A business report, with its dates, contact and choices.
+    Business(BusinessReportQuery),
 }
 
 /// The kind of report saved.
@@ -3324,6 +3347,7 @@ pub enum SavedKind {
     Statement,
     Exploration,
     Investment,
+    Business,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -8999,6 +9023,9 @@ pub struct AgeingQuery {
     pub on: Option<String>,
     #[serde(default)]
     pub basis: AgeBasis,
+    /// The order of the contacts.
+    #[serde(default)]
+    pub sort: BusinessSort,
 }
 
 /// One contact's ageing, or a currency's totals.
@@ -9014,6 +9041,9 @@ pub struct AgeingRow {
     /// Credits waiting to be set against something, as decimal text, never more than nought.
     pub credit: String,
     pub total: String,
+    /// The day the longest waiting of what is owed is counted from, by the basis: when it fell
+    /// due, or was issued. `None` where nothing is owed.
+    pub oldest: Option<String>,
 }
 
 /// The ageing of one currency's accounts.
@@ -9031,6 +9061,7 @@ pub struct AgeingView {
     pub side: InvoiceSide,
     pub on: String,
     pub basis: AgeBasis,
+    pub sort: BusinessSort,
     /// The book's own currency first.
     pub groups: Vec<AgeingGroup>,
 }
@@ -9142,4 +9173,629 @@ pub struct PaymentsView {
     pub currency: CommodityView,
     pub tiles: PaymentTiles,
     pub payments: Vec<PaymentSummary>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Business reports, statements and reminders
+// ---------------------------------------------------------------------------------------
+
+/// Which business report.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum BusinessReportKind {
+    /// What customers owe on a day, by contact, in buckets of how long it has waited.
+    #[default]
+    ReceivablesAgeing,
+    /// What the business owes suppliers and employees on a day, the same way.
+    PayablesAgeing,
+    /// One contact's account over the dates: what was owed before, each document and payment
+    /// with what was owed after it, what was owed at the end, and how long that has waited.
+    ContactStatement,
+    /// What each customer was invoiced over the dates, less credit notes: net, tax and total,
+    /// with the costs charged on to them and what is left after those.
+    SalesByCustomer,
+    /// What each supplier and employee billed over the dates, less their credits.
+    PurchasesBySupplier,
+    /// The tax charged on sales over the dates in each jurisdiction, by tax point, with what was
+    /// sold with no tax charged, by why.
+    SalesTaxByJurisdiction,
+    /// Sales and purchases over the dates under each tax code, by tax point: what any return
+    /// is filled from, VAT included.
+    TaxByCode,
+    /// What each job earned and cost over the dates, and what is left.
+    JobProfit,
+    /// Every document issued or entered over the dates, with what of each is settled and open.
+    InvoiceJournal,
+}
+
+impl BusinessReportKind {
+    pub const ALL: [BusinessReportKind; 9] = [
+        BusinessReportKind::ReceivablesAgeing,
+        BusinessReportKind::PayablesAgeing,
+        BusinessReportKind::ContactStatement,
+        BusinessReportKind::SalesByCustomer,
+        BusinessReportKind::PurchasesBySupplier,
+        BusinessReportKind::SalesTaxByJurisdiction,
+        BusinessReportKind::TaxByCode,
+        BusinessReportKind::JobProfit,
+        BusinessReportKind::InvoiceJournal,
+    ];
+
+    /// Its code, as an address and the command line write it.
+    pub const fn code(self) -> &'static str {
+        match self {
+            BusinessReportKind::ReceivablesAgeing => "receivables-ageing",
+            BusinessReportKind::PayablesAgeing => "payables-ageing",
+            BusinessReportKind::ContactStatement => "contact-statement",
+            BusinessReportKind::SalesByCustomer => "sales-by-customer",
+            BusinessReportKind::PurchasesBySupplier => "purchases-by-supplier",
+            BusinessReportKind::SalesTaxByJurisdiction => "sales-tax-by-jurisdiction",
+            BusinessReportKind::TaxByCode => "tax-by-code",
+            BusinessReportKind::JobProfit => "job-profit",
+            BusinessReportKind::InvoiceJournal => "invoice-journal",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<BusinessReportKind> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.code() == code.trim())
+    }
+
+    /// Whether it shows one day, rather than a span of dates.
+    pub const fn is_as_of(self) -> bool {
+        matches!(
+            self,
+            BusinessReportKind::ReceivablesAgeing | BusinessReportKind::PayablesAgeing
+        )
+    }
+}
+
+/// The order of rows by contact.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BusinessSort {
+    /// By name, A to Z.
+    #[default]
+    Name,
+    /// The largest total first.
+    Total,
+    /// For ageing: the one whose oldest item has waited longest first.
+    Oldest,
+}
+
+/// A business report, as asked for. What a report does not use is left aside.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessReportQuery {
+    pub report: BusinessReportKind,
+    /// Dates by name, as a statement's. Ageing is as of the last day. Left out with `from` and
+    /// `to`: today for ageing; this financial year for the rest, but for job profit everything
+    /// up to today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub preset: Option<DatePreset>,
+    /// Dates given outright, as YYYY-MM-DD, in place of a preset.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+    /// For ageing: what an item's days are counted from.
+    #[serde(default)]
+    pub basis: AgeBasis,
+    /// For ageing and the reports by contact: the order of the rows.
+    #[serde(default)]
+    pub sort: BusinessSort,
+    /// For the statement, whose it is; for the journal, only their documents. By id, number or
+    /// name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub contact: Option<String>,
+    /// For the statement: which of the contact's accounts, what they owe or what they are owed.
+    /// Left out, what they owe where they are a customer. For the journal: one side only.
+    #[serde(default)]
+    #[ts(optional)]
+    pub side: Option<InvoiceSide>,
+    /// For the journal: only documents taxed under this code, by id or code. Each document's
+    /// figures are then what was taxed under it and its tax, by tax point.
+    #[serde(default)]
+    #[ts(optional)]
+    pub tax_code: Option<String>,
+    /// For the journal: only documents taxed at this rate, a jurisdiction, by id or code. Each
+    /// document's figures are then what was taxed at it and its tax, by tax point.
+    #[serde(default)]
+    #[ts(optional)]
+    pub jurisdiction: Option<String>,
+    /// For the journal: only documents for this job, by id, number or name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub job: Option<String>,
+    /// Today, as YYYY-MM-DD. Leave out for today by the computer's clock.
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// A tax code, or one of the rates codes add up, a jurisdiction, as a report names it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxLink {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+}
+
+/// A business report, worked out.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessReportView {
+    pub report: BusinessReportKind,
+    /// The dates it covers: from, left out where it is as of one day, or covers everything up
+    /// to the last; and to.
+    pub from: Option<String>,
+    pub to: String,
+    pub today: String,
+    /// The month and day the financial year starts on, as MM-DD.
+    pub year_start: String,
+    /// The book's own currency.
+    pub currency: CommodityView,
+    pub basis: AgeBasis,
+    pub sort: BusinessSort,
+    /// The contact asked for, as understood.
+    pub contact: Option<ContactSummary>,
+    pub side: Option<InvoiceSide>,
+    pub tax_code: Option<TaxLink>,
+    /// The rate asked for, a jurisdiction, as understood.
+    pub jurisdiction: Option<TaxLink>,
+    pub job: Option<JobLink>,
+    pub body: BusinessReportBody,
+}
+
+/// What a business report shows.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum BusinessReportBody {
+    Ageing(AgeingView),
+    Statement(StatementReport),
+    ByContact(ByContactReport),
+    SalesTax(SalesTaxReport),
+    TaxByCode(TaxByCodeReport),
+    JobProfit(JobProfitReport),
+    Journal(JournalReport),
+    /// A statement waiting for its contact to be chosen.
+    ChooseContact,
+}
+
+/// One contact's account over the dates.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementReport {
+    pub contact: ContactSummary,
+    pub side: InvoiceSide,
+    /// One for each of their accounts on that side with anything in it by the last day: the one
+    /// in their own currency first.
+    pub accounts: Vec<StatementAccount>,
+}
+
+/// One account of a contact's statement. Figures read as the side owes them: on sales, what
+/// the contact owes the business; on purchases, what the business owes them.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementAccount {
+    pub account: AccountRef,
+    pub currency: CommodityView,
+    /// What was owed at the end of the day before the first.
+    pub before: String,
+    pub lines: Vec<StatementLine>,
+    /// What was owed at the end of the last day.
+    pub after: String,
+    /// What was open at the end of the last day, in ageing's five buckets by due date, and
+    /// credits waiting to be set against something, never more than nought.
+    pub buckets: Vec<String>,
+    pub credit: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementLine {
+    pub transaction: String,
+    pub date: String,
+    pub kind: OpenItemKind,
+    /// The document that holds it, by id, where one does.
+    pub invoice: Option<String>,
+    /// The document's number, or the transaction's own.
+    pub number: String,
+    /// What the transaction says, where it says more than whom it is with.
+    pub description: String,
+    /// When a document asking for money fell due.
+    pub due: Option<String>,
+    /// What it added to what was owed, or took off it.
+    pub amount: String,
+    /// What was owed after it.
+    pub balance: String,
+    /// What of it was still open at the end of the last day.
+    pub open: String,
+}
+
+/// Documents over the dates, added up by contact: sales by customer, or purchases by supplier.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ByContactReport {
+    pub side: InvoiceSide,
+    /// One for each currency, the book's own first.
+    pub groups: Vec<ByContactGroup>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ByContactGroup {
+    pub currency: CommodityView,
+    pub rows: Vec<ByContactRow>,
+    pub total: ByContactRow,
+}
+
+/// One contact's documents, or the totals. Credits count against what was invoiced or billed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ByContactRow {
+    /// `None` for the totals.
+    pub contact: Option<ContactLink>,
+    pub documents: u32,
+    pub net: String,
+    pub tax: String,
+    pub total: String,
+    /// For sales: the costs on bills and vouchers dated in the dates that are marked to charge
+    /// on to the customer, before tax, and the net less them. `None` on purchases.
+    pub costs: Option<String>,
+    pub margin: Option<String>,
+}
+
+/// Tax charged on sales, by jurisdiction.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesTaxReport {
+    /// One for each currency, the book's own first.
+    pub groups: Vec<SalesTaxGroup>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesTaxGroup {
+    pub currency: CommodityView,
+    /// Each rate tax was charged at, in the order of the codes it is part of.
+    pub jurisdictions: Vec<JurisdictionRow>,
+    /// What was sold with no tax charged, by why.
+    pub untaxed: Vec<UntaxedRow>,
+    /// What tax was charged on, each line once however many jurisdictions taxed it.
+    pub taxable: String,
+    /// What was sold with no tax charged.
+    pub untaxed_total: String,
+    /// Everything sold: the two together.
+    pub sales: String,
+    /// All the tax charged.
+    pub tax: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JurisdictionRow {
+    pub rate: TaxLink,
+    /// The rates it charged over the dates, in percent as decimal text, each once.
+    pub percents: Vec<String>,
+    /// What it taxed, and the tax.
+    pub taxable: String,
+    pub tax: String,
+    pub documents: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UntaxedRow {
+    pub reason: UntaxedReason,
+    pub amount: String,
+    pub documents: u32,
+}
+
+/// Why no tax was charged on a sale.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum UntaxedReason {
+    /// The customer is exempt, for the reason their contact gives: a pack's code such as
+    /// `resale`, or words typed.
+    Exemption { reason: String },
+    /// The line's tax code charges nothing.
+    Code { code: TaxLink },
+    /// The line has no tax code.
+    NoCode,
+}
+
+/// Sales and purchases under each tax code.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxByCodeReport {
+    /// One for each currency, the book's own first.
+    pub groups: Vec<TaxByCodeGroup>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxByCodeGroup {
+    pub currency: CommodityView,
+    pub rows: Vec<TaxByCodeRow>,
+    pub total: TaxByCodeRow,
+}
+
+/// One code's figures, lines under no code, or the totals.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaxByCodeRow {
+    /// `None` for lines under no code, and for the totals.
+    pub code: Option<TaxLink>,
+    /// Whether it is the totals.
+    pub total: bool,
+    pub sales_net: String,
+    pub sales_tax: String,
+    pub purchases_net: String,
+    pub purchases_tax: String,
+    /// Of the tax on purchases, what is reclaimed: kept in an account of its own rather than
+    /// counted as part of what they cost.
+    pub reclaimed: String,
+}
+
+/// What each job earned and cost, in the book's currency.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProfitReport {
+    pub rows: Vec<JobProfitRow>,
+    pub total: JobProfitRow,
+    /// Documents in other currencies, left out of the figures.
+    pub other_currencies: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProfitRow {
+    /// `None` for the totals.
+    pub job: Option<JobLink>,
+    pub contact: Option<ContactLink>,
+    /// Whether new documents and costs may still name it.
+    pub open: bool,
+    /// Invoices less credit notes, before tax.
+    pub income: String,
+    /// Bills and vouchers less suppliers' credits, before tax.
+    pub costs: String,
+    pub margin: String,
+}
+
+/// Every document over the dates.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalReport {
+    /// Whether each document's net and tax are its part under the tax code or jurisdiction
+    /// asked for, by tax point, rather than its own. Its total, and what of it was settled and
+    /// open, are always its own.
+    pub by_tax: bool,
+    /// One for each currency, the book's own first.
+    pub groups: Vec<JournalGroup>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalGroup {
+    pub currency: CommodityView,
+    pub rows: Vec<JournalRow>,
+    pub total: JournalTotals,
+}
+
+/// One document. Credit notes and suppliers' credits count against the rest, so their figures
+/// are below nought.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalRow {
+    pub invoice: InvoiceLink,
+    pub contact: ContactLink,
+    /// The day tax fell due on it: its date of supply, or its own date.
+    pub tax_point: String,
+    pub net: String,
+    pub tax: String,
+    pub total: String,
+    /// What of it was set against payments and credits by the end of the last day, and what
+    /// was still open then.
+    pub settled: String,
+    pub open: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalTotals {
+    pub documents: u32,
+    pub net: String,
+    pub tax: String,
+    pub total: String,
+    pub settled: String,
+    pub open: String,
+}
+
+/// Who is owed reminding on a day.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersQuery {
+    /// The day the letters would be dated, as YYYY-MM-DD: what is overdue at its end. Leave out
+    /// for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersView {
+    pub on: String,
+    /// Each customer with something overdue, in each currency they owe it in, the longest
+    /// overdue first.
+    pub due: Vec<ReminderDue>,
+    /// Every reminder sent, the latest first.
+    pub sent: Vec<ReminderSent>,
+}
+
+/// A customer's overdue documents in one currency, and the reminder due next.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderDue {
+    pub contact: ContactLink,
+    pub currency: CommodityView,
+    /// The overdue documents, the longest overdue first.
+    pub items: Vec<OverdueItem>,
+    pub total: String,
+    /// Credits of theirs in the currency waiting to be set against something, never more
+    /// than nought: worth setting against what is overdue before reminding them.
+    pub credit: String,
+    /// 1 for a first reminder, 2 for a second, 3 for a final notice.
+    pub level: u8,
+    /// The latest reminder that listed any of these documents.
+    pub last: Option<ReminderSent>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverdueItem {
+    pub invoice: InvoiceLink,
+    pub due: String,
+    /// How many days past due it is on the day.
+    pub days: u32,
+    /// What is still open on it.
+    pub open: String,
+}
+
+/// A reminder sent.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderSent {
+    pub id: String,
+    pub contact: ContactLink,
+    pub date: String,
+    pub level: u8,
+    pub currency: CommodityView,
+    pub total: String,
+    /// How many documents it listed.
+    pub items: u32,
+    /// The letter as it was sent, a filed document.
+    pub letter: Option<String>,
+}
+
+/// Sends a customer a reminder of what is overdue: the letter is made, kept with the book as a
+/// filed document, and recorded, so that undoing it asks first.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SendReminder {
+    /// The customer, by id, number or name.
+    pub contact: String,
+    /// The currency of what is overdue, by code; leave out for the only one, or the
+    /// customer's own.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    /// The day the letter is dated, as YYYY-MM-DD; leave out for today.
+    #[serde(default)]
+    #[ts(optional)]
+    pub on: Option<String>,
+}
+
+/// A reminder sent, with its letter.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SentReminder {
+    pub id: String,
+    /// The letter kept, a filed document whose original is the file.
+    pub copy: String,
+    pub file_name: String,
+    pub media_type: String,
+    pub level: u8,
+}
+
+/// A statement of account as a letter to send the contact, set as a PDF in their language.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementLetterQuery {
+    /// The contact, by id, number or name.
+    pub contact: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub side: Option<InvoiceSide>,
+    /// Which of their accounts, by its currency's code; leave out for the one in their own
+    /// currency, or the first.
+    #[serde(default)]
+    #[ts(optional)]
+    pub currency: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub preset: Option<DatePreset>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub to: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub today: Option<String>,
+}
+
+/// What a letter says, every word and figure written out in its language: a statement of
+/// account or a reminder. The template is given it as JSON, to set.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct LetterPrint {
+    /// What the PDF keeps as its own id, so the same letter always makes the same file.
+    pub id: String,
+    /// The letter's date as `YYYY-MM-DD`, the PDF's date.
+    pub date: String,
+    /// `en` or `de`.
+    pub language: String,
+    /// `statement`, `reminder`, `second_reminder` or `final_notice`.
+    pub kind: String,
+    /// `a4`, or `us-letter` for a business in a country that uses it.
+    pub paper: String,
+    pub title: String,
+    /// Where the template finds the business's logo; none without one.
+    pub logo: Option<String>,
+    pub seller: PrintedParty,
+    pub buyer: PrintedParty,
+    /// The line over the address in a window envelope.
+    pub return_address: String,
+    /// Its date and the customer's number, each with its label.
+    pub facts: Vec<PrintedFact>,
+    /// What comes before the table, a paragraph each.
+    pub opening: Vec<String>,
+    /// The table's heads, for each whether it holds figures, and which one takes the room
+    /// the rest leave, counted from nought.
+    pub heads: Vec<String>,
+    pub figures: Vec<bool>,
+    pub wide: u32,
+    pub rows: Vec<LetterRow>,
+    /// The figures under the table, such as what is owed.
+    pub totals: Vec<PrintedTotal>,
+    /// How long what is owed has waited, in ageing's buckets, each with its label, under a
+    /// heading; empty for none.
+    pub ageing_title: String,
+    pub ageing: Vec<PrintedFact>,
+    /// What comes after the table, a paragraph each.
+    pub closing: Vec<String>,
+    /// The account to pay into, each with its label.
+    pub bank: Vec<PrintedFact>,
+    /// How it ends, and who it is from.
+    pub sign_off: String,
+    pub signer: String,
+    pub footer: Vec<PrintedFact>,
+    /// How each page is numbered, with `{page}` and `{pages}` to fill.
+    pub page: String,
+}
+
+/// One row of a letter's table.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct LetterRow {
+    pub cells: Vec<String>,
+    /// A row that stands out, such as the balance brought forward.
+    pub strong: bool,
 }

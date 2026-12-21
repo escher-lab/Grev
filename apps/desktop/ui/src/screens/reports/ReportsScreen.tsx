@@ -11,6 +11,7 @@ import { readerLocale } from "../../format/amount";
 import { describeError, type Translate, useT } from "../../i18n";
 import { isMessageId } from "../../i18n/en";
 import { useAnnouncement } from "../inbox/InboxFrame";
+import { BUSINESS_REPORTS, businessAbout, businessTitle, isBusinessReport } from "./business";
 import {
   INVESTMENT_REPORTS,
   investmentAbout,
@@ -123,6 +124,25 @@ export function ReportsScreen() {
               </ul>
             </section>
 
+            <section aria-labelledby="reports-business">
+              <h2 id="reports-business">{t("reports.business")}</h2>
+              <ul className="report-list">
+                {BUSINESS_REPORTS.map((report) => (
+                  <li key={report}>
+                    <Link
+                      to="/reports/business/$report"
+                      params={{ report }}
+                      className="report-link"
+                    >
+                      <span className="report-link-title">{businessTitle(t, report)}</span>
+                      <span className="report-link-about">{businessAbout(t, report)}</span>
+                      <Icon name="chevron" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
             <section aria-labelledby="reports-explore">
               <h2 id="reports-explore">{t("reports.explore")}</h2>
               <ul className="report-list">
@@ -158,7 +178,11 @@ export function ReportsScreen() {
                                   saved.report &&
                                   isInvestmentReport(saved.report)
                                 ? investmentTitle(t, saved.report)
-                                : t("explore.title"),
+                                : saved.kind === "business" &&
+                                    saved.report &&
+                                    isBusinessReport(saved.report)
+                                  ? businessTitle(t, saved.report)
+                                  : t("explore.title"),
                             saved.notes,
                           ]
                             .filter((part) => part !== "")

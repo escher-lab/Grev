@@ -46,6 +46,8 @@ import { OverviewScreen } from "../screens/overview/OverviewScreen";
 import { ReconcileScreen } from "../screens/reconcile/ReconcileScreen";
 import { readRegisterSearch } from "../screens/register/data";
 import { RegisterScreen } from "../screens/register/RegisterScreen";
+import { BusinessReportScreen } from "../screens/reports/BusinessReportScreen";
+import { readBusinessSearch } from "../screens/reports/business";
 import { readReportSearch } from "../screens/reports/data";
 import { ExploreScreen } from "../screens/reports/ExploreScreen";
 import { readExploreSearch } from "../screens/reports/explore";
@@ -244,6 +246,14 @@ const investmentReportRoute = createRoute({
   component: InvestmentReportScreen,
 });
 
+/** A business report, with its dates, contact and choices in the address. */
+const businessReportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reports/business/$report",
+  validateSearch: readBusinessSearch,
+  component: BusinessReportScreen,
+});
+
 /** A report saved by name, opened on the screen it was saved from. */
 const savedReportRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -356,6 +366,7 @@ const routeTree = rootRoute.addChildren([
   exploreRoute,
   reconciliationRoute,
   investmentReportRoute,
+  businessReportRoute,
   savedReportRoute,
   reportRoute,
   historyRoute,

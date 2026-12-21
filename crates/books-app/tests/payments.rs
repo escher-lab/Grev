@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AgeBasis, AgeingQuery, Allocate, BusinessDetailsInput, ChooseForLine, Command, CommandResult,
-    ContactInput, ContactRef, CreateAccount, DeleteTransaction, DocumentFormat, EditContact,
-    EditPayment, EditTransaction, EnterLines, ImportStatement, InboxQuery, InboxRow, InboxShow,
-    InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoicesQuery,
+    AgeBasis, AgeingQuery, Allocate, BusinessDetailsInput, BusinessSort, ChooseForLine, Command,
+    CommandResult, ContactInput, ContactRef, CreateAccount, DeleteTransaction, DocumentFormat,
+    EditContact, EditPayment, EditTransaction, EnterLines, ImportStatement, InboxQuery, InboxRow,
+    InboxShow, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoicesQuery,
     IssueInvoice, NewSplit, OpenItemKind, OpenItemView, OpenItemsQuery, OverviewQuery,
     OverviewView, PaymentDraftQuery, PaymentDraftView, PaymentKind, PaymentShare, PaymentsQuery,
     PostTransaction, Proposal, ProposalLevel, RecordPayment, RegisterQuery, SaveInvoice,
@@ -2819,6 +2819,7 @@ fn ageing_puts_what_is_open_in_buckets_of_days_past_due_with_credit_apart() {
             side: InvoiceSide::Sales,
             on: Some("2027-01-15".into()),
             basis: AgeBasis::Due,
+            sort: BusinessSort::Name,
         })
         .unwrap();
     assert_eq!(ageing.groups.len(), 1);
@@ -2857,6 +2858,7 @@ fn ageing_puts_what_is_open_in_buckets_of_days_past_due_with_credit_apart() {
             side: InvoiceSide::Sales,
             on: Some("2026-12-31".into()),
             basis: AgeBasis::Due,
+            sort: BusinessSort::Name,
         })
         .unwrap();
     let bakery = year_end.groups[0]
@@ -2889,6 +2891,7 @@ fn ageing_puts_what_is_open_in_buckets_of_days_past_due_with_credit_apart() {
             side: InvoiceSide::Purchases,
             on: None,
             basis: AgeBasis::Issued,
+            sort: BusinessSort::Name,
         })
         .unwrap();
     assert!(payables.groups.is_empty());

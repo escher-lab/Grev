@@ -96,6 +96,15 @@ export function ContactScreen() {
                     {t("contactPage.applyCredit")}
                   </button>
                 )}
+                <Link
+                  to="/reports/business/$report"
+                  params={{ report: "contact-statement" }}
+                  search={{ contact: view.contact.id }}
+                  className="btn"
+                >
+                  <Icon name="document" />
+                  {t("contactPage.statement")}
+                </Link>
                 <button type="button" className="btn" onClick={() => void edit()}>
                   <Icon name="edit" />
                   {t("contactPage.edit")}

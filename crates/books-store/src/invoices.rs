@@ -152,13 +152,14 @@ pub struct Holder {
     pub number: String,
 }
 
-const INVOICE_COLUMNS: &str = "id, kind, state, party_id, date, supply_date, due_date, currency_id,
+pub(crate) const INVOICE_COLUMNS: &str =
+    "id, kind, state, party_id, date, supply_date, due_date, currency_id,
      prices_include_tax, terms_id, account_id, txn_id, series_id, year, seq, number,
      their_number, order_ref, buyer_ref, notes, memo, credits_id, document_id, net, tax,
      rounding, total, rate_num, rate_den, created_at, issued_at, job_id, quote_id, schedule_id,
      repeat_issues";
 
-fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
+pub(crate) fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
     let id: String = row.get(0)?;
     let party: String = row.get(3)?;
     let date: String = row.get(4)?;
@@ -977,6 +978,8 @@ pub struct JobLineRow {
     pub invoice: InvoiceId,
     pub kind: String,
     pub state: String,
+    /// Its document's date.
+    pub date: Date,
     pub currency: CommodityId,
     pub prices_include_tax: bool,
     pub line: InvoiceLineId,
@@ -1106,7 +1109,7 @@ impl Queries<'_> {
     pub fn job_lines(&self, job: Option<JobId>) -> Result<Vec<JobLineRow>, StoreError> {
         let mut statement = self.conn.prepare_cached(
             "SELECT coalesce(l.job_id, i.job_id), i.id, i.kind, i.state, i.currency_id,
-                    i.prices_include_tax, l.id, l.amount, l.position
+                    i.prices_include_tax, l.id, l.amount, l.position, i.date
                FROM invoice_line l JOIN invoice i ON i.id = l.invoice_id
               WHERE coalesce(l.job_id, i.job_id) IS NOT NULL
                 AND (?1 IS NULL OR coalesce(l.job_id, i.job_id) = ?1)
@@ -1119,11 +1122,13 @@ impl Queries<'_> {
             let invoice: String = row.get(1)?;
             let currency: String = row.get(4)?;
             let line: String = row.get(6)?;
+            let date: String = row.get(9)?;
             found.push(JobLineRow {
                 job: parse(&job, "job id")?,
                 invoice: parse(&invoice, "document id")?,
                 kind: row.get(2)?,
                 state: row.get(3)?,
+                date: parse(&date, "date")?,
                 currency: parse(&currency, "commodity id")?,
                 prices_include_tax: row.get(5)?,
                 line: parse(&line, "line id")?,

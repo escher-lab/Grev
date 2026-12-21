@@ -220,6 +220,10 @@ typed_id!(
     /// Identifies a job: a piece of work for a customer, or with a supplier.
     JobId
 );
+typed_id!(
+    /// Identifies a reminder sent to a customer about what is overdue.
+    ReminderId
+);
 
 #[cfg(test)]
 mod tests {

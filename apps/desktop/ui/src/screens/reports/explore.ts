@@ -29,6 +29,7 @@ export const DIMENSIONS = [
   "month",
   "state",
   "document",
+  "contact",
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
@@ -191,6 +192,10 @@ export function keyWords(t: Translate, view: ExploreView, key: ExploreKey, local
       return t(`explore.state.${value.state}` as never);
     case "document":
       return t(value.linked ? "explore.key.withDocument" : "explore.key.withoutDocument");
+    case "contact":
+      return value.name;
+    case "noContact":
+      return t("explore.key.noContact");
     case "rest":
       return t("explore.key.rest", { count: value.count });
   }

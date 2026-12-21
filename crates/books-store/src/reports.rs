@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 
-use books_domain::{AccountId, CommodityId, Date, ReconcileState, SavedReportId, TransactionId};
+use books_domain::{
+    AccountId, CommodityId, Date, PartyId, ReconcileState, SavedReportId, TransactionId,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::StoreError;
@@ -45,6 +47,8 @@ pub struct LedgerTransaction {
     pub closing: bool,
     /// How many documents are linked to it.
     pub documents: u32,
+    /// Who it is with, where it is with a contact.
+    pub party: Option<PartyId>,
     pub splits: Vec<LedgerSplit>,
 }
 
@@ -195,13 +199,13 @@ impl Queries<'_> {
         let from = from.map_or_else(|| "0000-01-01".to_owned(), |from| from.to_string());
         let mut statement = self.conn.prepare_cached(if words {
             "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
-                    t.currency_id, t.number, t.description, t.notes, s.memo
+                    t.currency_id, t.party_id, t.number, t.description, t.notes, s.memo
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
               WHERE t.post_date BETWEEN ?1 AND ?2
               ORDER BY t.post_date, t.entered_at, t.id"
         } else {
             "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
-                    t.currency_id
+                    t.currency_id, t.party_id
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
               WHERE t.post_date BETWEEN ?1 AND ?2
               ORDER BY t.post_date, t.entered_at, t.id"
@@ -230,7 +234,7 @@ impl Queries<'_> {
         let from = from.map_or_else(|| "0000-01-01".to_owned(), |from| from.to_string());
         let mut statement = self.conn.prepare_cached(
             "SELECT t.id, t.post_date, t.closing, s.account_id, s.quantity, s.value, s.reconcile,
-                    t.currency_id
+                    t.currency_id, t.party_id
                FROM txn t CROSS JOIN split s ON s.txn_id = t.id
               WHERE t.id IN (SELECT a.txn_id FROM split a
                               WHERE a.account_id IN (SELECT value FROM json_each(?3)))
@@ -252,8 +256,8 @@ fn json_ids(accounts: &[AccountId]) -> Result<String, StoreError> {
 }
 
 /// Transactions from rows of a transaction's id, date, closing mark, then a split's account,
-/// quantity, value and state, then the transaction's currency and, with `words`, its number,
-/// description and notes and the split's memo. Each transaction's rows come together.
+/// quantity, value and state, then the transaction's currency and contact and, with `words`, its
+/// number, description and notes and the split's memo. Each transaction's rows come together.
 fn read_ledger(
     mut rows: rusqlite::Rows<'_>,
     words: bool,
@@ -292,19 +296,21 @@ fn read_ledger(
             let text = |at: usize| -> Result<String, StoreError> {
                 Ok(if words { row.get(at)? } else { String::new() })
             };
+            let party: Option<String> = row.get(8)?;
             found.push(LedgerTransaction {
                 id: parse(&last_id, "transaction id")?,
                 post_date,
                 currency,
-                number: if words { row.get(8)? } else { None },
-                description: text(9)?,
-                notes: text(10)?,
+                number: if words { row.get(9)? } else { None },
+                description: text(10)?,
+                notes: text(11)?,
                 closing: row.get::<_, i64>(2)? == 1,
                 documents: if documents.is_empty() {
                     0
                 } else {
                     documents.get(&last_id).copied().unwrap_or_default()
                 },
+                party: party.map(|id| parse(&id, "contact id")).transpose()?,
                 splits: Vec::new(),
             });
         }
@@ -318,7 +324,7 @@ fn read_ledger(
             }
         };
         let reconcile = row.get_ref(6)?.as_str().map_err(rusqlite::Error::from)?;
-        let memo = if words { row.get(11)? } else { String::new() };
+        let memo = if words { row.get(12)? } else { String::new() };
         let reconcile = read_state(reconcile)?;
         found
             .last_mut()

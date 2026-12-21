@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use books_domain::{AccountId, Date, DateRange, ReconcileState, Scale};
+use books_domain::{AccountId, Date, DateRange, PartyId, ReconcileState, Scale};
 use books_store::LedgerTransaction;
 use jiff::ToSpan;
 
@@ -84,6 +84,10 @@ pub(crate) struct Screen<'a> {
     /// Whether the filter looks at words, or at the other accounts, at all.
     pub(crate) words: bool,
     accounts: bool,
+    /// Whether it asks whom a transaction is with, and so needs `names`.
+    contacts: bool,
+    /// Each contact's name, in lower case, where the filter asks about contacts.
+    names: HashMap<PartyId, String>,
 }
 
 /// One account's part of a transaction.
@@ -120,6 +124,8 @@ impl<'a> Screen<'a> {
             paths: HashMap::new(),
             words: sample.has_words(),
             accounts: sample.has_accounts(),
+            contacts: sample.has_contacts(),
+            names: HashMap::new(),
         }
     }
 
@@ -232,7 +238,10 @@ impl<'a> Screen<'a> {
                 closing: transaction.closing,
                 description,
                 others: touched,
-                contact: "",
+                contact: transaction
+                    .party
+                    .and_then(|party| self.names.get(&party))
+                    .map_or("", String::as_str),
                 document: None,
                 found: 0,
             });
@@ -264,6 +273,26 @@ fn least_reconciled(a: ReconcileState, b: ReconcileState) -> ReconcileState {
 }
 
 impl App {
+    /// A screen for `text`, which knows every contact's name where the filter asks about
+    /// contacts.
+    pub(crate) fn screen<'a>(
+        &self,
+        index: &'a AccountIndex,
+        text: &'a str,
+    ) -> Result<Screen<'a>, AppError> {
+        let mut screen = Screen::new(index, text);
+        if screen.contacts {
+            screen.names = self
+                .store
+                .read()
+                .parties()?
+                .into_iter()
+                .map(|party| (party.id, party.name.to_lowercase()))
+                .collect();
+        }
+        Ok(screen)
+    }
+
     /// What each account's splits add up to over each run of dates.
     pub(crate) fn flows(
         &self,
@@ -277,7 +306,7 @@ impl App {
             return Ok(figures);
         };
         if !rules.filter.trim().is_empty() {
-            let mut screen = Screen::new(index, rules.filter.trim());
+            let mut screen = self.screen(index, rules.filter.trim())?;
             let ledger = self
                 .store
                 .read()
@@ -371,7 +400,7 @@ impl App {
             return Ok(figures);
         };
         if !filter.trim().is_empty() {
-            let mut screen = Screen::new(index, filter.trim());
+            let mut screen = self.screen(index, filter.trim())?;
             let ledger = self.store.read().ledger(None, last, screen.words)?;
             for transaction in &ledger {
                 let hits: Vec<usize> = (0..columns)

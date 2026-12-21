@@ -11,7 +11,8 @@
 //!
 //! Business documents (invoices, credit notes, expense claims) come here as an
 //! [`InvoicePrint`] and leave as PDF/A-3b, set with the book's own template where it keeps
-//! one. An invoice can also leave as a Factur-X: the same PDF with its data attached.
+//! one. An invoice can also leave as a Factur-X: the same PDF with its data attached. Letters,
+//! statements of account and reminders, come as a [`LetterPrint`] and leave as PDF/A-3b too.
 
 mod csv;
 mod document;
@@ -20,10 +21,10 @@ mod measure;
 mod pdf;
 mod xlsx;
 
-use books_app::api::{FileFormat, InvoicePrint, PrintedReport, TemplateKind};
+use books_app::api::{FileFormat, InvoicePrint, LetterPrint, PrintedReport, TemplateKind};
 use books_app::{Picture, PrintFailure, PrintReports};
 
-pub use document::INVOICE_TEMPLATE;
+pub use document::{INVOICE_TEMPLATE, LETTER_TEMPLATE};
 pub use pdf::TEMPLATE;
 
 /// Makes reports into files. Making one reads the typeface; each file after that takes
@@ -77,6 +78,10 @@ impl PrintReports for Printer {
         xml: &[u8],
     ) -> Result<Vec<u8>, PrintFailure> {
         document::set_factur_x(&self.typesetter, print, template, logo, xml)
+    }
+
+    fn letter(&self, print: &LetterPrint, logo: Option<&Picture>) -> Result<Vec<u8>, PrintFailure> {
+        document::set_letter(&self.typesetter, print, logo).map(|(pdf, _)| pdf)
     }
 
     fn template(&self, kind: TemplateKind) -> Option<String> {

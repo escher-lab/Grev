@@ -26,6 +26,7 @@ mod originals;
 mod prices;
 mod queries;
 mod reconciliations;
+mod reminders;
 mod reports;
 mod schedules;
 mod schema;
@@ -63,6 +64,7 @@ pub use queries::{
 pub use reconciliations::{
     ReconciliationRow, ReconciliationSummary, ReportedSplit, SplitState, UnreconciledSplit,
 };
+pub use reminders::{ChargedCostRow, CodeAmount, DatedBy, ReminderRow};
 pub use reports::{LedgerSplit, LedgerTransaction, MonthTotal, SavedReportRow, Total};
 pub use schedules::{ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 pub use schema::{SCHEMA_VERSION, TRACKED_TABLES};

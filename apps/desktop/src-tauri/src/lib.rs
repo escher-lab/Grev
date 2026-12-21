@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use books_app::api::{
     Answer, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
     FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat, NewBookRequest, Outcome,
-    PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile, Session, SymbolFound, TemplateKind,
-    TemplateQuery,
+    PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile, SendReminder, Session,
+    StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
 };
 use books_app::{
     App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
@@ -683,6 +683,86 @@ async fn save_invoice_file(
     Ok(Some(path.display().to_string()))
 }
 
+/// Asks where to save a letter, offering the engine's own name for it and `label` for a PDF.
+/// Answers the place chosen, or nothing if they chose nowhere.
+fn letter_place(app: &AppHandle, file_name: &str, label: String) -> Reply<Option<PathBuf>> {
+    let Some(file) = app
+        .dialog()
+        .file()
+        .set_file_name(file_name)
+        .add_filter(label, &["pdf"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    file.into_path()
+        .map(Some)
+        .map_err(|error| shell_failure("shell.path", error))
+}
+
+/// Saves a contact's statement of account, a letter to send them, where the person chooses,
+/// offering `label` for a PDF. Nothing is recorded. The letter is made before a place is asked
+/// for, so that one that cannot be made is refused at once. Answers where it went.
+#[tauri::command]
+async fn save_statement_letter(
+    app: AppHandle,
+    desk: State<'_, Desk>,
+    query: StatementLetterQuery,
+    label: String,
+) -> Reply<Option<String>> {
+    let (file_name, bytes) = desk
+        .book()
+        .as_ref()
+        .ok_or_else(no_book_open)?
+        .statement_letter_bytes(&query)
+        .map_err(refusal)?;
+    let Some(path) = letter_place(&app, &file_name, label)? else {
+        return Ok(None);
+    };
+    fs::write(&path, bytes).map_err(|error| shell_failure("shell.save", error))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Sends a customer a reminder of what is overdue, saving the letter where the person chooses,
+/// offering `label` for a PDF. Only once a place is chosen is the reminder recorded, with the
+/// letter kept with the book, and the copy kept is what is written; nothing is recorded if they
+/// choose nowhere. The letter is made before a place is asked for, so that a customer with
+/// nothing overdue is refused at once. Answers where it went.
+#[tauri::command]
+async fn send_reminder(
+    app: AppHandle,
+    desk: State<'_, Desk>,
+    request: SendReminder,
+    label: String,
+) -> Reply<Option<String>> {
+    let (file_name, _) = desk
+        .book()
+        .as_ref()
+        .ok_or_else(no_book_open)?
+        .reminder_letter_bytes(&request)
+        .map_err(refusal)?;
+    let Some(path) = letter_place(&app, &file_name, label)? else {
+        return Ok(None);
+    };
+    let (outcome, original) = {
+        let mut book = desk.book();
+        let book = book.as_mut().ok_or_else(no_book_open)?;
+        let outcome = book
+            .dispatch(Command::SendReminder(request))
+            .map_err(refusal)?;
+        let CommandResult::ReminderSent(sent) = &outcome.result else {
+            return Err(shell_failure("shell.save", "the reminder was not recorded"));
+        };
+        let original = book.original_path(&sent.copy).map_err(refusal)?;
+        (outcome, original)
+    };
+    if let Some(changed) = outcome.changed() {
+        let _ = app.emit(BOOK_CHANGED, changed);
+    }
+    fs::copy(&original, &path).map_err(|error| shell_failure("shell.save", error))?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// Saves a template where the person chooses, offering `name` and `label` for a Typst file:
 /// with `built_in`, the one Books comes with, to start a book's own from; without, the book's
 /// own. Answers where it went, or nothing if they chose nowhere.
@@ -917,6 +997,8 @@ pub fn run() {
             open_original,
             save_report_file,
             save_invoice_file,
+            save_statement_letter,
+            send_reminder,
             save_template_file,
             watched_folder,
             watch_folder,
