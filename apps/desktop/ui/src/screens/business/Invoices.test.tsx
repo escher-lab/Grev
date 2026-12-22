@@ -37,6 +37,8 @@ describe("sales", () => {
       await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
     );
     expect(within(tile("Owed to you")).getByText("$950.00")).toBeVisible();
+    // Every document is in dollars, so no amount leaves any out.
+    expect(within(tile("Owed to you")).queryByText(/^Not counting/)).toBeNull();
     expect(within(tile("Overdue")).getByText("$100.00")).toBeVisible();
     expect(within(tile("Overdue")).getByText("On 1 invoice")).toBeVisible();
     expect(within(tile("Drafts")).getByText("1")).toBeVisible();
@@ -60,9 +62,32 @@ describe("sales", () => {
     const overdue = within(tile("Overdue"));
     expect(overdue.getByText("$100.00")).toBeVisible();
     expect(overdue.getByText("On 1 invoice, not counting 1 in another currency")).toBeVisible();
+    // What is owed leaves it out too, and says so on a line of its own.
+    const left = "Not counting 1 document in another currency";
+    expect(within(tile("Owed to you")).getByText(left)).toBeVisible();
 
     await user.click(screen.getByRole("link", { name: "Overview" }));
     expect(await screen.findByRole("link", { name: "2 invoices are overdue" })).toBeVisible();
+    // So does the Overview's amount, under what of it is overdue.
+    const owed = within(tile("Owed to you"));
+    expect(owed.getByText("100.00 of it overdue")).toBeVisible();
+    expect(owed.getByText(left)).toBeVisible();
+  });
+
+  it("say how many documents in other currencies each amount leaves out, on either side", async () => {
+    // An invoice and a bill in euros, each dated this month, beside the documents in dollars.
+    const { user } = await openSales({ jobs: true, jobsInEuros: true });
+    await screen.findByRole("table", { name: "Invoices, credit notes and quotes" });
+    const left = "Not counting 1 document in another currency";
+    expect(within(tile("Owed to you")).getByText(left)).toBeVisible();
+    expect(within(tile("Issued this month")).getByText(left)).toBeVisible();
+
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" });
+    expect(within(tile("You owe")).getByText(left)).toBeVisible();
+    expect(within(tile("Entered this month")).getByText(left)).toBeVisible();
+    // The bill in euros falls due next month, so the week's amount leaves nothing out.
+    expect(within(tile("Due within seven days")).queryByText(/^Not counting/)).toBeNull();
   });
 
   it("never say nothing is past due while an invoice in another currency is", async () => {
@@ -91,6 +116,10 @@ describe("sales", () => {
     // The customer's own page lists the same documents, under figures in dollars.
     await user.click(abroad.getByRole("link", { name: "Harbor Lane Bakery (made up)" }));
     const theirs = within(await screen.findByRole("table", { name: "Documents" }));
+    // What they owe leaves out the invoice in euros, and says so.
+    expect(
+      within(tile("Owes you")).getByText("Not counting 1 item in another currency"),
+    ).toBeVisible();
     expect(
       within(theirs.getByRole("row", { name: /INV-2026-0008/ })).getAllByText("500.00 EUR"),
     ).toHaveLength(2);

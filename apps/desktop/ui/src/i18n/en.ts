@@ -302,6 +302,7 @@ export const english = {
   "inbox.select": "Select the line from {payee}",
   "inbox.enter": "Enter",
   "inbox.restore": "Put back",
+  "inbox.aside.nothing": "Put back to choose an account",
   "inbox.loadingRow": "Loading",
   "inbox.keys":
     "Up and down to move, Enter to enter the line as proposed, A to choose its account, D to put it aside, Space to select it, R to make a rule from it, I for its details.",
@@ -1102,6 +1103,8 @@ export const english = {
   "overview.tile.youOwe.overdue": "{amount} of it overdue",
   "overview.tile.youOwe.dueSoon": "{amount} due within seven days",
   "overview.tile.youOwe.none": "Nothing due within seven days",
+  "overview.tile.leftOut":
+    "{count, plural, one {Not counting # document in another currency} other {Not counting # documents in other currencies}}",
   "overview.attention.title": "Needs attention",
   "overview.attention.none": "Nothing needs your attention.",
   "overview.attention.lines":
@@ -3595,6 +3598,8 @@ export const english = {
     "{count, plural, =0 {{others, plural, one {# quote in another currency is not yet invoiced} other {# quotes in other currencies are not yet invoiced}}} one {On # quote, not counting {others, plural, one {# in another currency} other {# in other currencies}}} other {On # quotes, not counting {others, plural, one {# in another currency} other {# in other currencies}}}}",
   "invoices.tile.expired": "Expired",
   "invoices.tile.expired.note": "Past the day they hold until",
+  "invoices.tile.leftOut":
+    "{count, plural, one {Not counting # document in another currency} other {Not counting # documents in other currencies}}",
   "invoices.caption.sales": "Invoices, credit notes and quotes",
   "invoices.caption.purchases": "Bills, supplier credits and expense vouchers",
   "invoices.column.number": "Number",
@@ -3883,6 +3888,8 @@ export const english = {
   "payment.kind.refund_from_them": "Refund from them",
   "payments.caption": "Payments received and made",
   "payments.tile.received": "Received this month",
+  "payments.tile.leftOut":
+    "{count, plural, one {Not counting # payment in another currency} other {Not counting # payments in other currencies}}",
   "payments.tile.paid": "Paid this month",
   "payments.tile.unallocated": "Not yet set against anything",
   "payments.tile.unallocated.count":
@@ -3906,7 +3913,7 @@ export const english = {
   "payments.settled": "{item} ({amount})",
   "payments.settled.none": "Nothing yet",
   "payments.change": "Change",
-  "payments.change.label": "Change the payment with {name} of {date}",
+  "payments.change.label": "Change the payment with {name} of {date}, for {amount}",
   "payments.none": "No payment matches.",
   "payments.empty.title": "No payments yet",
   "payments.empty.body":
@@ -4008,6 +4015,10 @@ export const english = {
     "{others, plural, one {# credit in another currency is waiting} other {# credits in other currencies are waiting}}",
   "contactPage.tile.sales": "Sales this year",
   "contactPage.tile.purchases": "Purchases this year",
+  "contactPage.tile.leftOut.items":
+    "{count, plural, one {Not counting # item in another currency} other {Not counting # items in other currencies}}",
+  "contactPage.tile.leftOut.documents":
+    "{count, plural, one {Not counting # document in another currency} other {Not counting # documents in other currencies}}",
   "contactPage.recordPayment": "Record a payment",
   "contactPage.applyCredit": "Apply credit",
   "contactPage.edit": "Change details",

@@ -126,6 +126,19 @@ describe("the inbox", () => {
     await waitFor(() => expect(dispatched).toContainEqual({ type: "restoreLines", lines: ["l3"] }));
   });
 
+  it("says a line put aside with nothing proposed is put back to choose its account", async () => {
+    const { user } = await openInbox();
+    await user.click(await rowFor("ACME PAYROLL"));
+    await user.keyboard("d");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /ACME PAYROLL/ })).toBeNull());
+
+    // No account can be chosen among the lines put aside, so it does not ask for one there.
+    await user.click(screen.getByRole("button", { name: "Put aside" }));
+    const aside = within(await rowFor("ACME PAYROLL"));
+    expect(aside.getByText("Put back to choose an account")).toBeVisible();
+    expect(aside.queryByText("Choose an account")).toBeNull();
+  });
+
   it("moves a screenful with Page Down and Page Up, however tall the lines' words make them", async () => {
     // The list is 800 pixels tall. From the 28th line on, out of sight at first, each is 200.
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (

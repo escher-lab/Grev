@@ -42,7 +42,9 @@ async function payBakery(options: Parameters<typeof fakeEngine>[0]) {
 async function changePayment(user: ReturnType<typeof userEvent.setup>, date: string) {
   await user.click(
     await screen.findByRole("button", {
-      name: `Change the payment with Harbor Lane Bakery (made up) of ${date}`,
+      name: new RegExp(
+        `^Change the payment with Harbor Lane Bakery \\(made up\\) of ${date}, for `,
+      ),
     }),
   );
   const drawer = within(await screen.findByRole("dialog", { name: "Change the payment" }));
@@ -168,6 +170,7 @@ describe("the Payments tab", () => {
     await user.click(screen.getByRole("link", { name: "Payments" }));
     expect(await screen.findByRole("heading", { name: "No payments yet" })).toBeVisible();
     expect(within(tile("Received this month")).getByText("$0.00")).toBeVisible();
+    expect(within(tile("Received this month")).queryByText(/^Not counting/)).toBeNull();
   });
 
   it("says which currency a payment is in, and how many more wait in others", async () => {
@@ -193,6 +196,11 @@ describe("the Payments tab", () => {
     const waiting = within(tile("Not yet set against anything"));
     expect(waiting.getByText("$50.00")).toBeVisible();
     expect(waiting.getByText("On 1 payment, not counting 1 in another currency")).toBeVisible();
+    // What came in this month leaves out the payment in euros, and says so.
+    expect(
+      within(tile("Received this month")).getByText("Not counting 1 payment in another currency"),
+    ).toBeVisible();
+    expect(within(tile("Paid this month")).queryByText(/^Not counting/)).toBeNull();
   });
 
   it("never says every payment is set against something while one in another currency waits", async () => {
@@ -499,7 +507,7 @@ describe("recording a payment", () => {
     await user.click(screen.getByRole("link", { name: "Payments" }));
     await user.click(
       await screen.findByRole("button", {
-        name: "Change the payment with Harbor Lane Bakery (made up) of 01/08/2027",
+        name: "Change the payment with Harbor Lane Bakery (made up) of 01/08/2027, for $150.00",
       }),
     );
     const drawer = within(await screen.findByRole("dialog", { name: "Change the payment" }));
@@ -689,7 +697,7 @@ describe("recording a payment", () => {
       Promise.reject({ code: "payment.not_found", message: "no such payment", details: {} });
     await user.click(
       await screen.findByRole("button", {
-        name: "Change the payment with Harbor Lane Bakery (made up) of 01/08/2027",
+        name: "Change the payment with Harbor Lane Bakery (made up) of 01/08/2027, for $150.00",
       }),
     );
     const drawer = within(await screen.findByRole("dialog", { name: "Change the payment" }));

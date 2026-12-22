@@ -87,8 +87,11 @@
 
 /* --- the page ------------------------------------------------------------------ */
 
-/* The part of a screen that scrolls. The bar and the sidebar stay where they are. */
+/* The part of a screen that scrolls. The bar and the sidebar stay where they are. Being placed
+ * itself, it holds the words kept for screen readers alone (.sr-only), which would otherwise be
+ * placed against the window and could stretch it past its edge, as a draft invoice's caption did. */
 .page {
+  position: relative;
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
@@ -347,11 +350,14 @@ a.account-name:hover {
 }
 
 /* Positioned, so the words kept for screen readers in its cells, such as "minus 100.00",
- * stay within the region as it scrolls sideways, rather than widen the window. */
+ * stay within the region as it scrolls sideways, rather than widen the window. It takes the
+ * height left beneath the figures and the strip, down to about four rows, so that a message in
+ * the strip which wraps onto a second line shortens the list rather than pushing its foot past
+ * the window. */
 .register-scroll {
   position: relative;
-  flex: 1 0 18rem;
-  min-block-size: 18rem;
+  flex: 1 0 12rem;
+  min-block-size: 12rem;
   overflow: auto;
   overscroll-behavior: contain;
   border-block-end: var(--border-width) solid var(--border);
@@ -3160,6 +3166,44 @@ a.ranked-row:hover .ranked-name {
 
 .invoices-search {
   min-inline-size: 16rem;
+}
+
+/* A table whose rows scroll in a region of their own. Positioned, so the words kept for screen
+ * readers in its cells stay within it as it scrolls sideways. Separate borders keep the heading's
+ * rule in place as the rows scroll under it. */
+.rows-in-view {
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block-end: var(--border-width) solid var(--border);
+}
+.rows-in-view > .table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* The Sales, Purchases and Payments tabs hold every document or payment there is. Their figures
+ * and controls stay where they are, and the rows scroll beneath them, as the register's do, with
+ * only those near the screen drawn. */
+.list-page {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: var(--space-6);
+}
+.list-page > :not(.rows-in-view) {
+  flex: none;
+}
+.list-page > .rows-in-view {
+  flex: 1 0 12rem;
+  min-block-size: 12rem;
+}
+/* Margins do not fold together here, so the line saying what was just done takes room beneath
+ * it only while it says something. */
+.list-page > .register-note {
+  margin-block-end: 0;
+}
+.list-page > .register-note:not(:empty) {
+  margin-block-end: var(--space-4);
 }
 
 /* A document's number, and under it its kind where that is not the side's usual one; a job's

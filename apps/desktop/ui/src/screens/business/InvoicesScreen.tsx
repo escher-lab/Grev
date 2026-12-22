@@ -9,6 +9,7 @@ import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { RowsInView } from "../../components/RowsInView";
 import type {
   CommodityView,
   InvoiceKind,
@@ -140,7 +141,7 @@ function InvoiceList(props: {
       : ["invoice", "quote"];
   return (
     <main className="main">
-      <div className="page business-page">
+      <div className="page list-page business-page">
         <ProblemBanner />
         <BusinessHead
           actions={
@@ -261,6 +262,7 @@ function InvoiceList(props: {
                 currency={view.currency}
                 caption={t(sales ? "invoices.caption.sales" : "invoices.caption.purchases")}
                 quotes={search.kind === "quote"}
+                long
               />
             )}
           </>
@@ -282,6 +284,8 @@ function MoneyTile(props: {
   amount: string;
   currency: CommodityView;
   note?: string;
+  /** What the amount leaves out, on a line of its own. */
+  leftOut?: string;
 }) {
   return (
     <div className="tile">
@@ -290,6 +294,7 @@ function MoneyTile(props: {
         <Figure amount={props.amount} commodity={props.currency} withSymbol />
       </span>
       {props.note && <span className="sub">{props.note}</span>}
+      {props.leftOut && <span className="sub">{props.leftOut}</span>}
     </div>
   );
 }
@@ -302,6 +307,9 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
     others === 0
       ? t(`invoices.tile.${tile}.count`, { count })
       : t(`invoices.tile.${tile}.others`, { count, others });
+  // An amount with no count of its own says apart how many documents it leaves out.
+  const leftOut = (others: number) =>
+    others === 0 ? undefined : t("invoices.tile.leftOut", { count: others });
   if (props.kind === "quote") {
     // Quotes ask for nothing to be paid: they lead with where they stand.
     return (
@@ -334,14 +342,24 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
   if (props.view.side === "sales") {
     return (
       <div className="tiles tiles-fit">
-        <MoneyTile label={t("invoices.tile.owed")} amount={tiles.open} currency={currency} />
+        <MoneyTile
+          label={t("invoices.tile.owed")}
+          amount={tiles.open}
+          currency={currency}
+          leftOut={leftOut(tiles.openOtherCurrencies)}
+        />
         <MoneyTile
           label={t("invoices.tile.overdue")}
           amount={tiles.overdue}
           currency={currency}
           note={countNote("overdue", tiles.overdueCount, tiles.overdueOtherCurrencies)}
         />
-        <MoneyTile label={t("invoices.tile.issued")} amount={tiles.thisMonth} currency={currency} />
+        <MoneyTile
+          label={t("invoices.tile.issued")}
+          amount={tiles.thisMonth}
+          currency={currency}
+          leftOut={leftOut(tiles.thisMonthOtherCurrencies)}
+        />
         <CountTile
           label={t("invoices.tile.drafts")}
           count={tiles.drafts}
@@ -363,17 +381,32 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
                 amount: formatAmount(tiles.overdue, currency, { locale: readerLocale() }).text,
               })
         }
+        leftOut={leftOut(tiles.openOtherCurrencies)}
       />
-      <MoneyTile label={t("invoices.tile.dueSoon")} amount={tiles.dueSoon} currency={currency} />
-      <MoneyTile label={t("invoices.tile.entered")} amount={tiles.thisMonth} currency={currency} />
+      <MoneyTile
+        label={t("invoices.tile.dueSoon")}
+        amount={tiles.dueSoon}
+        currency={currency}
+        leftOut={leftOut(tiles.dueSoonOtherCurrencies)}
+      />
+      <MoneyTile
+        label={t("invoices.tile.entered")}
+        amount={tiles.thisMonth}
+        currency={currency}
+        leftOut={leftOut(tiles.thisMonthOtherCurrencies)}
+      />
       <MoneyTile
         label={t("invoices.tile.reimburse")}
         amount={tiles.toReimburse}
         currency={currency}
+        leftOut={leftOut(tiles.toReimburseOtherCurrencies)}
       />
     </div>
   );
 }
+
+/** What tells a document's row apart. */
+const invoiceKey = (invoice: InvoiceSummary) => invoice.id;
 
 /** Documents, each opening on its own page. */
 export function InvoiceTable(props: {
@@ -385,83 +418,94 @@ export function InvoiceTable(props: {
   oneContact?: boolean;
   /** Every one is a quote: its date is the last day it holds, and nothing is open on it. */
   quotes?: boolean;
+  /** The rows scroll in a region of their own, and only those near the screen are drawn: for
+   * the Sales and Purchases tabs, which hold every document there is. */
+  long?: boolean;
 }) {
   const t = useT();
   const locale = readerLocale();
+  const long = props.long === true;
+  const head = (
+    <tr aria-rowindex={long ? 1 : undefined}>
+      <th scope="col">{t("invoices.column.number")}</th>
+      <th scope="col">{t("invoices.column.date")}</th>
+      {!props.oneContact && <th scope="col">{t("invoices.column.contact")}</th>}
+      <th scope="col">{t(props.quotes ? "invoice.validUntil" : "invoices.column.due")}</th>
+      <th scope="col" className="num">
+        {t("invoices.column.total")}
+      </th>
+      {!props.quotes && (
+        <th scope="col" className="num">
+          {t("invoices.column.open")}
+        </th>
+      )}
+      <th scope="col">{t("invoices.column.status")}</th>
+    </tr>
+  );
+  const row = (invoice: InvoiceSummary, index: number) => (
+    <tr key={invoice.id} className="table-row-h" aria-rowindex={long ? index + 2 : undefined}>
+      <td>
+        <Link to="/business/invoice/$id" params={{ id: invoice.id }} className="invoice-number">
+          {invoice.number === ""
+            ? t("invoices.unnumbered", { kind: t(KIND_WORDS[invoice.kind]) })
+            : invoice.number}
+        </Link>
+        {invoice.kind !== "invoice" && invoice.kind !== "bill" && invoice.number !== "" && (
+          <span className="invoice-kind">{t(KIND_WORDS[invoice.kind])}</span>
+        )}
+      </td>
+      <td className="invoice-date">{formatDate(invoice.date, locale)}</td>
+      {!props.oneContact && (
+        <td className="invoice-contact">
+          <Link to="/business/contact/$id" params={{ id: invoice.contact }}>
+            {invoice.contactName}
+          </Link>
+        </td>
+      )}
+      <td className="invoice-date">{invoice.dueDate ? formatDate(invoice.dueDate, locale) : ""}</td>
+      <td className="num">
+        <Figure
+          amount={invoice.total}
+          commodity={invoice.currency}
+          showCode={invoice.currency.id !== props.currency.id}
+        />
+      </td>
+      {!props.quotes && (
+        <td className="num">
+          {/* A draft is owed nothing until it is issued, and a quote never is. */}
+          {invoice.state !== "draft" && posts(invoice.kind) && (
+            <Figure
+              amount={invoice.open}
+              commodity={invoice.currency}
+              showCode={invoice.currency.id !== props.currency.id}
+            />
+          )}
+        </td>
+      )}
+      <td>
+        <InvoiceStatus status={statusOf(invoice)} />
+      </td>
+    </tr>
+  );
+  if (long) {
+    return (
+      <RowsInView
+        items={props.invoices}
+        keyOf={invoiceKey}
+        columns={5 + (props.oneContact ? 0 : 1) + (props.quotes ? 0 : 1)}
+        className="table invoices-table"
+        caption={props.caption}
+        head={head}
+        row={row}
+      />
+    );
+  }
   return (
     <div className="table-scroll">
       <table className="table invoices-table">
         <caption className="sr-only">{props.caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t("invoices.column.number")}</th>
-            <th scope="col">{t("invoices.column.date")}</th>
-            {!props.oneContact && <th scope="col">{t("invoices.column.contact")}</th>}
-            <th scope="col">{t(props.quotes ? "invoice.validUntil" : "invoices.column.due")}</th>
-            <th scope="col" className="num">
-              {t("invoices.column.total")}
-            </th>
-            {!props.quotes && (
-              <th scope="col" className="num">
-                {t("invoices.column.open")}
-              </th>
-            )}
-            <th scope="col">{t("invoices.column.status")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {props.invoices.map((invoice) => (
-            <tr key={invoice.id} className="table-row-h">
-              <td>
-                <Link
-                  to="/business/invoice/$id"
-                  params={{ id: invoice.id }}
-                  className="invoice-number"
-                >
-                  {invoice.number === ""
-                    ? t("invoices.unnumbered", { kind: t(KIND_WORDS[invoice.kind]) })
-                    : invoice.number}
-                </Link>
-                {invoice.kind !== "invoice" && invoice.kind !== "bill" && invoice.number !== "" && (
-                  <span className="invoice-kind">{t(KIND_WORDS[invoice.kind])}</span>
-                )}
-              </td>
-              <td className="invoice-date">{formatDate(invoice.date, locale)}</td>
-              {!props.oneContact && (
-                <td className="invoice-contact">
-                  <Link to="/business/contact/$id" params={{ id: invoice.contact }}>
-                    {invoice.contactName}
-                  </Link>
-                </td>
-              )}
-              <td className="invoice-date">
-                {invoice.dueDate ? formatDate(invoice.dueDate, locale) : ""}
-              </td>
-              <td className="num">
-                <Figure
-                  amount={invoice.total}
-                  commodity={invoice.currency}
-                  showCode={invoice.currency.id !== props.currency.id}
-                />
-              </td>
-              {!props.quotes && (
-                <td className="num">
-                  {/* A draft is owed nothing until it is issued, and a quote never is. */}
-                  {invoice.state !== "draft" && posts(invoice.kind) && (
-                    <Figure
-                      amount={invoice.open}
-                      commodity={invoice.currency}
-                      showCode={invoice.currency.id !== props.currency.id}
-                    />
-                  )}
-                </td>
-              )}
-              <td>
-                <InvoiceStatus status={statusOf(invoice)} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
+        <thead>{head}</thead>
+        <tbody>{props.invoices.map(row)}</tbody>
       </table>
     </div>
   );

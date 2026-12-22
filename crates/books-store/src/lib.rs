@@ -25,6 +25,8 @@ mod open_items;
 mod originals;
 mod prices;
 mod queries;
+#[cfg(test)]
+mod query_plan;
 mod reconciliations;
 mod reminders;
 mod reports;

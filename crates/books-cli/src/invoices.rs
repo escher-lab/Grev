@@ -624,6 +624,11 @@ fn render_list(view: &InvoicesView, query: &InvoicesQuery) -> String {
         0 => count.to_string(),
         others => format!("{count}, not counting {others} in other currencies"),
     };
+    // And an amount with no count says so after it.
+    let leaving = |others: u32| match others {
+        0 => String::new(),
+        others => format!(" (not counting {others} in other currencies)"),
+    };
     let mut out = match view.side {
         _ if quotes => format!(
             "Waiting for an answer {} {code} on {}; accepted, not yet invoiced {} on {}; expired {}; drafts {}.\n\n",
@@ -635,16 +640,24 @@ fn render_list(view: &InvoicesView, query: &InvoicesQuery) -> String {
             tiles.drafts
         ),
         InvoiceSide::Sales => format!(
-            "Owed to you {} {code}; overdue {} on {}; issued this month {}; drafts {}.\n\n",
+            "Owed to you {} {code}{}; overdue {} on {}; issued this month {}{}; drafts {}.\n\n",
             tiles.open,
+            leaving(tiles.open_other_currencies),
             tiles.overdue,
             counted(tiles.overdue_count, tiles.overdue_other_currencies),
             tiles.this_month,
+            leaving(tiles.this_month_other_currencies),
             tiles.drafts
         ),
         InvoiceSide::Purchases => format!(
-            "You owe {} {code}; due within seven days {}; to reimburse {}; drafts {}.\n\n",
-            tiles.open, tiles.due_soon, tiles.to_reimburse, tiles.drafts
+            "You owe {} {code}{}; due within seven days {}{}; to reimburse {}{}; drafts {}.\n\n",
+            tiles.open,
+            leaving(tiles.open_other_currencies),
+            tiles.due_soon,
+            leaving(tiles.due_soon_other_currencies),
+            tiles.to_reimburse,
+            leaving(tiles.to_reimburse_other_currencies),
+            tiles.drafts
         ),
     };
     if view.invoices.is_empty() {

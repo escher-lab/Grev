@@ -571,7 +571,11 @@ const LineRow = memo(function LineRow(props: {
         >
           {props.chooser ?? (
             <div className={nothing ? "inbox-words muted" : "inbox-words"}>
-              <Destination proposal={row.proposal} t={t} locale={locale} />
+              {nothing && props.dismissedView ? (
+                t("inbox.aside.nothing")
+              ) : (
+                <Destination proposal={row.proposal} t={t} locale={locale} />
+              )}
             </div>
           )}
         </td>

@@ -3713,10 +3713,15 @@ pub struct OverviewInvestments {
 pub struct OverviewBusiness {
     /// Owed to the business, and of that what is past due.
     pub owed_to_you: String,
+    /// How many more documents are owed to the business in other currencies, which the amounts
+    /// leave out.
+    pub owed_to_you_other_currencies: u32,
     pub overdue: String,
     /// Owed by the business; of that what is past due, and what falls due within seven days,
     /// not yet overdue.
     pub you_owe: String,
+    /// How many more documents the business owes for in other currencies.
+    pub you_owe_other_currencies: u32,
     pub you_owe_overdue: String,
     pub due_soon: String,
 }
@@ -7926,13 +7931,14 @@ pub struct InvoiceSummary {
 
 /// The figures a list of documents leads with. Amounts, and the counts that go with them, are of
 /// documents in the book's currency. Of those in another, drafts and expired quotes are counted
-/// with the rest; what is past due, waiting for an answer or still to be invoiced is counted
-/// apart.
+/// with the rest; beside every amount, how many documents in other currencies it leaves out.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceTiles {
     /// Still open on everything issued or entered: owed to the business, or owed by it.
     pub open: String,
+    /// How many more documents have something open in other currencies.
+    pub open_other_currencies: u32,
     /// Of that, what is past due, and on how many documents.
     pub overdue: String,
     pub overdue_count: u32,
@@ -7940,12 +7946,18 @@ pub struct InvoiceTiles {
     pub overdue_other_currencies: u32,
     /// What was issued or entered this month.
     pub this_month: String,
+    /// How many more were issued or entered this month in other currencies.
+    pub this_month_other_currencies: u32,
     /// Drafts waiting, quotes among them, in any currency.
     pub drafts: u32,
     /// For purchases: what falls due within seven days.
     pub due_soon: String,
+    /// How many more fall due within seven days in other currencies.
+    pub due_soon_other_currencies: u32,
     /// For purchases: what is owed to employees for their vouchers.
     pub to_reimburse: String,
+    /// How many more vouchers are owed for in other currencies.
+    pub to_reimburse_other_currencies: u32,
     /// For quotes: what is issued and still good, waiting for the customer's answer, and on how
     /// many quotes.
     pub waiting: String,
@@ -9067,14 +9079,18 @@ pub struct AgeingView {
 }
 
 /// The figures a contact's page leads with, in the contact's own currency, or else the
-/// book's. What is past due or waiting in any other is counted apart.
+/// book's. Beside every amount, how many in any other it leaves out.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactTiles {
     /// What they owe the business.
     pub owes_you: String,
+    /// How many more of their items are open in other currencies.
+    pub owes_you_other_currencies: u32,
     /// What the business owes them.
     pub you_owe: String,
+    /// How many more items the business owes them for in other currencies.
+    pub you_owe_other_currencies: u32,
     /// Of either, what is past due, and on how many items.
     pub overdue: String,
     pub overdue_count: u32,
@@ -9085,7 +9101,11 @@ pub struct ContactTiles {
     /// How many more credits wait in other currencies.
     pub credit_other_currencies: u32,
     pub sales_this_year: String,
+    /// How many more documents sold to them this year are in other currencies.
+    pub sales_other_currencies: u32,
     pub purchases_this_year: String,
+    /// How many more documents bought from them this year are in other currencies.
+    pub purchases_other_currencies: u32,
 }
 
 /// A contact, with what is open with them, their documents and their payments.
@@ -9154,12 +9174,15 @@ pub struct PaymentSummary {
 }
 
 /// The figures the Payments tab leads with: of every payment, not only of those listed. Amounts,
-/// and the count that goes with one, are in the book's currency.
+/// and the count that goes with one, are in the book's currency; beside each, how many payments
+/// in other currencies it leaves out.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentTiles {
     pub received_this_month: String,
+    pub received_other_currencies: u32,
     pub paid_this_month: String,
+    pub paid_other_currencies: u32,
     /// Payments with something not yet set against anything, and how much.
     pub unallocated_count: u32,
     pub unallocated: String,

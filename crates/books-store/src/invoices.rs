@@ -17,6 +17,18 @@ use crate::error::StoreError;
 use crate::queries::{Queries, parse};
 use crate::store::Writer;
 
+// What a transaction holds in an account, and each posted document in its own, are found by the
+// transaction's splits. Left to itself, SQLite walks every split in the account for each instead,
+// tens of thousands in a busy receivable: with 20,000 invoices the Sales list took minutes. The
+// `+` keeps it off the account's index.
+const HELD_IN: &str = "SELECT COALESCE(SUM(quantity), 0) FROM split
+                        WHERE txn_id = ?1 AND +account_id = ?2";
+const HELD_BY_INVOICE: &str = "SELECT i.id, COALESCE(SUM(s.quantity), 0)
+                                 FROM invoice i
+                                 JOIN split s ON s.txn_id = i.txn_id AND +s.account_id = i.account_id
+                                WHERE i.state <> 'draft'
+                                GROUP BY i.id";
+
 /// A business document, as kept.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InvoiceRow {
@@ -922,22 +934,13 @@ impl Queries<'_> {
     pub fn held_in(&self, txn: TransactionId, account: AccountId) -> Result<i64, StoreError> {
         Ok(self
             .conn
-            .prepare_cached(
-                "SELECT COALESCE(SUM(quantity), 0) FROM split
-                  WHERE txn_id = ?1 AND account_id = ?2",
-            )?
+            .prepare_cached(HELD_IN)?
             .query_row([txn.to_string(), account.to_string()], |row| row.get(0))?)
     }
 
     /// What each posted document's transaction holds in the document's own account.
     pub fn held_by_invoice(&self) -> Result<std::collections::HashMap<InvoiceId, i64>, StoreError> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT i.id, COALESCE(SUM(s.quantity), 0)
-               FROM invoice i
-               JOIN split s ON s.txn_id = i.txn_id AND s.account_id = i.account_id
-              WHERE i.state <> 'draft'
-              GROUP BY i.id",
-        )?;
+        let mut statement = self.conn.prepare_cached(HELD_BY_INVOICE)?;
         let mut rows = statement.query([])?;
         let mut found = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {
@@ -1162,4 +1165,21 @@ fn read_line_at(row: &Row<'_>, at: usize) -> Result<InvoiceLineRow, StoreError> 
         charge_to: opt(row.get(at + 18)?, "contact id")?,
         charges: opt(row.get(at + 19)?, "line id")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HELD_BY_INVOICE, HELD_IN};
+    use crate::query_plan::plan;
+
+    #[test]
+    fn what_a_document_holds_is_found_by_its_transaction_not_by_walking_its_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::Store::create(&folder.path().join("book")).unwrap();
+        for (sql, arguments) in [(HELD_IN, &["t", "a"][..]), (HELD_BY_INVOICE, &[][..])] {
+            let plan = plan(&store, sql, arguments);
+            assert!(plan.contains("split_txn"), "{plan}");
+            assert!(!plan.contains("split_account"), "{plan}");
+        }
+    }
 }

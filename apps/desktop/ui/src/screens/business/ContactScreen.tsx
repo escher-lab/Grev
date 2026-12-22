@@ -200,13 +200,26 @@ function Tiles(props: { t: Translate; view: ContactPageView }) {
   const lateOthers = tiles.overdueOtherCurrencies;
   const creditOthers = tiles.creditOtherCurrencies;
   const credit = isNought(tiles.credit) ? "none" : "note";
+  // An amount with no count of its own says apart how many in other currencies it leaves out.
+  const leftOut = (what: "items" | "documents", others: number) =>
+    others === 0 ? undefined : t(`contactPage.tile.leftOut.${what}`, { count: others });
   return (
     <div className="tiles tiles-fit">
       {buys && (
-        <Tile label={t("contactPage.tile.owesYou")} amount={tiles.owesYou} commodity={currency} />
+        <Tile
+          label={t("contactPage.tile.owesYou")}
+          amount={tiles.owesYou}
+          commodity={currency}
+          leftOut={leftOut("items", tiles.owesYouOtherCurrencies)}
+        />
       )}
       {sells && (
-        <Tile label={t("contactPage.tile.youOwe")} amount={tiles.youOwe} commodity={currency} />
+        <Tile
+          label={t("contactPage.tile.youOwe")}
+          amount={tiles.youOwe}
+          commodity={currency}
+          leftOut={leftOut("items", tiles.youOweOtherCurrencies)}
+        />
       )}
       <Tile
         label={t("contactPage.tile.overdue")}
@@ -236,6 +249,7 @@ function Tiles(props: { t: Translate; view: ContactPageView }) {
           label={t("contactPage.tile.sales")}
           amount={tiles.salesThisYear}
           commodity={currency}
+          leftOut={leftOut("documents", tiles.salesOtherCurrencies)}
         />
       )}
       {sells && (
@@ -243,6 +257,7 @@ function Tiles(props: { t: Translate; view: ContactPageView }) {
           label={t("contactPage.tile.purchases")}
           amount={tiles.purchasesThisYear}
           commodity={currency}
+          leftOut={leftOut("documents", tiles.purchasesOtherCurrencies)}
         />
       )}
     </div>

@@ -69,6 +69,9 @@ export function OverviewScreen() {
 function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
   const { t, view, locale } = props;
   const money = (amount: string) => formatAmount(amount, view.currency, { locale });
+  // An amount says apart how many documents in other currencies it leaves out.
+  const leftOut = (others: number) =>
+    others === 0 ? undefined : t("overview.tile.leftOut", { count: others });
   return (
     <>
       <div className="tiles tiles-fit overview-tiles">
@@ -111,6 +114,7 @@ function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
                     amount: money(view.business.overdue).text,
                   })
             }
+            leftOut={leftOut(view.business.owedToYouOtherCurrencies)}
           />
         )}
         {view.business && (
@@ -128,6 +132,7 @@ function Glance(props: { t: Translate; view: OverviewView; locale: string }) {
                   ? t("overview.tile.youOwe.none")
                   : t("overview.tile.youOwe.dueSoon", { amount: money(view.business.dueSoon).text })
             }
+            leftOut={leftOut(view.business.youOweOtherCurrencies)}
           />
         )}
         {view.budget && (

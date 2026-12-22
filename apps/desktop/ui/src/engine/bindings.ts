@@ -3801,6 +3801,10 @@ export type InvoiceTiles = {
  */
 open: string, 
 /**
+ * How many more documents have something open in other currencies.
+ */
+openOtherCurrencies: number, 
+/**
  * Of that, what is past due, and on how many documents.
  */
 overdue: string, overdueCount: number, 
@@ -3813,6 +3817,10 @@ overdueOtherCurrencies: number,
  */
 thisMonth: string, 
 /**
+ * How many more were issued or entered this month in other currencies.
+ */
+thisMonthOtherCurrencies: number, 
+/**
  * Drafts waiting, quotes among them, in any currency.
  */
 drafts: number, 
@@ -3821,9 +3829,17 @@ drafts: number,
  */
 dueSoon: string, 
 /**
+ * How many more fall due within seven days in other currencies.
+ */
+dueSoonOtherCurrencies: number, 
+/**
  * For purchases: what is owed to employees for their vouchers.
  */
 toReimburse: string, 
+/**
+ * How many more vouchers are owed for in other currencies.
+ */
+toReimburseOtherCurrencies: number, 
 /**
  * For quotes: what is issued and still good, waiting for the customer's answer, and on how
  * many quotes.
@@ -4392,9 +4408,17 @@ export type ContactTiles = {
  */
 owesYou: string, 
 /**
+ * How many more of their items are open in other currencies.
+ */
+owesYouOtherCurrencies: number, 
+/**
  * What the business owes them.
  */
 youOwe: string, 
+/**
+ * How many more items the business owes them for in other currencies.
+ */
+youOweOtherCurrencies: number, 
 /**
  * Of either, what is past due, and on how many items.
  */
@@ -4410,7 +4434,15 @@ credit: string,
 /**
  * How many more credits wait in other currencies.
  */
-creditOtherCurrencies: number, salesThisYear: string, purchasesThisYear: string, };
+creditOtherCurrencies: number, salesThisYear: string, 
+/**
+ * How many more documents sold to them this year are in other currencies.
+ */
+salesOtherCurrencies: number, purchasesThisYear: string, 
+/**
+ * How many more documents bought from them this year are in other currencies.
+ */
+purchasesOtherCurrencies: number, };
 
 export type ContactPageView = { contact: ContactSummary, currency: CommodityView, tiles: ContactTiles, openItems: Array<OpenItemView>, documents: Array<InvoiceSummary>, payments: Array<PaymentSummary>, };
 
@@ -4448,7 +4480,7 @@ amount: string, settled: Array<SettledView>,
  */
 unallocated: string, };
 
-export type PaymentTiles = { receivedThisMonth: string, paidThisMonth: string, 
+export type PaymentTiles = { receivedThisMonth: string, receivedOtherCurrencies: number, paidThisMonth: string, paidOtherCurrencies: number, 
 /**
  * Payments with something not yet set against anything, and how much.
  */
@@ -5504,12 +5536,21 @@ export type OverviewBusiness = {
 /**
  * Owed to the business, and of that what is past due.
  */
-owedToYou: string, overdue: string, 
+owedToYou: string, 
+/**
+ * How many more documents are owed to the business in other currencies, which the amounts
+ * leave out.
+ */
+owedToYouOtherCurrencies: number, overdue: string, 
 /**
  * Owed by the business; of that what is past due, and what falls due within seven days,
  * not yet overdue.
  */
-youOwe: string, youOweOverdue: string, dueSoon: string, };
+youOwe: string, 
+/**
+ * How many more documents the business owes for in other currencies.
+ */
+youOweOtherCurrencies: number, youOweOverdue: string, dueSoon: string, };
 
 export type PriceFetchQuery = { 
 /**

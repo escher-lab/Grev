@@ -9,10 +9,11 @@ import { Fragment, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { RowsInView } from "../../components/RowsInView";
 import { Tile } from "../../components/Tile";
 import { WithNumbers, WithPath } from "../../components/Words";
 import type { CommodityView, InvoiceSide, PaymentSummary, PaymentsView } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
@@ -66,7 +67,7 @@ export function PaymentsScreen() {
 
   return (
     <main className="main">
-      <div className="page business-page">
+      <div className="page list-page business-page">
         <ProblemBanner />
         <BusinessHead
           actions={
@@ -147,6 +148,7 @@ export function PaymentsScreen() {
               )
             ) : (
               <PaymentsTable
+                long
                 payments={view.payments}
                 currency={view.currency}
                 onChange={(payment) =>
@@ -175,14 +177,23 @@ export function PaymentsScreen() {
 function Tiles(props: { view: PaymentsView }) {
   const t = useT();
   const { tiles, currency } = props.view;
+  // An amount says apart how many payments in other currencies it leaves out.
+  const leftOut = (others: number) =>
+    others === 0 ? undefined : t("payments.tile.leftOut", { count: others });
   return (
     <div className="tiles tiles-fit">
       <Tile
         label={t("payments.tile.received")}
         amount={tiles.receivedThisMonth}
         commodity={currency}
+        leftOut={leftOut(tiles.receivedOtherCurrencies)}
       />
-      <Tile label={t("payments.tile.paid")} amount={tiles.paidThisMonth} commodity={currency} />
+      <Tile
+        label={t("payments.tile.paid")}
+        amount={tiles.paidThisMonth}
+        commodity={currency}
+        leftOut={leftOut(tiles.paidOtherCurrencies)}
+      />
       <Tile
         label={t("payments.tile.unallocated")}
         amount={tiles.unallocated}
@@ -200,6 +211,9 @@ function Tiles(props: { view: PaymentsView }) {
   );
 }
 
+/** What tells a payment's row apart. */
+const paymentKey = (payment: PaymentSummary) => payment.transaction;
+
 /** Payments, each with what it settled and what is left of it on account. */
 export function PaymentsTable(props: {
   payments: readonly PaymentSummary[];
@@ -208,122 +222,142 @@ export function PaymentsTable(props: {
   onChange: (payment: PaymentSummary) => void;
   /** Leave out the column of who each is with, where every one is with the same contact. */
   oneContact?: boolean;
+  /** The rows scroll in a region of their own, and only those near the screen are drawn: for
+   * the Payments tab, which holds every payment there is. */
+  long?: boolean;
 }) {
   const t = useT();
   const locale = readerLocale();
+  const long = props.long === true;
+  const head = (
+    <tr aria-rowindex={long ? 1 : undefined}>
+      <th scope="col">{t("payments.column.date")}</th>
+      {!props.oneContact && <th scope="col">{t("payments.column.contact")}</th>}
+      <th scope="col">{t("payments.column.kind")}</th>
+      <th scope="col">{t("payments.column.account")}</th>
+      <th scope="col" className="num">
+        {t("payments.column.amount")}
+      </th>
+      <th scope="col">{t("payments.column.settled")}</th>
+      <th scope="col" className="num">
+        {t("payments.column.onAccount")}
+      </th>
+      <th scope="col">
+        <span className="sr-only">{t("payments.column.actions")}</span>
+      </th>
+    </tr>
+  );
+  const row = (payment: PaymentSummary, index: number) => (
+    <tr
+      key={payment.transaction}
+      className="table-row-h"
+      aria-rowindex={long ? index + 2 : undefined}
+    >
+      <td className="invoice-date">{formatDate(payment.date, locale)}</td>
+      {!props.oneContact && (
+        <td className="invoice-contact">
+          {payment.contact ? (
+            <Link to="/business/contact/$id" params={{ id: payment.contact }}>
+              {payment.contactName}
+            </Link>
+          ) : (
+            payment.contactName
+          )}
+        </td>
+      )}
+      <td>
+        {t(PAYMENT_KIND_WORDS[payment.kind])}
+        {payment.number !== "" && <span className="muted"> · {payment.number}</span>}
+      </td>
+      <td>{payment.account ? <WithPath text={payment.account.path} /> : ""}</td>
+      <td className="num">
+        <Figure
+          amount={payment.amount}
+          commodity={payment.currency}
+          showCode={payment.currency.id !== props.currency.id}
+        />
+      </td>
+      <td>
+        {payment.settled.length === 0 ? (
+          <span className="muted">{t("payments.settled.none")}</span>
+        ) : (
+          payment.settled.map((settled, at) => {
+            const words = (
+              <WithNumbers
+                text={t("payments.settled", {
+                  item: itemLabel(t, settled, locale),
+                  amount: amountWords(settled.amount, payment.currency, props.currency, locale),
+                })}
+                numbers={[settled.number || formatDate(settled.date, locale)]}
+              />
+            );
+            return (
+              <Fragment key={settled.allocation}>
+                {at > 0 && ", "}
+                {settled.invoice ? (
+                  <Link to="/business/invoice/$id" params={{ id: settled.invoice }}>
+                    {words}
+                  </Link>
+                ) : (
+                  words
+                )}
+              </Fragment>
+            );
+          })
+        )}
+      </td>
+      <td className="num">
+        {!isNought(payment.unallocated) && (
+          <Figure
+            amount={payment.unallocated}
+            commodity={payment.currency}
+            showCode={payment.currency.id !== props.currency.id}
+          />
+        )}
+      </td>
+      <td>
+        {payment.contact && (
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn"
+              aria-label={t("payments.change.label", {
+                name: payment.contactName,
+                date: formatDate(payment.date, locale),
+                amount: formatAmount(payment.amount, payment.currency, {
+                  locale,
+                  withSymbol: true,
+                }).text,
+              })}
+              onClick={() => props.onChange(payment)}
+            >
+              <Icon name="edit" />
+              {t("payments.change")}
+            </button>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+  if (long) {
+    return (
+      <RowsInView
+        items={props.payments}
+        keyOf={paymentKey}
+        columns={7 + (props.oneContact ? 0 : 1)}
+        className="table payments-table"
+        caption={t("payments.caption")}
+        head={head}
+        row={row}
+      />
+    );
+  }
   return (
     <div className="table-scroll">
       <table className="table payments-table">
         <caption className="sr-only">{t("payments.caption")}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t("payments.column.date")}</th>
-            {!props.oneContact && <th scope="col">{t("payments.column.contact")}</th>}
-            <th scope="col">{t("payments.column.kind")}</th>
-            <th scope="col">{t("payments.column.account")}</th>
-            <th scope="col" className="num">
-              {t("payments.column.amount")}
-            </th>
-            <th scope="col">{t("payments.column.settled")}</th>
-            <th scope="col" className="num">
-              {t("payments.column.onAccount")}
-            </th>
-            <th scope="col">
-              <span className="sr-only">{t("payments.column.actions")}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {props.payments.map((payment) => (
-            <tr key={payment.transaction} className="table-row-h">
-              <td className="invoice-date">{formatDate(payment.date, locale)}</td>
-              {!props.oneContact && (
-                <td className="invoice-contact">
-                  {payment.contact ? (
-                    <Link to="/business/contact/$id" params={{ id: payment.contact }}>
-                      {payment.contactName}
-                    </Link>
-                  ) : (
-                    payment.contactName
-                  )}
-                </td>
-              )}
-              <td>
-                {t(PAYMENT_KIND_WORDS[payment.kind])}
-                {payment.number !== "" && <span className="muted"> · {payment.number}</span>}
-              </td>
-              <td>{payment.account ? <WithPath text={payment.account.path} /> : ""}</td>
-              <td className="num">
-                <Figure
-                  amount={payment.amount}
-                  commodity={payment.currency}
-                  showCode={payment.currency.id !== props.currency.id}
-                />
-              </td>
-              <td>
-                {payment.settled.length === 0 ? (
-                  <span className="muted">{t("payments.settled.none")}</span>
-                ) : (
-                  payment.settled.map((settled, at) => {
-                    const words = (
-                      <WithNumbers
-                        text={t("payments.settled", {
-                          item: itemLabel(t, settled, locale),
-                          amount: amountWords(
-                            settled.amount,
-                            payment.currency,
-                            props.currency,
-                            locale,
-                          ),
-                        })}
-                        numbers={[settled.number || formatDate(settled.date, locale)]}
-                      />
-                    );
-                    return (
-                      <Fragment key={settled.allocation}>
-                        {at > 0 && ", "}
-                        {settled.invoice ? (
-                          <Link to="/business/invoice/$id" params={{ id: settled.invoice }}>
-                            {words}
-                          </Link>
-                        ) : (
-                          words
-                        )}
-                      </Fragment>
-                    );
-                  })
-                )}
-              </td>
-              <td className="num">
-                {!isNought(payment.unallocated) && (
-                  <Figure
-                    amount={payment.unallocated}
-                    commodity={payment.currency}
-                    showCode={payment.currency.id !== props.currency.id}
-                  />
-                )}
-              </td>
-              <td>
-                {payment.contact && (
-                  <div className="row-actions">
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-label={t("payments.change.label", {
-                        name: payment.contactName,
-                        date: formatDate(payment.date, locale),
-                      })}
-                      onClick={() => props.onChange(payment)}
-                    >
-                      <Icon name="edit" />
-                      {t("payments.change")}
-                    </button>
-                  </div>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
+        <thead>{head}</thead>
+        <tbody>{props.payments.map(row)}</tbody>
       </table>
     </div>
   );

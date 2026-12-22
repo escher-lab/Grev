@@ -6,8 +6,9 @@ import app from "./app.css?raw";
 import base from "./base.css?raw";
 import tokens from "./tokens.css?raw";
 
-/** What a browser gives a list that is switched off, before any stylesheet of the page's. */
-const BROWSER = "select:disabled { opacity: 0.7; }";
+/** What a browser gives a list that is switched off, and an entry switched off in an open list,
+ * before any stylesheet of the page's. */
+const BROWSER = "select:disabled { opacity: 0.7; } option:disabled { color: rgb(109, 109, 109); }";
 
 const sheet = document.createElement("style");
 // The test browser has no pointer, so a class stands for having one over the control.
@@ -91,6 +92,17 @@ describe.each(["light", "dark"])("what is switched off, in %s", (theme) => {
     expect(contrast(control)).toBeGreaterThanOrEqual(7);
     control.classList.add("pointed-at");
     expect(contrast(control)).toBeGreaterThanOrEqual(7);
+  });
+
+  it("can be read: a prompt switched off in an open list", () => {
+    // The open list is drawn in the list's own colours, whatever it stands on.
+    const list = shown("select", "", "page");
+    list.removeAttribute("disabled");
+    list.innerHTML =
+      '<option value="" disabled>Choose an account</option><option>Checking</option>';
+    const prompt = list.querySelector("option");
+    expect(prompt).not.toBeNull();
+    expect(contrast(prompt as HTMLOptionElement)).toBeGreaterThanOrEqual(7);
   });
 
   it.each(CONTROLS)("does not light up under the pointer: %s", (_, tag, classes, on) => {

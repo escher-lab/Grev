@@ -505,6 +505,109 @@ fn a_contact_s_page_counts_what_is_late_or_waiting_in_other_currencies_beside_it
     );
 }
 
+#[test]
+fn every_amount_says_how_many_in_other_currencies_it_leaves_out() {
+    let (_dir, mut app, _) = imported();
+    // What is owed, and what was issued this month (January 2027), each with how many more
+    // documents in other currencies the amount leaves out. The invoice in euros is open.
+    let sales = |app: &App| {
+        let tiles = tiles(app, InvoiceSide::Sales, None);
+        [
+            (tiles.open, tiles.open_other_currencies),
+            (tiles.this_month, tiles.this_month_other_currencies),
+        ]
+    };
+    let overview = |app: &App| {
+        let business = app
+            .overview_view(&OverviewQuery { today: None })
+            .unwrap()
+            .business
+            .unwrap();
+        (business.owed_to_you, business.owed_to_you_other_currencies)
+    };
+    let figures =
+        |pairs: [(&str, u32); 2]| pairs.map(|(amount, others)| (amount.to_owned(), others));
+    assert_eq!(sales(&app), figures([("174.14", 1), ("0.00", 0)]));
+    assert_eq!(overview(&app), ("174.14".to_owned(), 1));
+
+    // One issued this month in euros adds to neither amount, only to what each leaves out.
+    let line = json!([{"description": "Stand design", "price": "200.00",
+                       "account": "Income:Design"}]);
+    let euros = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "invoice", "contact": ABROAD, "currency": "EUR",
+            "date": "2027-01-10", "lines": line,
+        }),
+    ));
+    send(&mut app, json!({"type": "issueInvoice", "id": euros})).unwrap();
+    assert_eq!(sales(&app), figures([("174.14", 2), ("0.00", 1)]));
+    assert_eq!(overview(&app), ("174.14".to_owned(), 2));
+
+    // Money from them this month, in dollars, settles what they owe in euros: a payment in
+    // euros, which the amount received leaves out.
+    let received = |app: &App| {
+        let every = PaymentsQuery {
+            side: None,
+            contact: None,
+            search: String::new(),
+        };
+        let tiles = app.payments_view(&every).unwrap().tiles;
+        (tiles.received_this_month, tiles.received_other_currencies)
+    };
+    let (before, others) = received(&app);
+    assert_eq!(others, 0);
+    send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "110",
+            "rate": "0.9091",
+        }),
+    )
+    .unwrap();
+    assert_eq!(received(&app), (before, 1));
+
+    // Their own page is in euros. It counts what they owe and bought in euros, and leaves out
+    // an invoice in dollars, issued this year.
+    let dollars = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "invoice", "contact": ABROAD, "currency": "USD",
+            "date": "2027-01-11", "lines": [{"description": "Stand design", "price": "310.00",
+                                             "account": "Income:Design"}],
+        }),
+    ));
+    send(&mut app, json!({"type": "issueInvoice", "id": dollars})).unwrap();
+    let theirs = app
+        .contact_page_view(&ContactRef { id: ABROAD.into() })
+        .unwrap()
+        .tiles;
+    assert_eq!(
+        [
+            (theirs.owes_you, theirs.owes_you_other_currencies),
+            (theirs.sales_this_year, theirs.sales_other_currencies),
+        ],
+        figures([("600.00", 1), ("200.00", 1)])
+    );
+    // In dollars, it is in the Sales tab's amounts, and in the Overview's.
+    assert_eq!(sales(&app), figures([("484.14", 2), ("310.00", 1)]));
+    assert_eq!(overview(&app), ("484.14".to_owned(), 2));
+
+    // A contact whose documents are all in the page's currency has nothing left out.
+    let bakery = app
+        .contact_page_view(&ContactRef { id: BAKERY.into() })
+        .unwrap()
+        .tiles;
+    assert_eq!(
+        (
+            bakery.owes_you_other_currencies,
+            bakery.sales_other_currencies
+        ),
+        (0, 0)
+    );
+}
+
 /// What the drawer offers for money from the customer abroad, into the dollar account.
 #[derive(Debug, PartialEq)]
 struct Offer {

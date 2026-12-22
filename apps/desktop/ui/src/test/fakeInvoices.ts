@@ -1558,13 +1558,19 @@ export function fakeInvoices(
       payments
         .filter((one) => one.kind === kind && one.date.startsWith(month) && !one.currency)
         .reduce((sum, one) => sum + one.amount + one.beyond, 0);
+    // And those in other currencies, which the amounts leave out.
+    const elsewhere = (kind: PaymentKind) =>
+      payments.filter((one) => one.kind === kind && one.date.startsWith(month) && one.currency)
+        .length;
     const everyWaiting = payments.map(paymentSummary).filter((one) => one.unallocated !== "0.00");
     const waiting = everyWaiting.filter((one) => one.currency.id === usd.id);
     return {
       currency: usd,
       tiles: {
         receivedThisMonth: text(thisMonth("received")),
+        receivedOtherCurrencies: elsewhere("received"),
         paidThisMonth: text(thisMonth("paid")),
+        paidOtherCurrencies: elsewhere("paid"),
         unallocatedCount: waiting.length,
         unallocated: text(waiting.reduce((sum, one) => sum + (cents(one.unallocated) ?? 0), 0)),
         unallocatedOtherCurrencies: everyWaiting.length - waiting.length,
@@ -1582,6 +1588,8 @@ export function fakeInvoices(
     let lateOthers = 0;
     let credit = 0;
     let creditOthers = 0;
+    let owesYouOthers = 0;
+    let youOweOthers = 0;
     const open: OpenItemView[] = [];
     for (const item of items()) {
       const left = item.contact === contactId ? openOfItem(item) : 0;
@@ -1594,6 +1602,11 @@ export function fakeInvoices(
       if (item.currency) {
         lateOthers += view.overdue ? 1 : 0;
         creditOthers += left < 0 ? 1 : 0;
+        if (item.side === "sales") {
+          owesYouOthers += 1;
+        } else {
+          youOweOthers += 1;
+        }
         continue;
       }
       if (item.side === "sales") {
@@ -1609,31 +1622,37 @@ export function fakeInvoices(
         lateCount += 1;
       }
     }
+    const ofYear = (side: InvoiceSide) =>
+      documents.filter(
+        (one) =>
+          one.contact === contactId &&
+          one.state !== "draft" &&
+          posts(one.kind) &&
+          sideOf(one.kind) === side &&
+          one.date.startsWith(TODAY.slice(0, 4)),
+      );
     const year = (side: InvoiceSide) =>
-      documents
-        .filter(
-          (one) =>
-            one.contact === contactId &&
-            one.state !== "draft" &&
-            posts(one.kind) &&
-            !one.currency &&
-            sideOf(one.kind) === side &&
-            one.date.startsWith(TODAY.slice(0, 4)),
-        )
+      ofYear(side)
+        .filter((one) => !one.currency)
         .reduce((sum, one) => sum + (isCredit(one.kind) ? -totalOf(one) : totalOf(one)), 0);
+    const yearElsewhere = (side: InvoiceSide) => ofYear(side).filter((one) => one.currency).length;
     return {
       contact,
       currency: usd,
       tiles: {
         owesYou: text(owesYou),
+        owesYouOtherCurrencies: owesYouOthers,
         youOwe: text(youOwe),
+        youOweOtherCurrencies: youOweOthers,
         overdue: text(late),
         overdueCount: lateCount,
         overdueOtherCurrencies: lateOthers,
         credit: text(credit),
         creditOtherCurrencies: creditOthers,
         salesThisYear: text(year("sales")),
+        salesOtherCurrencies: yearElsewhere("sales"),
         purchasesThisYear: text(year("purchases")),
+        purchasesOtherCurrencies: yearElsewhere("purchases"),
       },
       openItems: open.sort((a, b) => a.date.localeCompare(b.date)),
       documents: documents
@@ -1667,6 +1686,8 @@ export function fakeInvoices(
       let youOwe = 0;
       let owedLate = 0;
       let dueSoon = 0;
+      let owedToYouOthers = 0;
+      let youOweOthers = 0;
       let overdueInvoices = 0;
       let billsDue = 0;
       for (const document of documents.filter((one) => one.state !== "draft")) {
@@ -1682,8 +1703,14 @@ export function fakeInvoices(
         if (document.kind === "bill" && due !== null && due <= WEEK_ON) {
           billsDue += 1;
         }
-        // What waits to be done is counted in any currency; amounts are in the book's alone.
+        // What waits to be done is counted in any currency; amounts are in the book's alone,
+        // with how many they leave out.
         if (document.currency) {
+          if (item.side === "sales") {
+            owedToYouOthers += 1;
+          } else {
+            youOweOthers += 1;
+          }
           continue;
         }
         if (item.side === "sales") {
@@ -1700,8 +1727,10 @@ export function fakeInvoices(
       return {
         figures: {
           owedToYou: text(owedToYou),
+          owedToYouOtherCurrencies: owedToYouOthers,
           overdue: text(late),
           youOwe: text(youOwe),
+          youOweOtherCurrencies: youOweOthers,
           youOweOverdue: text(owedLate),
           dueSoon: text(dueSoon),
         },
@@ -2148,6 +2177,9 @@ export function fakeInvoices(
             (one) => sideOf(one.kind) === query.side && one.state === "issued",
           );
           const issued = everyIssued.filter((one) => !one.currency);
+          // How many issued in other currencies an amount leaves out.
+          const elsewhere = (counts: (one: Document) => boolean) =>
+            everyIssued.filter((one) => one.currency && counts(one)).length;
           const sum = (chosen: Document[]) =>
             text(chosen.reduce((all, one) => all + openOf(one), 0));
           const late = issued.filter(overdue);
@@ -2172,6 +2204,7 @@ export function fakeInvoices(
             currency: usd,
             tiles: {
               open: sum(issued),
+              openOtherCurrencies: elsewhere((one) => openOf(one) !== 0),
               overdue: sum(late),
               overdueCount: late.length,
               overdueOtherCurrencies: everyIssued.filter((one) => one.currency && overdue(one))
@@ -2181,6 +2214,7 @@ export function fakeInvoices(
                   .filter((one) => one.date.startsWith(TODAY.slice(0, 7)))
                   .reduce((all, one) => all + totalOf(one), 0),
               ),
+              thisMonthOtherCurrencies: elsewhere((one) => one.date.startsWith(TODAY.slice(0, 7))),
               // Of the whole side however its list is narrowed, or of quotes where they are listed.
               drafts: documents.filter(
                 (one) =>
@@ -2193,7 +2227,16 @@ export function fakeInvoices(
                   (one) => (one.dueDate ?? "") >= TODAY && (one.dueDate ?? "") <= WEEK_ON,
                 ),
               ),
+              dueSoonOtherCurrencies: elsewhere(
+                (one) =>
+                  openOf(one) !== 0 &&
+                  (one.dueDate ?? "") >= TODAY &&
+                  (one.dueDate ?? "") <= WEEK_ON,
+              ),
               toReimburse: sum(issued.filter((one) => one.kind === "voucher")),
+              toReimburseOtherCurrencies: elsewhere(
+                (one) => openOf(one) !== 0 && one.kind === "voucher",
+              ),
               waiting: totals(waiting),
               waitingCount: waiting.length,
               waitingOtherCurrencies: everyWaiting.length - waiting.length,

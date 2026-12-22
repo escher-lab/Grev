@@ -1329,20 +1329,21 @@ impl App {
             } else if overdue {
                 tiles.overdue.add(open, in_base);
             }
-            if posts && in_base {
-                // Credits count against what is owed.
+            if posts {
+                // Credits count against what is owed. Those in another currency are counted
+                // apart, as the amounts leave them out.
                 let signed = if kind.credits().is_some() {
                     -open
                 } else {
                     open
                 };
-                if state == InvoiceState::Issued {
-                    tiles.open += i128::from(signed);
-                    if owed && open > 0 && due >= today && due <= soon {
-                        tiles.due_soon += i128::from(signed);
+                if state == InvoiceState::Issued && open > 0 {
+                    tiles.open.add(signed, in_base);
+                    if owed && due >= today && due <= soon {
+                        tiles.due_soon.add(signed, in_base);
                     }
                     if kind == InvoiceKind::Voucher {
-                        tiles.to_reimburse += i128::from(signed);
+                        tiles.to_reimburse.add(signed, in_base);
                     }
                 }
                 if state != InvoiceState::Draft
@@ -1353,7 +1354,7 @@ impl App {
                     } else {
                         invoice.total.abs()
                     };
-                    tiles.this_month += i128::from(total);
+                    tiles.this_month.add(total, in_base);
                 }
             }
             // Counted; now, whether it is one of those asked for.
@@ -1399,14 +1400,18 @@ impl App {
             side: query.side,
             currency: CommodityView::from(&base),
             tiles: InvoiceTiles {
-                open: text(tiles.open),
+                open: text(tiles.open.amount),
+                open_other_currencies: tiles.open.other_currencies,
                 overdue: text(tiles.overdue.amount),
                 overdue_count: tiles.overdue.count,
                 overdue_other_currencies: tiles.overdue.other_currencies,
-                this_month: text(tiles.this_month),
+                this_month: text(tiles.this_month.amount),
+                this_month_other_currencies: tiles.this_month.other_currencies,
                 drafts: tiles.drafts,
-                due_soon: text(tiles.due_soon),
-                to_reimburse: text(tiles.to_reimburse),
+                due_soon: text(tiles.due_soon.amount),
+                due_soon_other_currencies: tiles.due_soon.other_currencies,
+                to_reimburse: text(tiles.to_reimburse.amount),
+                to_reimburse_other_currencies: tiles.to_reimburse.other_currencies,
                 waiting: text(tiles.waiting.amount),
                 waiting_count: tiles.waiting.count,
                 waiting_other_currencies: tiles.waiting.other_currencies,
@@ -1726,12 +1731,12 @@ impl App {
 /// The sums a list's tiles show, before they are written as text.
 #[derive(Default)]
 struct TileSums {
-    open: i128,
+    open: Tally,
     overdue: Tally,
-    this_month: i128,
+    this_month: Tally,
     drafts: u32,
-    due_soon: i128,
-    to_reimburse: i128,
+    due_soon: Tally,
+    to_reimburse: Tally,
     waiting: Tally,
     to_invoice: Tally,
     expired_count: u32,

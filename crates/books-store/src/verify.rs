@@ -474,12 +474,14 @@ impl Store {
         // Every issued document's kept figures add up, and the transaction it posted holds its
         // total in the account it posted to: a debit for an invoice and a supplier's credit, a
         // credit for the rest. A voucher's company card takes part of its total elsewhere, and a
-        // quote posts nothing, so only their figures are checked.
+        // quote posts nothing, so only their figures are checked. Here and below, a document's
+        // or an allocation's splits are found by their transaction: left to itself, SQLite walks
+        // every split in the account for each one, and `+` keeps it off that index.
         let mut statement = conn.prepare(
             "SELECT i.number, i.kind, i.net + i.tax + i.rounding = i.total, i.total,
                     i.txn_id IS NOT NULL AND EXISTS (SELECT 1 FROM txn x WHERE x.id = i.txn_id),
                     (SELECT COALESCE(SUM(s.quantity), 0) FROM split s
-                      WHERE s.txn_id = i.txn_id AND s.account_id = i.account_id)
+                      WHERE s.txn_id = i.txn_id AND +s.account_id = i.account_id)
                FROM invoice i
               WHERE i.state <> 'draft'
               ORDER BY i.number, i.id",
@@ -533,9 +535,9 @@ impl Store {
                     (SELECT party_id FROM txn WHERE id = a.debit_txn_id) IS a.party_id
                     AND (SELECT party_id FROM txn WHERE id = a.credit_txn_id) IS a.party_id
                     AND (SELECT COALESCE(SUM(quantity), 0) FROM split
-                          WHERE txn_id = a.debit_txn_id AND account_id = a.account_id) > 0
+                          WHERE txn_id = a.debit_txn_id AND +account_id = a.account_id) > 0
                     AND (SELECT COALESCE(SUM(quantity), 0) FROM split
-                          WHERE txn_id = a.credit_txn_id AND account_id = a.account_id) < 0
+                          WHERE txn_id = a.credit_txn_id AND +account_id = a.account_id) < 0
                     AND a.date = MAX((SELECT post_date FROM txn WHERE id = a.debit_txn_id),
                                      (SELECT post_date FROM txn WHERE id = a.credit_txn_id))
                FROM allocation a
@@ -556,7 +558,7 @@ impl Store {
                      SELECT credit_txn_id, account_id, amount FROM allocation) x
               GROUP BY x.txn, x.account
              HAVING SUM(x.amount) > (SELECT ABS(COALESCE(SUM(s.quantity), 0)) FROM split s
-                                      WHERE s.txn_id = x.txn AND s.account_id = x.account)
+                                      WHERE s.txn_id = x.txn AND +s.account_id = x.account)
               ORDER BY x.txn, x.account",
         )?;
         let mut rows = statement.query([])?;

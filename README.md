@@ -3,7 +3,7 @@
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
 and small-business books, as a local-first desktop app. `Books` is a working name.
 
-**Status: milestone 6, business, under way: its contacts, tax codes, numbering, invoices with their PDFs and e-invoices, quotes, repeating invoices, bills, jobs with costs charged on, payments, a GnuCash book's business records, and its reports, statements and reminders are in.** You can import a GnuCash book, then work in
+**Status: milestone 6, business, done.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -722,18 +722,19 @@ next month, a month later for a document dated after the cutoff, as GnuCash's do
 early-payment discount where there is one. The Settings tab shows what each means for a document
 dated today, beside the business's details and its numbering.
 
-**Invoices and credit notes.** The Sales tab lists them, the latest first, each with its status
-and what is still owed on it, under tiles for what customers owe, what is overdue, what was issued
-this month and the drafts. The tiles count every document, however the list is narrowed. Their
-amounts are in the book's currency, and the overdue tile says how many invoices in other
-currencies are overdue too; in the list, a figure in another currency has its code beside it. A
-new invoice is a draft, written on its own page line by line as the register is: a description, a
-quantity, a price, a discount, the account and the tax code, with Enter for the next line. A
-line's amount is its quantity times its price, less its discount, rounded to the cent once, half
-away from nought. Tax is worked out for each tax code and each rate it adds up, on the sum of the
-lines it covers, and rounded once, as the European standard for e-invoices sets out, so that an
-e-invoice will say exactly what the paper says. Prices can include tax; then each code's tax is
-taken out of its lines, and a cent left over is the document's rounding.
+**Invoices and credit notes.** The Sales tab lists them, the latest first, each with its status and
+what is still owed on it, under tiles for what customers owe, what is overdue, what was issued this
+month and the drafts. The tiles count every document, however the list is narrowed. Their amounts
+are in the book's currency, each saying how many documents in other currencies it leaves out, and
+the overdue tile says how many invoices in other currencies are overdue too; in the list, a figure
+in another currency has its code beside it. A new invoice is a draft, written on its own page line
+by line as the register is: a description, a quantity, a price, a discount, the account and the tax
+code, with Enter for the next line. A line's amount is its quantity times its price, less its
+discount, rounded to the cent once, half away from nought. Tax is worked out for each tax code and
+each rate it adds up, on the sum of the lines it covers, and rounded once, as the European standard
+for e-invoices sets out, so that an e-invoice will say exactly what the paper says. Prices can
+include tax; then each code's tax is taken out of its lines, and a cent left over is the document's
+rounding.
 
 Issuing gives a draft the next number in its series and year, and posts one transaction: the
 total the customer owes, each account's share, and each rate's tax. The drawer says beforehand
@@ -795,13 +796,14 @@ the scope of VAT. Neither validator is part of Books, nor run by it.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
-month and what is to be paid back to employees. They are written as invoices are, a bill with the supplier's own number, and
-entered rather than issued. Each line's account takes its amount, with any tax that is not
-reclaimed, as US sales tax is not, added to it; tax that is reclaimed goes to its account, and tax
-the buyer works out, under reverse charge, goes to both sides. A voucher's lines paid with the
-company card are taken from the card's account rather than owed to the employee. An entered bill
-can be taken back to a draft and changed while nothing is set against it. It keeps its number, so
-it is entered again rather than deleted.
+month and what is to be paid back to employees, each in the book's currency and saying how many
+documents in other currencies it leaves out. They are written as invoices are, a bill with the
+supplier's own number, and entered rather than issued. Each line's account takes its amount, with
+any tax that is not reclaimed, as US sales tax is not, added to it; tax that is reclaimed goes to
+its account, and tax the buyer works out, under reverse charge, goes to both sides. A voucher's
+lines paid with the company card are taken from the card's account rather than owed to the
+employee. An entered bill can be taken back to a draft and changed while nothing is set against it.
+It keeps its number, so it is entered again rather than deleted.
 
 A supplier's invoice waiting in Documents can be entered as a bill from its review. The supplier is
 found by the VAT id its e-invoice gives, then by name, or made with what the e-invoice says of
@@ -815,26 +817,26 @@ links back to it.
 
 **Payments.** The Payments tab lists money received from customers and paid to suppliers and
 employees, and refunds either way, the latest first, each with what it settled and what is left of
-it, under tiles for what came in and went out this month and what waits to be set against
-anything. The tiles count every payment, however the list is narrowed. Their amounts are in the
-book's currency, and the last says how many payments in other currencies wait too; in the list, a
-figure in another currency has its code beside it. A refund says which payment it pays back: by
-its number, or by its day where it has none, as the inbox and the command line do. "Record a
-payment", there, on a contact's page or on a document's page, opens a drawer that proposes what
-the money settles: the document it was opened from first, for a part payment too; then, or where
-it was opened from none, one the money matches exactly, or else the oldest due, as far as the
-money goes. One payment settles items in one currency. Where a contact has something open in
-several, the drawer says how many are in each and starts with the contact's own, where anything is
-open in it, and a click settles another's instead. Each share can be changed, and once any is, the
-drawer ticks nothing that was not, as the amount or the day is put right. What is not set against
-anything waits on account, as a credit; what a refund pays back beyond a credit is money owed, and
-the drawer says by whom. An amount or a day that cannot be taken is said to be, and the form stays
-as it is. Paid within the days its terms allow, a document's early-payment discount is taken, and
-lowers the tax it was charged where its tax code says so, as VAT does and US sales tax does not. A
-small difference can be written off, and settles as the money does. Money in another currency
-settles what it is worth at the price list's rate on its day, or at one typed, and the drawer
-proposes again as the rate or the difference is typed. Discounts and write-offs go to accounts the
-business's details name.
+it, under tiles for what came in and went out this month and what waits to be set against anything.
+The tiles count every payment, however the list is narrowed. Their amounts are in the book's
+currency, each saying how many payments in other currencies it leaves out, and the last says how
+many payments in other currencies wait too; in the list, a figure in another currency has its code
+beside it. A refund says which payment it pays back: by its number, or by its day where it has
+none, as the inbox and the command line do. "Record a payment", there, on a contact's page or on a
+document's page, opens a drawer that proposes what the money settles: the document it was opened
+from first, for a part payment too; then, or where it was opened from none, one the money matches
+exactly, or else the oldest due, as far as the money goes. One payment settles items in one
+currency. Where a contact has something open in several, the drawer says how many are in each and
+starts with the contact's own, where anything is open in it, and a click settles another's instead.
+Each share can be changed, and once any is, the drawer ticks nothing that was not, as the amount or
+the day is put right. What is not set against anything waits on account, as a credit; what a refund
+pays back beyond a credit is money owed, and the drawer says by whom. An amount or a day that
+cannot be taken is said to be, and the form stays as it is. Paid within the days its terms allow, a
+document's early-payment discount is taken, and lowers the tax it was charged where its tax code
+says so, as VAT does and US sales tax does not. A small difference can be written off, and settles
+as the money does. Money in another currency settles what it is worth at the price list's rate on
+its day, or at one typed, and the drawer proposes again as the rate or the difference is typed.
+Discounts and write-offs go to accounts the business's details name.
 
 A payment is one transaction, between the bank and what the contact owes, and can be changed
 later, what it settles with it. It opens with what it was recorded with: what was written off,
@@ -851,9 +853,10 @@ takes its pairings with it, and undo brings them back.
 
 **A contact's page** leads with what they owe or are owed, what of it is overdue, any credit of
 theirs waiting, and this year's sales or purchases; then what is open with them, their documents
-and their payments. Its figures are in the contact's own currency, or else the book's, and say how
-many items are overdue, and how many credits wait, in others; below them, a figure in another
-currency has its code beside it.
+and their payments. Its figures are in the contact's own currency, or else the book's. Each amount
+says how many items or documents in other currencies it leaves out, and the tiles say how many
+items are overdue, and how many credits wait, in others; below them, a figure in another currency
+has its code beside it.
 
 **Payments from the bank.** The inbox proposes a statement line as a payment when its amount is
 what one of a contact's documents still owes, or several, or when it names a document's number or
@@ -953,9 +956,10 @@ The reminders sent are listed below.
 **Elsewhere.** A receivable or payable account's register says who each row is with and what is
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
-Overview gains "Owed to you" and "You owe", each saying what of it is overdue, and points to
-overdue invoices, bills due within seven days, the drafts on each of the Sales and Purchases tabs,
-and payments not yet set against anything.
+Overview gains "Owed to you" and "You owe", each saying what of it is overdue and how many
+documents in other currencies it leaves out, and points to overdue invoices, bills due within seven
+days, the drafts on each of the Sales and Purchases tabs, and payments not yet set against
+anything.
 
 `verify` checks that each issued document's figures add up and agree with its transaction, that
 no number is missing from a series, and that every pairing is of one contact's debit and credit in
@@ -978,11 +982,14 @@ desktop build, WebView2), measured again for milestone 5:
 | A filter over all 100,000             | 1 to 9 ms                                 |
 | Autocomplete                          | 1 to 2 ms, from the first letter          |
 
-The engine's own answers (a page, a save, a filter, autocomplete) are timed over the
-development server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app
-with `tools/perf/measure-register.mjs`. A filter's first answer takes up to 9 ms, and the
-same filter again about 1 ms; a save waits on the disk, so the odd one takes longer. Not yet
-measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
+The engine's own answers (a page, a save, a filter, autocomplete) are timed over the development
+server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app with
+`tools/perf/measure-register.mjs`. A filter's first answer takes up to 9 ms, and the same filter
+again about 1 ms; a save waits on the disk, so the odd one takes longer. Measured again at
+milestone 6's end, the engine's answers are as they were: the first page 0.44 s, a page 2 to 3 ms,
+a save 7 ms and catching up 12 ms, a filter 2 to 9 ms and autocomplete 1 to 2 ms. The first time a
+milestone 5 book is opened, its upgrade to schema 19 takes 0.45 s. Not yet measured on macOS
+or Linux (WebKitGTK), where the scrolling target still has to be shown.
 
 Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
 it in about 6 s. More than half of it is the change history. To see where the bytes go,
@@ -1014,11 +1021,12 @@ it the change history that lets each step be undone. Entering is about a tenth s
 before reports came (2.25 s), for the monthly total each new transaction adds to; budgets
 read those totals, and are quicker for them (3 to 4 ms a month and 13 ms a year before).
 
-Since milestone 6, what SQLite sets aside while it writes, so that one row can be taken back on
-its own, is kept in memory rather than in a temporary file, and large writes take less. Measured
-again in the same way: importing the statement takes 0.31 to 0.44 s, entering the ready lines
-1.4 to 1.5 s with the first answer, and reconciling them 0.50 to 0.53 s. `books sample` takes
-about 6 s, where just before the change it took 17 s, and once 54 s.
+Since milestone 6, what SQLite sets aside while it writes, so that one row can be taken back on its
+own, is kept in memory rather than in a temporary file, and large writes take less. Measured again
+in the same way: importing the statement takes 0.31 to 0.44 s, entering the ready lines 1.4 to
+1.5 s with the first answer, reconciling them 0.50 to 0.53 s, and, at the milestone's end, the
+inbox's first answer 0.35 s. `books sample` takes about 6 s, where just before the change it took
+17 s, and once 54 s.
 
 ### A business from GnuCash
 
@@ -1040,30 +1048,50 @@ The book takes 226 MB, against 119 MB without the business. Now and then an impo
 nothing else was busy, and it would not happen again on purpose. `tools/perf/make_gnucash_book.py`
 writes these books.
 
-### Business reports
+### Business
 
-On a bigger invented book of the same kind, 121,859 transactions over eight years: 80,000
-everyday ones, and 20,000 invoices to 300 customers, 4,000 bills and 606 credit notes, with their
-payments. Its last year, 2024, holds 14,637 transactions, 2,132 invoices, 426 bills and 64 credit
-notes. The optimized build, timed over the development server with
-`tools/perf/measure-business.mjs`, each report over that year, three times:
+On a bigger invented book of the same kind, 121,859 transactions over eight years: 80,000 everyday
+ones, and 20,000 invoices to 300 customers, 4,000 bills and 606 credit notes, with their payments.
+Its last year, 2024, holds 14,637 transactions, 2,132 invoices, 426 bills and 64 credit notes. The
+optimized build, timed over the development server with `tools/perf/measure-business.mjs`, three
+times each, each report over that last year, and the inbox on a copy with a 10,000-line statement
+waiting:
 
-| What                                             | Measured               |
-| ------------------------------------------------ | ---------------------- |
-| Sales tax by jurisdiction                        | 27 to 42 ms            |
-| Tax by code                                      | 22 to 25 ms            |
-| Sales by customer                                | 12 to 26 ms            |
-| Purchases by supplier                            | 9 ms                   |
-| The invoice journal                              | 17 to 18 ms            |
-| The statement of the busiest customer (25 lines) | under 1 ms             |
-| Receivables ageing, the first time, then again   | 332 ms, then 4 to 6 ms |
-| Who is due a reminder                            | 5 to 7 ms              |
-| Upgrading the book to schema 19 (543 MB)         | 0.3 s                  |
+| What                                                          | Measured                     |
+| ------------------------------------------------------------- | ---------------------------- |
+| Receivables ageing as the book opens, then again              | 272 ms, then 4 to 5 ms       |
+| Every contact's open items after a change, then again         | 28 to 30 ms, then 5 to 16 ms |
+| Issuing an invoice, entering a bill, recording a payment      | 3 to 5 ms each               |
+| A draft's figures, each time one of its lines changes         | 4.5 to 9 ms                  |
+| A contact's page                                              | 9 to 10 ms                   |
+| The Sales list, all 20,606 documents                          | 168 to 184 ms                |
+| The Purchases list, all 4,000                                 | 84 to 92 ms                  |
+| Sales tax by jurisdiction                                     | 27 to 42 ms                  |
+| Tax by code                                                   | 22 to 26 ms                  |
+| Sales by customer                                             | 12 to 26 ms                  |
+| Purchases by supplier                                         | 9 to 10 ms                   |
+| Job profit                                                    | 16 to 27 ms                  |
+| The invoice journal                                           | 17 to 19 ms                  |
+| The statement of the busiest customer (25 lines)              | under 1 ms                   |
+| Who is due a reminder                                         | 5 to 7 ms                    |
+| The inbox's first answer after a change, 10,000 lines waiting | 0.26 s, then 2 ms            |
+| Upgrading the book to schema 19 (543 MB)                      | 0.3 s                        |
 
-The first answer about what is open works it out for every contact, which the ageing above
-pays for; everything after it is read from what the engine keeps. From the command line, where
-each run starts afresh, the three reports over a year take 29 to 50 ms, and the statement 270
-ms, nearly all of it working out every contact's open items first.
+The first answer about what is open works it out for every contact, which the ageing above pays
+for; everything after it is read from what the engine keeps, and a change catches up only the
+transactions it touched. From the command line, where each run starts afresh, the three reports
+over a year take 31 to 53 ms, a statement 230 ms and the inbox's first answer 0.84 s, against
+0.35 s on the everyday book above: most of each is working out every contact's open items first.
+
+The Sales and Purchases lists are each the engine's whole answer, every document at once, 8.7 MB of
+it for the 20,606 sales: so they miss the plan's 50 ms for a list's first page, and sending a page
+at a time is still to do. On screen, the Sales, Purchases and Payments tabs draw only the rows in
+view, so on this book each opens in 0.15 to 0.26 s (in the browser, against the development
+server), where drawing every row took 2 to 10 s.
+
+An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
+the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in
+3.9 s.
 
 ### Documents
 
@@ -1111,11 +1139,13 @@ now about 72 KB a receipt (194 KB as these 10,000 were first read, in full colou
 read before keeps its larger page until it is read again), a 10 KB thumbnail, and its share
 of the cache's own database, 56 MB for the words of all 10,000. The Keeping tab shows both.
 
-The same answers over the development server, with `tools/perf/measure-documents.mjs`, on
-the book of 1,000 receipts, measured again for milestone 5: the list's first answer 0.45 s and
-later ones 3 to 5 ms, a search 2 to 6 ms, a review 0.6 ms, a page 1.2 to 1.3 ms, the Keeping
-tab's periods 1.5 ms and the room taken 0.11 s, and adding a 2 MB file 15 to 17 ms, with the
-list caught up 0.11 s later.
+The same answers over the development server, with `tools/perf/measure-documents.mjs`, on the book
+of 1,000 receipts, measured again for milestone 5: the list's first answer 0.45 s and later ones 3
+to 5 ms, a search 2 to 6 ms, a review 0.6 ms, a page 1.2 to 1.3 ms, the Keeping tab's periods
+1.5 ms and the room taken 0.11 s, and adding a 2 MB file 15 to 17 ms, with the list caught up
+0.11 s later. At milestone 6's end: 0.40 s and 4 to 5 ms, a search 2 to 7 ms, a review 1 ms, a page
+1.6 ms, the Keeping tab's periods 2 ms and the room taken 0.08 s, and adding a 2 MB file 17 ms,
+with the list caught up 65 ms later.
 
 ```
 cargo run --release -p books-app --example search-speed -- ./big-docs
@@ -1161,6 +1191,11 @@ A PDF takes about 8 ms a page, each different from the last: nine pages of an in
 statement by month over two years took 65 ms from the command line. One asked for again
 comes back sooner, from what Typst kept. Typst makes each program that sets PDFs about 41 MB
 larger: the optimized command line is 63 MB, against 20 MB without it.
+
+Measured again at milestone 6's end, three times over, most are within their ranges above. A filter
+over all eight years took 148 to 348 ms, as uneven as before, and an exploration over all eight
+years 167 to 210 ms: each exploration now also reads who every transaction is with, so that it can
+be grouped by contact.
 
 ### Investments
 
@@ -1214,15 +1249,15 @@ The rates are read once and kept until a price, an account or a commodity change
 household book's reports above, whose euro account has no rate and is left out, take as long as
 they did before.
 
-A trade's preview and its saving read only that security's own history. The lots are worked
-out from the whole book once; after a change, only the transactions it touched are read again,
-and they are worked out afresh from those, unless an account, a security or how the book works
-out cost changed. The first answer after the book has sat unread for hours waits on the disk:
-the holdings' first took 16.8 s, once, on a book just made and left for two hours, and 0.17 s
-when the computer had read it lately. Such a book takes 367 MB on disk. Each price takes about
-310 bytes, and about 0.7 KB with its share of the change history: the 162,323 prices about
-115 MB of it. The upgrade was timed on a copy of the 100,000-transaction book above, from
-milestone 4's schema.
+A trade's preview and its saving read only that security's own history. The lots are worked out
+from the whole book once; after a change, only the transactions it touched are read again, and they
+are worked out afresh from those, unless an account, a security or how the book works out cost
+changed. The first answer after the book has sat unread for hours waits on the disk: the holdings'
+first took 16.8 s, once, on a book just made and left for two hours, and 0.17 s when the computer
+had read it lately. Such a book takes 367 MB on disk. Each price takes about 310 bytes, and about
+0.7 KB with its share of the change history: the 162,323 prices about 115 MB of it. The upgrade was
+timed on a copy of the 100,000-transaction book above, from milestone 4's schema. Measured again at
+milestone 6's end, each answer is within a tenth of these tables.
 
 Fetching, on a copy of the same book with all 61 securities set to be fetched and the services
 stood in for (`crates/books-fetch/tests/speed.rs`), the optimized build:

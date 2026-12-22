@@ -747,7 +747,7 @@ impl App {
             names: HashMap::from([(party.id, party.name.clone())]),
         };
 
-        let (mut owes_you, mut you_owe) = (0_i128, 0_i128);
+        let (mut owes_you, mut you_owe) = (Tally::default(), Tally::default());
         let (mut overdue, mut credit) = (Tally::default(), Tally::default());
         let mut open_items = Vec::new();
         for part in book
@@ -766,11 +766,9 @@ impl App {
             let view = item_view(&book, part, left, &viewing, today)?;
             let owed = book.sign(part.account) * left;
             let in_theirs = index.commodity_of(part.account)?.id == currency.id;
-            if in_theirs {
-                match book.side_of(part.account) {
-                    Some(InvoiceSide::Sales) => owes_you += i128::from(owed),
-                    _ => you_owe += i128::from(owed),
-                }
+            match book.side_of(part.account) {
+                Some(InvoiceSide::Sales) => owes_you.add(owed, in_theirs),
+                _ => you_owe.add(owed, in_theirs),
             }
             if owed < 0 {
                 credit.add(-owed, in_theirs);
@@ -784,7 +782,7 @@ impl App {
         // Their documents, newest first, with what is open on each from the open items.
         let year = book_row.year_start.year_of(today);
         let sent = read.sent_invoices()?;
-        let (mut sales, mut purchases) = (0_i128, 0_i128);
+        let (mut sales, mut purchases) = (Tally::default(), Tally::default());
         let mut documents = Vec::new();
         for invoice in read.invoices_of_party(party.id)? {
             let kind = kind_of(&invoice)?;
@@ -813,7 +811,6 @@ impl App {
             let held = index.commodity(invoice.currency)?;
             if posts
                 && state != InvoiceState::Draft
-                && invoice.currency == currency.id
                 && invoice.date >= year.from
                 && invoice.date <= year.to
             {
@@ -822,9 +819,10 @@ impl App {
                 } else {
                     -invoice.total.abs()
                 };
+                let in_theirs = invoice.currency == currency.id;
                 match kind.side() {
-                    InvoiceSide::Sales => sales += i128::from(total),
-                    InvoiceSide::Purchases => purchases += i128::from(total),
+                    InvoiceSide::Sales => sales.add(total, in_theirs),
+                    InvoiceSide::Purchases => purchases.add(total, in_theirs),
                 }
             }
             documents.push(InvoiceSummary {
@@ -859,15 +857,19 @@ impl App {
             contact: summary_of(&party),
             currency: CommodityView::from(&currency),
             tiles: ContactTiles {
-                owes_you: text(owes_you),
-                you_owe: text(you_owe),
+                owes_you: text(owes_you.amount),
+                owes_you_other_currencies: owes_you.other_currencies,
+                you_owe: text(you_owe.amount),
+                you_owe_other_currencies: you_owe.other_currencies,
                 overdue: text(overdue.amount),
                 overdue_count: overdue.count,
                 overdue_other_currencies: overdue.other_currencies,
                 credit: text(credit.amount),
                 credit_other_currencies: credit.other_currencies,
-                sales_this_year: text(sales),
-                purchases_this_year: text(purchases),
+                sales_this_year: text(sales.amount),
+                sales_other_currencies: sales.other_currencies,
+                purchases_this_year: text(purchases.amount),
+                purchases_other_currencies: purchases.other_currencies,
             },
             open_items,
             documents,
@@ -894,6 +896,8 @@ impl App {
             .unwrap_or(today);
         let (mut owed_to_you, mut overdue) = (0_i128, 0_i128);
         let (mut you_owe, mut you_owe_overdue, mut due_soon) = (0_i128, 0_i128, 0_i128);
+        // Documents in other currencies, which the amounts leave out.
+        let (mut owed_to_you_others, mut you_owe_others) = (0_u32, 0_u32);
         let (mut overdue_invoices, mut bills_due, mut unallocated_payments) = (0_u32, 0_u32, 0_u32);
         for part in &book.parts {
             let left = book
@@ -922,6 +926,10 @@ impl App {
                 _ => {}
             }
             if index.commodity_of(part.account)?.id != base.id {
+                match kind.side() {
+                    InvoiceSide::Sales => owed_to_you_others += 1,
+                    InvoiceSide::Purchases => you_owe_others += 1,
+                }
                 continue;
             }
             let owed = i128::from(owed);
@@ -954,8 +962,10 @@ impl App {
         Ok(Some(AtAGlance {
             figures: OverviewBusiness {
                 owed_to_you: text(owed_to_you),
+                owed_to_you_other_currencies: owed_to_you_others,
                 overdue: text(overdue),
                 you_owe: text(you_owe),
+                you_owe_other_currencies: you_owe_others,
                 you_owe_overdue: text(you_owe_overdue),
                 due_soon: text(due_soon),
             },
@@ -989,15 +999,15 @@ impl App {
         };
         let today = self.local_today();
         let month = (today.year(), today.month());
-        let (mut received, mut paid) = (0_i128, 0_i128);
+        let (mut received, mut paid) = (Tally::default(), Tally::default());
         let mut unallocated = Tally::default();
         let mut payments = Vec::new();
         for payment in self.payment_figures(&book, &viewing, contact)? {
             let in_base = payment.commodity == base.id;
-            if in_base && (payment.date.year(), payment.date.month()) == month {
+            if (payment.date.year(), payment.date.month()) == month {
                 match payment.kind {
-                    PaymentKind::Received => received += i128::from(payment.amount),
-                    PaymentKind::Paid => paid += i128::from(payment.amount),
+                    PaymentKind::Received => received.add(payment.amount, in_base),
+                    PaymentKind::Paid => paid.add(payment.amount, in_base),
                     PaymentKind::RefundToThem | PaymentKind::RefundFromThem => {}
                 }
             }
@@ -1023,8 +1033,10 @@ impl App {
         Ok(PaymentsView {
             currency: CommodityView::from(&base),
             tiles: PaymentTiles {
-                received_this_month: text(received),
-                paid_this_month: text(paid),
+                received_this_month: text(received.amount),
+                received_other_currencies: received.other_currencies,
+                paid_this_month: text(paid.amount),
+                paid_other_currencies: paid.other_currencies,
                 unallocated_count: unallocated.count,
                 unallocated: text(unallocated.amount),
                 unallocated_other_currencies: unallocated.other_currencies,

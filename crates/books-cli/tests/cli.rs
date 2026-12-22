@@ -479,11 +479,15 @@ fn a_gnucash_book_s_documents_come_across_saying_where_their_tax_is_gnucash_s() 
     );
     assert!(shown.contains("Total 137.32 USD"), "{shown}");
 
-    // One invoice in dollars is overdue, and one in euros, which the amount leaves out.
+    // One invoice in dollars is overdue, and one in euros, which the amounts leave out.
     let listed = sandbox.ok(&["invoices", &book]);
+    let owed = line_for(&listed, "Owed to you");
     assert!(
-        line_for(&listed, "Owed to you")
-            .contains("; overdue 174.14 on 1, not counting 1 in other currencies; "),
+        owed.starts_with("Owed to you 174.14 USD (not counting 1 in other currencies); "),
+        "{listed}"
+    );
+    assert!(
+        owed.contains("; overdue 174.14 on 1, not counting 1 in other currencies; "),
         "{listed}"
     );
     // Each document says which currency it is in.

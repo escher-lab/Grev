@@ -75,6 +75,22 @@ fn read_part(row: &rusqlite::Row<'_>) -> Result<RolePart, StoreError> {
     })
 }
 
+/// Every part, in the order the register lists them. It starts from the few receivable and
+/// payable accounts and finds their splits by account; `CROSS JOIN` keeps SQLite to that order.
+/// Left to choose, it read every split in the book to keep these: on a book of 300,000 splits it
+/// took two fifths longer, and on a big book with a small business far longer.
+fn every_part() -> String {
+    format!(
+        "SELECT {PART_COLUMNS}
+           FROM account a
+          CROSS JOIN split s ON s.account_id = a.id
+           JOIN txn t ON t.id = s.txn_id
+          WHERE a.role IN ('receivable', 'payable')
+          GROUP BY s.txn_id, s.account_id
+          ORDER BY t.post_date, t.entered_at, t.id"
+    )
+}
+
 impl Queries<'_> {
     /// Every transaction's part in a receivable or payable account, or with `only` just
     /// those transactions' parts, in the order the register lists them.
@@ -82,16 +98,7 @@ impl Queries<'_> {
         let mut found = Vec::new();
         match only {
             None => {
-                let sql = format!(
-                    "SELECT {PART_COLUMNS}
-                       FROM account a
-                       JOIN split s ON s.account_id = a.id
-                       JOIN txn t ON t.id = s.txn_id
-                      WHERE a.role IN ('receivable', 'payable')
-                      GROUP BY s.txn_id, s.account_id
-                      ORDER BY t.post_date, t.entered_at, t.id"
-                );
-                let mut statement = self.conn.prepare_cached(&sql)?;
+                let mut statement = self.conn.prepare_cached(&every_part())?;
                 let mut rows = statement.query([])?;
                 while let Some(row) = rows.next()? {
                     found.push(read_part(row)?);
@@ -219,5 +226,22 @@ impl Writer<'_> {
             .conn
             .prepare_cached("DELETE FROM allocation WHERE debit_txn_id = ?1 OR credit_txn_id = ?1")?
             .execute([txn.to_string()])?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::query_plan::plan;
+
+    #[test]
+    fn every_part_is_found_from_its_account_not_by_reading_every_split() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::Store::create(&folder.path().join("book")).unwrap();
+        let plan = plan(&store, &super::every_part(), &[]);
+        assert!(plan.starts_with("SCAN a"), "{plan}");
+        assert!(
+            plan.contains("SEARCH s USING INDEX split_account"),
+            "{plan}"
+        );
     }
 }
