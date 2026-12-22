@@ -1091,11 +1091,11 @@ Each list comes 200 at a time, with how many there are and the figures over all 
 first page of sales is 85 KB, where the whole list was 8.7 MB and took 168 to 184 ms. The engine
 works out a side's documents once after each change, most of what the first page takes, and keeps
 the last four lists it was asked for; a page of payments is worked out from the open items each
-time. Straight after the engine starts, a list asked for before anything else also works out every
-contact's open items, and its first page takes 0.4 s. On screen, the Sales, Purchases and Payments
-tabs draw only the rows in view and ask for each page as its rows come near, so on this book each
-opens in 34 to 69 ms (in a browser, against the development server), against 0.15 to 0.26 s when
-the whole list came at once.
+time. Straight after the engine starts, a list asked for before anything else also reads every
+contact's open items, and its first page takes 0.12 to 0.16 s. On screen, the Sales, Purchases and
+Payments tabs draw only the rows in view and ask for each page as its rows come near, so on this
+book each opens in 34 to 69 ms (in a browser, against the development server), against 0.15 to
+0.26 s when the whole list came at once.
 
 An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
 the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in
