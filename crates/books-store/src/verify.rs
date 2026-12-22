@@ -58,6 +58,13 @@ pub enum Problem {
         kept: i64,
         actual: i64,
     },
+    /// A transaction's kept part in a receivable or payable account is not what its splits, its
+    /// own details and the account money moved through make it, or is kept with no splits
+    /// behind it.
+    OpenItemOutOfStep {
+        txn: String,
+        account: String,
+    },
     /// A reconciliation still counts a split that is not reconciled, or not in its account.
     ReconciledSplitAstray {
         split: String,
@@ -137,6 +144,7 @@ impl Problem {
             Problem::OpenChangeSet => "verify.open_change_set",
             Problem::BalanceOutOfStep { .. } => "verify.balance_out_of_step",
             Problem::MonthOutOfStep { .. } => "verify.month_out_of_step",
+            Problem::OpenItemOutOfStep { .. } => "verify.open_item_out_of_step",
             Problem::ReconciledSplitAstray { .. } => "verify.reconciled_split_astray",
             Problem::OriginalMissing { .. } => "verify.original_missing",
             Problem::OriginalWrongSize { .. } => "verify.original_wrong_size",
@@ -195,6 +203,11 @@ impl fmt::Display for Problem {
             } => write!(
                 f,
                 "account {account} is kept at {kept} for {month}, but its splits that month sum to {actual}"
+            ),
+            Problem::OpenItemOutOfStep { txn, account } => write!(
+                f,
+                "the open item kept for transaction {txn} in account {account} is not what its \
+                 splits make it"
             ),
             Problem::ReconciledSplitAstray { split } => write!(
                 f,
@@ -385,6 +398,43 @@ impl Store {
                     actual: actual_closing,
                 });
             }
+        }
+
+        // Every kept open item against the splits, both ways round: a part the splits make but
+        // the table lacks is as wrong as one kept for splits that are gone. A part carries its
+        // transaction's details and the account money moved through, so they are held to it too.
+        let mut statement = conn.prepare(
+            "WITH actual AS (
+                 SELECT s.txn_id, s.account_id, t.post_date, t.entered_at, t.party_id, t.number,
+                        t.description, SUM(s.quantity) AS quantity, COUNT(*) AS splits,
+                        (SELECT m.account_id
+                           FROM split m
+                          CROSS JOIN account ma ON ma.id = m.account_id
+                          WHERE m.txn_id = s.txn_id
+                            AND ma.kind IN ('asset', 'liability')
+                            AND ma.role NOT IN ('receivable', 'payable')
+                          ORDER BY m.position
+                          LIMIT 1) AS money_id
+                   FROM account a
+                  CROSS JOIN split s ON s.account_id = a.id
+                   JOIN txn t ON t.id = s.txn_id
+                  WHERE a.role IN ('receivable', 'payable')
+                  GROUP BY s.txn_id, s.account_id),
+                  kept AS (
+                 SELECT txn_id, account_id, post_date, entered_at, party_id, number, description,
+                        quantity, splits, money_id
+                   FROM open_item)
+             SELECT txn_id, account_id FROM (SELECT * FROM actual EXCEPT SELECT * FROM kept)
+             UNION
+             SELECT txn_id, account_id FROM (SELECT * FROM kept EXCEPT SELECT * FROM actual)
+              ORDER BY 1, 2",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            problems.push(Problem::OpenItemOutOfStep {
+                txn: row.get(0)?,
+                account: row.get(1)?,
+            });
         }
 
         // Every split a reconciliation counts is reconciled, in the reconciliation's account.

@@ -30,6 +30,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (17, include_str!("migrations/0017_templates.sql")),
     (18, include_str!("migrations/0018_jobs.sql")),
     (19, include_str!("migrations/0019_reminders.sql")),
+    (20, include_str!("migrations/0020_open_items.sql")),
 ];
 
 /// The schema version this build reads and writes.
@@ -491,6 +492,77 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    /// A database at schema version 19, before open items were kept: a customer's invoice of
+    /// two lines and its payment, a bill from no one in particular, and a cash sale.
+    fn version_nineteen() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        for (_, sql) in &MIGRATIONS[..19] {
+            conn.execute_batch(sql).unwrap();
+        }
+        create_change_triggers(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO change_set (id, kind, command, actor, device_id, hlc, created_at)
+             VALUES ('s1', 'do', 'test', 'owner', 'd', '0', '2026-01-01T00:00:00Z');
+             UPDATE change_context SET change_set_seq = (SELECT seq FROM change_set WHERE id = 's1');
+             INSERT INTO commodity (id, kind, code, name, scale) VALUES ('c', 'currency', 'USD', 'US dollar', 2);
+             INSERT INTO account (id, name, kind, commodity_id, role)
+             VALUES ('bank', 'Bank', 'asset', 'c', ''), ('owed', 'Owed to us', 'asset', 'c', 'receivable'),
+                    ('owing', 'We owe', 'liability', 'c', 'payable'), ('sales', 'Sales', 'income', 'c', '');
+             INSERT INTO party (id, name, customer) VALUES ('p', 'Made-up Studio', 1);
+             INSERT INTO txn (id, post_date, currency_id, description, number, entered_at, party_id)
+             VALUES ('t1', '2026-01-05', 'c', 'Invoice', 'INV-1', 'e1', 'p'),
+                    ('t2', '2026-01-20', 'c', 'Payment', NULL, 'e2', 'p'),
+                    ('t3', '2026-01-02', 'c', 'Bill', NULL, 'e3', NULL),
+                    ('t4', '2026-01-03', 'c', 'Cash sale', NULL, 'e4', NULL);
+             INSERT INTO split (id, txn_id, account_id, position, value, quantity)
+             VALUES ('s1', 't1', 'owed', 0, 500, 500), ('s2', 't1', 'owed', 1, 700, 700),
+                    ('s3', 't1', 'sales', 2, -1200, -1200),
+                    ('s4', 't2', 'owed', 0, -1200, -1200), ('s5', 't2', 'bank', 1, 1200, 1200),
+                    ('s6', 't3', 'sales', 0, 300, 300), ('s7', 't3', 'owing', 1, -300, -300),
+                    ('s8', 't4', 'bank', 0, 50, 50), ('s9', 't4', 'sales', 1, -50, -50);
+             UPDATE change_context SET change_set_seq = NULL;
+             PRAGMA user_version = 19;",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn upgrading_from_version_19_keeps_every_open_item_and_records_nothing() {
+        let mut conn = version_nineteen();
+        let changes = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM change", [], |row| row.get(0))
+                .unwrap()
+        };
+        let recorded = changes(&conn);
+        migrate(&mut conn).unwrap();
+
+        // In the register's order. The cash sale is with no one and owes nothing: no part.
+        let kept: Vec<String> = conn
+            .prepare(
+                "SELECT txn_id || ' ' || account_id || ' ' || post_date || ' ' || quantity || ' '
+                        || splits || ' ' || COALESCE(party_id, '-') || ' ' || COALESCE(number, '-')
+                        || ' ' || description || ' ' || COALESCE(money_id, '-')
+                   FROM open_item",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            kept,
+            [
+                "t3 owing 2026-01-02 -300 1 - - Bill -",
+                "t1 owed 2026-01-05 1200 2 p INV-1 Invoice -",
+                "t2 owed 2026-01-20 -1200 1 p - Payment bank",
+            ]
+        );
+        // The kept parts are worked out from the book, not part of it: making them records
+        // nothing in its history.
+        assert_eq!(changes(&conn), recorded);
     }
 
     #[test]

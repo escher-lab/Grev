@@ -1,6 +1,7 @@
 //! What open items are worked out from: every transaction's part in a receivable or payable
 //! account, with who it is with and the money account it moved money through; every
-//! allocation; and who a transaction is with.
+//! allocation; and who a transaction is with. The parts are kept in `open_item` (schema 20),
+//! up to date with the splits, so they are read rather than worked out.
 
 use books_domain::{AccountId, Date, InvoiceId, PartyId, TermsId, TransactionId};
 use rusqlite::{OptionalExtension, params};
@@ -44,51 +45,82 @@ pub struct PostedRow {
     pub terms: Option<TermsId>,
 }
 
-/// What every part reads, given its splits as `s` and their transaction as `t`.
-const PART_COLUMNS: &str = "s.txn_id, s.account_id, t.party_id, t.post_date, t.entered_at,
-        SUM(s.quantity), t.number, t.description,
-        (SELECT m.account_id
-           FROM split m
-           JOIN account ma ON ma.id = m.account_id
-          WHERE m.txn_id = s.txn_id
-            AND ma.kind IN ('asset', 'liability')
-            AND ma.role NOT IN ('receivable', 'payable')
-          ORDER BY m.position
-          LIMIT 1)";
+/// What every part reads, from the kept parts.
+const PART_COLUMNS: &str =
+    "txn_id, account_id, party_id, post_date, entered_at, quantity, number, description, money_id";
+
+/// A column of text as SQLite holds it, read where it lies rather than copied first: reading
+/// every part of a large book takes a quarter less time.
+fn text_at<'r>(row: &'r rusqlite::Row<'_>, index: usize) -> Result<Option<&'r str>, StoreError> {
+    Ok(row
+        .get_ref(index)?
+        .as_str_or_null()
+        .map_err(rusqlite::Error::from)?)
+}
+
+/// A column of text that is never NULL.
+fn given<'r>(row: &'r rusqlite::Row<'_>, index: usize, what: &str) -> Result<&'r str, StoreError> {
+    text_at(row, index)?.ok_or_else(|| StoreError::corrupt(format!("a {what} is missing")))
+}
 
 fn read_part(row: &rusqlite::Row<'_>) -> Result<RolePart, StoreError> {
-    let txn: String = row.get(0)?;
-    let account: String = row.get(1)?;
-    let party: Option<String> = row.get(2)?;
-    let date: String = row.get(3)?;
-    let money: Option<String> = row.get(8)?;
     Ok(RolePart {
-        txn: parse(&txn, "transaction id")?,
-        account: parse(&account, "account id")?,
-        party: party.map(|id| parse(&id, "contact id")).transpose()?,
-        date: parse(&date, "posting date")?,
-        entered_at: row.get(4)?,
+        txn: parse(given(row, 0, "transaction id")?, "transaction id")?,
+        account: parse(given(row, 1, "account id")?, "account id")?,
+        party: text_at(row, 2)?
+            .map(|id| parse(id, "contact id"))
+            .transpose()?,
+        date: parse(given(row, 3, "posting date")?, "posting date")?,
+        entered_at: given(row, 4, "time entered")?.to_owned(),
         quantity: row.get(5)?,
-        number: row.get(6)?,
-        description: row.get(7)?,
-        money: money.map(|id| parse(&id, "account id")).transpose()?,
+        number: text_at(row, 6)?.map(str::to_owned),
+        description: given(row, 7, "description")?.to_owned(),
+        money: text_at(row, 8)?
+            .map(|id| parse(id, "account id"))
+            .transpose()?,
     })
 }
 
-/// Every part, in the order the register lists them. It starts from the few receivable and
-/// payable accounts and finds their splits by account; `CROSS JOIN` keeps SQLite to that order.
-/// Left to choose, it read every split in the book to keep these: on a book of 300,000 splits it
-/// took two fifths longer, and on a big book with a small business far longer.
+/// Every part, in the order the register lists them: the kept parts' own order, so SQLite reads
+/// them in one pass with nothing to sort.
 fn every_part() -> String {
     format!(
-        "SELECT {PART_COLUMNS}
-           FROM account a
-          CROSS JOIN split s ON s.account_id = a.id
-           JOIN txn t ON t.id = s.txn_id
-          WHERE a.role IN ('receivable', 'payable')
-          GROUP BY s.txn_id, s.account_id
-          ORDER BY t.post_date, t.entered_at, t.id"
+        "SELECT {PART_COLUMNS} FROM open_item ORDER BY post_date, entered_at, txn_id, account_id"
     )
+}
+
+/// A transaction's parts, by account.
+fn parts_of_transaction() -> String {
+    format!("SELECT {PART_COLUMNS} FROM open_item WHERE txn_id = ?1 ORDER BY account_id")
+}
+
+/// A contact's parts, in the order the register lists them.
+fn parts_of_party() -> String {
+    format!(
+        "SELECT {PART_COLUMNS} FROM open_item WHERE party_id = ?1
+          ORDER BY post_date, entered_at, txn_id, account_id"
+    )
+}
+
+const POSTED_COLUMNS: &str = "id, txn_id, kind, number, due_date, their_number, terms_id";
+
+/// The document that holds a transaction, if any does.
+fn posted_of_transaction() -> String {
+    format!("SELECT {POSTED_COLUMNS} FROM invoice WHERE txn_id = ?1 AND state <> 'draft'")
+}
+
+fn read_posted(row: &rusqlite::Row<'_>) -> Result<PostedRow, StoreError> {
+    Ok(PostedRow {
+        invoice: parse(given(row, 0, "document id")?, "document id")?,
+        txn: parse(given(row, 1, "transaction id")?, "transaction id")?,
+        kind: given(row, 2, "kind of document")?.to_owned(),
+        number: given(row, 3, "document number")?.to_owned(),
+        due: text_at(row, 4)?.map(|due| parse(due, "date")).transpose()?,
+        their_number: given(row, 5, "supplier's number")?.to_owned(),
+        terms: text_at(row, 6)?
+            .map(|id| parse(id, "terms id"))
+            .transpose()?,
+    })
 }
 
 impl Queries<'_> {
@@ -105,16 +137,7 @@ impl Queries<'_> {
                 }
             }
             Some(ids) => {
-                let sql = format!(
-                    "SELECT {PART_COLUMNS}
-                       FROM txn t
-                      CROSS JOIN split s
-                       JOIN account a ON a.id = s.account_id
-                      WHERE t.id = ?1 AND s.txn_id = t.id
-                        AND a.role IN ('receivable', 'payable')
-                      GROUP BY s.txn_id, s.account_id"
-                );
-                let mut statement = self.conn.prepare_cached(&sql)?;
+                let mut statement = self.conn.prepare_cached(&parts_of_transaction())?;
                 for id in ids {
                     let mut rows = statement.query([id.to_string()])?;
                     while let Some(row) = rows.next()? {
@@ -126,41 +149,59 @@ impl Queries<'_> {
         Ok(found)
     }
 
-    /// Every document that holds a transaction: issued, entered or cancelled, not a draft.
-    pub fn posted_documents(&self) -> Result<Vec<PostedRow>, StoreError> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT id, txn_id, kind, number, due_date, their_number, terms_id FROM invoice
-              WHERE state <> 'draft' AND txn_id IS NOT NULL",
-        )?;
-        let mut rows = statement.query([])?;
+    /// One contact's parts in receivable and payable accounts, in the order the register lists
+    /// them.
+    pub fn role_parts_of_party(&self, party: PartyId) -> Result<Vec<RolePart>, StoreError> {
+        let mut statement = self.conn.prepare_cached(&parts_of_party())?;
+        let mut rows = statement.query([party.to_string()])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            let txn: String = row.get(1)?;
-            let due: Option<String> = row.get(4)?;
-            let terms: Option<String> = row.get(6)?;
-            found.push(PostedRow {
-                invoice: parse(&id, "document id")?,
-                txn: parse(&txn, "transaction id")?,
-                kind: row.get(2)?,
-                number: row.get(3)?,
-                due: due.map(|due| parse(&due, "date")).transpose()?,
-                their_number: row.get(5)?,
-                terms: terms.map(|id| parse(&id, "terms id")).transpose()?,
-            });
+            found.push(read_part(row)?);
         }
         Ok(found)
     }
 
-    /// Every allocation, oldest first.
+    /// Every document that holds a transaction: issued, entered or cancelled, not a draft.
+    pub fn posted_documents(&self) -> Result<Vec<PostedRow>, StoreError> {
+        let mut statement = self.conn.prepare_cached(&format!(
+            "SELECT {POSTED_COLUMNS} FROM invoice WHERE state <> 'draft' AND txn_id IS NOT NULL"
+        ))?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_posted(row)?);
+        }
+        Ok(found)
+    }
+
+    /// The documents that hold these transactions, where any does.
+    pub fn posted_documents_of(
+        &self,
+        txns: &[TransactionId],
+    ) -> Result<Vec<PostedRow>, StoreError> {
+        let mut statement = self.conn.prepare_cached(&posted_of_transaction())?;
+        let mut found = Vec::new();
+        for txn in txns {
+            let mut rows = statement.query([txn.to_string()])?;
+            while let Some(row) = rows.next()? {
+                found.push(read_posted(row)?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Every allocation, oldest first. They are put in order here rather than by SQLite, which
+    /// sorts every column of every one: on a book of 26,000, that took longer than reading them.
+    /// An id's text sorts as the id does, so the order is the same.
     pub fn allocations(&self) -> Result<Vec<AllocationRow>, StoreError> {
-        let sql = format!("SELECT {ALLOCATION_COLUMNS} FROM allocation ORDER BY date, id");
+        let sql = format!("SELECT {ALLOCATION_COLUMNS} FROM allocation");
         let mut statement = self.conn.prepare_cached(&sql)?;
         let mut rows = statement.query([])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
             found.push(read_allocation(row)?);
         }
+        found.sort_unstable_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
         Ok(found)
     }
 
@@ -233,15 +274,30 @@ impl Writer<'_> {
 mod tests {
     use crate::query_plan::plan;
 
-    #[test]
-    fn every_part_is_found_from_its_account_not_by_reading_every_split() {
+    fn plan_of(sql: &str, arguments: &[&str]) -> String {
         let folder = tempfile::tempdir().unwrap();
         let store = crate::Store::create(&folder.path().join("book")).unwrap();
-        let plan = plan(&store, &super::every_part(), &[]);
-        assert!(plan.starts_with("SCAN a"), "{plan}");
-        assert!(
-            plan.contains("SEARCH s USING INDEX split_account"),
-            "{plan}"
+        plan(&store, sql, arguments)
+    }
+
+    #[test]
+    fn every_part_is_read_in_one_pass_with_nothing_to_sort() {
+        assert_eq!(plan_of(&super::every_part(), &[]), "SCAN open_item");
+    }
+
+    #[test]
+    fn a_transactions_parts_and_a_contacts_are_found_by_their_indexes_in_order() {
+        assert_eq!(
+            plan_of(&super::parts_of_transaction(), &["t"]),
+            "SEARCH open_item USING INDEX open_item_by_txn (txn_id=?)"
+        );
+        assert_eq!(
+            plan_of(&super::parts_of_party(), &["p"]),
+            "SEARCH open_item USING INDEX open_item_by_party (party_id=?)"
+        );
+        assert_eq!(
+            plan_of(&super::posted_of_transaction(), &["t"]),
+            "SEARCH invoice USING INDEX invoice_by_txn (txn_id=?)"
         );
     }
 }

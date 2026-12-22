@@ -19,7 +19,8 @@ Edition 3, with schema version 19. Edition 1, with schema version 12, had the fi
 and edition 2, with schema version 13, added `report_prices`. This one adds the business: its
 contacts in `report_contacts`, its invoices, bills and other documents in `report_invoices`, and
 what is still owed on each of them in `report_open_items`. `report_transactions` gains who each
-transaction is with, in two columns at its end.
+transaction is with, in two columns at its end. Schema version 20 leaves every view as it was,
+and reads `report_open_items` sooner.
 
 ## Conventions
 
