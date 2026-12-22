@@ -628,6 +628,9 @@ export function fakeEngine(
     /** Whether the bakery's job also has an invoice in euros, and a cost in euros waiting to be
      * charged on, beside one for no job. */
     jobsInEuros?: boolean;
+    /** Whether an invoice gives the bakery 30.00 back, and a bill gives back 20.00 of Northmill's:
+     * two documents that came to less than nothing. */
+    belowNothing?: boolean;
     /** Whether the business has said where differences are written off. */
     writesOff?: boolean;
     /** With payments, whether the bakery has also been paid 20.00 back, of which 1.50 was a
@@ -676,6 +679,7 @@ export function fakeEngine(
     quotesIn: options.quotesInEuros ? EUR : undefined,
     paymentsIn: options.paymentsInEuros ? EUR : undefined,
     jobsIn: options.jobsInEuros ? EUR : undefined,
+    belowNothing: options.belowNothing,
     writesOff: options.writesOff,
     refundCharged: options.refundCharged,
     older: options.older,

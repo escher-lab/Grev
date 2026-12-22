@@ -293,7 +293,7 @@ What each customer owes, in each currency, and how much of it is overdue:
 ```sql
 SELECT contact, currency,
        SUM(decimal_open) AS owed,
-       SUM(CASE WHEN due_date < date('now') THEN decimal_open ELSE 0 END) AS overdue
+       SUM(CASE WHEN open > 0 AND due_date < date('now') THEN decimal_open ELSE 0 END) AS overdue
   FROM report_open_items
  WHERE side = 'sales' AND open <> 0
  GROUP BY contact_id, currency

@@ -321,6 +321,17 @@ fn xrechnung_asks_for_more_than_factur_x() {
 }
 
 #[test]
+fn xrechnung_asks_for_an_account_only_where_money_is_to_be_paid_into_it() {
+    let mut invoice = xrechnung();
+    invoice.payment.iban = None;
+    invoice.payment.bic = None;
+    assert_eq!(needs(&invoice, Profile::Xrechnung), [Need::SellerIban]);
+    // An invoice below nothing asks for no money: it is settled between the two.
+    invoice.payment.means = text("97");
+    assert_eq!(needs(&invoice, Profile::Xrechnung), []);
+}
+
+#[test]
 fn categories_ask_for_the_ids_and_reasons_their_rules_need() {
     let mut note = credit_note();
     note.buyer.vat_id = None;

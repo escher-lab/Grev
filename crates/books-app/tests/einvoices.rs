@@ -11,9 +11,9 @@ use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
     AddressInput, BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput,
     DocumentFormat, EditContact, InstallTaxPack, InvoiceFileQuery, InvoiceFormat, InvoiceKind,
-    InvoiceLineInput, InvoicePrint, InvoiceRef, InvoiceState, IssueInvoice, SaveInvoice,
-    SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SaveTerms, TaxCodeInput, TaxRateInput,
-    TaxRateValueInput, TermsInput, TermsKindView,
+    InvoiceLineInput, InvoicePrint, InvoiceRef, InvoiceState, IssueInvoice, PaymentKind,
+    PaymentShare, RecordPayment, SaveInvoice, SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SaveTerms,
+    TaxCodeInput, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
 };
 use books_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -729,6 +729,103 @@ fn a_credit_note_is_written_as_one_naming_what_it_credits() {
     let cancelled = read(&xml);
     assert_eq!(cancelled.paid.as_deref(), Some("357.00"));
     assert_eq!(cancelled.due.as_deref(), Some("0.00"));
+}
+
+#[test]
+fn an_invoice_below_nothing_says_how_much_the_seller_owes() {
+    let mut app = atelier();
+    let printer = with_printer(&mut app);
+    for (contact, format) in [
+        (CITY, InvoiceFormat::Xrechnung),
+        (FIRM, InvoiceFormat::FacturX),
+    ] {
+        // An hour's work, less a deposit that was more, on terms with a discount.
+        let mut request = draft(
+            contact,
+            vec![
+                line("Beratung", "1", "100", "hour", "DE19"),
+                line("Anzahlung", "-1", "500", "", "DE19"),
+            ],
+        );
+        request.terms = Some("Netto 14, 2 % in 7".into());
+        let id = save(&mut app, request);
+        issue(&mut app, &id).unwrap();
+        let written = |app: &App| {
+            let (_, _, bytes) = file(app, &id, format).unwrap();
+            match format {
+                InvoiceFormat::FacturX => read(&printer.attached.lock().unwrap().last().unwrap().1),
+                _ => read(&bytes),
+            }
+        };
+
+        let invoice = written(&app);
+        assert!(!invoice.credit_note);
+        let figures = |invoice: &Invoice| {
+            [
+                &invoice.net,
+                &invoice.tax,
+                &invoice.gross,
+                &invoice.paid,
+                &invoice.due,
+            ]
+            .map(|figure| figure.clone().unwrap_or_default())
+        };
+        assert_eq!(
+            figures(&invoice),
+            ["-400.00", "-76.00", "-476.00", "", "-476.00"]
+        );
+        let deposit = &invoice.lines[1];
+        assert_eq!(
+            [&deposit.quantity, &deposit.unit_price, &deposit.net]
+                .map(|figure| figure.as_deref().unwrap_or_default()),
+            ["-1", "500", "-500.00"]
+        );
+        // Nothing is asked for, so there is no day to pay by, no account to pay into and no
+        // discount: it is settled between the two, as a credit note is.
+        assert_eq!(invoice.due_on, None);
+        assert_eq!(invoice.payment.means.as_deref(), Some("97"));
+        assert_eq!(
+            (&invoice.payment.iban, &invoice.payment.bic),
+            (&None, &None)
+        );
+        assert_eq!(
+            invoice.payment.terms.as_deref(),
+            Some("Wir schulden Ihnen 476,00 EUR.")
+        );
+
+        // Part of it paid back: as much paid, below nothing, and the rest due the same way.
+        let item = app
+            .invoice_view(&InvoiceRef { id: id.clone() })
+            .unwrap()
+            .transaction
+            .unwrap();
+        dispatch(
+            &mut app,
+            Command::RecordPayment(Box::new(RecordPayment {
+                contact: contact.into(),
+                kind: PaymentKind::RefundToThem,
+                date: "2027-03-02".into(),
+                account: "Assets:Checking".into(),
+                amount: "76".into(),
+                owed_account: None,
+                shares: vec![PaymentShare {
+                    item,
+                    amount: "76".into(),
+                    discount: String::new(),
+                }],
+                write_off: String::new(),
+                rate: None,
+                number: String::new(),
+                description: String::new(),
+                line: None,
+            })),
+        )
+        .unwrap();
+        assert_eq!(
+            figures(&written(&app)),
+            ["-400.00", "-76.00", "-476.00", "-76.00", "-400.00"]
+        );
+    }
 }
 
 #[test]

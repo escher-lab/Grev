@@ -258,7 +258,7 @@ describe("reviewing documents", () => {
     // The e-invoice's lines are entered as they are, so no tax code is asked for.
     expect(
       within(proposal).getByText(
-        "Its e-invoice gives 3 lines, entered as they are, each with the tax code of its rate:",
+        "Its e-invoice gives 4 lines, entered as they are, each with the tax code of its rate:",
       ),
     ).toBeVisible();
     const lines = within(proposal).getByRole("table", {
@@ -270,6 +270,7 @@ describe("reviewing documents", () => {
       "Copy paper, ream2085.00DE19",
       "Binding112.00DE7",
       "Delivery15.00None",
+      "Deposit given back-1(20.00)minus 20.00DE19",
     ]);
     expect(within(proposal).queryByRole("combobox", { name: "Tax on it" })).toBeNull();
 

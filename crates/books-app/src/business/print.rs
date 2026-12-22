@@ -255,10 +255,24 @@ pub(super) struct Sentences {
     pay_discount: String,
     pay_reference: String,
     paid_in_full: String,
+    /// What an invoice that came to less than nothing says: that the business owes the
+    /// customer, and once nothing is left of it, that it is settled.
+    we_owe: String,
+    settled: String,
     credits: String,
     credited: String,
+    /// What a credit note for less than nothing does, where the rest credit.
+    charged: String,
     prices_include_tax: String,
     reimburse: String,
+    /// What an employee whose claim came to less than nothing owes.
+    pay_back: String,
+}
+
+/// As much of `amount` as can have been taken from `whole`: from none of it to all of it,
+/// whichever side of nothing the whole is on.
+pub(super) fn part_of(whole: i64, amount: i64) -> i64 {
+    amount.clamp(whole.min(0), whole.max(0))
 }
 
 fn read_pack(text: &str) -> Result<WordsPack, String> {
@@ -655,6 +669,20 @@ impl App {
             }
         }
 
+        // The figures, with their signs. A credit note's read as credits under its title, not
+        // below nought, so a total below nought is always of a document that came to less than
+        // nothing.
+        let (net, tax, rounding, total) = if draft {
+            (
+                worked.figures.net,
+                worked.figures.tax,
+                worked.figures.rounding,
+                worked.figures.total,
+            )
+        } else {
+            (invoice.net, invoice.tax, invoice.rounding, invoice.total)
+        };
+
         let mut facts = Vec::new();
         let mut fact = |label: &str, value: String| {
             if !value.trim().is_empty() {
@@ -676,8 +704,10 @@ impl App {
             None => {}
         }
         // A due date that is the document's own date goes without saying: the payment
-        // sentence asks for payment on receipt.
+        // sentence asks for payment on receipt. There is nothing to pay by any day where the
+        // business owes the customer.
         if kind == InvoiceKind::Invoice
+            && total >= 0
             && let Some(due) = page.due_date.as_deref()
             && let Ok(due) = due.parse::<Date>()
             && due > invoice.date
@@ -739,24 +769,13 @@ impl App {
                     pack.percent(Rate::parse_percent(&line.discount)?)
                 },
                 tax,
-                amount: pack.decimal(&line.amount.replace('-', "")),
+                amount: pack.decimal(&line.amount),
             });
         }
 
-        // The figures, as credits under a credit note's title rather than below nought.
-        let (net, tax, rounding, total) = if draft {
-            (
-                worked.figures.net,
-                worked.figures.tax,
-                worked.figures.rounding,
-                worked.figures.total,
-            )
-        } else {
-            (invoice.net, invoice.tax, invoice.rounding, invoice.total)
-        };
         let mut totals = vec![PrintedTotal {
             label: pack.words.net.clone(),
-            value: pack.figure(net.abs(), scale),
+            value: pack.figure(net, scale),
             strong: false,
         }];
         // Tax by rate: a VAT rate under its word, a sales tax under each authority's name, and
@@ -829,11 +848,11 @@ impl App {
                 label: match base {
                     Some(base) => fill(
                         &pack.sentences.tax_on,
-                        &[("tax", &label), ("base", &pack.figure(base.abs(), scale))],
+                        &[("tax", &label), ("base", &pack.figure(base, scale))],
                     ),
                     None => label,
                 },
-                value: pack.figure(amount.abs(), scale),
+                value: pack.figure(amount, scale),
                 strong: false,
             });
         }
@@ -851,15 +870,16 @@ impl App {
         // The total, and what is due, carry their currency; the figures above them do not.
         totals.push(PrintedTotal {
             label: pack.words.total.clone(),
-            value: pack.money(total.abs(), scale, &code),
+            value: pack.money(total, scale, &code),
             strong: true,
         });
 
-        // What is still open, in the document's own currency. A quote asks for nothing yet.
+        // What is still open: below nought where it is owed the other way. A quote asks for
+        // nothing yet.
         let open = if draft || kind == InvoiceKind::Quote {
-            total.abs()
+            total
         } else {
-            self.open_in_its_currency(invoice)?
+            self.open_on(invoice)?
         };
         let mut payment = Vec::new();
         let mut bank = Vec::new();
@@ -870,25 +890,25 @@ impl App {
                         .invoices_crediting(invoice.id)?
                         .iter()
                         .filter(|credit| credit.state != InvoiceState::Draft.code())
-                        .map(|credit| credit.total.abs())
+                        .map(|credit| credit.total)
                         .sum();
-                    let credited = credited.min(total.abs());
-                    let paid = (total.abs() - open - credited).max(0);
-                    if credited > 0 {
+                    let credited = part_of(total, credited);
+                    let paid = part_of(total, total - open - credited);
+                    if credited != 0 {
                         totals.push(PrintedTotal {
                             label: pack.words.credited.clone(),
                             value: pack.figure(credited, scale),
                             strong: false,
                         });
                     }
-                    if paid > 0 {
+                    if paid != 0 {
                         totals.push(PrintedTotal {
                             label: pack.words.paid.clone(),
                             value: pack.figure(paid, scale),
                             strong: false,
                         });
                     }
-                    if credited > 0 || paid > 0 {
+                    if credited != 0 || paid != 0 {
                         totals.push(PrintedTotal {
                             label: pack.words.due.clone(),
                             value: pack.money(open, scale, &code),
@@ -897,7 +917,16 @@ impl App {
                     }
                 }
                 if open == 0 && !draft {
-                    payment.push(pack.sentences.paid_in_full.clone());
+                    payment.push(if total < 0 {
+                        pack.sentences.settled.clone()
+                    } else {
+                        pack.sentences.paid_in_full.clone()
+                    });
+                } else if open < 0 {
+                    payment.push(fill(
+                        &pack.sentences.we_owe,
+                        &[("amount", &pack.money(-open, scale, &code))],
+                    ));
                 } else {
                     let due = page
                         .due_date
@@ -914,7 +943,7 @@ impl App {
                         fill(&pack.sentences.pay_now, &[("amount", &amount)])
                     });
                     // An early-payment discount, offered on the whole while nothing is paid.
-                    if open == total.abs()
+                    if open == total
                         && let Some(terms_id) = invoice.terms
                         && let Some(row) = read.terms(terms_id)?
                     {
@@ -954,16 +983,25 @@ impl App {
                         &[("number", &credits.number), ("date", &date(on))],
                     ));
                 }
-                payment.push(pack.sentences.credited.clone());
+                payment.push(if total < 0 {
+                    pack.sentences.charged.clone()
+                } else {
+                    pack.sentences.credited.clone()
+                });
             }
             InvoiceKind::Quote => {}
             _ => {
-                if !draft && open > 0 {
+                if !draft && open != 0 {
+                    let sentence = if open > 0 {
+                        &pack.sentences.reimburse
+                    } else {
+                        &pack.sentences.pay_back
+                    };
                     payment.push(fill(
-                        &pack.sentences.reimburse,
+                        sentence,
                         &[
                             ("name", &theirs.name),
-                            ("amount", &pack.money(open, scale, &code)),
+                            ("amount", &pack.money(open.abs(), scale, &code)),
                         ],
                     ));
                 }
@@ -1066,18 +1104,6 @@ impl App {
         // The bank's heading is kept for a template that wants it.
         let _ = &pack.words.payment;
         Ok((print, logo))
-    }
-
-    /// What is still open on an issued document, in the document's own currency: the open
-    /// item is kept in the book's, at the document's rate.
-    pub(crate) fn open_in_its_currency(&self, invoice: &InvoiceRow) -> Result<i64, AppError> {
-        let open = self.open_on(invoice)?;
-        Ok(match invoice.rate {
-            Some((num, den)) if num > 0 => Rate::new(den, num)?
-                .of(open, Rounding::HalfAwayFromZero)
-                .unwrap_or(open),
-            _ => open,
-        })
     }
 
     /// A document made into a file: its words, the book's own template or the built-in one,
@@ -1212,7 +1238,7 @@ impl App {
                     size: bytes.len() as u64,
                     hash,
                     issued_on: Some(invoice.date),
-                    due_on: if kind == InvoiceKind::Invoice {
+                    due_on: if kind == InvoiceKind::Invoice && invoice.total >= 0 {
                         invoice.due_date
                     } else {
                         None
@@ -1223,8 +1249,8 @@ impl App {
                         .unwrap_or_default(),
                     number: Some(invoice.number.clone()),
                     currency: Some(invoice.currency),
-                    total: Some(books_domain::Amount::from_minor(invoice.total.abs())),
-                    tax: Some(books_domain::Amount::from_minor(invoice.tax.abs())),
+                    total: Some(books_domain::Amount::from_minor(invoice.total)),
+                    tax: Some(books_domain::Amount::from_minor(invoice.tax)),
                     notes: String::new(),
                     origin: DocumentOrigin::Added,
                     // Set from the change set's own moment below.
@@ -1459,6 +1485,7 @@ mod tests {
         for pack in LOADED.iter() {
             assert!(pack.page_places_are_kept(), "{}", pack.language);
             assert!(pack.days_are_kept(), "{}", pack.language);
+            assert!(pack.who_owes_is_said(), "{}", pack.language);
             assert_eq!(
                 pack.countries.keys().collect::<Vec<_>>(),
                 LOADED[0].countries.keys().collect::<Vec<_>>(),
@@ -1479,6 +1506,15 @@ mod tests {
             said.period.contains("{from}")
                 && said.period.contains("{to}")
                 && open.iter().all(|sentence| sentence.contains("{date}"))
+        }
+
+        fn who_owes_is_said(&self) -> bool {
+            let said = &self.sentences;
+            let of_an_employee = [&said.reimburse, &said.pay_back];
+            said.we_owe.contains("{amount}")
+                && of_an_employee
+                    .iter()
+                    .all(|sentence| sentence.contains("{name}") && sentence.contains("{amount}"))
         }
     }
 

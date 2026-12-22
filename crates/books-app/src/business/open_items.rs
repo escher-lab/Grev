@@ -805,7 +805,8 @@ impl App {
             open_items.push(view);
         }
 
-        // Their documents, newest first, with what is open on each from the open items.
+        // Their documents, newest first, with what is open on each from the open items: below
+        // nothing where that is owed the other way round.
         let year = book_row.year_start.year_of(today);
         let sent = read.sent_invoices()?;
         let (mut sales, mut purchases) = (Tally::default(), Tally::default());
@@ -819,9 +820,9 @@ impl App {
             let state = state_of(&invoice)?;
             let open = match (state, invoice.txn, invoice.account) {
                 (_, _, _) if !kind.posts() => 0,
-                (InvoiceState::Draft, _, _) => invoice.total.abs(),
+                (InvoiceState::Draft, _, _) => invoice.total,
                 (_, Some(txn), Some(account)) => {
-                    book.open.get(&(txn, account)).copied().unwrap_or(0).abs()
+                    kind.owed_sign() * book.open.get(&(txn, account)).copied().unwrap_or(0)
                 }
                 _ => 0,
             };
@@ -840,11 +841,7 @@ impl App {
                 && invoice.date >= year.from
                 && invoice.date <= year.to
             {
-                let total = if owed {
-                    invoice.total.abs()
-                } else {
-                    -invoice.total.abs()
-                };
+                let total = kind.counts() * invoice.total;
                 let in_theirs = invoice.currency == currency.id;
                 match kind.side() {
                     InvoiceSide::Sales => sales.add(total, in_theirs),

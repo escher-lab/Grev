@@ -7937,7 +7937,8 @@ pub struct InvoiceSummary {
     pub currency: CommodityView,
     /// What it comes to, as decimal text.
     pub total: String,
-    /// What is still to be paid or credited on it, as decimal text.
+    /// What is still to be paid or credited on it, as decimal text: below nought where it is
+    /// owed the other way round, as on a document that came to less than nothing.
     pub open: String,
     /// Due before today, and something still open. For a quote: sent, and past the date it
     /// is good until, so expired.
@@ -8142,7 +8143,8 @@ pub struct InvoicePage {
     pub tax: String,
     pub rounding: String,
     pub total: String,
-    /// What is still open on it, once issued.
+    /// What is still open on it, once issued: below nought where it is owed the other way
+    /// round, as on a document that came to less than nothing.
     pub open: String,
     /// The invoice or bill this credits.
     pub credits: Option<InvoiceLink>,

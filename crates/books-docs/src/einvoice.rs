@@ -109,9 +109,16 @@ impl Need {
 /// Islands' and Ceuta's and Melilla's own.
 const CHARGED: [&str; 4] = ["S", "Z", "L", "M"];
 
+/// How a document that asks for no money is paid, as UNTDID 4461 has it: cleared between the
+/// two, a credit set against what is owed.
+pub const CLEARED: &str = "97";
+
 /// What `invoice` lacks to be written in `profile`, seller first, then buyer, then tax, then
 /// the lines: the rules of EN 16931 on parties and VAT, and for XRechnung Germany's own. An
 /// invoice not yet given its number is not faulted for that.
+///
+/// A credit note asks for no money, and neither does an invoice settled between the two, as one
+/// below nothing is: no account is wanted to pay into.
 pub fn needs(invoice: &Invoice, profile: Profile) -> Vec<Need> {
     let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !text.trim().is_empty());
     let categories: Vec<&str> = invoice
@@ -154,8 +161,9 @@ pub fn needs(invoice: &Invoice, profile: Profile) -> Vec<Need> {
         has(&["K", "G"]) && !given(&seller.vat_id),
         Need::SellerVatId,
     );
+    let between_the_two = invoice.payment.means.as_deref() == Some(CLEARED);
     need(
-        xrechnung && !invoice.credit_note && !given(&invoice.payment.iban),
+        xrechnung && !invoice.credit_note && !between_the_two && !given(&invoice.payment.iban),
         Need::SellerIban,
     );
 

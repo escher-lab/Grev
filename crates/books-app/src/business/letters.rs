@@ -891,9 +891,11 @@ fn statement_print(
                 (InvoiceSide::Sales, 1) => {
                     closing.push(fill(&words.statement_owed, &[("amount", &amount(after))]));
                     if overdue > 0 {
+                        // Part of the balance, so never more than it: a credit waiting to be
+                        // used leaves less owed than the invoices past due come to.
                         closing.push(fill(
                             &words.statement_overdue,
-                            &[("amount", &amount(overdue))],
+                            &[("amount", &amount(overdue.min(after)))],
                         ));
                     }
                     if !head.ours.payment_words.trim().is_empty() {

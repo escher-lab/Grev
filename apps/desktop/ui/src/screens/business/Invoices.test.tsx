@@ -419,6 +419,48 @@ describe("sales", () => {
     expect(kept.nextElementSibling).toHaveTextContent("Agreed by phone: ten hours at most.");
   });
 
+  it("count an invoice below nothing against what is owed, and offer it cancelled or refunded", async () => {
+    const { user, dispatched } = await openSales({ belowNothing: true });
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    // The bakery is owed 30.00 of what it owes. Past its day, it is still not overdue.
+    expect(within(tile("Owed to you")).getByText("$920.00")).toBeVisible();
+    expect(within(tile("Overdue")).getByText("$100.00")).toBeVisible();
+    expect(within(tile("Overdue")).getByText("On 1 invoice")).toBeVisible();
+    const row = within(table.getByRole("row", { name: /INV-2026-0009/ }));
+    expect(row.getByText("Issued")).toBeVisible();
+    // Its total, and all of it still open: in brackets, and read aloud as minus.
+    expect(row.getAllByText("(30.00)")).toHaveLength(2);
+    expect(row.getAllByText("minus 30.00")).toHaveLength(2);
+
+    await user.click(row.getByRole("link", { name: "INV-2026-0009" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2026-0009", level: 1 }),
+    ).toBeVisible();
+    const totals = within(screen.getByRole("table", { name: "Totals" }));
+    const open = within(totals.getByRole("row", { name: /^Still open/ }));
+    expect(open.getByText("($30.00)")).toBeVisible();
+    // Nothing has been set against it, so it can be cancelled as any other can.
+    expect(screen.getByRole("button", { name: "Cancel the invoice" })).toBeVisible();
+
+    // What is left is the bakery's: it is paid back, not paid.
+    expect(screen.queryByRole("button", { name: "Record a payment" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Record a refund" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Record a payment" }));
+    expect(await drawer.findByLabelText("Amount")).toHaveValue("30.00");
+    expect(drawer.getByLabelText("What it is")).toHaveDisplayValue("A refund to them");
+    await user.click(drawer.getByRole("button", { name: "Record the payment" }));
+    expect(lastOf(dispatched, "recordPayment")).toMatchObject({
+      kind: "refund_to_them",
+      amount: "30.00",
+      shares: [{ item: "txn-doc-deposit", amount: "30.00" }],
+    });
+    expect(await screen.findByRole("table", { name: "What settled it" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Record a refund" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel the invoice" })).toBeNull();
+  });
+
   it("start a new invoice from its customer and date, and open it to write its lines", async () => {
     const { user, dispatched } = await openSales();
     await user.click(await screen.findByRole("button", { name: "New invoice" }));
@@ -574,6 +616,23 @@ describe("purchases", () => {
     // A credit is the supplier's to pay back, so it never falls due.
     await user.click(screen.getByRole("button", { name: "Supplier credits" }));
     await waitFor(() => expect(offered()).toBeNull());
+  });
+
+  it("offer a bill below nothing back to a draft, or paid back by its supplier", async () => {
+    const { user } = await openSales({ belowNothing: true });
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" });
+    // Northmill owes it, so it never falls due.
+    const bill = await screen.findByRole("link", { name: "BILL-2026-0009" });
+    const row = bill.closest("tr");
+    expect(row).toHaveTextContent("Entered");
+    expect(row).not.toHaveTextContent("Overdue");
+    await user.click(bill);
+    expect(await screen.findByRole("button", { name: "Back to a draft" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Record a refund" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Record a payment" }));
+    expect(await drawer.findByLabelText("Amount")).toHaveValue("20.00");
+    expect(drawer.getByLabelText("What it is")).toHaveDisplayValue("A refund from them");
   });
 
   it("take a bill back to a draft that keeps its number, and so cannot be deleted", async () => {

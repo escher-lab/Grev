@@ -76,10 +76,14 @@
     "pay_discount": "Bei Zahlung bis zum {date} ziehen Sie {percent} Skonto ab und zahlen {amount}.",
     "pay_reference": "Bitte geben Sie {number} als Verwendungszweck an.",
     "paid_in_full": "Vollständig bezahlt. Vielen Dank.",
+    "we_owe": "Wir schulden Ihnen {amount}.",
+    "settled": "Diese Rechnung ist ausgeglichen.",
     "credits": "Diese Rechnungskorrektur bezieht sich auf die Rechnung {number} vom {date}.",
     "credited": "Der Betrag wird Ihrem Konto gutgeschrieben.",
+    "charged": "Der Betrag wird Ihrem Konto belastet.",
     "prices_include_tax": "Die Preise enthalten die Umsatzsteuer.",
-    "reimburse": "Zu erstatten an {name}: {amount}."
+    "reimburse": "Zu erstatten an {name}: {amount}.",
+    "pay_back": "Zurückzuzahlen von {name}: {amount}."
   },
   "letters": {
     "statement": "Kontoauszug",

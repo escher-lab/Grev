@@ -150,6 +150,21 @@ const PAYING_KIND: Record<InvoiceKind, PaymentKind> = {
   voucher: "paid",
 };
 
+/** The payment that settles the same document where it is owed the other way round. */
+const OTHER_WAY: Record<PaymentKind, PaymentKind> = {
+  received: "refund_to_them",
+  refund_to_them: "received",
+  paid: "refund_from_them",
+  refund_from_them: "paid",
+};
+
+/** The payment that settles what is open on a document. What is below nothing, as an invoice
+ * that gives back more than it charges is, is money the other way. */
+function payingKind(view: InvoicePage): PaymentKind {
+  const kind = PAYING_KIND[view.kind];
+  return view.open.startsWith("-") ? OTHER_WAY[kind] : kind;
+}
+
 /** What a draft said when it was last saved: the editor starts again from each new version. */
 function versionOf(view: InvoicePage): string {
   return JSON.stringify([
@@ -1507,7 +1522,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
     sent: view.sends.length > 0,
     open: view.open,
   });
-  const untouched = view.open === view.total.replace("-", "");
+  const untouched = view.open === view.total;
   // A bill whose costs an invoice charges on stays as it was entered.
   const charged = view.lines.some((line) => line.chargedBy !== null);
 
@@ -1567,6 +1582,8 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
   const canCredit = (view.kind === "invoice" || view.kind === "bill") && view.state === "issued";
   // A document with something still open can be paid, or a credit refunded.
   const payable = view.state === "issued" && view.transaction !== null && Number(view.open) !== 0;
+  const settling = payingKind(view);
+  const refund = settling === "refund_to_them" || settling === "refund_from_them";
   // A credit note and the document it credits stay set against each other.
   const kept = new Set<string>([
     ...(view.credits ? [view.credits.id] : []),
@@ -1611,13 +1628,13 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
               onClick={() =>
                 setPaying({
                   contact: view.contact.id,
-                  kind: PAYING_KIND[view.kind],
+                  kind: settling,
                   items: [view.transaction ?? ""],
                 })
               }
             >
               <Icon name="payment" />
-              {t(isCredit(view.kind) ? "invoice.recordRefund" : "invoice.recordPayment")}
+              {t(refund ? "invoice.recordRefund" : "invoice.recordPayment")}
             </button>
           )}
           {printable(view.kind) && (

@@ -9,7 +9,7 @@ import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import type { CostToCharge, InvoicePage } from "../../engine";
-import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatQuantity, readerLocale } from "../../format/amount";
 import { describeError, useT } from "../../i18n";
 import { DrawerHead, decimalOf, ProblemNote, SideDrawer } from "./parts";
 
@@ -135,7 +135,7 @@ function CostsForm(props: {
                       <td>{cost.description}</td>
                       <td>{cost.job ? `${cost.job.number} ${cost.job.name}` : ""}</td>
                       <td className="num">
-                        {formatDecimal(cost.quantity, locale).text} {cost.unit}
+                        {formatQuantity(cost.quantity, locale)} {cost.unit}
                       </td>
                       <td className="num">
                         <Figure amount={cost.net} commodity={cost.currency} />

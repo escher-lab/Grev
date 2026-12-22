@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use books_app::api::{
-    BusinessView, Command, CommandResult, ContactRef, ContactsQuery, CostsQuery, ImportReport,
-    InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef,
-    InvoiceSide, InvoiceState, InvoiceTiles, InvoicesQuery, JobsQuery, OpenItemsQuery,
-    OverviewQuery, PaymentsQuery, SeriesKind, TaxCodesQuery, TemplateKind,
+    BusinessReportBody, BusinessReportKind, BusinessReportQuery, BusinessView, Command,
+    CommandResult, ContactRef, ContactsQuery, CostsQuery, ImportReport, InvoiceFileQuery,
+    InvoiceFormat, InvoiceKind, InvoicePage, InvoicePrint, InvoiceRef, InvoiceSide, InvoiceState,
+    InvoiceTiles, InvoicesQuery, JobsQuery, OpenItemsQuery, OverviewQuery, PaymentsQuery,
+    SeriesKind, TaxCodesQuery, TemplateKind,
 };
 use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
 use books_domain::ErrorCode;
@@ -1347,6 +1348,91 @@ fn an_invoice_from_gnucash_prints_with_its_taxes_by_name() {
         hotel.detail,
         ["For 12 February 2025", "paid by company card"]
     );
+}
+
+#[test]
+fn an_invoice_in_another_currency_asks_for_what_is_open_in_it() {
+    let (_dir, mut app, _) = imported();
+    let printer = Arc::new(StandIn::default());
+    app.set_printer(printer.clone());
+    // 200 euros, owed in an account in euros, and earned in dollars at the day's price.
+    let id = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "invoice", "contact": ABROAD, "currency": "EUR",
+            "date": "2027-01-10", "lines": [{"description": "Stand design", "price": "200.00",
+                                             "account": "Income:Design"}],
+        }),
+    ));
+    send(&mut app, json!({"type": "issueInvoice", "id": id})).unwrap();
+    let item = page(&app, &id).transaction.unwrap();
+    let earned = app.transaction_view(&item).unwrap().splits[1].clone();
+    assert_eq!(earned.value, "-200.00");
+    assert_ne!(earned.quantity, earned.value, "a euro is not a dollar here");
+
+    // What is open on it, on paper and in the journal: in euros, never converted again.
+    let printed = |app: &App| {
+        app.invoice_file(&InvoiceFileQuery {
+            id: id.clone(),
+            format: InvoiceFormat::Pdf,
+        })
+        .unwrap();
+        let print = printer.asked.lock().unwrap().pop().unwrap();
+        let figures: Vec<(String, String)> = print
+            .totals
+            .into_iter()
+            .map(|total| (total.label, total.value))
+            .collect();
+        (figures, print.payment[0].clone())
+    };
+    let journal = |app: &App| {
+        let query = BusinessReportQuery {
+            report: BusinessReportKind::InvoiceJournal,
+            from: Some("2027-01-10".into()),
+            to: Some("2027-01-15".into()),
+            ..BusinessReportQuery::default()
+        };
+        match app.business_report_view(&query).unwrap().body {
+            BusinessReportBody::Journal(journal) => {
+                let row = &journal.groups[0].rows[0];
+                [&row.total, &row.settled, &row.open].map(Clone::clone)
+            }
+            other => panic!("expected the journal, got {other:?}"),
+        }
+    };
+    let pairs = |figures: &[(&str, &str)]| -> Vec<(String, String)> {
+        figures
+            .iter()
+            .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    let (figures, asks) = printed(&app);
+    assert_eq!(figures, pairs(&[("Total", "EUR 200.00")]));
+    assert!(asks.starts_with("Please pay EUR 200.00 "), "{asks}");
+    assert_eq!(journal(&app), ["200.00", "0.00", "200.00"]);
+
+    // Half of it paid, in dollars.
+    send(
+        &mut app,
+        json!({
+            "type": "recordPayment", "contact": ABROAD, "kind": "received",
+            "date": "2027-01-12", "account": "Assets:Checking", "amount": "110",
+            "rate": "0.9091", "shares": [{"item": item, "amount": "100"}],
+        }),
+    )
+    .unwrap();
+    assert_eq!(page(&app, &id).open, "100.00");
+    let (figures, asks) = printed(&app);
+    assert_eq!(
+        figures,
+        pairs(&[
+            ("Total", "EUR 200.00"),
+            ("Paid", "100.00"),
+            ("Amount due", "EUR 100.00"),
+        ])
+    );
+    assert!(asks.starts_with("Please pay EUR 100.00 "), "{asks}");
+    assert_eq!(journal(&app), ["200.00", "100.00", "100.00"]);
 }
 
 /// The book written out with something in it changed, read back and brought across.

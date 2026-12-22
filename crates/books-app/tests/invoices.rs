@@ -575,6 +575,127 @@ fn cancelling_issues_a_credit_note_for_all_of_it_and_undo_takes_both_back() {
 }
 
 #[test]
+fn a_document_below_nothing_is_credited_and_cancelled_the_other_way_round() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const PAPER: &str = "Northmill Paper (made up)";
+    let mut app = studio();
+    let taxed = |quantity, price, account| vec![line("Deposit", quantity, price, account, "VAT19")];
+    let sold = |quantity, price| taxed(quantity, price, "Income:Other income");
+    let bought = |quantity, price| taxed(quantity, price, "Expenses:Other expenses");
+    // Writes a credit of what is named, and issues or enters it.
+    let credit = |app: &mut App, kind, contact, of: &str, lines| {
+        let mut credit = draft(kind, contact, "2027-01-12", lines);
+        credit.credits = Some(of.into());
+        let id = save(app, credit);
+        let post = IssueInvoice {
+            id: id.clone(),
+            rate: None,
+        };
+        let done = dispatch(
+            app,
+            if kind == InvoiceKind::CreditNote {
+                Command::IssueInvoice(post)
+            } else {
+                Command::PostBill(post)
+            },
+        );
+        done.map(|_| id)
+    };
+
+    // A deposit given back: the bakery is owed 50.00 and its tax.
+    let id = save(
+        &mut app,
+        draft(InvoiceKind::Invoice, BAKERY, "2027-01-10", sold("-1", "50")),
+    );
+    let (number, txn) = issue(&mut app, &id);
+    let owed_to_them = ("Assets:Accounts receivable".to_owned(), "-59.50".to_owned());
+    assert_eq!(splits(&app, &txn)[0], owed_to_them);
+    let issued = app.content_digest().unwrap();
+
+    // Cancelled, it is undone by a credit note for all of it, as far below nothing.
+    let cancelled = dispatch(
+        &mut app,
+        Command::CancelInvoice(CancelInvoice {
+            id: id.clone(),
+            date: Some("2027-01-12".into()),
+        }),
+    )
+    .unwrap();
+    let CommandResult::InvoiceCancelled(whole) = cancelled else {
+        panic!("expected a cancellation, got {cancelled:?}");
+    };
+    let invoice = page(&app, &id);
+    assert_eq!(
+        (invoice.state, invoice.open.as_str()),
+        (InvoiceState::Cancelled, "0.00")
+    );
+    let note = page(&app, &whole.id);
+    assert_eq!(
+        (note.total.as_str(), note.open.as_str()),
+        ("-59.50", "0.00")
+    );
+    assert!(app.verify_view().unwrap().healthy);
+    app.dispatch(Command::Undo).unwrap();
+    assert_eq!(app.content_digest().unwrap(), issued);
+
+    // A credit takes from what is left, whichever way that runs: never more than all of it, and
+    // never adding to it. The refusal says which it was.
+    let positive = save(
+        &mut app,
+        draft(InvoiceKind::Invoice, BAKERY, "2027-01-10", sold("1", "50")),
+    );
+    let (positive_number, _) = issue(&mut app, &positive);
+    let note = InvoiceKind::CreditNote;
+    for (of, lines, why, credited, open) in [
+        (&number, sold("-1", "60"), "more", "-71.40", "-59.50"),
+        (&number, sold("1", "10"), "way", "11.90", "-59.50"),
+        (&positive_number, sold("1", "60"), "more", "71.40", "59.50"),
+        (&positive_number, sold("-1", "10"), "way", "-11.90", "59.50"),
+    ] {
+        let told = credit(&mut app, note, BAKERY, of, lines)
+            .unwrap_err()
+            .report();
+        assert_eq!(told.code, "invoice.credit_exceeds");
+        let said = ["number", "why", "credit", "open"].map(|name| told.details[name].as_str());
+        assert_eq!(said, [of.as_str(), why, credited, open]);
+    }
+    let part = credit(&mut app, note, BAKERY, &number, sold("-1", "20")).unwrap();
+    let credited = page(&app, &id);
+    assert_eq!(credited.open, "-35.70");
+    // The two refused stay drafts, so only this one is issued.
+    let issued: Vec<&str> = credited
+        .credited_by
+        .iter()
+        .filter(|one| one.state == InvoiceState::Issued)
+        .map(|one| one.id.as_str())
+        .collect();
+    assert_eq!(issued, [part.as_str()]);
+    assert_eq!(page(&app, &part).open, "0.00");
+    let rest = credit(&mut app, note, BAKERY, &number, sold("-1", "30")).unwrap();
+    assert_eq!(page(&app, &id).open, "0.00");
+    assert_eq!(page(&app, &rest).open, "0.00");
+    // The ordinary one is as it was.
+    assert_eq!(page(&app, &positive).open, "59.50");
+
+    // A bill for less than nothing, and the supplier's own credit of part of it.
+    let bill = save(
+        &mut app,
+        draft(InvoiceKind::Bill, PAPER, "2027-01-10", bought("-1", "50")),
+    );
+    let (bill_number, bill_txn) = enter(&mut app, &bill);
+    let owed_by_them = (
+        "Liabilities:Accounts payable".to_owned(),
+        "59.50".to_owned(),
+    );
+    assert_eq!(splits(&app, &bill_txn)[0], owed_by_them);
+    let theirs = InvoiceKind::SupplierCredit;
+    let part = credit(&mut app, theirs, PAPER, &bill_number, bought("-1", "20")).unwrap();
+    assert_eq!(page(&app, &bill).open, "-35.70");
+    assert_eq!(page(&app, &part).open, "0.00");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
 fn a_bill_is_entered_with_its_tax_reclaimed_or_part_of_its_cost_and_reopened() {
     let mut app = studio();
     // Reclaimed VAT goes to its own account; US sales tax is part of the cost.
@@ -1226,6 +1347,193 @@ fn overdue_lists_only_what_is_owed_past_its_day_as_the_tile_counts_it() {
         ),
         ("200.00", 1)
     );
+}
+
+/// A document of one line: its kind, who it is with, its date, the day it is due, and what it
+/// comes to.
+type Made<'a> = (InvoiceKind, &'a str, &'a str, Option<&'a str>, &'a str);
+
+#[test]
+fn a_document_below_nothing_counts_against_what_is_owed_and_is_never_due() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const PAPER: &str = "Northmill Paper (made up)";
+    const ROBIN: &str = "Robin Vale (made up)";
+    use InvoiceKind::{Bill, CreditNote, Invoice, Quote, SupplierCredit, Voucher};
+    let mut app = studio();
+    // A line's price is never below nought, but how many there are of it may be. Each document
+    // has one line: its date, the day it is due where it has one, and what it comes to, newest
+    // first as every list is. Today is 2027-01-15.
+    let sold = [
+        // A credit, and one below nothing, which the bakery owes.
+        (CreditNote, BAKERY, "2027-01-08", None, "-5.00"),
+        (CreditNote, BAKERY, "2027-01-07", None, "15.00"),
+        // An invoice due within seven days, and one as soon that the bakery is owed.
+        (Invoice, BAKERY, "2027-01-06", Some("2027-01-21"), "-40.00"),
+        (Invoice, BAKERY, "2027-01-05", Some("2027-01-20"), "250.00"),
+        // The same two ways past their day.
+        (Invoice, BAKERY, "2026-12-20", Some("2027-01-05"), "-30.00"),
+        (Invoice, BAKERY, "2026-11-01", Some("2026-12-01"), "100.00"),
+    ];
+    let bought = [
+        // A claim due today, and one for less than nothing, which the employee owes.
+        (Voucher, ROBIN, "2027-01-15", None, "25.50"),
+        (Voucher, ROBIN, "2027-01-10", None, "-5.50"),
+        (SupplierCredit, PAPER, "2027-01-07", None, "-8.00"),
+        (SupplierCredit, PAPER, "2027-01-06", None, "12.00"),
+        (Bill, PAPER, "2027-01-05", Some("2027-01-18"), "-20.00"),
+        (Bill, PAPER, "2027-01-04", Some("2027-01-20"), "60.00"),
+        (Bill, PAPER, "2026-12-02", Some("2027-01-02"), "-50.00"),
+        (Bill, PAPER, "2026-12-01", Some("2026-12-31"), "200.00"),
+    ];
+    let made = |app: &mut App, (kind, contact, date, due, comes_to): Made| {
+        let (quantity, price) = match comes_to.strip_prefix('-') {
+            Some(price) => ("-1", price),
+            None => ("1", comes_to),
+        };
+        let account = match kind {
+            Bill | SupplierCredit | Voucher => "Expenses:Other expenses",
+            _ => "Income:Other income",
+        };
+        let lines = vec![line("Work", quantity, price, account, "")];
+        let mut request = draft(kind, contact, date, lines);
+        request.due_date = due.map(Into::into);
+        save(app, request)
+    };
+    let mut pages = Vec::new();
+    for one in sold.into_iter().chain(bought) {
+        let id = made(&mut app, one);
+        match one.0 {
+            Invoice | CreditNote => issue(&mut app, &id),
+            _ => enter(&mut app, &id),
+        };
+        pages.push((id, one.4));
+    }
+    let ask = |app: &App, side, kind, overdue, due| {
+        app.invoices_view(&InvoicesQuery {
+            side,
+            kind,
+            state: None,
+            overdue,
+            due,
+            contact: None,
+            job: None,
+            search: String::new(),
+            offset: 0,
+            limit: None,
+        })
+        .unwrap()
+    };
+    let listed = |view: &InvoicesView| -> Vec<(String, String, bool)> {
+        view.invoices
+            .iter()
+            .map(|one| (one.total.clone(), one.open.clone(), one.overdue))
+            .collect()
+    };
+    let rows = |amounts: &[(&str, bool)]| -> Vec<(String, String, bool)> {
+        amounts
+            .iter()
+            .map(|(amount, late)| ((*amount).to_owned(), (*amount).to_owned(), *late))
+            .collect()
+    };
+
+    // What is open on each is what it comes to, below nothing or not, and only what is owed is
+    // ever late.
+    let sales = ask(&app, InvoiceSide::Sales, None, false, false);
+    assert_eq!(
+        listed(&sales),
+        rows(&[
+            ("-5.00", false),
+            ("15.00", false),
+            ("-40.00", false),
+            ("250.00", false),
+            ("-30.00", false),
+            ("100.00", true),
+        ])
+    );
+    // 100, 250 and 5 owed to the business, less 30, 40 and 15 that the bakery is owed.
+    let tiles = &sales.tiles;
+    assert_eq!(
+        (
+            tiles.open.as_str(),
+            (tiles.overdue.as_str(), tiles.overdue_count),
+            tiles.due_soon.as_str(),
+            tiles.this_month.as_str()
+        ),
+        ("270.00", ("100.00", 1), "250.00", "200.00")
+    );
+    let purchases = ask(&app, InvoiceSide::Purchases, None, false, false);
+    assert_eq!(
+        listed(&purchases),
+        rows(&[
+            ("25.50", false),
+            ("-5.50", false),
+            ("-8.00", false),
+            ("12.00", false),
+            ("-20.00", false),
+            ("60.00", false),
+            ("-50.00", false),
+            ("200.00", true),
+        ])
+    );
+    let tiles = &purchases.tiles;
+    assert_eq!(
+        (
+            tiles.open.as_str(),
+            (tiles.overdue.as_str(), tiles.overdue_count),
+            tiles.due_soon.as_str(),
+            tiles.this_month.as_str(),
+            tiles.to_reimburse.as_str()
+        ),
+        ("206.00", ("200.00", 1), "85.50", "56.00", "20.00")
+    );
+    // Asked for what is late, or due within seven days, the lists leave them out too.
+    for (side, overdue, due, wanted) in [
+        (InvoiceSide::Sales, true, false, &["100.00"][..]),
+        (InvoiceSide::Sales, false, true, &["250.00", "100.00"]),
+        (InvoiceSide::Purchases, true, false, &["200.00"]),
+        (
+            InvoiceSide::Purchases,
+            false,
+            true,
+            &["25.50", "60.00", "200.00"],
+        ),
+    ] {
+        let view = ask(&app, side, None, overdue, due);
+        let amounts: Vec<&str> = view.invoices.iter().map(|one| one.open.as_str()).collect();
+        assert_eq!(amounts, wanted, "{side:?}");
+    }
+    for (id, comes_to) in &pages {
+        let page = page(&app, id);
+        assert_eq!(
+            (page.total.as_str(), page.open.as_str()),
+            (*comes_to, *comes_to)
+        );
+    }
+
+    // A draft is owed nothing until it is issued: the list says what it would leave open, and
+    // the figures leave it out. A quote below nothing takes from what the others come to.
+    let unsent = made(&mut app, (Invoice, BAKERY, "2027-01-15", None, "-70.00"));
+    let unsent = page(&app, &unsent);
+    assert_eq!(
+        (unsent.total.as_str(), unsent.open.as_str()),
+        ("-70.00", "0.00")
+    );
+    for comes_to in ["320.00", "-20.00"] {
+        let quote = made(&mut app, (Quote, BAKERY, "2027-01-15", None, comes_to));
+        dispatch(&mut app, Command::IssueQuote(InvoiceRef { id: quote })).unwrap();
+    }
+    let sales = ask(&app, InvoiceSide::Sales, Some(Invoice), false, false);
+    assert_eq!(sales.invoices[0].open, "-70.00");
+    assert_eq!(
+        (sales.tiles.open.as_str(), sales.tiles.drafts),
+        ("270.00", 1)
+    );
+    let quotes = ask(&app, InvoiceSide::Sales, Some(Quote), false, false);
+    assert_eq!(
+        (quotes.tiles.waiting.as_str(), quotes.tiles.waiting_count),
+        ("300.00", 2)
+    );
+    assert!(app.verify_view().unwrap().healthy);
 }
 
 #[test]

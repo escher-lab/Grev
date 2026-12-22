@@ -753,6 +753,14 @@ for all of it and marks the invoice cancelled. Either is set against the invoice
 never credits more than is still owed on it. "Mark as sent" records that a document went out some
 other way; undoing that asks first, since its number has left the building.
 
+**For less than nothing.** A line's quantity can be less than nought, for a correction or a deposit
+given back, so an invoice or a bill can come to less than nothing. The money is then owed the other
+way: by the business to its customer, or by the supplier to the business. The lists, their tiles,
+the contact's page and the reports take it off what is owed, its figures red and in brackets, and
+never call it overdue. Its page offers a refund in place of a payment, and an invoice can be
+cancelled as any other. Its paper says how much the business owes the customer, with no day to pay
+by and no account to pay into, and its e-invoice gives an amount due below nought.
+
 **The paper.** "Save as" on a document's page sets an invoice, a credit note or an expense claim
 as a PDF, in the customer's language, English or German, with dates and figures written that
 language's way: the business's logo and details at the head, the customer's address where a
@@ -794,7 +802,9 @@ cover every sales code in the German pack, for a public body and for firms, with
 tax, an early-payment discount, a credit note and a cancellation: KoSIT's validator 1.6.3, with the
 XRechnung 3.0.2 configuration of 31 August 2026, accepts every XRechnung file, and Mustang 2.26.0
 finds every Factur-X file valid, as PDF/A-3b and as EN 16931 data, and one more for a sale outside
-the scope of VAT. Neither validator is part of Books, nor run by it.
+the scope of VAT. Neither validator is part of Books, nor run by it. An invoice for less than
+nothing keeps to the standard's sums and is read back as the others are, but neither validator has
+seen one yet.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this

@@ -471,11 +471,13 @@ pub enum AppError {
     },
     #[error("a credit must be of an issued document of the same kind and contact")]
     InvoiceCredits,
-    #[error("the credit of {credit} is more than the {open} still open on {number}")]
+    #[error("{}", credit_words(number, credit, open, why))]
     InvoiceCreditExceeds {
         number: String,
         credit: String,
         open: String,
+        /// `more` than is open, or `way`: it would add to what is open, not take from it.
+        why: &'static str,
     },
     #[error("there is no rate from {from} to {to} on {date}, so one must be typed")]
     InvoiceRate {
@@ -707,6 +709,17 @@ fn payment_account_words(why: &str) -> &'static str {
         "discount" => "the business needs an account for discounts before one can be taken",
         "write_off" => "the business needs an account for write-offs before one can be made",
         _ => "the item is in more than one account, so say which",
+    }
+}
+
+/// What is wrong with a credit of a document, in words, for the English message. What is open on
+/// one that came to less than nothing is below nothing, so a credit can go beyond it either way.
+fn credit_words(number: &str, credit: &str, open: &str, why: &str) -> String {
+    match why {
+        "way" => format!(
+            "a credit of {credit} would add to the {open} still open on {number}, not take from it"
+        ),
+        _ => format!("the credit of {credit} goes beyond the {open} still open on {number}"),
     }
 }
 
@@ -1242,10 +1255,12 @@ impl AppError {
                 number,
                 credit,
                 open,
+                why,
             } => vec![
                 ("number", number.clone()),
                 ("credit", credit.clone()),
                 ("open", open.clone()),
+                ("why", (*why).to_owned()),
             ],
             AppError::InvoiceRate { from, to, date } => vec![
                 ("from", from.clone()),

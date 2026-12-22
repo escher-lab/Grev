@@ -1907,7 +1907,7 @@ export const english = {
   "review.bill.taxCode": "Tax on it",
   "review.bill.noTax": "None: its whole total is the cost",
   "review.bill.lines":
-    "Its e-invoice gives {count, plural, one {# line} other {# lines}}, entered as they are, each with the tax code of its rate:",
+    "Its e-invoice gives {count, plural, one {# line, entered as it is, with the tax code of its rate:} other {# lines, entered as they are, each with the tax code of its rate:}}",
   "review.bill.linesCaption": "The bill’s lines, from the e-invoice",
   "review.bill.description": "Description",
   "review.bill.quantity": "Quantity",
@@ -3424,7 +3424,7 @@ export const english = {
   "error.invoice.kind": "That cannot be done with this kind of document.",
   "error.invoice.credits": "A credit must be of an issued document with the same contact.",
   "error.invoice.credit_exceeds":
-    "The credit of {credit} is more than the {open} still open on {number}.",
+    "{why, select, way {A credit of {credit} would add to the {open} still open on {number}, not take from it.} other {The credit of {credit} goes beyond the {open} still open on {number}.}}",
   "error.invoice.rate":
     "There is no rate from {from} to {to} on {date}. Add one to the price list, or type it.",
   "error.invoice.figure": "A figure on a line cannot be read.",

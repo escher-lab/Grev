@@ -13,7 +13,7 @@ import { Tile } from "../../components/Tile";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { CommodityView, CostView, JobPage } from "../../engine";
 import { toEngineError } from "../../engine";
-import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
 import { formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -315,7 +315,7 @@ function CostsTable(props: {
               <td className="invoice-date">{formatDate(cost.bill.date, locale)}</td>
               <td>{cost.description}</td>
               <td className="num">
-                {formatDecimal(cost.quantity, locale).text} {cost.unit}
+                {formatQuantity(cost.quantity, locale)} {cost.unit}
               </td>
               <td className="num">
                 <Figure

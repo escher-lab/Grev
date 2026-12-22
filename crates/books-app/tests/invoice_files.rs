@@ -11,8 +11,9 @@ use books_app::api::{
     AddressInput, BusinessDetailsInput, Command, CommandResult, ContactInput, CreateAccount,
     DocumentFormat, DocumentIds, DocumentLink, DocumentTargetRef, EditContact, InvoiceFileQuery,
     InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoicePrint, InvoiceRef,
-    IssueInvoice, SaveInvoice, SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SetTemplate, TargetId,
-    TaxCodeInput, TaxRateInput, TaxRateValueInput, TemplateFile, TemplateKind, TemplateQuery,
+    IssueInvoice, PaymentKind, PaymentShare, RecordPayment, SaveInvoice, SaveInvoiceFile,
+    SaveTaxCode, SaveTaxRate, SetTemplate, TargetId, TaxCodeInput, TaxRateInput, TaxRateValueInput,
+    TemplateFile, TemplateKind, TemplateQuery,
 };
 use books_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -582,6 +583,238 @@ fn a_customer_who_reads_german_gets_german_words_and_figures() {
     assert_eq!(print.lines[0].tax, "10,35 %");
     assert_eq!(print.totals.last().unwrap().value, "1.009,15 USD");
     assert_eq!(print.page, "Seite {page} von {pages}");
+}
+
+/// What a paper says under its lines: its figures, each with its label, and how it is settled.
+fn says(app: &App, printer: &StandIn, id: &str) -> (Vec<(String, String)>, Vec<String>) {
+    file(app, id);
+    let print = last_print(printer);
+    let figures = print
+        .totals
+        .into_iter()
+        .map(|total| (total.label, total.value))
+        .collect();
+    (figures, print.payment)
+}
+
+/// The same as it should be.
+fn said(figures: &[(&str, &str)], settled: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
+    (
+        figures
+            .iter()
+            .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
+            .collect(),
+        settled.iter().map(|line| (*line).to_owned()).collect(),
+    )
+}
+
+#[test]
+fn a_paper_below_nothing_says_who_owes_it() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const ROBIN: &str = "Robin Vale (made up)";
+    let mut app = studio();
+    let printer = with_printer(&mut app);
+    let work = |quantity, price| line("Work", quantity, price, "Income:Other income", "VAT19");
+    let vat = |base: &str| format!("Sales tax, VAT (made up) 19% on {base}");
+
+    // Two days' work, less a deposit that came to more, and a day by which to pay it.
+    let mut request = draft(
+        InvoiceKind::Invoice,
+        BAKERY,
+        "2027-01-15",
+        vec![work("2", "100"), work("-1", "1500")],
+    );
+    request.due_date = Some("2027-02-14".into());
+    let id = save(&mut app, request);
+    // The draft says what the invoice will. The business owes the bakery, so neither asks to be
+    // paid, says how or by when.
+    let whole = [
+        ("Net", "-1,300.00"),
+        (&vat("-1,300.00"), "-247.00"),
+        ("Total", "USD -1,547.00"),
+    ];
+    assert_eq!(
+        says(&app, &printer, &id),
+        said(&whole, &["We owe you USD 1,547.00."])
+    );
+    let (number, txn) = issue(&mut app, &id);
+    assert_eq!(
+        says(&app, &printer, &id),
+        said(&whole, &["We owe you USD 1,547.00."])
+    );
+    let print = last_print(&printer);
+    let lines: Vec<(&str, &str, &str)> = print
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                line.quantity.as_str(),
+                line.price.as_str(),
+                line.amount.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [("2", "100.00", "200.00"), ("-1", "1,500.00", "-1,500.00")]
+    );
+    assert!(!print.facts.iter().any(|fact| fact.label == "Due date"));
+    // The copy kept says the same, and is due on no day.
+    let copy = save_file(&mut app, &id).unwrap().copy;
+    let copy = app.document_view(&copy).unwrap();
+    assert_eq!(
+        (copy.total.as_deref(), copy.tax.as_deref(), copy.due_on),
+        (Some("-1547.00"), Some("-247.00"), None)
+    );
+
+    // Part of it taken back by a credit note, as far below nothing itself: that part is charged
+    // to the bakery, and the rest is still theirs.
+    let mut credit = draft(
+        InvoiceKind::CreditNote,
+        BAKERY,
+        "2027-01-16",
+        vec![work("-1", "300")],
+    );
+    credit.credits = Some(number);
+    let credit = save(&mut app, credit);
+    issue(&mut app, &credit);
+    assert_eq!(
+        says(&app, &printer, &credit),
+        said(
+            &[
+                ("Net", "-300.00"),
+                (&vat("-300.00"), "-57.00"),
+                ("Total", "USD -357.00"),
+            ],
+            &[
+                "This credit note corrects invoice INV-2027-0001 of January 15, 2027.",
+                "The amount is charged to your account.",
+            ]
+        )
+    );
+    let after = |more: &[(&'static str, &'static str)]| {
+        let mut figures = vec![
+            ("Net", "-1,300.00"),
+            ("Sales tax, VAT (made up) 19% on -1,300.00", "-247.00"),
+            ("Total", "USD -1,547.00"),
+            ("Credited", "-357.00"),
+        ];
+        figures.extend(more);
+        figures
+    };
+    assert_eq!(
+        says(&app, &printer, &id),
+        said(
+            &after(&[("Amount due", "USD -1,190.00")]),
+            &["We owe you USD 1,190.00."]
+        )
+    );
+    // The rest paid back to them.
+    dispatch(
+        &mut app,
+        Command::RecordPayment(Box::new(RecordPayment {
+            contact: BAKERY.into(),
+            kind: PaymentKind::RefundToThem,
+            date: "2027-01-17".into(),
+            account: "Assets:Checking".into(),
+            amount: "1190".into(),
+            owed_account: None,
+            shares: vec![PaymentShare {
+                item: txn,
+                amount: "1190".into(),
+                discount: String::new(),
+            }],
+            write_off: String::new(),
+            rate: None,
+            number: String::new(),
+            description: String::new(),
+            line: None,
+        })),
+    )
+    .unwrap();
+    assert_eq!(
+        says(&app, &printer, &id),
+        said(
+            &after(&[("Paid", "-1,190.00"), ("Amount due", "USD 0.00")]),
+            &["This invoice is settled."]
+        )
+    );
+
+    // An ordinary invoice keeps the sign of a line below nothing, and still asks to be paid.
+    let id = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            BAKERY,
+            "2027-01-15",
+            vec![work("2", "100"), work("-1", "50")],
+        ),
+    );
+    let (_, asks) = says(&app, &printer, &id);
+    assert_eq!(asks[0], "Please pay USD 178.50 on receipt.");
+    let amounts: Vec<String> = last_print(&printer)
+        .lines
+        .into_iter()
+        .map(|line| line.amount)
+        .collect();
+    assert_eq!(amounts, ["200.00", "-50.00"]);
+
+    // A claim for less than nothing is money the employee owes.
+    let claim = save(
+        &mut app,
+        draft(
+            InvoiceKind::Voucher,
+            ROBIN,
+            "2027-01-15",
+            vec![line("Fare", "-1", "25.50", "Expenses:Other expenses", "")],
+        ),
+    );
+    dispatch(
+        &mut app,
+        Command::PostBill(IssueInvoice {
+            id: claim.clone(),
+            rate: None,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        says(&app, &printer, &claim),
+        said(
+            &[("Total", "USD -25.50")],
+            &["To be paid back by Robin Vale (made up): USD 25.50."]
+        )
+    );
+
+    // In German.
+    let mut input = contact(BAKERY, true, false, false);
+    input.language = "de".into();
+    let bakery = bakery_id(&app);
+    dispatch(
+        &mut app,
+        Command::EditContact(EditContact {
+            id: bakery,
+            contact: input,
+        }),
+    )
+    .unwrap();
+    let id = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            BAKERY,
+            "2027-01-15",
+            vec![work("-1", "1500")],
+        ),
+    );
+    let (figures, settled) = says(&app, &printer, &id);
+    let total = &figures.last().unwrap().1;
+    assert_eq!(
+        (total.as_str(), settled),
+        (
+            "-1.785,00 USD",
+            vec!["Wir schulden Ihnen 1.785,00 USD.".to_owned()]
+        )
+    );
 }
 
 #[test]

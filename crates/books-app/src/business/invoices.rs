@@ -156,6 +156,12 @@ impl InvoiceKind {
         }
     }
 
+    /// What it counts as among the documents of its side: once, or against the rest where it
+    /// credits another.
+    pub(crate) const fn counts(self) -> i64 {
+        if self.credits().is_some() { -1 } else { 1 }
+    }
+
     /// The role of the account its total is posted to.
     pub(crate) const fn account_role(self) -> &'static str {
         match self.side() {
@@ -165,8 +171,8 @@ impl InvoiceKind {
     }
 
     /// The sign of its total in that account: a debit for an invoice and a supplier's credit,
-    /// a credit for a credit note, a bill and a voucher. A quote and a template read as the
-    /// invoices they would be.
+    /// a credit for a credit note, a bill and a voucher. A total below nothing is on the other
+    /// side of it. A quote and a template read as the invoices they would be.
     pub(crate) const fn owed_sign(self) -> i64 {
         match self {
             InvoiceKind::Invoice
@@ -1218,16 +1224,18 @@ impl App {
         }
     }
 
-    /// What is still open on an issued document, as a positive figure in its account's
-    /// currency: its total less what is allocated to it.
+    /// What is still open on an issued document, in its own currency, which its account is
+    /// always kept in: what it left owing, less what is allocated to it. It is below nothing
+    /// where that is owed the other way round, as on a document that came to less than nothing.
     pub(crate) fn open_on(&self, invoice: &InvoiceRow) -> Result<i64, AppError> {
         let (Some(txn), Some(account)) = (invoice.txn, invoice.account) else {
-            return Ok(invoice.total.abs());
+            return Ok(invoice.total);
         };
         // What the transaction left owing, not the total: a voucher's lines paid by card were
         // never owed to the employee.
         let read = self.store.read();
-        Ok(read.held_in(txn, account)?.abs() - read.allocated_to(txn, account)?)
+        let held = kind_of(invoice)?.owed_sign() * read.held_in(txn, account)?;
+        Ok(left_of(held, read.allocated_to(txn, account)?))
     }
 
     /// One window of the documents of one side, with the figures the list leads with. The list
@@ -1371,34 +1379,28 @@ impl App {
             {
                 continue;
             }
-            // What is left on it, and whether that is owed: what is left on a credit is not, nor
-            // on a bill that comes to less than nothing, which the supplier owes instead.
-            let (open, asks) = match (state, row.txn, row.account) {
+            // What is left on it: below nothing where that is owed the other way round, as on a
+            // document that came to less than nothing.
+            let sign = kind.owed_sign();
+            let open = match (state, row.txn, row.account) {
                 // A quote asks for nothing to be paid.
-                _ if !kind.posts() => (0, false),
-                (InvoiceState::Draft, _, _) => (row.total.abs(), false),
+                _ if !kind.posts() => 0,
+                (InvoiceState::Draft, _, _) => row.total,
                 (_, Some(txn), Some(account)) => {
                     let item = (txn, account);
-                    match open_items
-                        .as_deref()
-                        .and_then(|book| Some((book, book.part(&item)?)))
-                    {
-                        // What is left of what it put in its account, read as a figure owed: a
-                        // credit put in a credit, and what is left of it is one too.
-                        Some((book, part)) => {
-                            let left = book.open.get(&item).copied().unwrap_or(0);
-                            let open = if part.quantity < 0 { -left } else { left };
-                            (open, book.sign(account) * left > 0)
+                    match open_items.as_deref() {
+                        Some(book) if book.part(&item).is_some() => {
+                            sign * book.open.get(&item).copied().unwrap_or(0)
                         }
                         // An account no longer receivable or payable holds no open items: what
                         // is left on it is read from the book.
-                        None => {
-                            let held = read.held_in(txn, account)?.abs();
-                            (held - read.allocated_to(txn, account)?, false)
-                        }
+                        _ => left_of(
+                            sign * read.held_in(txn, account)?,
+                            read.allocated_to(txn, account)?,
+                        ),
                     }
                 }
-                _ => (0, false),
+                _ => 0,
             };
             let due = match (row.due_date, row.terms) {
                 (Some(due), _) => due,
@@ -1413,8 +1415,9 @@ impl App {
                 }
                 (None, None) => row.date,
             };
-            // A credit is never due: what is left of one waits to be set against something. A
-            // quote is never owed; it is good until its date, and expires after it.
+            // A credit is never due: what is left of one waits to be set against something. Nor
+            // is what a document below nothing leaves, which is owed the other way round. A quote
+            // is never owed; it is good until its date, and expires after it.
             let posts = kind.posts();
             let owed = kind.credits().is_none() && posts;
             let overdue = if posts {
@@ -1423,7 +1426,7 @@ impl App {
                 state == InvoiceState::Issued && row.due_date.is_some_and(|until| until < today)
             };
             // As the Overview counts the bills that are due.
-            let due_soon = owed && asks && state == InvoiceState::Issued && due <= soon;
+            let due_soon = owed && state == InvoiceState::Issued && open > 0 && due <= soon;
             let in_base = row.currency == base.id;
             // Drafts and expired quotes are counted with no amount, so in any currency.
             if state == InvoiceState::Draft {
@@ -1434,9 +1437,9 @@ impl App {
                 // and not yet invoiced.
                 match state {
                     InvoiceState::Issued if overdue => tiles.expired_count += 1,
-                    InvoiceState::Issued => tiles.waiting.add(row.total.abs(), in_base),
+                    InvoiceState::Issued => tiles.waiting.add(row.total, in_base),
                     InvoiceState::Accepted if !invoiced.contains(&row.id) => {
-                        tiles.to_invoice.add(row.total.abs(), in_base);
+                        tiles.to_invoice.add(row.total, in_base);
                     }
                     _ => {}
                 }
@@ -1444,29 +1447,19 @@ impl App {
                 tiles.overdue.add(open, in_base);
             }
             if posts {
-                // Credits count against what is owed. Those in another currency are counted
-                // apart, as the amounts leave them out.
-                let signed = if kind.credits().is_some() {
-                    -open
-                } else {
-                    open
-                };
-                if state == InvoiceState::Issued && open > 0 {
-                    tiles.open.add(signed, in_base);
-                    if owed && due >= today && due <= soon {
-                        tiles.due_soon.add(signed, in_base);
+                // Credits count against what is owed, and so do documents below nothing. Those in
+                // another currency are counted apart, as the amounts leave them out.
+                if state == InvoiceState::Issued && open != 0 {
+                    tiles.open.add(kind.counts() * open, in_base);
+                    if due_soon && due >= today {
+                        tiles.due_soon.add(open, in_base);
                     }
                     if kind == InvoiceKind::Voucher {
-                        tiles.to_reimburse.add(signed, in_base);
+                        tiles.to_reimburse.add(open, in_base);
                     }
                 }
                 if state != InvoiceState::Draft && (row.date.year(), row.date.month()) == month {
-                    let total = if kind.credits().is_some() {
-                        -row.total.abs()
-                    } else {
-                        row.total.abs()
-                    };
-                    tiles.this_month.add(total, in_base);
+                    tiles.this_month.add(kind.counts() * row.total, in_base);
                 }
             }
             entries.push(ListedEntry {
@@ -1872,7 +1865,8 @@ struct ListedEntry {
     row: ListedInvoice,
     kind: InvoiceKind,
     state: InvoiceState,
-    /// What is still to be paid or credited on it, as a positive figure.
+    /// What is still to be paid or credited on it: below nothing where it is owed the other way
+    /// round.
     open: i64,
     /// When it falls due, as kept or as its terms make it.
     due: Date,
@@ -1937,6 +1931,12 @@ struct TileSums {
     waiting: Tally,
     to_invoice: Tally,
     expired_count: u32,
+}
+
+/// What is left of what a document put in its account, once as much as `allocated` has been set
+/// against it.
+fn left_of(held: i64, allocated: i64) -> i64 {
+    held.signum() * (held.abs() - allocated)
 }
 
 /// What one tile counts: what those in its currency come to and how many they are, and how many

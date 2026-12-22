@@ -623,6 +623,72 @@ fn a_suppliers_invoice_is_entered_as_a_bill_that_keeps_it() {
 }
 
 #[test]
+fn a_document_below_nothing_is_a_bill_the_supplier_owes_and_a_credit_only_a_credit() {
+    let mut app = book();
+    app.dispatch(Command::SetBusinessDetails(BusinessDetailsInput {
+        name: "Harbor Lane Studio (made up)".into(),
+        receivable: "Assets:Accounts receivable".into(),
+        payable: "Liabilities:Accounts payable".into(),
+        ..BusinessDetailsInput::default()
+    }))
+    .unwrap();
+    // A final bill that gives back more than it charges, and a credit whose paper prints its
+    // figures below nought: a credit for as much, not for less than nothing.
+    for (kind, number, total) in [
+        (DocumentKind::Invoice, "1108", "-96.40"),
+        (DocumentKind::CreditNote, "1109", "96.40"),
+    ] {
+        let words = INVOICE.replace("1107", number);
+        let document = add_pdf(&mut app, &format!("{number}.pdf"), &words);
+        let mut fields = as_shown(&review(&app, &document));
+        fields.kind = kind;
+        fields.total = Some("-96.40".into());
+        let confirmed = app
+            .dispatch(Command::ConfirmDocument(ConfirmDocument {
+                id: document,
+                fields,
+                action: ConfirmAction::Bill(BillDraft {
+                    supplier: String::new(),
+                    account: "Expenses:Utilities".into(),
+                    tax_code: String::new(),
+                }),
+            }))
+            .unwrap();
+        let CommandResult::DocumentConfirmed(confirmed) = confirmed.result else {
+            panic!("expected the document confirmed");
+        };
+        let entered = app
+            .transaction_view(&confirmed.transaction.unwrap())
+            .unwrap();
+        let splits: Vec<(&str, &str)> = entered
+            .splits
+            .iter()
+            .map(|split| (split.account_path.as_str(), split.value.as_str()))
+            .collect();
+        assert_eq!(
+            splits,
+            [
+                ("Liabilities:Accounts payable", "96.40"),
+                ("Expenses:Utilities", "-96.40"),
+            ]
+        );
+        let id = entered.held.unwrap().invoice;
+        let bill = app
+            .invoice_view(&books_app::api::InvoiceRef { id: id.clone() })
+            .unwrap();
+        assert_eq!((bill.total.as_str(), bill.open.as_str()), (total, total));
+        // Its line is one a person could have typed: how many may be below nought, a price not.
+        let line = &bill.lines[0];
+        let quantity = if total.starts_with('-') { "-1" } else { "1" };
+        assert_eq!(
+            [&line.quantity, &line.price, &line.amount].map(String::as_str),
+            [quantity, "96.4", total]
+        );
+    }
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
 fn a_document_without_a_date_or_total_needs_details_and_can_be_filed() {
     let mut app = book();
     let note = add_pdf(

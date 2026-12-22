@@ -78,6 +78,12 @@ export function formatDecimal(amount: string, locale: string): ShownAmount {
   );
 }
 
+/** How many there are of something, in the reader's own marks: `-1` for one given back. */
+export function formatQuantity(quantity: string, locale: string): string {
+  const shown = formatDecimal(quantity, locale);
+  return shown.negative ? `-${shown.magnitude}` : shown.text;
+}
+
 /** A moment, such as when a change was made, in the reader's own way of writing it. */
 export function formatMoment(at: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(

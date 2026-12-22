@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 
 use books_business::{Aged, Item, Owed, Pairing, open_amounts};
 use books_domain::{
-    AccountId, Commodity, CommodityId, Date, DateRange, InvoiceId, PartyId, Preset, Rate, Rounding,
-    Scale, TaxCodeId, TaxRateId, YearStart,
+    AccountId, Commodity, CommodityId, Date, DateRange, InvoiceId, PartyId, Preset, Rate, Scale,
+    TaxCodeId, TaxRateId, YearStart,
 };
 use books_store::{
     CodeAmount, DatedBy, InvoiceRow, InvoiceTaxRow, JobLineRow, JobRow, PartyRow, RolePart,
@@ -49,7 +49,7 @@ fn text(sum: i128, scale: Scale) -> String {
 
 /// What a document of a kind counts as: once, or against the rest where it credits another.
 fn sign_of(kind: InvoiceKind) -> i128 {
-    if kind.credits().is_some() { -1 } else { 1 }
+    i128::from(kind.counts())
 }
 
 /// A query's reference, where one is given.
@@ -1083,24 +1083,13 @@ impl App {
                 ),
             };
             let sign = sign_of(kind);
-            // What is open on the document's own item, read the way it is owed, and in the
-            // document's currency where it was posted to an account in another at a rate; what
-            // is not, of its own total, was settled, whether against payments or credits, or
-            // paid by card.
+            // What is open on the document's own item, read the way it is owed; it is in the
+            // document's currency, as its account is. What is not, of its own total, was
+            // settled, whether against payments or credits, or paid by card.
             let left = match (document.txn, document.account) {
                 (Some(txn), Some(account)) => {
-                    let left = open
-                        .get(&(txn, account))
-                        .copied()
-                        .unwrap_or(0)
-                        .saturating_mul(book.sign(account));
-                    let left = match document.rate {
-                        Some((num, den)) if num > 0 => Rate::new(den, num)?
-                            .of(left, Rounding::HalfAwayFromZero)
-                            .unwrap_or(left),
-                        _ => left,
-                    };
-                    i128::from(left)
+                    let left = open.get(&(txn, account)).copied().unwrap_or(0);
+                    i128::from(left.saturating_mul(book.sign(account)))
                 }
                 _ => 0,
             };

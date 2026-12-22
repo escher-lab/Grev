@@ -20,6 +20,7 @@ use books_store::{InvoiceLineRow, InvoiceRow, PartyRow, StoreError, TaxCodeRow};
 
 use super::invoices::{kind_of, money, state_of};
 use super::issue::SideSnapshot;
+use super::print::part_of;
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
 use crate::api::{InvoiceFormat, InvoiceKind, InvoicePrint, InvoiceState};
@@ -293,15 +294,17 @@ impl App {
         }
 
         // What has been paid and what is due, as the paper says: an invoice is paid and
-        // credited; a credit note's whole amount is the credit.
-        let (paid, due) = if kind == InvoiceKind::Invoice && !draft {
-            let open = self.open_in_its_currency(invoice)?;
-            let paid = (total.abs() - open).max(0);
-            ((paid > 0).then(|| money(paid, scale)), open)
+        // credited; a credit note's whole amount is the credit. What is due is always the total
+        // less what is paid, as EN 16931 has it, and so is below nought where the total is.
+        let paid = if kind == InvoiceKind::Invoice && !draft {
+            part_of(total, total - self.open_on(invoice)?)
         } else {
-            (None, total.abs())
+            0
         };
-        let due_on = if kind == InvoiceKind::Invoice {
+        // A credit asks for no money, and neither does an invoice below nothing, which the
+        // seller owes: there is no day to pay by and nowhere to pay.
+        let asks = kind == InvoiceKind::Invoice && total >= 0;
+        let due_on = if asks {
             Some(self.due_of(invoice)?.to_string())
         } else {
             None
@@ -316,19 +319,20 @@ impl App {
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
             .to_uppercase();
-        let payment = match kind {
-            InvoiceKind::CreditNote => Payment {
-                reference: given(&invoice.number),
-                means: Some("97".to_owned()),
-                ..Payment::default()
-            },
-            _ => Payment {
+        let payment = if asks {
+            Payment {
                 means: (!iban.is_empty()).then(|| "58".to_owned()),
                 iban: given(&iban),
                 bic: (!iban.is_empty()).then(|| given(&ours.bic)).flatten(),
                 reference: given(&invoice.number),
                 terms: None,
-            },
+            }
+        } else {
+            Payment {
+                reference: given(&invoice.number),
+                means: Some(einvoice::CLEARED.to_owned()),
+                ..Payment::default()
+            }
         };
 
         let mut seller = party_of(&ours, email_endpoint(&ours.email));
@@ -373,9 +377,9 @@ impl App {
             tax: Some(money(tax, scale)),
             tax_in_tax_currency: None,
             gross: Some(money(net + tax, scale)),
-            paid,
+            paid: (paid != 0).then(|| money(paid, scale)),
             rounding: (rounding != 0).then(|| money(rounding, scale)),
-            due: Some(money(due, scale)),
+            due: Some(money(total - paid, scale)),
             taxes,
             payment,
             lines: written,
@@ -431,6 +435,7 @@ impl App {
         let mut terms: Vec<String> = Vec::new();
         if profile == Profile::Xrechnung
             && !model.credit_note
+            && invoice.total > 0
             && model.paid.is_none()
             && let Some(skonto) = self.skonto(invoice)?
         {

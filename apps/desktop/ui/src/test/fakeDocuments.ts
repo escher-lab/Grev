@@ -206,19 +206,20 @@ function supplierEinvoice(): FakeDocument {
     size: 61_440,
     issuedOn: "2026-11-18",
     supplier: "Papier Nord (made up)",
-    total: "119.94",
+    total: "96.14",
     notes: "",
     addedAt: "2026-11-19T09:00:00Z",
     transactions: [],
     reading: "read",
     code: null,
-    pages: ["Papier Nord (made up)\nRechnung B-0042\n18.11.2026\nGesamt 119,94"],
+    pages: ["Papier Nord (made up)\nRechnung B-0042\n18.11.2026\nGesamt 96,14"],
     invoice: null,
     review: "ready",
     billLines: [
       { ...line("Copy paper, ream", "20", "4.25", "85.00"), taxCode: "DE19" },
       { ...line("Binding", "1", "12.00", "12.00"), taxCode: "DE7" },
       { ...line("Delivery", "1", "5.00", "5.00"), taxCode: null },
+      { ...line("Deposit given back", "-1", "20.00", "-20.00"), taxCode: "DE19" },
     ],
   };
 }

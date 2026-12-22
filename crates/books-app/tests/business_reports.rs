@@ -1210,3 +1210,50 @@ fn a_statement_letter_says_what_the_statement_says() {
     );
     assert!(settled.bank.is_empty());
 }
+
+#[test]
+fn a_statement_letter_never_calls_more_than_the_balance_past_due() {
+    let mut studio = studio();
+    // 498.15 of invoice A is past due. An invoice that gives a deposit back has the bakery owe
+    // less than that in all, though nothing has been set against anything yet.
+    posted(
+        &mut studio.app,
+        InvoiceKind::Invoice,
+        BAKERY,
+        "2027-03-20",
+        None,
+        None,
+        vec![line("Deposit given back", "-1", "300", INCOME, "")],
+    );
+    studio
+        .app
+        .statement_letter(&StatementLetterQuery {
+            contact: BAKERY.into(),
+            today: Some(TODAY.into()),
+            ..StatementLetterQuery::default()
+        })
+        .unwrap();
+    let letter = last_letter(&studio.printer);
+    let last = letter.rows.last().unwrap();
+    assert_eq!(
+        (last.cells[3].as_str(), last.cells[4].as_str()),
+        ("-300.00", "317.15")
+    );
+    assert_eq!(
+        letter.closing[..2],
+        [
+            "Please pay the balance of USD 317.15.",
+            "Of this, USD 317.15 is past due."
+        ]
+    );
+    // How long each part has waited is as it is, with what they can set against it apart.
+    let ageing: Vec<&str> = letter
+        .ageing
+        .iter()
+        .map(|fact| fact.value.as_str())
+        .collect();
+    assert_eq!(
+        ageing,
+        ["119.00", "0.00", "498.15", "0.00", "0.00", "-300.00"]
+    );
+}

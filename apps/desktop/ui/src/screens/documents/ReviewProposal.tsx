@@ -9,6 +9,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type MutableRefObject, useEffect, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
+import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import type {
   AccountView,
@@ -23,7 +24,7 @@ import type {
   ReviewCandidate,
   ReviewField,
 } from "../../engine";
-import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
 import { useBusiness } from "../business/BusinessHead";
@@ -33,8 +34,13 @@ import { KINDS } from "./data";
 import { FIELD_LABELS, KIND_NAMES, ReviewMark, readingReason } from "./words";
 
 /** The lines a supplier's e-invoice gives the bill, each with the tax code of its rate. */
-function BillLines(props: { lines: readonly BillLineView[]; locale: string; t: Translate }) {
-  const { lines, locale, t } = props;
+function BillLines(props: {
+  lines: readonly BillLineView[];
+  currency: CommodityView;
+  locale: string;
+  t: Translate;
+}) {
+  const { lines, currency, locale, t } = props;
   return (
     <div className="review-bill-lines">
       <p className="field-hint">{t("review.bill.lines", { count: lines.length })}</p>
@@ -59,8 +65,10 @@ function BillLines(props: { lines: readonly BillLineView[]; locale: string; t: T
               // biome-ignore lint/suspicious/noArrayIndexKey: the e-invoice's order is theirs
               <tr key={place}>
                 <td>{line.description}</td>
-                <td className="num">{formatDecimal(line.quantity, locale).text}</td>
-                <td className="num">{formatDecimal(line.amount, locale).text}</td>
+                <td className="num">{formatQuantity(line.quantity, locale)}</td>
+                <td className="num">
+                  <Figure amount={line.amount} commodity={currency} />
+                </td>
                 <td>{line.taxCode ?? t("review.bill.noCode")}</td>
               </tr>
             ))}
@@ -445,7 +453,12 @@ export function ReviewProposal(props: {
               onPick={(other) => change({ other })}
             />
             {review.billLines.length > 0 ? (
-              <BillLines lines={review.billLines} locale={locale} t={t} />
+              <BillLines
+                lines={review.billLines}
+                currency={review.currency}
+                locale={locale}
+                t={t}
+              />
             ) : (
               <div className="field">
                 <label htmlFor={id("taxCode")}>{t("review.bill.taxCode")}</label>

@@ -355,6 +355,46 @@ fn a_suppliers_e_invoice_becomes_a_bill_line_by_line_from_the_supplier_of_its_va
 }
 
 #[test]
+fn an_e_invoice_that_gives_back_more_than_it_charges_is_a_bill_line_by_line() {
+    let mut app = atelier();
+    // The deposit paid on the paper comes off its last invoice, and is more than the rest.
+    let mut invoice = supplier_invoice("Papier Nord GmbH (erfunden)", "DE000000002", "7");
+    invoice
+        .lines
+        .push(line("4", "Anzahlung", "-1", "200", "-200.00", "19"));
+    invoice.lines_total = some("-98.00");
+    invoice.net = some("-98.00");
+    invoice.tax = some("-20.06");
+    invoice.gross = some("-118.06");
+    invoice.due = some("-118.06");
+    invoice.taxes[0].base = some("-110.00");
+    invoice.taxes[0].amount = some("-20.90");
+    let id = add(&mut app, &invoice);
+
+    let view = review(&app, &id);
+    assert_eq!(view.bill_lines.len(), 4);
+    let deposit = &view.bill_lines[3];
+    assert_eq!(
+        (
+            deposit.description.as_str(),
+            deposit.quantity.as_str(),
+            deposit.price.as_str(),
+            deposit.amount.as_str(),
+            deposit.tax_code.as_deref()
+        ),
+        ("Anzahlung", "-1", "200", "-200.00", Some("DE19"))
+    );
+
+    // The supplier owes the difference, and its tax comes off what is reclaimed.
+    let bill = enter(&mut app, &id);
+    assert_eq!(bill.lines.len(), 4);
+    assert_eq!(bill.net, "-98.00");
+    assert_eq!(bill.tax, "-20.06");
+    assert_eq!(bill.total, "-118.06");
+    assert_eq!(bill.open, "-118.06");
+}
+
+#[test]
 fn a_supplier_not_known_is_made_from_what_the_e_invoice_says_of_them() {
     let mut app = atelier();
     let id = add(

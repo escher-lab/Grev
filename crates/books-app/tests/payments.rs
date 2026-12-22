@@ -2570,6 +2570,135 @@ fn a_credit_note_stays_set_against_what_it_credits_and_a_free_one_is_applied() {
     assert!(app.verify_view().unwrap().healthy);
 }
 
+/// A document of one line for less than nothing, issued or entered: its id and its transaction.
+fn below_nothing(
+    app: &mut App,
+    kind: InvoiceKind,
+    contact: &str,
+    date: &str,
+    price: &str,
+) -> (String, String) {
+    let sold = kind == InvoiceKind::Invoice;
+    let account = if sold {
+        "Income:Other income"
+    } else {
+        "Expenses:Other expenses"
+    };
+    let lines = vec![line("Given back", "-1", price, account, "")];
+    let id = save(app, draft(kind, contact, date, lines));
+    let (_, txn) = if sold {
+        issue(app, &id)
+    } else {
+        enter(app, &id)
+    };
+    (id, txn)
+}
+
+#[test]
+fn what_a_document_below_nothing_leaves_open_is_set_against_what_is_owed_or_paid_back() {
+    let mut app = studio();
+    let (owed, owed_txn) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    let (back, back_txn) =
+        below_nothing(&mut app, InvoiceKind::Invoice, BAKERY, "2027-01-06", "30");
+    let page_of = |app: &App, contact: &str| {
+        app.contact_page_view(&ContactRef { id: contact.into() })
+            .unwrap()
+    };
+    // Their page takes the 30 the bakery is owed off what it owes, and only what it owes is
+    // late: both are past the day they were due.
+    let bakery = page_of(&app, BAKERY);
+    let said: Vec<(&str, &str, bool)> = bakery
+        .documents
+        .iter()
+        .map(|one| (one.total.as_str(), one.open.as_str(), one.overdue))
+        .collect();
+    assert_eq!(
+        said,
+        [("-30.00", "-30.00", false), ("100.00", "100.00", true)]
+    );
+    let tiles = &bakery.tiles;
+    assert_eq!(
+        (
+            tiles.owes_you.as_str(),
+            tiles.credit.as_str(),
+            (tiles.overdue.as_str(), tiles.overdue_count),
+            tiles.sales_this_year.as_str()
+        ),
+        ("70.00", "30.00", ("100.00", 1), "70.00")
+    );
+
+    // Set against the other invoice, it pays part of it, and undo takes the two apart again.
+    dispatch(&mut app, allocate(&back_txn, &[(&owed_txn, "30")])).unwrap();
+    assert_eq!(page(&app, &owed).open, "70.00");
+    assert_eq!(page(&app, &back).open, "0.00");
+    app.dispatch(Command::Undo).unwrap();
+
+    // Or it is paid back, all of it or part, with a refund: money received cannot settle it.
+    let refund = |amount: &str| {
+        payment(
+            BAKERY,
+            PaymentKind::RefundToThem,
+            "2027-01-12",
+            amount,
+            &[(&back_txn, amount)],
+        )
+    };
+    let received = RecordPayment {
+        kind: PaymentKind::Received,
+        ..refund("10")
+    };
+    assert_eq!(refused(&mut app, received), "payment.exceeds");
+    let offered = drawer(
+        &app,
+        PaymentDraftQuery {
+            kind: PaymentKind::RefundToThem,
+            items: vec![back_txn.clone()],
+            ..received_draft("2027-01-12", None)
+        },
+    );
+    assert_eq!(offered.amount, "30.00");
+    assert_eq!(offered.items.len(), 1);
+    pay(&mut app, refund("10"));
+    assert_eq!(page(&app, &back).open, "-20.00");
+    assert_eq!(refused(&mut app, refund("20.01")), "payment.exceeds");
+    let rest = pay(&mut app, refund("20"));
+    assert_eq!(
+        splits(&app, &rest),
+        pairs(&[
+            ("Assets:Checking", "-20.00"),
+            ("Assets:Accounts receivable", "20.00"),
+        ])
+    );
+    assert_eq!(page(&app, &back).open, "0.00");
+    assert_eq!(page(&app, &back).settled_by.len(), 2);
+
+    // Purchases the same way: a bill the supplier owes on, and a claim the employee does.
+    for (kind, contact) in [(InvoiceKind::Bill, PAPER), (InvoiceKind::Voucher, ROBIN)] {
+        let (id, txn) = below_nothing(&mut app, kind, contact, "2027-01-07", "50");
+        let theirs = page_of(&app, contact);
+        let only = &theirs.documents[0];
+        assert_eq!((only.open.as_str(), only.overdue), ("-50.00", false));
+        assert_eq!(
+            (
+                theirs.tiles.you_owe.as_str(),
+                theirs.tiles.credit.as_str(),
+                theirs.tiles.purchases_this_year.as_str()
+            ),
+            ("-50.00", "50.00", "-50.00")
+        );
+        let paid = payment(
+            contact,
+            PaymentKind::RefundFromThem,
+            "2027-01-12",
+            "50",
+            &[(&txn, "50")],
+        );
+        pay(&mut app, paid);
+        assert_eq!(page(&app, &id).open, "0.00");
+    }
+    assert!(app.verify_view().unwrap().healthy);
+}
+
 #[test]
 fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
     let mut app = studio();

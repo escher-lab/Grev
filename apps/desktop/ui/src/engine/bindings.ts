@@ -3801,7 +3801,8 @@ dueDate: string | null, contact: string, contactName: string, currency: Commodit
  */
 total: string, 
 /**
- * What is still to be paid or credited on it, as decimal text.
+ * What is still to be paid or credited on it, as decimal text: below nought where it is
+ * owed the other way round, as on a document that came to less than nothing.
  */
 open: string, 
 /**
@@ -3990,7 +3991,8 @@ terms: string | null, termsName: string, orderRef: string, buyerRef: string, not
  */
 taxes: Array<InvoicePageTax>, net: string, tax: string, rounding: string, total: string, 
 /**
- * What is still open on it, once issued.
+ * What is still open on it, once issued: below nought where it is owed the other way
+ * round, as on a document that came to less than nothing.
  */
 open: string, 
 /**

@@ -287,6 +287,9 @@ export function fakeInvoices(
     /** Another currency the bakery's job has an invoice in, and a cost waiting to be charged on,
      * beside one for no job. */
     jobsIn?: CommodityView;
+    /** Whether two documents came to less than nothing: an invoice that gives the bakery 30.00
+     * back, and a bill that gives back 20.00 of Northmill's. Both are past their day. */
+    belowNothing?: boolean;
     /** Whether the business has said where differences are written off. */
     writesOff?: boolean;
     /** Whether the bakery has been paid back 20.00 of what it paid, of which 1.50 was a charge. */
@@ -572,6 +575,41 @@ export function fakeInvoices(
       currency: options.lateIn,
     });
   }
+  if (options.seeded && options.belowNothing) {
+    const common = {
+      state: "issued" as const,
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      sends: [],
+    };
+    seeds.push(
+      {
+        ...common,
+        id: "doc-deposit",
+        kind: "invoice",
+        contact: "contact-bakery",
+        date: "2026-12-10",
+        dueDate: "2026-12-10",
+        number: "INV-2026-0009",
+        lines: [line("Deposit given back", "-1", "30")],
+      },
+      {
+        ...common,
+        id: "doc-returned",
+        kind: "bill",
+        contact: "contact-mill",
+        date: "2026-12-12",
+        dueDate: "2026-12-12",
+        number: "BILL-2026-0009",
+        lines: [line("Paper sent back", "-1", "20")],
+      },
+    );
+  }
   if (options.seeded && options.quotesIn) {
     const common = {
       kind: "quote" as const,
@@ -850,13 +888,14 @@ export function fakeInvoices(
       .reduce((sum, one) => sum + one.amount, 0);
   const openOfItem = (item: Item, except?: string) =>
     item.amount - Math.sign(item.amount) * allocatedTo(item.transaction, except);
-  /** What is still open on a document, as a positive figure; a draft's whole total. */
+  /** What is still open on a document: below nought where it is owed the other way round, as on
+   * one that came to less than nothing. A draft's is its whole total. */
   const openOf = (document: Document) =>
     !posts(document.kind)
       ? 0
       : document.state === "draft"
         ? totalOf(document)
-        : Math.abs(openOfItem(documentItem(document)));
+        : (isCredit(document.kind) ? -1 : 1) * openOfItem(documentItem(document));
 
   /** A quote past the date it is good until, not yet answered. */
   const expired = (document: Document) =>
@@ -2289,14 +2328,15 @@ export function fakeInvoices(
               ).length,
               dueSoon: sum(
                 issued.filter(
-                  (one) => (one.dueDate ?? "") >= TODAY && (one.dueDate ?? "") <= WEEK_ON,
+                  (one) =>
+                    openOf(one) > 0 &&
+                    (one.dueDate ?? "") >= TODAY &&
+                    (one.dueDate ?? "") <= WEEK_ON,
                 ),
               ),
               dueSoonOtherCurrencies: elsewhere(
                 (one) =>
-                  openOf(one) !== 0 &&
-                  (one.dueDate ?? "") >= TODAY &&
-                  (one.dueDate ?? "") <= WEEK_ON,
+                  openOf(one) > 0 && (one.dueDate ?? "") >= TODAY && (one.dueDate ?? "") <= WEEK_ON,
               ),
               toReimburse: sum(issued.filter((one) => one.kind === "voucher")),
               toReimburseOtherCurrencies: elsewhere(

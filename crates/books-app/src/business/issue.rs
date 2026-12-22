@@ -746,24 +746,29 @@ impl App {
         };
         validate(&transaction, &index, &currency)?;
 
-        // A credit is allocated against what it credits, and may not be more than is open.
+        // A credit is allocated against what it credits, and takes from what is open on it: never
+        // more than all of that, nor the other way. What is open on a document that came to less
+        // than nothing is below nothing, and so is a credit of it.
         let allocation = match &credited {
             Some(credited) if figures.total != 0 => {
                 let open = self.open_on(credited)?;
-                let credit = figures.total.abs();
-                if credit > open {
+                let credit = figures.total;
+                let other_way = credit.signum() * open.signum() < 0;
+                if other_way || credit.abs() > open.abs() {
                     let scale = index.commodity(credited.currency)?.scale;
                     return Err(AppError::InvoiceCreditExceeds {
                         number: credited.number.clone(),
                         credit: money(credit, scale),
                         open: money(open, scale),
+                        why: if other_way { "way" } else { "more" },
                     });
                 }
                 let credited_txn = credited.txn.ok_or(AppError::InvoiceCredits)?;
-                let (debit, credit_txn) = if kind.owed_sign() < 0 {
-                    (credited_txn, transaction.id)
-                } else {
+                // The one that holds a debit in the account, and the one that holds a credit.
+                let (debit, credit_txn) = if kind.owed_sign() * credit > 0 {
                     (transaction.id, credited_txn)
+                } else {
+                    (credited_txn, transaction.id)
                 };
                 Some(AllocationRow {
                     id: AllocationId::from_uuid(self.environment.new_uuid()),
@@ -771,7 +776,7 @@ impl App {
                     account: owed,
                     debit,
                     credit: credit_txn,
-                    amount: credit,
+                    amount: credit.abs(),
                     date: invoice.date.max(credited.date),
                 })
             }
@@ -892,6 +897,7 @@ impl App {
                     number: invoice.number.clone(),
                     credit: money(invoice.total, self.scale_of(invoice.currency)?),
                     open: money(0, self.scale_of(invoice.currency)?),
+                    why: "more",
                 },
             });
         }

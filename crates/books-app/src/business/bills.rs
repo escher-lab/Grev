@@ -7,11 +7,15 @@
 //! document says. Any other document is one line of its total less its tax, under the tax code
 //! chosen. The bill is entered at once, and the document is linked to its transaction and to
 //! the supplier, all in the one change set that confirms the document.
+//!
+//! An invoice whose total is below nought, such as a final one that gives back more than it
+//! charges, is a bill for less than nothing, which the supplier owes. A credit note is a credit
+//! for as much as it says, whether or not its paper prints that below nought.
 
 use books_business::{Exact, line_amount};
 use books_docs::einvoice::unit_word;
 use books_docs::invoice::{Invoice, InvoiceLine};
-use books_domain::{Date, InvoiceId, InvoiceLineId, PartyId, Rate, Scale, TaxCodeId};
+use books_domain::{Amount, Date, InvoiceId, InvoiceLineId, PartyId, Rate, Scale, TaxCodeId};
 use books_store::{
     Address, DocumentKind, DocumentRow, InvoiceLineRow, InvoiceRow, PartyRow, TaxCodeRow,
     TaxRateValueRow,
@@ -55,12 +59,8 @@ impl App {
         }
         let currency = row.currency.unwrap_or(book.base_currency);
         let scale = index.commodity(currency)?.scale;
-        let total = row
-            .total
-            .ok_or(AppError::DocumentAmountRequired)?
-            .minor()
-            .abs();
-        let tax = row.tax.map_or(0, |tax| tax.minor().abs());
+        let total = as_entered(row.kind, row.total.ok_or(AppError::DocumentAmountRequired)?);
+        let tax = row.tax.map_or(0, |tax| as_entered(row.kind, tax));
         let tax_code = match draft.tax_code.trim() {
             "" => None,
             text => Some(self.stored_tax_code(text)?.id),
@@ -137,12 +137,13 @@ impl App {
                     Some(_) => total - tax,
                     None => total,
                 };
-                let price = Exact::new(net, 10_i64.pow(u32::from(scale.places())))?;
+                // A price is never below nought, so it is how many that says the supplier owes.
+                let price = Exact::new(net.abs(), 10_i64.pow(u32::from(scale.places())))?;
                 vec![InvoiceLineRow {
                     id: InvoiceLineId::from_uuid(self.environment.new_uuid()),
                     position: 0,
                     description: line_description(&row),
-                    quantity: (1, 1),
+                    quantity: (if net < 0 { -1 } else { 1 }, 1),
                     price: (price.numerator(), price.denominator()),
                     unit: String::new(),
                     discount: (0, 1),
@@ -249,9 +250,9 @@ impl App {
             schedule: None,
             repeat_issues: false,
         };
-        let tax = told.tax.map_or(0, |tax| tax.minor().abs());
-        let Some(lines) = self.bill_lines(&einvoice, &probe, total.minor().abs(), tax, None)?
-        else {
+        let total = as_entered(told.kind, total);
+        let tax = told.tax.map_or(0, |tax| as_entered(told.kind, tax));
+        let Some(lines) = self.bill_lines(&einvoice, &probe, total, tax, None)? else {
             return Ok(Vec::new());
         };
         let codes = read.tax_codes()?;
@@ -344,7 +345,7 @@ impl App {
         }
         let worked = self.work_out_document(bill, &lines)?;
         let figures = &worked.figures;
-        if worked.missing.is_some() || figures.total.abs() != total || figures.tax.abs() != tax {
+        if worked.missing.is_some() || figures.total != total || figures.tax != tax {
             return Ok(None);
         }
         Ok(Some(lines))
@@ -467,8 +468,18 @@ pub(crate) struct ToldFigures {
     pub(crate) kind: DocumentKind,
     pub(crate) issued_on: Option<Date>,
     pub(crate) currency: Option<books_domain::CommodityId>,
-    pub(crate) total: Option<books_domain::Amount>,
-    pub(crate) tax: Option<books_domain::Amount>,
+    pub(crate) total: Option<Amount>,
+    pub(crate) tax: Option<Amount>,
+}
+
+/// A document's total or its tax, as what is entered from it has it: a credit is for as much
+/// as its paper says, below nought or not, and anything else keeps its sign.
+fn as_entered(kind: DocumentKind, amount: Amount) -> i64 {
+    if kind == DocumentKind::CreditNote {
+        amount.minor().abs()
+    } else {
+        amount.minor()
+    }
 }
 
 /// A VAT id as it is compared: its letters and digits alone, in capitals.
@@ -482,19 +493,20 @@ fn vat_key(vat_id: &str) -> String {
 
 /// A line's quantity, price and amount as a bill keeps them: the quantity and price the
 /// e-invoice gives where they multiply out to its amount, the amount shared exactly over the
-/// quantity where they do not, and one of the amount where nothing else will do. None where
-/// its amount is not one the currency can hold, or is below nought.
+/// quantity where they do not, and one of the amount where nothing else will do. A line below
+/// nought, such as a deposit given back, is so many less than nought, since no price can be.
+/// None where its amount is not one the currency can hold.
 fn line_figures(line: &InvoiceLine, scale: Scale) -> Option<(Exact, Exact, i64)> {
     let net = Exact::parse(line.net.as_deref()?).ok()?;
     let unit = i128::from(10_i64.pow(u32::from(scale.places())));
     let scaled = i128::from(net.numerator()) * unit;
     let den = i128::from(net.denominator());
-    if net.is_negative() || scaled % den != 0 {
+    if scaled % den != 0 {
         return None;
     }
     let amount = i64::try_from(scaled / den).ok()?;
     let quantity = match line.quantity.as_deref().map(Exact::parse) {
-        Some(Ok(quantity)) if !quantity.is_negative() && !quantity.is_zero() => quantity,
+        Some(Ok(quantity)) if !quantity.is_zero() => quantity,
         Some(Ok(_) | Err(_)) => return one_of(amount, scale),
         None => Exact::ONE,
     };
@@ -508,10 +520,17 @@ fn line_figures(line: &InvoiceLine, scale: Scale) -> Option<(Exact, Exact, i64)>
     {
         return Some((quantity, price, amount));
     }
-    // The amount over the quantity, where that is a figure a price can be.
+    // The amount over the quantity, where that is a figure a price can be, the quantity then
+    // having the amount's sign.
+    let size = quantity.numerator().checked_abs()?;
+    let quantity = Exact::new(
+        if amount < 0 { -size } else { size },
+        quantity.denominator(),
+    )
+    .ok()?;
     let shared = Exact::new(
-        i64::try_from(i128::from(amount) * i128::from(quantity.denominator())).ok()?,
-        i64::try_from(unit * i128::from(quantity.numerator())).ok()?,
+        i64::try_from(i128::from(amount).abs() * i128::from(quantity.denominator())).ok()?,
+        i64::try_from(unit * i128::from(size)).ok()?,
     );
     match shared {
         Ok(price) if line_amount(quantity, price, Rate::ZERO, scale.places()) == Some(amount) => {
@@ -521,10 +540,11 @@ fn line_figures(line: &InvoiceLine, scale: Scale) -> Option<(Exact, Exact, i64)>
     }
 }
 
-/// One of `amount`.
+/// One of `amount`, or one less than nought of an amount below it.
 fn one_of(amount: i64, scale: Scale) -> Option<(Exact, Exact, i64)> {
-    let price = Exact::new(amount, 10_i64.pow(u32::from(scale.places()))).ok()?;
-    Some((Exact::ONE, price, amount))
+    let price = Exact::new(amount.checked_abs()?, 10_i64.pow(u32::from(scale.places()))).ok()?;
+    let quantity = Exact::whole(if amount < 0 { -1 } else { 1 });
+    Some((quantity, price, amount))
 }
 
 /// The tax code a line is under: one for purchases whose category is the line's and whose rate
@@ -632,9 +652,40 @@ mod tests {
             figures(&line("3", "10", "31.00")),
             Some(("1".into(), "31".into(), 3100))
         );
-        // Below nought, or finer than a cent: not a bill's line.
-        assert_eq!(figures(&line("1", "10", "-10.00")), None);
+        // Finer than a cent: not a bill's line.
         assert_eq!(figures(&line("1", "10", "10.001")), None);
+    }
+
+    #[test]
+    fn a_line_below_nought_is_so_many_less_than_nought() {
+        // A deposit given back, as the standard has it: the quantity is below nought.
+        assert_eq!(
+            figures(&line("-1", "50", "-50.00")),
+            Some(("-1".into(), "50".into(), -5000))
+        );
+        // Written the other ways some do: a price below nought, or only the amount.
+        assert_eq!(
+            figures(&line("3", "-10", "-30.00")),
+            Some(("-3".into(), "10".into(), -3000))
+        );
+        assert_eq!(
+            figures(&line("1", "10", "-10.00")),
+            Some(("-1".into(), "10".into(), -1000))
+        );
+        // Two signs that undo each other.
+        assert_eq!(
+            figures(&line("-2", "-10", "20.00")),
+            Some(("2".into(), "10".into(), 2000))
+        );
+        // A charge on the line, shared over the quantity, and one that would not end.
+        assert_eq!(
+            figures(&line("-4", "10", "-42.00")),
+            Some(("-4".into(), "10.5".into(), -4200))
+        );
+        assert_eq!(
+            figures(&line("-3", "10", "-31.00")),
+            Some(("-1".into(), "31".into(), -3100))
+        );
     }
 
     #[test]

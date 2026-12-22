@@ -76,10 +76,14 @@
     "pay_discount": "Or pay by {date} and take {percent} off: {amount}.",
     "pay_reference": "Please give {number} as the reference.",
     "paid_in_full": "Paid in full. Thank you.",
+    "we_owe": "We owe you {amount}.",
+    "settled": "This invoice is settled.",
     "credits": "This credit note corrects invoice {number} of {date}.",
     "credited": "The amount is credited to your account.",
+    "charged": "The amount is charged to your account.",
     "prices_include_tax": "Prices include tax.",
-    "reimburse": "To be paid to {name}: {amount}."
+    "reimburse": "To be paid to {name}: {amount}.",
+    "pay_back": "To be paid back by {name}: {amount}."
   },
   "letters": {
     "statement": "Statement of account",
