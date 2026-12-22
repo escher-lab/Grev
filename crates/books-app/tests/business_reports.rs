@@ -1257,3 +1257,66 @@ fn a_statement_letter_never_calls_more_than_the_balance_past_due() {
         ["119.00", "0.00", "498.15", "0.00", "0.00", "-300.00"]
     );
 }
+
+#[test]
+fn a_statement_letter_names_no_day_to_pay_what_comes_to_less_than_nothing() {
+    let mut studio = studio();
+    // A deposit given back is for the studio to pay, and paper sent back for the mill to. Each
+    // document has a due date all the same, but it asks for nothing, so the letter names no day.
+    posted(
+        &mut studio.app,
+        InvoiceKind::Invoice,
+        BAKERY,
+        "2027-03-20",
+        Some("2027-04-19"),
+        None,
+        vec![line("Deposit given back", "-1", "300", INCOME, "")],
+    );
+    posted(
+        &mut studio.app,
+        InvoiceKind::Bill,
+        PAPER,
+        "2027-03-21",
+        Some("2027-04-20"),
+        None,
+        vec![line("Paper sent back", "-1", "40", COSTS, "")],
+    );
+    let amounts_and_days = |contact: &str| -> Vec<(String, String)> {
+        studio
+            .app
+            .statement_letter(&StatementLetterQuery {
+                contact: contact.into(),
+                from: Some("2027-01-01".into()),
+                today: Some(TODAY.into()),
+                ..StatementLetterQuery::default()
+            })
+            .unwrap();
+        last_letter(&studio.printer).rows[1..]
+            .iter()
+            .map(|row| (row.cells[3].clone(), row.cells[2].clone()))
+            .collect()
+    };
+    let told = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(amount, day)| (amount.to_string(), day.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        amounts_and_days(BAKERY),
+        told(&[
+            ("1,108.50", "February 9, 2027"),
+            ("-110.35", ""),
+            ("-500.00", ""),
+            ("119.00", "March 31, 2027"),
+            ("-300.00", ""),
+        ])
+    );
+    assert_eq!(
+        amounts_and_days(PAPER),
+        told(&[
+            ("238.00", "February 19, 2027"),
+            ("-238.00", ""),
+            ("-40.00", ""),
+        ])
+    );
+}

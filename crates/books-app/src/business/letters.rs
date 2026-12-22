@@ -847,13 +847,12 @@ fn statement_print(
             });
             for line in &account.lines {
                 let date: Date = parse_date(&line.date)?;
-                let due = line
-                    .due
-                    .as_deref()
-                    .map(parse_date)
-                    .transpose()?
-                    .map(|due| head.date(due))
-                    .unwrap_or_default();
+                // What comes to less than nothing asks for nothing, so there is no day to pay it
+                // by, as an invoice's own paper has it.
+                let due = match line.due.as_deref() {
+                    Some(due) if minor(&line.amount)? >= 0 => head.date(parse_date(due)?),
+                    _ => String::new(),
+                };
                 let item = format!("{} {}", words.kinds.of(line.kind), line.number)
                     .trim()
                     .to_owned();

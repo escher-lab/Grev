@@ -759,7 +759,8 @@ way: by the business to its customer, or by the supplier to the business. The li
 the contact's page and the reports take it off what is owed, its figures red and in brackets, and
 never call it overdue. Its page offers a refund in place of a payment, and an invoice can be
 cancelled as any other. Its paper says how much the business owes the customer, with no day to pay
-by and no account to pay into, and its e-invoice gives an amount due below nought.
+by and no account to pay into, and its e-invoice gives an amount due below nought. A statement sent
+as a letter names no day to pay it by either.
 
 **The paper.** "Save as" on a document's page sets an invoice, a credit note or an expense claim
 as a PDF, in the customer's language, English or German, with dates and figures written that
