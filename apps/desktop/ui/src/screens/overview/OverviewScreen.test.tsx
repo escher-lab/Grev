@@ -143,9 +143,10 @@ describe("the Overview", () => {
       "href",
       "/#/business?state=overdue",
     );
+    // The bill leads to the list of just the bills that are due or overdue.
     expect(
       attention.getByRole("link", { name: "1 bill is due within seven days, or overdue" }),
-    ).toHaveAttribute("href", "/#/business/purchases");
+    ).toHaveAttribute("href", "/#/business/purchases?kind=bill&state=due");
     // Every payment is set against something, so none is said to wait.
     expect(attention.queryByRole("link", { name: /not yet set against anything/ })).toBeNull();
     // No bill waits as a draft, so none is said to.

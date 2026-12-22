@@ -525,6 +525,7 @@ pub(crate) struct ListArguments<'a> {
     pub kind: Option<&'a str>,
     pub state: Option<&'a str>,
     pub overdue: bool,
+    pub due: bool,
     pub contact: Option<&'a str>,
     pub job: Option<&'a str>,
     pub search: Option<&'a str>,
@@ -570,6 +571,7 @@ pub(crate) fn invoices(dir: &Path, json: bool, given: &ListArguments<'_>) -> Res
         kind,
         state,
         overdue: given.overdue,
+        due: given.due,
         contact: given.contact.map(str::to_owned),
         job: given.job.map(str::to_owned),
         search: given.search.unwrap_or_default().to_owned(),
@@ -668,6 +670,8 @@ fn render_list(view: &InvoicesView, query: &InvoicesQuery) -> String {
         // The line above is of every document, so a list of none need not mean that there are none.
         let narrowed = query.kind.is_some()
             || query.state.is_some()
+            || query.overdue
+            || query.due
             || query.contact.is_some()
             || query.job.is_some()
             || !query.search.trim().is_empty();

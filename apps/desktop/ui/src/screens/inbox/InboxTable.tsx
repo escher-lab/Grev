@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../components/Icon";
+import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type { AccountView, InboxRow, InboxShow } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -156,6 +157,17 @@ export function InboxTable(
       focusRow(activeIndex);
     }
   }, [count]);
+
+  // Another search, account or view is another list: the cursor starts again on its first row,
+  // and the focus follows it if it was in the list.
+  useNewListFromTop([props.account, props.show, props.filter], () => {
+    if (focusRequest.current !== null || scrollRef.current?.contains(document.activeElement)) {
+      focusRow(0);
+    } else {
+      setActive(null);
+      virtualizer.scrollToOffset(0);
+    }
+  });
 
   // The row with the cursor stays whole in sight when its words take more room: as a line is
   // entered and the next takes its place, as an account is chosen, or as a far row arrives.

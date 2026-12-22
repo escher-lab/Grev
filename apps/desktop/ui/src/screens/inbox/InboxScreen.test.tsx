@@ -10,6 +10,7 @@ import base from "../../styles/base.css?raw";
 import tokens from "../../styles/tokens.css?raw";
 import { fakeEngine } from "../../test/fakeEngine";
 import { CSV_LAYOUT } from "../../test/fakeInbox";
+import { letScroll } from "../../test/scroll";
 
 /** Opens the inbox with its four lines, and as many more as it takes to have this many. */
 async function openInbox(count = 4) {
@@ -205,6 +206,44 @@ describe("the inbox", () => {
     expect(list.scrollTop).toBe(0);
     grow(line, 116);
     expect(list.scrollTop).toBe(64);
+  });
+
+  it("starts from its top on another search or view, and stays where it is as lines go", async () => {
+    const { user, dispatched } = await openInbox(64);
+    const table = await screen.findByRole("grid");
+    const list = table.parentElement as HTMLElement;
+    const scrollPast = letScroll(list);
+    const line = () => within(table).getByRole("row", { selected: true });
+
+    // Putting a line aside leaves the list where it was scrolled.
+    scrollPast(30);
+    const far = await waitFor(() => {
+      const row = table.querySelector<HTMLElement>('tr[aria-rowindex="38"]');
+      if (!row) {
+        throw new Error("The line is not drawn.");
+      }
+      return row;
+    });
+    await user.click(far);
+    await user.keyboard("d");
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(expect.objectContaining({ type: "dismissLines" })),
+    );
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "64"));
+    expect(list.scrollTop).toBe(44 * 30);
+    expect(line()).toHaveAttribute("aria-rowindex", "38");
+
+    // What a search finds is shown from its top, with the cursor there: the next stop for Tab.
+    await user.type(screen.getByLabelText("Filter lines"), "hardware");
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "60"));
+    expect(list.scrollTop).toBe(0);
+    expect(line()).toHaveAttribute("aria-rowindex", "2");
+    expect(screen.getByLabelText("Filter lines")).toHaveFocus();
+
+    // So is another view of the lines.
+    scrollPast(30);
+    await user.click(screen.getByRole("button", { name: "Need an account" }));
+    await waitFor(() => expect(list.scrollTop).toBe(0));
   });
 
   it("chooses the account for a line with A", async () => {

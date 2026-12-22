@@ -3564,11 +3564,13 @@ export const english = {
   "invoices.state.draft": "Drafts",
   "invoices.state.issued": "Issued",
   "invoices.state.entered": "Entered",
+  "invoices.state.due": "Due within seven days, or overdue",
   "invoices.state.overdue": "Overdue",
   "invoices.state.cancelled": "Cancelled",
   "invoices.state.accepted": "Accepted",
   "invoices.state.declined": "Declined",
   "invoices.none": "No document matches.",
+  "invoices.none.due": "Nothing is overdue, or due within seven days.",
   "invoices.none.overdue": "Nothing is overdue.",
   "invoices.empty.sales": "No invoices yet",
   "invoices.empty.sales.body":

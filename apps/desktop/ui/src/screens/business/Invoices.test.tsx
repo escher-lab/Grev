@@ -3,11 +3,12 @@
 // started, and Undo asking before it takes back a document that went out. Every name and
 // figure is made up.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
+import { letScroll } from "../../test/scroll";
 
 async function openSales(options: Parameters<typeof fakeEngine>[0] = {}) {
   const fake = fakeEngine(options);
@@ -476,21 +477,18 @@ describe("a long list of sales", () => {
 
     // The oldest is on the last page, asked for as it is scrolled to.
     const region = table.parentElement as HTMLElement;
-    const scrollTo = (past: number) => {
-      Object.defineProperty(region, "scrollTop", { configurable: true, value: 44 * past });
-      fireEvent.scroll(region);
-    };
-    scrollTo(count - 5);
+    letScroll(region)(count - 5);
     const oldest = await within(table).findByRole("row", { name: /^INV-2025-0400/ });
     expect(oldest).toHaveAttribute("aria-rowindex", String(count + 1));
     expect(within(oldest).getByText("Settled")).toBeVisible();
     expect(asked().map((one) => one.offset)).toContain(400);
 
-    // Words are looked for in every document, not only in those sent so far.
-    scrollTo(0);
+    // Words are looked for in every document, not only in those sent so far, and what they find
+    // is shown from its top.
     await user.type(screen.getByLabelText("Find documents"), "INV-2025-0399");
     await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "2"));
     expect(within(table).getByRole("row", { name: /^INV-2025-0399/ })).toBeVisible();
+    expect(region.scrollTop).toBe(0);
     expect(asked().at(-1)).toMatchObject({ search: "INV-2025-0399", offset: 0, limit: 200 });
   });
 });
@@ -525,6 +523,57 @@ describe("purchases", () => {
     const showing = within(screen.getByLabelText("Showing"));
     expect(showing.queryByRole("option", { name: "Overdue" })).toBeNull();
     expect(showing.getByRole("option", { name: "Entered" })).toBeInTheDocument();
+  });
+
+  it("open from the Overview on just the bills it counts as due or overdue", async () => {
+    // A bill due within the week, and one due next month.
+    const fake = fakeEngine({ jobs: true });
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(
+      await screen.findByRole("link", { name: "1 bill is due within seven days, or overdue" }),
+    );
+    expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    const table = within(
+      await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" }),
+    );
+    expect(screen.getByRole("button", { name: "Bills" })).toHaveAttribute("aria-pressed", "true");
+    const showing = screen.getByLabelText("Showing");
+    expect(showing).toHaveDisplayValue("Due within seven days, or overdue");
+    // As many as the link said, and no more.
+    expect(table.getAllByRole("row", { name: /BILL-2027-/ })).toHaveLength(1);
+    expect(table.getByRole("row", { name: /BILL-2027-0001/ })).toBeVisible();
+    const asked = fake.queried.flatMap((one) => (one.type === "invoices" ? [one] : []));
+    expect(asked.at(-1)).toMatchObject({
+      side: "purchases",
+      kind: "bill",
+      due: true,
+      overdue: false,
+    });
+    expect(asked.at(-1)?.state).toBeUndefined();
+
+    await user.selectOptions(showing, "Every state");
+    expect(await table.findByRole("row", { name: /BILL-2027-0002/ })).toBeVisible();
+    // No voucher is, and the list says so rather than that nothing matches.
+    await user.selectOptions(showing, "Due within seven days, or overdue");
+    await user.click(screen.getByRole("button", { name: "Vouchers" }));
+    expect(await screen.findByText("Nothing is overdue, or due within seven days.")).toBeVisible();
+  });
+
+  it("offer what is soon due of what the business has to pay, and of nothing else", async () => {
+    const { user } = await openSales();
+    const offered = () =>
+      within(screen.getByLabelText("Showing")).queryByRole("option", {
+        name: "Due within seven days, or overdue",
+      });
+    await screen.findByRole("table", { name: "Invoices, credit notes and quotes" });
+    expect(offered()).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" });
+    expect(offered()).toBeVisible();
+    // A credit is the supplier's to pay back, so it never falls due.
+    await user.click(screen.getByRole("button", { name: "Supplier credits" }));
+    await waitFor(() => expect(offered()).toBeNull());
   });
 
   it("take a bill back to a draft that keeps its number, and so cannot be deleted", async () => {

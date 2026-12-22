@@ -871,6 +871,14 @@ export function fakeInvoices(
       document.state === "issued" &&
       openOf(document) > 0 &&
       (document.dueDate ?? "") < TODAY);
+  /** Whether a document is money owed that falls due within the week, or is overdue. */
+  const dueSoon = (document: Document) => {
+    if (!posts(document.kind) || document.state !== "issued") {
+      return false;
+    }
+    const item = documentItem(document);
+    return openOfItem(item) > 0 && item.dueDate !== null && item.dueDate <= WEEK_ON;
+  };
   const nextNumber = (kind: InvoiceKind, date: string) => {
     const prefix = `${prefixOf(kind)}-${date.slice(0, 4)}-`;
     const given = documents.filter((one) => one.number.startsWith(prefix)).length;
@@ -1738,7 +1746,7 @@ export function fakeInvoices(
       let late = 0;
       let youOwe = 0;
       let owedLate = 0;
-      let dueSoon = 0;
+      let owedSoon = 0;
       let owedToYouOthers = 0;
       let youOweOthers = 0;
       let overdueInvoices = 0;
@@ -1753,7 +1761,7 @@ export function fakeInvoices(
         if (document.kind === "invoice" && due !== null && due < TODAY) {
           overdueInvoices += 1;
         }
-        if (document.kind === "bill" && due !== null && due <= WEEK_ON) {
+        if (document.kind === "bill" && dueSoon(document)) {
           billsDue += 1;
         }
         // What waits to be done is counted in any currency; amounts are in the book's alone,
@@ -1772,7 +1780,7 @@ export function fakeInvoices(
         } else {
           youOwe += left;
           owedLate += due !== null && due < TODAY ? left : 0;
-          dueSoon += due !== null && due >= TODAY && due <= WEEK_ON ? left : 0;
+          owedSoon += due !== null && due >= TODAY && due <= WEEK_ON ? left : 0;
         }
       }
       const draftsOf = (side: InvoiceSide) =>
@@ -1785,7 +1793,7 @@ export function fakeInvoices(
           youOwe: text(youOwe),
           youOweOtherCurrencies: youOweOthers,
           youOweOverdue: text(owedLate),
-          dueSoon: text(dueSoon),
+          dueSoon: text(owedSoon),
         },
         overdueInvoices,
         billsDue,
@@ -2222,6 +2230,7 @@ export function fakeInvoices(
             .filter((one) => !query.state || one.state === query.state)
             // A quote past its day has expired, which owes nothing.
             .filter((one) => !query.overdue || (posts(one.kind) && overdue(one)))
+            .filter((one) => !query.due || dueSoon(one))
             .filter((one) => {
               const haystack =
                 `${one.number} ${one.theirNumber} ${contactOf(one.contact).name}`.toLowerCase();

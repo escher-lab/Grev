@@ -641,6 +641,7 @@ fn the_business_views_say_what_the_engine_says() {
                 kind: None,
                 state: None,
                 overdue: false,
+                due: false,
                 contact: None,
                 job: None,
                 search: String::new(),

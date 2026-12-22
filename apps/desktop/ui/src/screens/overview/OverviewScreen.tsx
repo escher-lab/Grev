@@ -275,7 +275,7 @@ function Attention(props: { t: Translate; view: OverviewView }) {
     items.push(
       <li key="bills-due">
         <Icon name="document" />
-        <Link to="/business/purchases">
+        <Link to="/business/purchases" search={{ kind: "bill", state: "due" }}>
           {t("overview.attention.billsDue", { count: attention.billsDue })}
         </Link>
       </li>,

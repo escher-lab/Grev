@@ -12,12 +12,12 @@ use books_app::api::{
     CommandResult, ContactInput, ContactRef, CreateAccount, DeleteTransaction, DocumentFormat,
     EditContact, EditPayment, EditTransaction, EnterLines, ImportStatement, InboxQuery, InboxRow,
     InboxShow, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoicesQuery,
-    IssueInvoice, NewSplit, OpenItemKind, OpenItemView, OpenItemsQuery, OverviewQuery,
-    OverviewView, PaymentDraftQuery, PaymentDraftView, PaymentKind, PaymentShare, PaymentsQuery,
-    PaymentsView, PostTransaction, Proposal, ProposalLevel, RecordPayment, RegisterQuery,
-    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SetPrice, StatementFile, StatementReading,
-    TaxCodeInput, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView, TransactionChange,
-    Unallocate,
+    InvoicesView, IssueInvoice, NewSplit, OpenItemKind, OpenItemView, OpenItemsQuery,
+    OverviewQuery, OverviewView, PaymentDraftQuery, PaymentDraftView, PaymentKind, PaymentShare,
+    PaymentsQuery, PaymentsView, PostTransaction, Proposal, ProposalLevel, RecordPayment,
+    RegisterQuery, SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SetPrice, StatementFile,
+    StatementReading, TaxCodeInput, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
+    TransactionChange, Unallocate,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -3410,6 +3410,7 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             kind: None,
             state: None,
             overdue: false,
+            due: false,
             contact: None,
             job: None,
             search: String::new(),
@@ -3436,6 +3437,126 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             figures.due_soon
         )
     );
+}
+
+#[test]
+fn the_bills_listed_as_due_are_the_ones_the_overview_counts() {
+    let costs = "Expenses:Other expenses";
+    let mut app = studio();
+    // Today is 2027-01-15, so what falls due by the 22nd is within seven days.
+    let bills = [
+        // Overdue, due today, and due on the last of the seven days.
+        ("2026-12-01", "2026-12-31", "200", true),
+        ("2027-01-02", "2027-01-15", "80", true),
+        ("2027-01-03", "2027-01-22", "60", true),
+        // Due the day after that.
+        ("2027-01-04", "2027-01-23", "40", false),
+        // Each less than nothing, one past its day and one not yet: the supplier owes them.
+        ("2026-12-02", "2027-01-05", "-30", false),
+        ("2027-01-05", "2027-01-18", "-50", false),
+        // Overdue and due soon, then paid in part, and one paid in full.
+        ("2026-12-03", "2027-01-04", "90", true),
+        ("2027-01-06", "2027-01-19", "70", true),
+        ("2026-12-04", "2027-01-06", "20", false),
+    ];
+    let mut listed = Vec::new();
+    for (date, due, amount, is_due) in bills {
+        // A line's price is never less than nothing, but how many there are of it may be.
+        let (quantity, price) = match amount.strip_prefix('-') {
+            Some(price) => ("-1", price),
+            None => ("1", amount),
+        };
+        let bill = SaveInvoice {
+            due_date: Some(due.into()),
+            ..draft(
+                InvoiceKind::Bill,
+                PAPER,
+                date,
+                vec![line("Paper", quantity, price, costs, "")],
+            )
+        };
+        let bill = save(&mut app, bill);
+        let (number, transaction) = enter(&mut app, &bill);
+        if matches!(amount, "90" | "70" | "20") {
+            let paid = payment(
+                PAPER,
+                PaymentKind::Paid,
+                "2027-01-14",
+                "20",
+                &[(&transaction, "20")],
+            );
+            pay(&mut app, paid);
+        }
+        if is_due {
+            listed.push((date, number));
+        }
+    }
+    // Newest first, as every list is.
+    listed.sort_by(|a, b| b.cmp(a));
+    let listed: Vec<String> = listed.into_iter().map(|(_, number)| number).collect();
+    // A bill still to enter, a supplier's credit and a voucher, each past its day: the first two
+    // are not owed, and the last is no bill.
+    let unentered = due_on(
+        InvoiceKind::Bill,
+        PAPER,
+        "2026-12-05",
+        "2026-12-20",
+        "15",
+        costs,
+    );
+    save(&mut app, unentered);
+    let mut others = Vec::new();
+    for (kind, contact) in [
+        (InvoiceKind::SupplierCredit, PAPER),
+        (InvoiceKind::Voucher, ROBIN),
+    ] {
+        let lines = vec![line("Paper", "1", "10", costs, "")];
+        let id = save(&mut app, draft(kind, contact, "2027-01-08", lines));
+        others.push(enter(&mut app, &id).0);
+    }
+
+    let ask = |side, kind, due| {
+        app.invoices_view(&InvoicesQuery {
+            side,
+            kind,
+            state: None,
+            overdue: false,
+            due,
+            contact: None,
+            job: None,
+            search: String::new(),
+            offset: 0,
+            limit: None,
+        })
+        .unwrap()
+    };
+    let numbers = |view: &InvoicesView| -> Vec<String> {
+        view.invoices.iter().map(|one| one.number.clone()).collect()
+    };
+    let counted = app
+        .overview_view(&OverviewQuery {
+            today: Some("2027-01-15".into()),
+        })
+        .unwrap()
+        .attention
+        .bills_due;
+    let due = ask(InvoiceSide::Purchases, Some(InvoiceKind::Bill), true);
+    assert_eq!(numbers(&due), listed);
+    assert_eq!((due.match_count, counted), (5, 5));
+
+    // Every kind together has the voucher too, the newest of them, which is owed from its day.
+    let every = ask(InvoiceSide::Purchases, None, true);
+    assert_eq!(numbers(&every), [&others[1..], &listed[..]].concat());
+    // The figures over the list are of all of it, however it is narrowed.
+    let whole = ask(InvoiceSide::Purchases, None, false);
+    assert_eq!((whole.match_count, whole.tiles), (12, every.tiles));
+    // A supplier's credit alone is never due, and nothing is sold here.
+    for (side, kind) in [
+        (InvoiceSide::Purchases, Some(InvoiceKind::SupplierCredit)),
+        (InvoiceSide::Sales, None),
+    ] {
+        assert_eq!(ask(side, kind, true).match_count, 0, "{side:?} {kind:?}");
+    }
 }
 
 #[test]

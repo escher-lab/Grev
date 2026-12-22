@@ -6,7 +6,7 @@
 // A long list need not be held whole. Given as pages, it comes with its first page, and the
 // others are asked for as their rows near the screen, with the page on either side of those,
 // so a scroll or the keyboard finds its rows already there. A row whose page is still on its
-// way says so.
+// way says so. Another search's answer is another list, and is shown from its top.
 //
 // The page holding it lays its parts out as `.list-page` does, so the region takes the height
 // the window leaves.
@@ -15,13 +15,15 @@ import { useQueries } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { useNewListFromTop } from "./useNewListFromTop";
 
 /** How many items a page of a long list holds. */
 export const PAGE_SIZE = 200;
 
 /** A list sent a page at a time. */
 export interface Pages<Item> {
-  /** What its pages are kept under: the key of the query its first page answered. */
+  /** What its pages are kept under: the key of the query its first page answered. Another key
+   * is another list. */
   key: readonly unknown[];
   /** How many items the list holds. */
   count: number;
@@ -80,6 +82,7 @@ export function RowsInView<Item>(
     scrollMargin: headHeight,
     scrollPaddingStart: headHeight,
   });
+  useNewListFromTop(pages?.key ?? [], () => virtualizer.scrollToOffset(0));
   const drawn = virtualizer.getVirtualItems();
   const itemAt = useItemAt(
     items,

@@ -1,8 +1,8 @@
 // What the business issues, and what it enters. Sales lists invoices, credit notes and quotes,
 // and Purchases bills, suppliers' credits and expense vouchers. Figures first, as tiles: what is
 // owed and overdue, and what came this month. One control strip finds documents by their
-// words, kind and state, or finds just what is overdue; the table lists them, and each opens on
-// its own page.
+// words, kind and state, or finds just what is overdue or soon due; the table lists them, and
+// each opens on its own page.
 
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
@@ -31,8 +31,11 @@ import { NewInvoiceDrawer } from "./NewInvoiceDrawer";
 import { isNought } from "./openItems";
 import { SetUpCard } from "./parts";
 
-/** Where the documents listed stand: one state, or overdue, which is not a state of its own. */
-export type Showing = InvoiceState | "overdue";
+/**
+ * Where the documents listed stand: one state, or overdue, or due within seven days or overdue,
+ * neither of which is a state of its own.
+ */
+export type Showing = InvoiceState | "due" | "overdue";
 
 export interface InvoicesSearch {
   q?: string;
@@ -48,12 +51,26 @@ const KINDS: InvoiceKind[] = [
   "supplier_credit",
   "voucher",
 ];
-const STATES: Showing[] = ["draft", "issued", "overdue", "cancelled", "accepted", "declined"];
+const STATES: Showing[] = [
+  "draft",
+  "issued",
+  "due",
+  "overdue",
+  "cancelled",
+  "accepted",
+  "declined",
+];
+
+/** What a list says when it holds nothing of what it is narrowed to, where that has its own words. */
+const NOTHING: Partial<Record<Showing, MessageId>> = {
+  due: "invoices.none.due",
+  overdue: "invoices.none.overdue",
+};
 
 /**
  * What a list of one kind, or of every kind on a side, can be narrowed to, in the order offered.
- * Only what is owed falls due, never a credit or a quote; only a sale is cancelled, and only a
- * quote is answered.
+ * Only what is owed falls due, never a credit or a quote, and what soon will is for purchases,
+ * which are the business's own to pay; only a sale is cancelled, and only a quote is answered.
  */
 function showings(side: InvoiceSide, kind: InvoiceKind | undefined): Showing[] {
   const sales = side === "sales";
@@ -62,6 +79,7 @@ function showings(side: InvoiceSide, kind: InvoiceKind | undefined): Showing[] {
   return [
     "draft",
     "issued",
+    ...(owed && !sales ? (["due"] as const) : []),
     ...(owed ? (["overdue"] as const) : []),
     ...(sales ? (["cancelled"] as const) : []),
     ...(answered ? (["accepted", "declined"] as const) : []),
@@ -143,8 +161,9 @@ function InvoiceList(props: {
   const query: InvoicesQuery = {
     side,
     kind: search.kind,
-    state: showing === "overdue" ? undefined : showing,
+    state: showing === "due" || showing === "overdue" ? undefined : showing,
     overdue: showing === "overdue",
+    due: showing === "due",
     search: search.q ?? "",
     offset: 0,
     limit: PAGE_SIZE,
@@ -285,11 +304,7 @@ function InvoiceList(props: {
             </div>
             {view.matchCount === 0 ? (
               search.q || search.kind || showing ? (
-                <p>
-                  {t(
-                    showing === "overdue" && !search.q ? "invoices.none.overdue" : "invoices.none",
-                  )}
-                </p>
+                <p>{t((!search.q && showing && NOTHING[showing]) || "invoices.none")}</p>
               ) : (
                 <div className="card pattern-blocks">
                   <div className="empty">

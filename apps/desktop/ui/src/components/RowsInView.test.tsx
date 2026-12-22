@@ -1,6 +1,7 @@
 // The rows of a long list: only those near the screen are drawn, and screen readers are told
 // how many there are in all. A list sent a page at a time asks for the pages near the rows
-// drawn, and says a row is loading while its page is on its way.
+// drawn, and says a row is loading while its page is on its way. Another list is shown from its
+// top.
 
 import { I18nProvider } from "@lingui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,6 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { type ReactNode, useState } from "react";
 import { describe, expect, it } from "vitest";
 import { createI18n } from "../i18n";
+import { letScroll } from "../test/scroll";
 import { PAGE_SIZE, type Pages, RowsInView } from "./RowsInView";
 
 interface Line {
@@ -66,11 +68,14 @@ function rows(): HTMLElement[] {
   return within(screen.getByRole("table", { name: "Lines" })).getAllByRole("row");
 }
 
-/** Scrolls the rows' region so that `past` rows of 44 pixels are above it. */
+/** The region the rows scroll in. */
+function region(): HTMLElement {
+  return screen.getByRole("table", { name: "Lines" }).parentElement as HTMLElement;
+}
+
+/** Scrolls the rows so that `past` of them are above their region. */
 function scrollPast(past: number) {
-  const region = screen.getByRole("table", { name: "Lines" }).parentElement as HTMLElement;
-  Object.defineProperty(region, "scrollTop", { configurable: true, value: 44 * past });
-  fireEvent.scroll(region);
+  letScroll(region())(past);
 }
 
 /**
@@ -179,5 +184,25 @@ describe("a table of a list sent a page at a time", () => {
     rerender(<List pages={paged(LINES.slice(0, 3)).pages} />);
     expect(screen.getByRole("table", { name: "Lines" })).toHaveAttribute("aria-rowcount", "4");
     expect(rows().map((row) => row.textContent)).toEqual(["Name", "Line 1", "Line 2", "Line 3"]);
+  });
+
+  it("shows another list from its top, and leaves the same one where it is", async () => {
+    const { pages, send } = paged(LINES);
+    const { rerender } = render(<List pages={pages} />, { wrapper: Providers });
+    await send();
+    scrollPast(2500);
+    await screen.findAllByText("Loading");
+    // Neither a page arriving nor a change to the book, which sends the same list again, moves it.
+    await send();
+    expect(await screen.findByText("Line 2501")).toBeInTheDocument();
+    expect(region().scrollTop).toBe(44 * 2500);
+    rerender(<List pages={{ ...pages, key: [...pages.key], first: [...pages.first] }} />);
+    expect(region().scrollTop).toBe(44 * 2500);
+
+    // What another search finds is another list.
+    rerender(<List pages={paged(LINES.slice(1000, 2000)).pages} />);
+    expect(region().scrollTop).toBe(0);
+    fireEvent.scroll(region());
+    expect(rows()[1]).toHaveTextContent("Line 1001");
   });
 });

@@ -3760,6 +3760,12 @@ state?: InvoiceState,
  */
 overdue: boolean, 
 /**
+ * Only what is owed and falls due within seven days, or is overdue: the bills the Overview
+ * counts as due, where bills are asked for. Never a bill that comes to less than nothing,
+ * which the supplier owes instead.
+ */
+due: boolean, 
+/**
  * Only those with one contact: an id, one of its numbers, or its name.
  */
 contact?: string, 

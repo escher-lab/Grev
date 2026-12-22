@@ -1288,6 +1288,7 @@ impl App {
                     && query.state.is_none_or(|wanted| wanted == entry.state)
                     // A quote past its day has expired, which owes nothing.
                     && (!query.overdue || (entry.overdue && entry.kind.posts()))
+                    && (!query.due || entry.due_soon)
                     && haystacks.is_none_or(|haystacks| {
                         words
                             .iter()
@@ -1370,10 +1371,12 @@ impl App {
             {
                 continue;
             }
-            let open = match (state, row.txn, row.account) {
+            // What is left on it, and whether that is owed: what is left on a credit is not, nor
+            // on a bill that comes to less than nothing, which the supplier owes instead.
+            let (open, asks) = match (state, row.txn, row.account) {
                 // A quote asks for nothing to be paid.
-                _ if !kind.posts() => 0,
-                (InvoiceState::Draft, _, _) => row.total.abs(),
+                _ if !kind.posts() => (0, false),
+                (InvoiceState::Draft, _, _) => (row.total.abs(), false),
                 (_, Some(txn), Some(account)) => {
                     let item = (txn, account);
                     match open_items
@@ -1384,16 +1387,18 @@ impl App {
                         // credit put in a credit, and what is left of it is one too.
                         Some((book, part)) => {
                             let left = book.open.get(&item).copied().unwrap_or(0);
-                            if part.quantity < 0 { -left } else { left }
+                            let open = if part.quantity < 0 { -left } else { left };
+                            (open, book.sign(account) * left > 0)
                         }
                         // An account no longer receivable or payable holds no open items: what
                         // is left on it is read from the book.
                         None => {
-                            read.held_in(txn, account)?.abs() - read.allocated_to(txn, account)?
+                            let held = read.held_in(txn, account)?.abs();
+                            (held - read.allocated_to(txn, account)?, false)
                         }
                     }
                 }
-                _ => 0,
+                _ => (0, false),
             };
             let due = match (row.due_date, row.terms) {
                 (Some(due), _) => due,
@@ -1417,6 +1422,8 @@ impl App {
             } else {
                 state == InvoiceState::Issued && row.due_date.is_some_and(|until| until < today)
             };
+            // As the Overview counts the bills that are due.
+            let due_soon = owed && asks && state == InvoiceState::Issued && due <= soon;
             let in_base = row.currency == base.id;
             // Drafts and expired quotes are counted with no amount, so in any currency.
             if state == InvoiceState::Draft {
@@ -1468,6 +1475,7 @@ impl App {
                 open,
                 due,
                 overdue,
+                due_soon,
                 sent: sent.contains(&row.id),
                 row,
             });
@@ -1869,6 +1877,8 @@ struct ListedEntry {
     /// When it falls due, as kept or as its terms make it.
     due: Date,
     overdue: bool,
+    /// Owed, and due within seven days or overdue.
+    due_soon: bool,
     sent: bool,
 }
 

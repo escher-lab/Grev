@@ -799,13 +799,14 @@ the scope of VAT. Neither validator is part of Books, nor run by it.
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
 month and what is to be paid back to employees, each in the book's currency and saying how many
-documents in other currencies it leaves out. They are written as invoices are, a bill with the
-supplier's own number, and entered rather than issued. Each line's account takes its amount, with
-any tax that is not reclaimed, as US sales tax is not, added to it; tax that is reclaimed goes to
-its account, and tax the buyer works out, under reverse charge, goes to both sides. A voucher's
-lines paid with the company card are taken from the card's account rather than owed to the
-employee. An entered bill can be taken back to a draft and changed while nothing is set against it.
-It keeps its number, so it is entered again rather than deleted.
+documents in other currencies it leaves out. Beside its kinds and states, the list can show just
+what is overdue, as the Sales tab's can, or what falls due within seven days as well. All three are
+written as invoices are, a bill with the supplier's own number, and entered rather than issued.
+Each line's account takes its amount, with any tax that is not reclaimed, as US sales tax is not,
+added to it; tax that is reclaimed goes to its account, and tax the buyer works out, under reverse
+charge, goes to both sides. A voucher's lines paid with the company card are taken from the card's
+account rather than owed to the employee. An entered bill can be taken back to a draft and changed
+while nothing is set against it. It keeps its number, so it is entered again rather than deleted.
 
 A supplier's invoice waiting in Documents can be entered as a bill from its review. The supplier is
 found by the VAT id its e-invoice gives, then by name, or made with what the e-invoice says of
@@ -959,9 +960,9 @@ The reminders sent are listed below.
 still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's rows. Any
 transaction can say who it is with, in its details, and its history names who it was with. The
 Overview gains "Owed to you" and "You owe", each saying what of it is overdue and how many
-documents in other currencies it leaves out, and points to overdue invoices, bills due within seven
-days, the drafts on each of the Sales and Purchases tabs, and payments not yet set against
-anything.
+documents in other currencies it leaves out. It points to overdue invoices, bills due within seven
+days or overdue, and the drafts on each of the Sales and Purchases tabs, each opening a list of
+just those, and to payments not yet set against anything.
 
 `verify` checks that each issued document's figures add up and agree with its transaction, that
 no number is missing from a series, and that every pairing is of one contact's debit and credit in
@@ -1594,6 +1595,7 @@ cargo run -p books-cli -- bill ./my-book --new --from "Northmill Paper" --number
 cargo run -p books-cli -- bill ./my-book --reopen BILL-2027-0001
 cargo run -p books-cli -- voucher ./my-book --new --for E-001 --date 2027-01-14 --line "Train;1;40;Expenses:Travel;;card" --enter
 cargo run -p books-cli -- invoices ./my-book --purchases
+cargo run -p books-cli -- invoices ./my-book --kind bill --due
 cargo run -p books-cli -- undo ./my-book --confirm
 cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 935 --account Checking --for INV-2027-0001
 cargo run -p books-cli -- pay ./my-book --to "Northmill Paper" --amount 150 --account Checking --for BILL-2027-0001:150 --number 1043
@@ -1693,8 +1695,10 @@ deletes quotes as `invoice` does invoices, with `--valid-until` for the last day
 repeat, or changes how a repeating invoice does: `--every` daily, weekly, monthly or yearly,
 `--interval`, from `--starts`, for `--times` or `--until` a date, each issued unless
 `--draft-each`, and made when the book opens unless `--ask`. `invoices --kind` lists one kind,
-quotes among them, and `--job` one job's documents. The figures over the list stay those of the
-whole side, or of every quote, whatever `--kind`, `--state` or `--search` leaves out of it.
+quotes among them, `--job` one job's documents, `--overdue` what is past due with something still
+to pay, and `--due` what falls due within seven days as well. The figures over the list stay those
+of the whole side, or of every quote, whatever `--kind`, `--state`, `--overdue`, `--due` or
+`--search` leaves out of it.
 
 `report` also gives the business reports: `receivables-ageing` and `payables-ageing` `--on` a
 day, `--by-date` to count days since issued, and `--sort` name, total or oldest;

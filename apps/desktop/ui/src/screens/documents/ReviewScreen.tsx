@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type {
   CommodityView,
   ConfirmAction,
@@ -73,6 +74,8 @@ export function ReviewWorkspace(props: {
   const count = view?.matchCount ?? 0;
 
   const [index, setIndex] = useState(0);
+  // Another search, kind or status is another queue, gone through from its first document.
+  useNewListFromTop([props.filter, props.kind, props.status], () => setIndex(0));
   const current = count === 0 ? 0 : Math.min(index, count - 1);
   const near = [current - 1, current, current + 1].filter((at) => at >= 0 && at < count);
   const rowAt = useDocumentRows("waiting", props.kind, props.filter, near, count, props.status);
@@ -307,10 +310,9 @@ export function ReviewWorkspace(props: {
         <select
           aria-label={t("review.status.label")}
           value={props.status ?? ""}
-          onChange={(event) => {
-            setIndex(0);
-            props.setSearch({ status: event.target.value as ReviewStatus | "", doc: "" });
-          }}
+          onChange={(event) =>
+            props.setSearch({ status: event.target.value as ReviewStatus | "", doc: "" })
+          }
         >
           <option value="">{t("review.status.all")}</option>
           {REVIEW_STATUSES.map((choice) => (

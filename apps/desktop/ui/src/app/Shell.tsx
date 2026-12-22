@@ -200,7 +200,6 @@ export function Shell() {
             {t("nav.history")}
           </Link>
         </nav>
-        <span className="topbar-grow" />
         <UndoRedo state={book.data?.undo ?? null} />
         {engine.canChooseBook && (
           <button

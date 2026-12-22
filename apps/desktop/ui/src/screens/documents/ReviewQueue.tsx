@@ -47,13 +47,13 @@ export function ReviewQueue(props: {
     props.review,
   );
 
-  // The document under review is always in view.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it changes.
+  // The document under review is always in view, in another queue as in this one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it or the queue changes.
   useEffect(() => {
     if (props.count > 0) {
       virtualizer.scrollToIndex(props.current, { align: "auto" });
     }
-  }, [props.current, props.count]);
+  }, [props.current, props.count, props.kind, props.filter, props.review]);
 
   const optionId = (index: number) => `${listId}-${index}`;
   const isCurrent = (index: number) =>

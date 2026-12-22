@@ -8,11 +8,18 @@
 
 /* --- the ink bar -------------------------------------------------------------- */
 
+/* In the window the app opens in, 1280 pixels wide, everything in the bar keeps to one line, a
+ * count on each of the three sections that can have one included. So the room between words is
+ * their own padding, where it makes a wider target, with little more between one group of them and
+ * the next. The last button's words end as far from the edge as the name starts from the other. */
 .topbar {
   align-items: center;
+  column-gap: var(--space-2);
+  padding-inline-end: var(--space-3);
 }
 
 .topbar-name {
+  margin-inline-end: var(--space-1);
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);
 }
@@ -23,7 +30,6 @@
   display: flex;
   flex-wrap: wrap;
   align-self: stretch;
-  column-gap: var(--space-5);
   min-inline-size: 0;
 }
 
@@ -32,6 +38,7 @@
   display: inline-flex;
   align-items: center;
   min-block-size: var(--target-min);
+  padding-inline: var(--space-2);
   border-block-end: 3px solid transparent;
   /* The matching space above keeps the word centred in the bar. */
   border-block-start: 3px solid transparent;
@@ -46,29 +53,28 @@
   border-block-end-color: var(--on-bar);
 }
 
-.topbar-grow {
-  flex: 1;
-}
-
 .topbar-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  margin-inline-start: auto;
 }
 
-/* An action on the ink bar: the bar's ink, no edge, a full-size hit area. */
+/* An action on the ink bar: the bar's ink, no edge, a full-size hit area, its words on one line. */
 .bar-button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   min-block-size: var(--target-min);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--on-bar);
   font: inherit;
   font-weight: var(--weight-medium);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out);
 }
@@ -781,7 +787,12 @@ input.cell-input {
   background: var(--raised);
   color: var(--ink);
 }
+/* In the bar a count is closer to its section's name, so that it is plainly not the next one's,
+ * and a single figure sits in a circle. */
 .topbar-count {
+  min-inline-size: calc(1.5rem + 2 * var(--border-width));
+  margin-inline-start: var(--space-1);
+  padding-inline: var(--space-1);
   border: var(--border-width) solid var(--on-bar-muted);
   color: var(--on-bar);
 }

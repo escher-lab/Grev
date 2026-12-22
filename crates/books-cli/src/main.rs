@@ -1340,6 +1340,9 @@ enum Commands {
         /// Only what is past due with something still to pay.
         #[arg(long)]
         overdue: bool,
+        /// Only what falls due within seven days, or is overdue, with something still to pay.
+        #[arg(long)]
+        due: bool,
         /// Only those with one contact: a name, a number or an id.
         #[arg(long)]
         contact: Option<String>,
@@ -3536,6 +3539,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             kind,
             state,
             overdue,
+            due,
             contact,
             job,
             search,
@@ -3547,6 +3551,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 kind: kind.as_deref(),
                 state: state.as_deref(),
                 overdue: *overdue,
+                due: *due,
                 contact: contact.as_deref(),
                 job: job.as_deref(),
                 search: search.as_deref(),

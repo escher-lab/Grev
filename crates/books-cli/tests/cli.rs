@@ -534,6 +534,15 @@ fn a_narrowed_list_of_documents_keeps_the_figures_over_it() {
             "{overdue}"
         );
     }
+
+    // What falls due within seven days is listed with what is overdue, and nothing else is.
+    let due = sandbox.ok(&["invoices", &book, "--due"]);
+    assert_eq!(due, overdue);
+    // Neither says that there are no documents, where there are none of these.
+    for narrowed in ["--overdue", "--due"] {
+        let none = sandbox.ok(&["invoices", &book, "--kind", "credit-note", narrowed]);
+        assert!(none.ends_with("\nNo document matches.\n"), "{none}");
+    }
 }
 
 #[test]

@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../components/Icon";
+import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type { DocumentKind, DocumentRowView, DocumentState } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -110,6 +111,17 @@ export function DocumentsTable(
       focusRow(activeIndex);
     }
   }, [count]);
+
+  // Another search, kind or state is another list: the cursor starts again on its first row, and
+  // the focus follows it if it was in the list.
+  useNewListFromTop([props.state, props.kind, props.filter], () => {
+    if (focusRequest.current !== null || scrollRef.current?.contains(document.activeElement)) {
+      focusRow(0);
+    } else {
+      setActive(null);
+      virtualizer.scrollToOffset(0);
+    }
+  });
 
   function rowsPerScreen(): number {
     const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;

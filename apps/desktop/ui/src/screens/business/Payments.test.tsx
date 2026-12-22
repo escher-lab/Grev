@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import type { Command, PaymentKind } from "../../engine";
 import { fakeEngine } from "../../test/fakeEngine";
+import { letScroll } from "../../test/scroll";
 
 /** Opens Business. With payments, the bakery has paid the November invoice with 50.00 over,
  * and Northmill has been paid 80.00 of its bill. With payments in euros, the bakery has also
@@ -180,22 +181,19 @@ describe("the Payments tab", () => {
 
     // The oldest is on the second and last page, which was there before it was scrolled to.
     const region = table.parentElement as HTMLElement;
-    const scrollTo = (past: number) => {
-      Object.defineProperty(region, "scrollTop", { configurable: true, value: 44 * past });
-      fireEvent.scroll(region);
-    };
-    scrollTo(395);
+    letScroll(region)(395);
     const oldest = await within(table).findByRole("row", { name: /^10\/27\/2025/ });
     expect(oldest).toHaveAttribute("aria-rowindex", "401");
     expect(within(oldest).getByText("· 5400")).toBeVisible();
     expect(within(oldest).getByRole("link", { name: "INV-2025-0400 (100.00)" })).toBeVisible();
     expect(asked().map((one) => one.offset)).toEqual([0, 200]);
 
-    // Words are looked for in every payment, not only in those sent so far.
-    scrollTo(0);
+    // Words are looked for in every payment, not only in those sent so far, and what they find is
+    // shown from its top.
     await user.type(screen.getByLabelText("Find payments"), "5400");
     await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "2"));
     expect(within(table).getByRole("row", { name: /^10\/27\/2025/ })).toBeVisible();
+    expect(region.scrollTop).toBe(0);
     expect(asked().at(-1)).toMatchObject({ search: "5400", offset: 0, limit: 200 });
   });
 

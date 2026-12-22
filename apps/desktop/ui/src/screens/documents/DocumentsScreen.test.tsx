@@ -1,14 +1,23 @@
 // The documents screens as a person meets them, with a stand-in for the engine: reviewing what
 // waits, adding files, a document in full, and the documents a transaction keeps.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine, SCANS_FOLDER } from "../../test/fakeEngine";
+import { letScroll } from "../../test/scroll";
 
-async function openDocuments(options: Parameters<typeof fakeEngine>[0] = {}) {
+/** Opens Documents, with as many scans added to those the book has. */
+async function openDocuments(options: Parameters<typeof fakeEngine>[0] = {}, scans = 0) {
   const fake = fakeEngine(options);
+  if (scans > 0) {
+    const files = Array.from({ length: scans }, (_, at) => ({
+      fileName: `scan-${at + 1}.pdf`,
+      content: "",
+    }));
+    await fake.engine.dispatch({ type: "addDocuments", origin: "added", files });
+  }
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: /^Documents/ }));
@@ -19,8 +28,8 @@ async function openDocuments(options: Parameters<typeof fakeEngine>[0] = {}) {
 const rowFor = (title: string) => screen.findByRole("row", { name: new RegExp(title) });
 const lineFor = (title: string) => screen.findByRole("option", { name: new RegExp(title) });
 
-async function openAllDocuments() {
-  const opened = await openDocuments();
+async function openAllDocuments(scans = 0) {
+  const opened = await openDocuments({}, scans);
   await opened.user.click(screen.getByRole("link", { name: "All documents" }));
   return opened;
 }
@@ -146,6 +155,53 @@ describe("documents", () => {
     await user.selectOptions(screen.getByLabelText("Kind of document"), "Invoice");
     await waitFor(() => expect(screen.queryByRole("row", { name: /corner-grocer/ })).toBeNull());
     expect(await rowFor("Electricity, October")).toBeVisible();
+  });
+});
+
+describe("a long list of documents", () => {
+  it("starts from its top on another search, and stays where it is as the book changes", async () => {
+    const { user, dispatched } = await openAllDocuments(60);
+    const table = await screen.findByRole("grid", { name: "Documents" });
+    const list = table.parentElement as HTMLElement;
+    const scrollPast = letScroll(list);
+    const cursor = () => within(table).getByRole("row", { selected: true });
+
+    // Filing the document with the cursor leaves the list where it was scrolled.
+    scrollPast(30);
+    await user.click(await rowFor("scan-25.pdf"));
+    await user.keyboard("f");
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(expect.objectContaining({ type: "fileDocuments" })),
+    );
+    expect(await screen.findByText("Filed 1 document")).toBeVisible();
+    expect(list.scrollTop).toBe(44 * 30);
+    expect(cursor()).toHaveAccessibleName(/scan-25\.pdf/);
+
+    // What a search finds is shown from its top, with the cursor there: the next stop for Tab.
+    await user.type(screen.getByLabelText("Filter documents"), "scan-1");
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "12"));
+    expect(list.scrollTop).toBe(0);
+    expect(cursor()).toHaveAccessibleName(/scan-19\.pdf/);
+    expect(screen.getByLabelText("Filter documents")).toHaveFocus();
+  });
+
+  it("keeps the keyboard in it when going back makes it another", async () => {
+    const { user } = await openAllDocuments(60);
+    const table = await screen.findByRole("grid", { name: "Documents" });
+    const list = table.parentElement as HTMLElement;
+    await user.selectOptions(screen.getByLabelText("Kind of document"), "Other");
+    // The scans, and a photograph the book had.
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "62"));
+    letScroll(list)(30);
+    await user.click(await rowFor("scan-25.pdf"));
+    expect(document.activeElement).toHaveAccessibleName(/scan-25\.pdf/);
+
+    act(() => window.history.back());
+    await waitFor(() => expect(Number(table.getAttribute("aria-rowcount"))).toBeGreaterThan(62));
+    expect(list.scrollTop).toBe(0);
+    fireEvent.scroll(list);
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("aria-rowindex", "2"));
+    expect(document.activeElement).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -298,6 +354,19 @@ describe("reviewing documents", () => {
     const photo = await screen.findByRole("form", { name: "photo.jpg" });
     expect(within(photo).getByText(/It could not be read:/)).toBeVisible();
     expect(within(photo).getByRole("button", { name: "Enter and link" })).toBeDisabled();
+  });
+
+  it("starts another search from the first document it finds", async () => {
+    const { user } = await openDocuments({}, 60);
+    await user.click(await lineFor("scan-60.pdf"));
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(await screen.findByRole("heading", { name: "scan-57.pdf", level: 2 })).toBeVisible();
+    expect(screen.getByText("Document 4 of 62")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Filter documents"), "scan-1");
+    expect(await screen.findByText("Document 1 of 11")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "scan-19.pdf", level: 2 })).toBeVisible();
+    expect(await lineFor("scan-19.pdf")).toHaveAttribute("aria-selected", "true");
   });
 });
 
