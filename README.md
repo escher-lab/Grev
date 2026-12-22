@@ -990,8 +990,8 @@ server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app wit
 again about 1 ms; a save waits on the disk, so the odd one takes longer. Measured again at
 milestone 6's end, the engine's answers are as they were: the first page 0.44 s, a page 2 to 3 ms,
 a save 7 ms and catching up 12 ms, a filter 2 to 9 ms and autocomplete 1 to 2 ms. The first time a
-milestone 5 book is opened, its upgrade to schema 19 takes 0.45 s. Not yet measured on macOS
-or Linux (WebKitGTK), where the scrolling target still has to be shown.
+milestone 5 book is opened, its upgrade to schema 19 takes 0.45 s, and schema 20 adds 0.1 s. Not
+yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
 
 Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
 it in about 6 s. More than half of it is the change history. To see where the bytes go,
@@ -1038,17 +1038,21 @@ optimized build, timed from the command line, five times each):
 
 | What                                                        | Measured       |
 | ----------------------------------------------------------- | -------------- |
-| Importing it, from compressed XML (3.2 MB, 119 MB unpacked) | 6.7 to 6.8 s   |
-| Importing it from SQLite                                    | 6.3 to 6.5 s   |
-| The same transactions, without the business records         | 3.75 to 3.84 s |
-| The 20,000 everyday transactions alone                      | 1.41 to 1.43 s |
+| Importing it, from compressed XML (3.2 MB, 119 MB unpacked) | 6.9 to 7.0 s   |
+| Importing it from SQLite                                    | 6.5 to 6.6 s   |
+| The same transactions, without the business records         | 3.72 to 3.92 s |
+| The 20,000 everyday transactions alone                      | 1.39 to 1.44 s |
 
 So the business records take 3 s more than the transactions they post, and every document
 comes across as open as GnuCash left it. It takes as long with every invoice to one customer.
-The book takes 226 MB, against 119 MB without the business. Now and then an import took 30 to
-50 s instead, twice with this build and more often before the change above. No cause was found:
-nothing else was busy, and it would not happen again on purpose. `tools/perf/make_gnucash_book.py`
-writes these books.
+The book takes 238 MB, against 119 MB without the business. Schema 20, which keeps each part in
+a receivable or payable account as the transactions go in, adds 11 MB of that and 0.2 to 0.3 s
+of the processor's time, about 4%; the ledger alone takes 0.1 s more. Now and then an import
+took 30 to 50 s instead, twice with the build first timed here and more often before the change
+above. No cause was found: nothing else was busy, and it would not happen again on purpose. While
+schema 20 was timed it happened to the builds before and after it alike, and a 42.5 s import used
+6.6 s of the processor, as an ordinary one does: it was waiting, not working.
+`tools/perf/make_gnucash_book.py` writes these books.
 
 ### Business
 
@@ -1059,33 +1063,37 @@ optimized build, timed over the development server with `tools/perf/measure-busi
 times each, each report over that last year, and the inbox on a copy with a 10,000-line statement
 waiting:
 
-| What                                                          | Measured                     |
-| ------------------------------------------------------------- | ---------------------------- |
-| Receivables ageing as the book opens, then again              | 272 ms, then 4 to 5 ms       |
-| Every contact's open items after a change, then again         | 28 to 30 ms, then 5 to 16 ms |
-| Issuing an invoice, entering a bill, recording a payment      | 3 to 5 ms each               |
-| A draft's figures, each time one of its lines changes         | 4.5 to 9 ms                  |
-| A contact's page                                              | 4 to 6 ms                    |
-| The Sales list's first page after a change, then again        | 23 to 31 ms, then 1 to 2 ms  |
-| A page from its middle; what a customer's name finds          | 1 to 2 ms; 5 ms, then 1 ms   |
-| The Purchases list's first page after a change, then again    | 8 to 15 ms, then 1 to 2 ms   |
-| The Payments list: any page, or what a name finds             | 6 to 11 ms                   |
-| Sales tax by jurisdiction                                     | 27 to 42 ms                  |
-| Tax by code                                                   | 22 to 26 ms                  |
-| Sales by customer                                             | 12 to 26 ms                  |
-| Purchases by supplier                                         | 9 to 10 ms                   |
-| Job profit                                                    | 16 to 27 ms                  |
-| The invoice journal                                           | 17 to 19 ms                  |
-| The statement of the busiest customer (25 lines)              | under 1 ms                   |
-| Who is due a reminder                                         | 5 to 7 ms                    |
-| The inbox's first answer after a change, 10,000 lines waiting | 0.26 s, then 2 ms            |
-| Upgrading the book to schema 19 (543 MB)                      | 0.3 s                        |
+| What                                                          | Measured                      |
+| ------------------------------------------------------------- | ----------------------------- |
+| Receivables ageing as the book opens, then again              | 104 to 130 ms, then 4 to 7 ms |
+| Every contact's open items as the book opens                  | 115 to 121 ms                 |
+| Every contact's open items after a change, then again         | 29 to 36 ms, then 6 to 9 ms   |
+| Issuing an invoice, entering a bill, recording a payment      | 3 to 5 ms each                |
+| A draft's figures, each time one of its lines changes         | 4.5 to 9 ms                   |
+| A contact's page                                              | 4 to 6 ms                     |
+| The Sales list's first page after a change, then again        | 23 to 31 ms, then 1 to 2 ms   |
+| A page from its middle; what a customer's name finds          | 1 to 2 ms; 5 ms, then 1 ms    |
+| The Purchases list's first page after a change, then again    | 8 to 15 ms, then 1 to 2 ms    |
+| The Payments list: any page, or what a name finds             | 6 to 11 ms                    |
+| Sales tax by jurisdiction                                     | 27 to 42 ms                   |
+| Tax by code                                                   | 22 to 26 ms                   |
+| Sales by customer                                             | 12 to 26 ms                   |
+| Purchases by supplier                                         | 9 to 10 ms                    |
+| Job profit                                                    | 16 to 27 ms                   |
+| The invoice journal                                           | 17 to 19 ms                   |
+| The statement of the busiest customer (25 lines)              | under 1 ms                    |
+| Who is due a reminder                                         | 5 to 7 ms                     |
+| The inbox's first answer after a change, 10,000 lines waiting | 0.26 s, then 2 ms             |
+| Upgrading the book to schema 20 (564 MB)                      | 0.5 s                         |
 
-The first answer about what is open works it out for every contact, which the ageing above pays
-for; everything after it is read from what the engine keeps, and a change catches up only the
-transactions it touched. From the command line, where each run starts afresh, the three reports
-over a year take 31 to 53 ms, a statement 230 ms and the inbox's first answer 0.84 s, against
-0.35 s on the everyday book above: most of each is working out every contact's open items first.
+The book keeps each transaction's part in a receivable or payable account beside it, up to date
+with its splits (schema 20: 41,858 parts here, in 21 MB), so the first answer about what is open
+reads every contact's parts rather than working them out from 303,448 splits; the ageing above
+pays for that. Everything after it is read from what the engine keeps, and a change catches up
+only the transactions it touched. From the command line, where each run starts afresh, the three
+reports over a year take 31 to 53 ms, the receivables ageing 88 to 90 ms and a statement 4 to
+6 ms, as it reads only its own contact's items; the inbox's first answer takes 0.75 to 0.78 s,
+against 0.35 s on the everyday book above.
 
 Each list comes 200 at a time, with how many there are and the figures over all of them: the
 first page of sales is 85 KB, where the whole list was 8.7 MB and took 168 to 184 ms. The engine
@@ -1099,7 +1107,7 @@ book each opens in 34 to 69 ms (in a browser, against the development server), a
 
 An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
 the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in
-3.9 s.
+4.2 to 4.5 s, checking each kept part against the splits it comes from.
 
 ### Documents
 
