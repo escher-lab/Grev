@@ -418,6 +418,30 @@ impl Desk {
     }
 }
 
+// What goes out to a contact
+impl Desk {
+    /// Sends a document or a reminder as a file saved at `place`: `send` records it and keeps
+    /// the file with the book, and the copy kept is what is written. Nothing is recorded where
+    /// the file could not be written. `told` hears of the change.
+    fn send_to(&self, send: Command, place: &Path, told: &dyn Fn(&Outcome)) -> Reply<()> {
+        check_place(place)?;
+        let (outcome, kept) = {
+            let mut book = self.book();
+            let app = book.as_mut().ok_or_else(no_book_open)?;
+            let outcome = app.dispatch(send).map_err(refusal)?;
+            let copy = match &outcome.result {
+                CommandResult::InvoiceFileSaved(saved) => &saved.copy,
+                CommandResult::ReminderSent(sent) => &sent.copy,
+                _ => return Err(shell_failure("shell.save", "no copy was kept")),
+            };
+            let kept = app.original_path(copy).map_err(refusal)?;
+            (outcome, kept)
+        };
+        told(&outcome);
+        hand_over(&kept, place)
+    }
+}
+
 /// Tells every window what changed.
 fn tell(windows: &AppHandle, outcome: &Outcome) {
     if let Some(changed) = outcome.changed() {
@@ -441,6 +465,25 @@ fn shell_failure(code: &str, message: impl std::fmt::Display) -> ErrorReport {
 
 fn no_book_open() -> ErrorReport {
     shell_failure("shell.no_book", "No book is open.")
+}
+
+/// Refuses a place whose file cannot be written over, such as one open in another program,
+/// before anything is recorded as sent there.
+fn check_place(place: &Path) -> Reply<()> {
+    match fs::OpenOptions::new().write(true).open(place) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(shell_failure("shell.save", error))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Writes what a copy the book keeps holds to the place the person chose. Copying the file
+/// itself would take its read-only mark too, and theirs could then never be saved over.
+fn hand_over(kept: &Path, place: &Path) -> Reply<()> {
+    fs::read(kept)
+        .and_then(|bytes| fs::write(place, bytes))
+        .map_err(|error| shell_failure("shell.save", error))
 }
 
 /// A folder name for a book, made from the book's name.
@@ -650,22 +693,8 @@ async fn save_invoice_file(
         .into_path()
         .map_err(|error| shell_failure("shell.path", error))?;
     if record {
-        let (outcome, original) = {
-            let mut book = desk.book();
-            let book = book.as_mut().ok_or_else(no_book_open)?;
-            let outcome = book
-                .dispatch(Command::SaveInvoiceFile(SaveInvoiceFile { id, format }))
-                .map_err(refusal)?;
-            let CommandResult::InvoiceFileSaved(saved) = &outcome.result else {
-                return Err(shell_failure("shell.save", "the file was not kept"));
-            };
-            let original = book.original_path(&saved.copy).map_err(refusal)?;
-            (outcome, original)
-        };
-        if let Some(changed) = outcome.changed() {
-            let _ = app.emit(BOOK_CHANGED, changed);
-        }
-        fs::copy(&original, &path).map_err(|error| shell_failure("shell.save", error))?;
+        let send = Command::SaveInvoiceFile(SaveInvoiceFile { id, format });
+        desk.send_to(send, &path, &|outcome| tell(&app, outcome))?;
     } else {
         let bytes = match made {
             Some(bytes) => bytes,
@@ -744,22 +773,9 @@ async fn send_reminder(
     let Some(path) = letter_place(&app, &file_name, label)? else {
         return Ok(None);
     };
-    let (outcome, original) = {
-        let mut book = desk.book();
-        let book = book.as_mut().ok_or_else(no_book_open)?;
-        let outcome = book
-            .dispatch(Command::SendReminder(request))
-            .map_err(refusal)?;
-        let CommandResult::ReminderSent(sent) = &outcome.result else {
-            return Err(shell_failure("shell.save", "the reminder was not recorded"));
-        };
-        let original = book.original_path(&sent.copy).map_err(refusal)?;
-        (outcome, original)
-    };
-    if let Some(changed) = outcome.changed() {
-        let _ = app.emit(BOOK_CHANGED, changed);
-    }
-    fs::copy(&original, &path).map_err(|error| shell_failure("shell.save", error))?;
+    desk.send_to(Command::SendReminder(request), &path, &|outcome| {
+        tell(&app, outcome)
+    })?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -1016,6 +1032,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use books_app::{Picture, PrintFailure};
+
     use super::*;
 
     fn identity() -> Identity {
@@ -1343,5 +1361,123 @@ mod tests {
             desk.session().unwrap().book.map(|book| book.name),
             Some("Household".to_owned())
         );
+    }
+
+    /// Sets each document and letter as a few bytes naming it.
+    struct StandIn;
+
+    impl PrintReports for StandIn {
+        fn print(
+            &self,
+            _report: &books_app::api::PrintedReport,
+            _format: books_app::api::FileFormat,
+        ) -> Result<Vec<u8>, PrintFailure> {
+            Err(PrintFailure::new("reports are not printed here"))
+        }
+
+        fn document(
+            &self,
+            print: &books_app::api::InvoicePrint,
+            _template: Option<&str>,
+            _logo: Option<&Picture>,
+        ) -> Result<Vec<u8>, PrintFailure> {
+            Ok(format!("%PDF-stand-in {}", print.id).into_bytes())
+        }
+
+        fn letter(
+            &self,
+            print: &books_app::api::LetterPrint,
+            _logo: Option<&Picture>,
+        ) -> Result<Vec<u8>, PrintFailure> {
+            Ok(format!("%PDF-stand-in {} {}", print.kind, print.id).into_bytes())
+        }
+    }
+
+    /// Does what the interface asks for, as it asks for it.
+    fn ask(desk: &Desk, command: serde_json::Value) -> CommandResult {
+        let command: Command = serde_json::from_value(command).unwrap();
+        let mut book = desk.book();
+        book.as_mut().unwrap().dispatch(command).unwrap().result
+    }
+
+    #[test]
+    fn a_file_sent_can_be_saved_over_and_only_one_that_can_be_written_is_recorded() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let mut desk = Desk::new(settings.path().to_owned(), identity());
+        desk.printer = Some(Arc::new(StandIn));
+        desk.create(&books.path().join("Studio"), &request("Studio"))
+            .unwrap();
+        // A made-up studio, owed for one invoice since February.
+        ask(
+            &desk,
+            serde_json::json!({
+                "type": "setBusinessDetails",
+                "name": "Harbor Lane Studio (made up)",
+                "receivable": "Assets:Accounts receivable",
+                "payable": "Liabilities:Accounts payable",
+            }),
+        );
+        let customer = "Harbor Lane Bakery (made up)";
+        ask(
+            &desk,
+            serde_json::json!({ "type": "createContact", "name": customer, "customer": true }),
+        );
+        let CommandResult::InvoiceSaved(invoice) = ask(
+            &desk,
+            serde_json::json!({
+                "type": "saveInvoice",
+                "kind": "invoice",
+                "contact": customer,
+                "date": "2026-01-10",
+                "dueDate": "2026-02-09",
+                "lines": [{
+                    "description": "Design work",
+                    "price": "100",
+                    "account": "Income:Other income",
+                }],
+            }),
+        ) else {
+            panic!("expected a draft");
+        };
+        ask(
+            &desk,
+            serde_json::json!({ "type": "issueInvoice", "id": invoice.id }),
+        );
+
+        let sends = [
+            Command::SaveInvoiceFile(SaveInvoiceFile {
+                id: invoice.id,
+                format: InvoiceFormat::Pdf,
+            }),
+            Command::SendReminder(SendReminder {
+                contact: customer.into(),
+                currency: None,
+                on: None,
+            }),
+        ];
+        let digest = || desk.book().as_ref().unwrap().content_digest().unwrap();
+        for (place, send) in sends.into_iter().enumerate() {
+            let place = books.path().join(format!("sent-{place}.pdf"));
+            let told = std::cell::Cell::new(0);
+            let tell = |_: &Outcome| told.set(told.get() + 1);
+
+            // Though the book's own copy is marked read-only, the one handed over is theirs: it
+            // can be saved over, by them or by sending again.
+            for _ in 0..2 {
+                desk.send_to(send.clone(), &place, &tell).unwrap();
+                assert!(fs::read(&place).unwrap().starts_with(b"%PDF-stand-in"));
+                fs::write(&place, "written over").unwrap();
+            }
+            assert_eq!(told.get(), 2);
+
+            // With a folder in the way, no file can be written, and nothing is recorded.
+            fs::remove_file(&place).unwrap();
+            fs::create_dir(&place).unwrap();
+            let before = digest();
+            let refused = desk.send_to(send, &place, &tell).unwrap_err();
+            assert_eq!(refused.code, "shell.save");
+            assert_eq!((digest(), told.get()), (before, 2));
+        }
     }
 }

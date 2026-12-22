@@ -184,7 +184,7 @@ Documents are read in the background, on this computer, as soon as they arrive:
 
 Each page is drawn for the viewer and the first made into a thumbnail. A page drawn from a
 PDF is kept as a PNG with nothing it does not need, as grey where it is grey, which most
-documents are: a receipt's page takes about 72 KB, a third of what it took kept in full
+documents are: a receipt's page takes about 74 KB, a third of what it took kept in full
 colour. What reading finds goes in `cache/` beside the book, never in the book itself:
 deleting the cache costs only the time to read everything again.
 
@@ -1116,26 +1116,38 @@ An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book;
 the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in
 4.2 to 4.5 s, checking each kept part against the splits it comes from.
 
+Most of the room a business takes is its change history, which lets each step be undone and shows
+how each record came to be as it is. The sample's ten-year book (`books sample --spread --business
+--years 10`), with 99,877 transactions and 30,782 invoices, bills and other business documents,
+takes 680 MB, 402 MB of it history. The spread sample's household, whose small business has none of
+those documents, takes 241 MB for 99,530 transactions, 136 MB of it history. About 330 MB of the
+first book's history is the business's, some 11 KB for each document and what pays it: 215 MB for
+the documents, with their lines, their tax and the details they were issued with, 98 MB for the
+transactions they and their payments post, and 16 MB for what settles what. The sample drafts and
+issues each document in one step; saving a draft of two lines again, with one price changed, adds
+2.7 KB.
+
 ### Documents
 
 On a copy of the 100,000-transaction book with 1,000 made-up receipts waiting: 300 for
 transactions in it, 492 from shops it knows and 208 from places it has never seen (`books
-sample-documents --book`). The optimized build, timed with the `review-speed` example:
+sample-documents --book`). The optimized build, timed with the `review-speed` example, again at
+milestone 6's end:
 
 | What                                             | Measured                    |
 | ------------------------------------------------ | --------------------------- |
-| Adding and reading the 1,000 PDFs, 100 at a time | 23 s, about 23 ms each      |
-| The list's first answer, every proposal made     | 0.39 s                      |
-| Later answers                                    | 2 to 2.5 ms                 |
-| After a change to the book                       | 55 ms                       |
+| Adding and reading the 1,000 PDFs, 100 at a time | 27 s, about 27 ms each      |
+| The list's first answer, every proposal made     | 0.31 to 0.34 s              |
+| Later answers                                    | 2 to 2.6 ms                 |
+| After a change to the book                       | 57 to 62 ms                 |
 | One document's review                            | 0.1 ms                      |
-| A page with its picture                          | 0.3 to 0.6 ms               |
+| A page with its picture                          | 0.2 to 0.5 ms               |
 | Moving to a document: three answers and a page   | 19 to 36 ms (debug, served) |
 
 All 300 receipts for a transaction in the book were surely matched to it, and none of the
 other 700 was taken for one; 491 of them were ready to enter with accounts learned. The last
-row was timed in the browser against the unoptimized development server, from asking to a
-decoded page, without drawing it.
+row is milestone 3's, timed in the browser against the unoptimized development server, from
+asking to a decoded page, without drawing it.
 
 ```
 cargo run --release -p books-cli -- sample-documents ./receipts --book ./big-docs --count 1000
@@ -1143,32 +1155,34 @@ cargo run --release -p books-app --example review-speed -- ./big-docs ./receipts
 ```
 
 With 9,000 more made-up receipts on that book, 10,000 in all, each added and read, the
-`search-speed` example times the list under a filter, after its first answer:
+`search-speed` example times the list under a filter, after its first answer, also at milestone 6's
+end:
 
 | What                                                               | Measured                |
 | ------------------------------------------------------------------ | ----------------------- |
-| Adding and reading the 9,000 PDFs, 100 at a time                   | 300 s, about 33 ms each |
-| The list's first answer, 10,000 waiting, every proposal            | 1.1 s                   |
-| Later answers, no filter                                           | 14 ms                   |
-| A word, a word's start or a phrase, in the text read               | 19 to 28 ms             |
-| Terms: `supplier:`, `kind:` with `amount>`, `from:` with `linked:` | 20 to 30 ms             |
-| A register of 100,000 transactions, `document:no`                  | 0.6 ms                  |
+| Adding and reading the 9,000 PDFs, 100 at a time                   | 353 s, about 39 ms each |
+| The list's first answer, 10,000 waiting, every proposal            | 1.05 to 1.13 s          |
+| Later answers, no filter                                           | 15 ms                   |
+| A word, a word's start or a phrase, in the text read               | 18 to 27 ms             |
+| Terms: `supplier:`, `kind:` with `amount>`, `from:` with `linked:` | 18 to 27 ms             |
+| A register of 100,000 transactions, `document:no`                  | 3 ms                    |
 | The Keeping tab's periods and the documents past them              | 13 ms                   |
-| The room documents take, looking at every file                     | 0.92 s, asked for apart |
+| The room documents take, looking at every file, asked for apart    | 0.44 to 0.61 s          |
 
 Each document adds about 1.1 KB to `book.db`, with its history. Its original takes what the
-file takes: 4.5 KB for these receipts. The cache takes more: the pages drawn for the viewer,
-now about 72 KB a receipt (194 KB as these 10,000 were first read, in full colour; a document
-read before keeps its larger page until it is read again), a 10 KB thumbnail, and its share
-of the cache's own database, 56 MB for the words of all 10,000. The Keeping tab shows both.
+file takes: 2.1 KB for these receipts. The cache takes more: the pages drawn for the viewer,
+about 74 KB a receipt (199 KB before milestone 3's end, in full colour; a document read then
+keeps its larger page until it is read again), a 10 KB thumbnail, and its share of the cache's
+own database, 58 MB for the words of all 10,000. The Keeping tab shows both.
 
 The same answers over the development server, with `tools/perf/measure-documents.mjs`, on the book
 of 1,000 receipts, measured again for milestone 5: the list's first answer 0.45 s and later ones 3
 to 5 ms, a search 2 to 6 ms, a review 0.6 ms, a page 1.2 to 1.3 ms, the Keeping tab's periods
 1.5 ms and the room taken 0.11 s, and adding a 2 MB file 15 to 17 ms, with the list caught up
-0.11 s later. At milestone 6's end: 0.40 s and 4 to 5 ms, a search 2 to 7 ms, a review 1 ms, a page
-1.6 ms, the Keeping tab's periods 2 ms and the room taken 0.08 s, and adding a 2 MB file 17 ms,
-with the list caught up 65 ms later.
+0.11 s later. At milestone 6's end: 0.34 to 0.37 s and 4 to 5 ms, a search 2 to 8 ms, a review
+1 ms, a page 1.5 ms, the Keeping tab's periods 2 ms and the room taken 0.06 to 0.09 s, and adding
+a 2 MB file 17 to 24 ms, with the list caught up 0.07 s later, or 0.14 s when the file finishes
+being read meanwhile, as the list is then worked out twice.
 
 ```
 cargo run --release -p books-app --example search-speed -- ./big-docs
