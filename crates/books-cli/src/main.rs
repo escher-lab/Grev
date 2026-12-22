@@ -222,7 +222,8 @@ enum Commands {
     },
     /// Make a book of made-up household transactions, every one through Assets:Checking,
     /// for measuring speed and for showing the app. The same seed makes the same book.
-    /// With --spread, a household with a small business, over many accounts and years.
+    /// With --spread, a household with a small business, over many accounts and years; with
+    /// --business too, a real business beside the household, with its documents.
     Sample {
         /// The folder to create the new book in.
         dir: PathBuf,
@@ -244,6 +245,16 @@ enum Commands {
         /// With --investments, how many securities, from 4.
         #[arg(long, default_value_t = 8, requires = "investments")]
         securities: u16,
+        /// With --spread, a made-up business beside the household: a small studio with its
+        /// customers, suppliers and two employees, its invoices, bills, vouchers, quotes, jobs
+        /// and payments, and its latest bank statement waiting in the inbox. Nearly three
+        /// fifths of the transactions are the business's.
+        #[arg(long, requires = "spread")]
+        business: bool,
+        /// With --business, where the business is: us, charging sales tax in dollars, or de,
+        /// charging VAT in euros.
+        #[arg(long, value_enum, default_value_t = CountryArgument::Us, requires = "business")]
+        country: CountryArgument,
     },
     /// List an account's transactions with the balance after each.
     Register {
@@ -1700,6 +1711,22 @@ enum Commands {
     ReadDocuments,
 }
 
+/// Where `books sample --business` puts its business.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CountryArgument {
+    Us,
+    De,
+}
+
+impl From<CountryArgument> for books_app::Country {
+    fn from(country: CountryArgument) -> Self {
+        match country {
+            CountryArgument::Us => books_app::Country::Us,
+            CountryArgument::De => books_app::Country::De,
+        }
+    }
+}
+
 /// What `books invoice-file` writes, spelled as `books contact --format` takes it.
 #[derive(Clone, Copy, ValueEnum)]
 enum InvoiceFormatArgument {
@@ -2404,25 +2431,41 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             years,
             investments,
             securities,
+            business,
+            country,
         } => {
-            let started = std::time::Instant::now();
-            App::create_spread_sample(
-                dir,
-                &SpreadSpec {
-                    transactions: *transactions,
-                    years: *years,
-                    seed: *seed,
-                    until: jiff::ZonedDateTime::now().date(),
-                    securities: if *investments {
-                        (*securities).max(4)
-                    } else {
-                        0
-                    },
+            if *business && *country == CountryArgument::De && *investments {
+                return Err(Failure::usage(
+                    "the German business book has no investments: leave out --investments",
+                ));
+            }
+            let spec = SpreadSpec {
+                transactions: *transactions,
+                years: *years,
+                seed: *seed,
+                until: jiff::ZonedDateTime::now().date(),
+                securities: if *investments {
+                    (*securities).max(4)
+                } else {
+                    0
                 },
-                identity()?,
-            )?;
+            };
+            let started = std::time::Instant::now();
+            if *business {
+                App::create_business_sample(dir, &spec, (*country).into(), identity()?)?;
+            } else {
+                App::create_spread_sample(dir, &spec, identity()?)?;
+            }
             let seconds = started.elapsed().as_secs_f64();
             print(json, &seconds, || {
+                if *business {
+                    return format!(
+                        "Made a sample book in {} with about {} transactions over {} years: a household, and beside it a business with its invoices, bills and payments, in {seconds:.1} s.\n",
+                        dir.display(),
+                        transactions,
+                        years
+                    );
+                }
                 format!(
                     "Made a sample book in {} with about {} transactions over {} years and some ninety accounts, in {seconds:.1} s.
 ",

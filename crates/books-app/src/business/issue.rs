@@ -1073,10 +1073,21 @@ impl App {
         lines: &[InvoiceLineRow],
         now: Timestamp,
     ) -> Result<QuotePlan, AppError> {
+        self.plan_quote_told(invoice, lines, now, &[])
+    }
+
+    /// As [`App::plan_quote`], told the numbers other documents take in the same change set.
+    pub(crate) fn plan_quote_told(
+        &self,
+        invoice: &InvoiceRow,
+        lines: &[InvoiceLineRow],
+        now: Timestamp,
+        taken: &[Taken],
+    ) -> Result<QuotePlan, AppError> {
         let kind = kind_of(invoice)?;
         let (business, party) = self.issue_basics(invoice, lines, None)?;
         let worked = self.issue_figures(invoice, lines, None)?;
-        let numbered = self.next_number(kind.series(), invoice.date, &[])?;
+        let numbered = self.next_number(kind.series(), invoice.date, taken)?;
         let figures = &worked.figures;
         let mut taxes = Vec::with_capacity(figures.taxes.len() + worked.assessed.len());
         // Tax the buyer works out is kept as they will owe it, once, as an invoice keeps it.

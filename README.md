@@ -1367,6 +1367,7 @@ cargo run -p books-cli -- report ./my-book income-statement --period last-year -
 cargo run -p books-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
 cargo run -p books-cli -- year-start ./my-book 04-06
 cargo run -p books-cli -- sample ./report-book --spread --years 8
+cargo run -p books-cli -- sample ./business-de --spread --business --country de --years 3 --transactions 5000
 cargo run -p books-cli -- report ./my-book balance-sheet --format pdf --out balance.pdf --paper letter
 cargo run -p books-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
 cargo run -p books-cli -- explore ./my-book --account Expenses --rows account:2 --columns month --from 2025-01 --to 2025-12
@@ -1395,6 +1396,19 @@ tax withheld, a mortgage, cards paid monthly, sales tax, a few transactions in e
 budgets, and Checking reconciled against a statement each month to the end of the month
 before last, the lines of a month's last days reaching the next statement, over as many years
 as asked.
+
+`sample --spread --business` puts a made-up business beside the household in place of its
+small one, and makes nearly three fifths of the transactions the business's: a design studio
+with its customers, suppliers and two employees; invoices paid in full, in parts, several at
+once, late, early for the discount, too much or not at all; credit notes and a cancellation;
+bills paid on time and late; expense vouchers with lines paid by the company card; deposits
+paid ahead and bad debts written off; jobs whose costs are charged on; quotes accepted and
+declined; an invoice that repeats each month; a customer who pays in the other currency; and
+the business account's latest statement waiting in the inbox, its lines paying open invoices.
+`--country us`, the default, charges an invented state's sales tax and its city's;
+`--country de` keeps the book in euros and charges VAT from the German tax pack, sending one
+customer XRechnung and another Factur-X. Each document is drafted and issued in one step, so
+the history holds no drafts.
 
 `sample-documents --book` writes made-up receipts for an account of a book: half for
 spending already in it, some from shops it has paid before, some from places it has never

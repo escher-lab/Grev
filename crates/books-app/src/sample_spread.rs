@@ -7,6 +7,11 @@
 //! everyday spending across some fifty categories. Income roughly meets spending, so the
 //! balances look like a real household's. Checking is reconciled against a statement each
 //! month. Every name and figure is invented, and the same seed always makes the same book.
+//!
+//! With a business of its own beside it (see `sample_business`), the household keeps about two
+//! fifths of the transactions, and the small business on the side gives way to the real one:
+//! its own invoices, bills and payments take the place of the side business's few transactions.
+//! A German household keeps its book in euros and travels in dollars.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -24,6 +29,7 @@ use crate::app::{App, NewBook, commands, remove_half_made_book};
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
 use crate::sample::Random;
+use crate::sample_business::{Country, HOUSEHOLD_SHARE, business_chart, shown_name};
 use crate::sample_invest::Investing;
 
 /// What to make.
@@ -41,7 +47,8 @@ pub struct SpreadSpec {
 }
 
 /// The chart: each account's path, kind, and whether it is a placeholder that only groups
-/// others. The euro account holds euros; everything else dollars.
+/// others. The euro account holds euros; everything else dollars. A German book names some of
+/// them otherwise (see [`shown_name`]): its euro account holds dollars, and the rest euros.
 const CHART: &[(&str, AccountKind, bool)] = {
     use AccountKind::{Asset, Equity, Expense, Income, Liability};
     &[
@@ -207,6 +214,7 @@ const SALES_TAX: i64 = 10;
 pub(crate) struct Planned {
     pub(crate) date: Date,
     pub(crate) description: String,
+    /// Whether it is in the other currency: euros in an American book, dollars in a German one.
     pub(crate) euros: bool,
     /// (account, value in the transaction's currency, quantity in the account's commodity).
     pub(crate) splits: Vec<(AccountId, i64, i64)>,
@@ -298,7 +306,7 @@ impl Planner<'_> {
 }
 
 /// The first day of the book.
-fn first_day(spec: &SpreadSpec) -> Date {
+pub(crate) fn first_day(spec: &SpreadSpec) -> Date {
     let years = i64::from(spec.years.max(1));
     spec.until
         .checked_sub(years.years())
@@ -306,18 +314,27 @@ fn first_day(spec: &SpreadSpec) -> Date {
         .unwrap_or(spec.until)
 }
 
-/// The transactions, oldest first.
+/// The transactions, oldest first. Beside a business of its own, the household makes only its
+/// share of them, and none of the side business's.
 fn plan(
     spec: &SpreadSpec,
     ids: &HashMap<&'static str, AccountId>,
     mut investing: Option<&mut Investing<'_>>,
+    business: Option<Country>,
 ) -> Vec<Planned> {
     let first = first_day(spec);
     let days = (spec.until - first).get_days().max(0) + 1;
     let months = (i64::from(days) / 30).max(1);
-    // About 28 regular transactions each month; the rest are everyday spending.
-    let everyday = i64::from(spec.transactions)
-        .saturating_sub(months * 28)
+    let side_business = business.is_none();
+    // About 28 regular transactions each month, or some 20 without the side business; the rest
+    // are everyday spending.
+    let (share, regular) = if side_business {
+        (100, 28)
+    } else {
+        (HOUSEHOLD_SHARE, 20)
+    };
+    let everyday = (i64::from(spec.transactions) * share / 100)
+        .saturating_sub(months * regular)
         .max(i64::from(days));
     let per_day = everyday as f64 / f64::from(days);
     // Everyday spending averages about $45; pay is set to cover it with a little over.
@@ -463,7 +480,7 @@ fn plan(
                     ],
                 );
             }
-            25 => {
+            25 if side_business => {
                 let client = ["A", "B", "C", "D", "E"][planner.random.below(5) as usize];
                 let net = scaled(planner.random.between(80_000, 240_000));
                 let tax = net * SALES_TAX / 100;
@@ -495,7 +512,7 @@ fn plan(
                     );
                 }
             }
-            27 => {
+            27 if side_business => {
                 // What the business earned beyond what it keeps comes home.
                 let business = "Assets:Current:Business checking";
                 let spare = planner.balance(business) - scaled(300_000);
@@ -508,7 +525,7 @@ fn plan(
                     );
                 }
             }
-            28 if matches!(date.month(), 1 | 4 | 7 | 10) => {
+            28 if side_business && matches!(date.month(), 1 | 4 | 7 | 10) => {
                 let (collected, paid) = (planner.collected, planner.paid);
                 if collected > 0 || paid > 0 {
                     planner.post(
@@ -562,9 +579,9 @@ fn plan(
             }
             _ => {}
         }
-        // Twice a year, a week away, paid in euros.
+        // Twice a year, a week away, paid in euros; from Germany, in dollars.
         if matches!((date.month(), date.day()), (5, 2) | (9, 20)) {
-            plan_trip(&mut planner, date);
+            plan_trip(&mut planner, date, business == Some(Country::De));
         }
         // Each Friday, cash from the bank.
         if date.weekday() == jiff::civil::Weekday::Friday {
@@ -591,6 +608,12 @@ fn plan(
         for _ in 0..today {
             let (category, shops, (low, high)) =
                 EVERYDAY[planner.random.below(EVERYDAY.len() as u64) as usize];
+            // Beside a real business, which pays for its own meals, the household's lunches out
+            // are its own.
+            let category = match category {
+                "Business:Business meals" if !side_business => "Food:Dining out",
+                category => category,
+            };
             let shop = shops[planner.random.below(shops.len() as u64) as usize];
             let amount = planner.random.between(low, high);
             planner.spend(date, category, shop, amount);
@@ -599,15 +622,24 @@ fn plan(
     planner.made
 }
 
-/// A week away: euros bought, then spent on hotels, meals and getting about.
-fn plan_trip(planner: &mut Planner<'_>, date: Date) {
-    // Dollars to the cent for each euro to the cent, as a fraction of 10,000.
-    let rate = planner.random.between(10_500, 11_200);
+/// A week away: euros bought, then spent on hotels, meals and getting about. From a German
+/// book, dollars are bought and spent in America, and the euro account holds them.
+fn plan_trip(planner: &mut Planner<'_>, date: Date, from_germany: bool) {
+    // The book's currency to the cent for each of the other's, as a fraction of 10,000.
+    let rate = if from_germany {
+        planner.random.between(8_700, 9_500)
+    } else {
+        planner.random.between(10_500, 11_200)
+    };
     let euros = 100_000_i64;
     let dollars = euros * rate / 10_000;
     planner.post(
         date,
-        "Euros for the trip",
+        if from_germany {
+            "Dollars for the trip"
+        } else {
+            "Euros for the trip"
+        },
         &[("Assets:Current:Checking", -dollars)],
     );
     // The dollars leave Checking and the euros arrive: one transaction in dollars, whose
@@ -618,16 +650,24 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
     *planner.balances.entry(euro).or_default() += euros;
     planner.made.push(Planned { splits, ..last });
     let mut left = euros;
-    for (offset, (category, shop)) in [
-        ("Leisure:Travel:Hotels", "Hotel du Port"),
-        ("Food:Dining out", "Brasserie"),
-        ("Transport:Transit", "Metro"),
-        ("Food:Dining out", "Cafe"),
-        ("Leisure:Travel:Hotels", "Hotel du Port"),
-    ]
-    .iter()
-    .enumerate()
-    {
+    let shops = if from_germany {
+        [
+            ("Leisure:Travel:Hotels", "Bayside Motor Inn"),
+            ("Food:Dining out", "Lakeshore Diner"),
+            ("Transport:Transit", "City subway"),
+            ("Food:Dining out", "Corner coffee house"),
+            ("Leisure:Travel:Hotels", "Bayside Motor Inn"),
+        ]
+    } else {
+        [
+            ("Leisure:Travel:Hotels", "Hotel du Port"),
+            ("Food:Dining out", "Brasserie"),
+            ("Transport:Transit", "Metro"),
+            ("Food:Dining out", "Cafe"),
+            ("Leisure:Travel:Hotels", "Hotel du Port"),
+        ]
+    };
+    for (offset, (category, shop)) in shops.iter().enumerate() {
         let Ok(day) = date.checked_add((offset as i64 + 1).days()) else {
             continue;
         };
@@ -638,7 +678,7 @@ fn plan_trip(planner: &mut Planner<'_>, date: Date) {
         left -= spent;
         let expense = planner.id(&format!("Expenses:{category}"));
         // In euros: the euro account gives what was spent; the expense, kept in dollars,
-        // takes it at the rate the euros were bought at.
+        // takes it at the rate the euros were bought at. From Germany the other way round.
         planner.push(Planned {
             date: day,
             description: (*shop).to_owned(),
@@ -704,13 +744,25 @@ impl App {
         identity: Identity,
         environment: Box<dyn Environment>,
     ) -> Result<App, AppError> {
+        Self::create_spread(dir, spec, None, identity, environment)
+    }
+
+    /// Makes the spread sample's book, with a business of its own beside the household where
+    /// one is asked for.
+    pub(crate) fn create_spread(
+        dir: &Path,
+        spec: &SpreadSpec,
+        business: Option<Country>,
+        identity: Identity,
+        environment: Box<dyn Environment>,
+    ) -> Result<App, AppError> {
         let book = NewBook {
             name: "Sample household and business".to_owned(),
-            currency: "USD".to_owned(),
+            currency: business.map_or("USD", Country::currency).to_owned(),
             starter_accounts: false,
         };
         let mut app = App::create_with(dir, &book, identity, environment)?;
-        if let Err(error) = app.write_spread(spec) {
+        if let Err(error) = app.write_spread(spec, business) {
             drop(app);
             remove_half_made_book(dir);
             return Err(error);
@@ -718,9 +770,15 @@ impl App {
         Ok(app)
     }
 
-    fn write_spread(&mut self, spec: &SpreadSpec) -> Result<(), AppError> {
+    fn write_spread(
+        &mut self,
+        spec: &SpreadSpec,
+        business: Option<Country>,
+    ) -> Result<(), AppError> {
         let usd = self.book()?.base_currency;
-        let euro = known_currency("EUR").expect("the euro is a known currency");
+        // The other currency: euros, or for a German book dollars.
+        let other = business.map_or("EUR", Country::foreign);
+        let euro = known_currency(other).expect("the other currency is a known one");
         let eur = Commodity::new(
             CommodityId::from_uuid(self.environment.new_uuid()),
             CommodityKind::Currency,
@@ -729,31 +787,45 @@ impl App {
             euro.scale(),
         )?;
 
+        // The household's chart, less the side business where a real one takes its place,
+        // and the business's own accounts after it.
+        let side_business = |path: &&str| {
+            business.is_none()
+                || !(path.starts_with("Income:Freelance")
+                    || matches!(
+                        *path,
+                        "Liabilities:Sales tax collected" | "Assets:Sales tax paid"
+                    ))
+        };
+        let chart: Vec<(&'static str, AccountKind, bool)> = CHART
+            .iter()
+            .copied()
+            .filter(|(path, _, _)| side_business(path))
+            .chain(business.map(business_chart).unwrap_or_default())
+            .collect();
         let mut ids: HashMap<&'static str, AccountId> = HashMap::new();
         let mut accounts: Vec<(Account, i64)> = Vec::new();
         let mut positions: HashMap<Option<AccountId>, i64> = HashMap::new();
-        for (path, kind, placeholder) in CHART {
+        for (path, kind, placeholder) in chart {
             let (parent_path, name) = match path.rsplit_once(':') {
                 Some((parent, name)) => (Some(parent), name),
-                None => (None, *path),
+                None => (None, path),
             };
             let parent = parent_path.map(|parent| ids[parent]);
             let id = AccountId::from_uuid(self.environment.new_uuid());
             ids.insert(path, id);
             let position = positions.entry(parent).or_default();
+            let foreign = path.ends_with("Euro account")
+                || business.is_some_and(|country| country.in_foreign(path));
             accounts.push((
                 Account {
                     id,
                     parent,
-                    name: name.to_owned(),
+                    name: shown_name(path, business, name).to_owned(),
                     code: None,
-                    kind: *kind,
-                    commodity: if path.ends_with("Euro account") {
-                        eur.id
-                    } else {
-                        usd
-                    },
-                    placeholder: *placeholder,
+                    kind,
+                    commodity: if foreign { eur.id } else { usd },
+                    placeholder,
                     hidden: false,
                     description: String::new(),
                     notes: String::new(),
@@ -763,11 +835,18 @@ impl App {
             *position += 1;
         }
 
-        let mut investing = if spec.securities > 0 {
+        // A German household has no investments: the securities are American, and so are the
+        // rules they are taxed by.
+        let securities = if business == Some(Country::De) {
+            0
+        } else {
+            spec.securities
+        };
+        let mut investing = if securities > 0 {
             Some(Investing::new(
                 self.environment.as_ref(),
                 spec.seed,
-                spec.securities,
+                securities,
                 first_day(spec),
                 spec.until,
                 usd,
@@ -777,7 +856,7 @@ impl App {
         } else {
             None
         };
-        let planned = plan(spec, &ids, investing.as_mut());
+        let planned = plan(spec, &ids, investing.as_mut(), business);
         // Everything is reconciled to the end of the month before last: Checking against a
         // statement each month, the other accounts marked reconciled without a record of each,
         // as a GnuCash book's are.
@@ -909,7 +988,11 @@ impl App {
             Ok::<_, StoreError>(())
         })?;
 
+        let prices_kept = investing.is_some();
         drop(investing);
+        if let Some(country) = business {
+            self.write_business(spec, country, &ids, eur.id, prices_kept)?;
+        }
         // A budget for this year and the one before, each from the twelve months before it.
         for year in [spec.until.year() - 1, spec.until.year()] {
             self.dispatch(Command::CreateBudget(BudgetInput {
@@ -948,8 +1031,8 @@ mod tests {
             until: Date::constant(2026, 11, 20),
             securities: 0,
         };
-        let first = plan(&spec, &ids, None);
-        let again = plan(&spec, &ids, None);
+        let first = plan(&spec, &ids, None, None);
+        let again = plan(&spec, &ids, None, None);
         assert_eq!(first.len(), again.len());
         assert!((1_800..=2_400).contains(&first.len()), "{}", first.len());
         for planned in &first {
