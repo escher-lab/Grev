@@ -401,7 +401,8 @@ impl App {
         index: &AccountIndex,
         base: CommodityId,
     ) -> Result<StatementReport, AppError> {
-        let book = self.open_book()?;
+        // Only the contact's own items and allocations are read below.
+        let book = self.open_book_of(party.id)?;
         let parts: Vec<&RolePart> = book
             .parts
             .iter()

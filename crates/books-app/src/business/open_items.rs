@@ -70,7 +70,8 @@ impl OpenItemKind {
 /// up.
 const MOST_CHANGED: u32 = 500;
 
-/// Everything open items are worked out from, and what is open on each item now.
+/// Everything open items are worked out from, and what is open on each item now: every
+/// contact's, or for one question about one contact, theirs alone (`App::open_book_of`).
 pub(crate) struct OpenBook {
     /// Each receivable or payable account, with the sign that makes what it holds read the way
     /// it is owed: 1 for receivable, -1 for payable.
@@ -106,6 +107,42 @@ pub(crate) struct OpenItemsCache {
 
 impl OpenBook {
     fn load(read: &Queries<'_>) -> Result<Self, AppError> {
+        let posted = read
+            .posted_documents()?
+            .into_iter()
+            .map(|row| (row.txn, row))
+            .collect();
+        Ok(Self::with(
+            Self::signs_in(read)?,
+            read.role_parts(None)?,
+            read.allocations()?,
+            posted,
+        ))
+    }
+
+    /// One contact's open items alone: their parts, the documents that hold them and their
+    /// allocations. It answers only what is asked of that contact's items.
+    fn load_party(read: &Queries<'_>, party: PartyId) -> Result<Self, AppError> {
+        let parts = read.role_parts_of_party(party)?;
+        // A transaction's parts lie together, in the register's order.
+        let mut txns: Vec<TransactionId> = parts.iter().map(|part| part.txn).collect();
+        txns.dedup();
+        let posted = read
+            .posted_documents_of(&txns)?
+            .into_iter()
+            .map(|row| (row.txn, row))
+            .collect();
+        Ok(Self::with(
+            Self::signs_in(read)?,
+            parts,
+            read.allocations_of_party(party)?,
+            posted,
+        ))
+    }
+
+    /// Each receivable or payable account, with the sign that makes what it holds read the way
+    /// it is owed.
+    fn signs_in(read: &Queries<'_>) -> Result<HashMap<AccountId, i64>, AppError> {
         let mut signs = HashMap::new();
         for id in read.accounts_with_role("receivable")? {
             signs.insert(id, 1);
@@ -113,17 +150,7 @@ impl OpenBook {
         for id in read.accounts_with_role("payable")? {
             signs.insert(id, -1);
         }
-        let posted = read
-            .posted_documents()?
-            .into_iter()
-            .map(|row| (row.txn, row))
-            .collect();
-        Ok(Self::with(
-            signs,
-            read.role_parts(None)?,
-            read.allocations()?,
-            posted,
-        ))
+        Ok(signs)
     }
 
     fn with(
@@ -446,6 +473,17 @@ impl App {
             book: Arc::clone(&book),
         });
         Ok(book)
+    }
+
+    /// The open items a question about one contact needs. Where everyone's are kept, those,
+    /// brought up to date; otherwise that contact's alone, read for the question and not kept.
+    /// A statement asked for as a large book opens, as the command line asks for one, then reads
+    /// a few of its items rather than working out every one.
+    pub(crate) fn open_book_of(&self, party: PartyId) -> Result<Arc<OpenBook>, AppError> {
+        if self.open_items.borrow().is_some() {
+            return self.open_book();
+        }
+        Ok(Arc::new(OpenBook::load_party(&self.store.read(), party)?))
     }
 
     /// The kept open items brought up to date by reading again only what changed since. `None`

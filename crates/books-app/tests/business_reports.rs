@@ -5,6 +5,7 @@
 //! with its letter kept, and undone only when asked twice. The printer is a stand-in that notes
 //! what it was given. Every name and figure is made up, and worked out by hand below.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -12,9 +13,9 @@ use books_app::api::{
     AddressInput, BusinessDetailsInput, BusinessReportBody, BusinessReportKind,
     BusinessReportQuery, BusinessReportView, BusinessSort, ByContactReport, Command, CommandResult,
     ContactInput, CreateAccount, DocumentFormat, InvoiceKind, InvoiceLineInput, InvoiceSide,
-    IssueInvoice, JournalReport, LetterPrint, OpenItemKind, PaymentKind, PaymentShare,
-    RecordPayment, RemindersQuery, RemindersView, SaveInvoice, SaveJob, SaveTaxCode, SaveTaxRate,
-    SendReminder, StatementLetterQuery, TaxCodeInput, TaxRateInput, TaxRateValueInput,
+    IssueInvoice, JournalReport, LetterPrint, OpenItemKind, OpenItemsQuery, PaymentKind,
+    PaymentShare, RecordPayment, RemindersQuery, RemindersView, SaveInvoice, SaveJob, SaveTaxCode,
+    SaveTaxRate, SendReminder, StatementLetterQuery, TaxCodeInput, TaxRateInput, TaxRateValueInput,
     UntaxedReason,
 };
 use books_app::{
@@ -298,7 +299,20 @@ struct Studio {
     third_txn: String,
 }
 
-/// A made-up studio in its first quarter of 2027:
+/// The studio below, in memory.
+fn studio() -> Studio {
+    studio_at(None)
+}
+
+fn tester() -> Identity {
+    Identity {
+        device_id: "device-a".into(),
+        actor: "tester".into(),
+    }
+}
+
+/// A made-up studio in its first quarter of 2027, kept in `dir` where one is given, so that it
+/// can be opened afresh:
 ///
 /// - Invoice A to the bakery, 10 January, due 9 February: design work 10 × 100 under SEA (6.5%
 ///   for the state and 3.85% for a made-up town: 65.00 and 38.50) for the shop fit-out job, and
@@ -311,17 +325,18 @@ struct Studio {
 ///   110.35 in all.
 /// - 500 from the bakery against invoice A, 20 February: 498.15 is left open on it.
 /// - Invoice C to the bakery, 1 March, due 31 March: 2 × 50 under VAT19, 119.00 in all.
-fn studio() -> Studio {
+fn studio_at(dir: Option<&Path>) -> Studio {
     let new = NewBook {
         name: "Studio".into(),
         currency: "USD".into(),
         starter_accounts: true,
     };
-    let identity = Identity {
-        device_id: "device-a".into(),
-        actor: "tester".into(),
-    };
-    let mut app = App::in_memory(&new, identity, Box::<TestEnvironment>::default()).unwrap();
+    let environment = Box::<TestEnvironment>::default();
+    let mut app = match dir {
+        Some(dir) => App::create_with(dir, &new, tester(), environment),
+        None => App::in_memory(&new, tester(), environment),
+    }
+    .unwrap();
     let printer = Arc::new(StandIn::default());
     app.set_printer(printer.clone());
     dispatch(
@@ -589,6 +604,53 @@ fn a_statement_carries_the_balance_forward_and_ages_what_is_left() {
         ["119.00", "0.00", "498.15", "0.00", "0.00"]
     );
     assert_eq!(account.credit, "0.00");
+}
+
+#[test]
+fn a_statement_asked_for_as_the_book_opens_says_what_it_says_once_everything_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join("book");
+    let studio = studio_at(Some(&place));
+    let everyone = OpenItemsQuery {
+        contact: None,
+        side: None,
+        on: None,
+        settled: false,
+    };
+    let asked = |contact: &str| BusinessReportQuery {
+        from: Some("2027-02-01".into()),
+        contact: Some(contact.into()),
+        ..query(BusinessReportKind::ContactStatement)
+    };
+    // The paper mill's is on the purchases side, and everything on it is paid.
+    let contacts = [BAKERY, FLORIST, PAPER];
+    studio.app.open_items_view(&everyone).unwrap();
+    let kept: Vec<BusinessReportView> = contacts
+        .iter()
+        .map(|contact| report(&studio.app, &asked(contact)))
+        .collect();
+    drop(studio);
+
+    // Opened afresh, each statement reads only its contact's items, and keeps nothing; once
+    // every contact's open items are worked out and kept, each is read from those.
+    let afresh = App::open_with(&place, tester(), Box::<TestEnvironment>::default()).unwrap();
+    let first: Vec<BusinessReportView> = contacts
+        .iter()
+        .map(|contact| report(&afresh, &asked(contact)))
+        .collect();
+    afresh.open_items_view(&everyone).unwrap();
+    let again: Vec<BusinessReportView> = contacts
+        .iter()
+        .map(|contact| report(&afresh, &asked(contact)))
+        .collect();
+    assert_eq!(first, kept);
+    assert_eq!(again, kept);
+    let BusinessReportBody::Statement(paper) = &first[2].body else {
+        panic!("expected a statement");
+    };
+    assert_eq!(first[2].side, Some(InvoiceSide::Purchases));
+    assert_eq!(paper.accounts.len(), 1);
+    assert_eq!(paper.accounts[0].after, "0.00");
 }
 
 /// A row of sales by customer: the name, how many documents, net, tax, total, costs charged on
