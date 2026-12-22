@@ -197,9 +197,12 @@ pub fn money_weighted(
     // where nothing is left at the end, losing everything at once also fits, and means
     // nothing. Rates a day of a ten-thousandth of a percent, each half as much again as the
     // last, are tried in turn until the sums come out on the other side of the value at the
-    // end. Upward, a rate whose growth over the time passes what a growth may come to says
-    // nothing, so the trying stops there; downward, where every rate down to losing everything
-    // leaves the sums above the value at the end, everything was lost.
+    // end. Upward, the trying stops at the first rate whose growth over the time passes what a
+    // growth may come to. The sums are looked at there first, since over a long time one rate
+    // may grow the money ten thousand times over and the next more than a million: if they
+    // reach the value at the end, the rate lies between the two; if not, no growth that can be
+    // counted reaches it. Downward, where every rate down to losing everything leaves the sums
+    // above the value at the end, everything was lost.
     let at_nought = short_by(Fixed::ZERO);
     if at_nought == 0 {
         return Some(Fixed::ZERO);
@@ -210,11 +213,11 @@ pub fn money_weighted(
         let mut found = None;
         let mut tried = Fixed(first);
         while tried.0 < MOST {
-            if Fixed(UNIT + tried.0).power(days).0 >= MOST {
-                break;
-            }
             if short_by(tried) >= 0 {
                 found = Some(tried);
+                break;
+            }
+            if Fixed(UNIT + tried.0).power(days).0 >= MOST {
                 break;
             }
             low = tried;
@@ -413,6 +416,24 @@ mod tests {
         // Bought, and worth nothing at the end: everything lost.
         let lost = money_weighted(day(0), 0, &[(day(1), 1_000)], day(10), 0).unwrap();
         assert_eq!(compound(lost, 9).percent(1), "-100.0");
+    }
+
+    #[test]
+    fn a_growth_of_thousands_of_times_has_a_money_weighted_return() {
+        // 1,000 grown to 14,873,382 over 2,777 days, about 0.35% a day. Of the rates tried, one
+        // grows the money 10,086 times over and the next, 0.50% a day, more than a million: the
+        // rate lies between them, and the time-weighted return agrees.
+        let mwr = money_weighted(day(0), 1_000, &[], day(2_777), 14_873_382).unwrap();
+        assert_eq!(compound(mwr, 2_777).percent(1), "1487238.2");
+        let points = [Point {
+            date: day(2_777),
+            value: 14_873_382,
+            flow: 0,
+        }];
+        assert_eq!(
+            time_weighted(1_000, &points).unwrap().percent(1),
+            "1487238.2"
+        );
     }
 
     #[test]
