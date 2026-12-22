@@ -1943,6 +1943,150 @@ fn open_entries_are_the_unreconciled_transactions_dated_in_range() {
 }
 
 #[test]
+fn open_entries_found_through_their_dates_are_those_found_through_the_splits() {
+    // A purchase from checking each month for three years, and checking seldom reconciled. A
+    // month's dates hold far fewer transactions than checking has unreconciled splits, so a
+    // month is read through the transactions in its dates; all three years, through checking's
+    // unreconciled splits. Each must find what the other does.
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let mut months = Vec::new();
+    for month in 0..36_i8 {
+        let (year, of_year) = (2024 + i16::from(month / 12), 1 + month % 12);
+        let amount = 1_000 + i64::from(month);
+        // Every third purchase is paid partly by card and partly in cash.
+        let mut shop = if month % 3 == 0 {
+            book.transaction(
+                "Shop",
+                &[
+                    (groceries, amount, amount),
+                    (checking, -400, -400),
+                    (checking, 400 - amount, 400 - amount),
+                ],
+            )
+        } else {
+            book.transaction(
+                "Shop",
+                &[(groceries, amount, amount), (checking, -amount, -amount)],
+            )
+        };
+        shop.post_date = Date::new(year, of_year, 15).unwrap();
+        for (at, split) in shop.splits.iter_mut().enumerate().skip(1) {
+            split.memo = format!("card {at}");
+        }
+        book.try_post(&shop).unwrap();
+        let state = match month % 5 {
+            0 => Some(ReconcileState::Reconciled),
+            1 => Some(ReconcileState::Cleared),
+            _ => None,
+        };
+        if let Some(state) = state {
+            let new = book.clock.change("transaction.clear", "Shop");
+            book.store
+                .write(&new, |writer| {
+                    writer.set_reconcile_state(shop.id, checking, state)
+                })
+                .unwrap();
+        }
+        // The pay, which checking has no part in.
+        let mut pay = book.transaction(
+            "Pay",
+            &[(groceries, 50_000, 50_000), (salary, -50_000, -50_000)],
+        );
+        let first = Date::new(year, of_year, 1).unwrap();
+        pay.post_date = first.last_of_month();
+        book.try_post(&pay).unwrap();
+        months.push((first, first.last_of_month()));
+    }
+
+    let read = book.store.read();
+    let all = read
+        .open_entries(
+            checking,
+            Date::constant(2024, 1, 1),
+            Date::constant(2026, 12, 31),
+        )
+        .unwrap();
+    assert_eq!(all.len(), 36 - 8, "a fifth are reconciled");
+    let april = all
+        .iter()
+        .find(|entry| entry.post_date == Date::constant(2024, 4, 15))
+        .unwrap();
+    assert_eq!(april.quantity, Amount::from_minor(-1_003));
+    assert_eq!(april.memo, "card 1 · card 2");
+    assert_eq!(
+        all.iter()
+            .filter(|entry| entry.state == ReconcileState::Cleared)
+            .count(),
+        7
+    );
+    for (first, last) in months {
+        let month = read.open_entries(checking, first, last).unwrap();
+        let expected: Vec<_> = all
+            .iter()
+            .filter(|entry| entry.post_date >= first && entry.post_date <= last)
+            .cloned()
+            .collect();
+        assert_eq!(month, expected, "{first}");
+    }
+}
+
+#[test]
+fn every_transactions_words_are_what_it_has_when_read_alone() {
+    // The inbox learns from every transaction at once, read table by table, and from one that
+    // changes later read alone: both must say the same of it.
+    let mut book = fixture();
+    let (checking, groceries, salary) = (book.checking, book.groceries, book.salary);
+    let shop = book.transfer("Shop", checking, groceries, 5_420);
+    let mut both = book.transaction(
+        "Card and cash",
+        &[
+            (groceries, 3_000, 3_000),
+            (checking, -1_000, -1_000),
+            (checking, -2_000, -2_000),
+        ],
+    );
+    both.splits[1].memo = "card".into();
+    both.splits[2].memo = "cash".into();
+    book.try_post(&both).unwrap();
+    let mut pay = book.transaction(
+        "Pay",
+        &[
+            (checking, 200_000, 200_000),
+            (groceries, 50_000, 50_000),
+            (salary, -250_000, -250_000),
+        ],
+    );
+    pay.splits[2].memo = "November".into();
+    book.try_post(&pay).unwrap();
+
+    let read = book.store.read();
+    let all = read.transaction_words().unwrap();
+    assert_eq!(all.len(), 3);
+    for words in &all {
+        assert_eq!(
+            read.transaction_words_of(words.transaction)
+                .unwrap()
+                .as_ref(),
+            Some(words)
+        );
+    }
+    let both = all
+        .iter()
+        .find(|words| words.transaction == both.id)
+        .unwrap();
+    assert_eq!(both.memo, "card cash");
+    assert_eq!(
+        both.postings,
+        vec![
+            (groceries, Amount::from_minor(3_000)),
+            (checking, Amount::from_minor(-3_000))
+        ]
+    );
+    assert!(all.iter().any(|words| words.transaction == shop.id));
+}
+
+#[test]
 fn rules_and_csv_layouts_are_part_of_the_book() {
     let mut book = fixture();
     let (checking, groceries) = (book.checking, book.groceries);

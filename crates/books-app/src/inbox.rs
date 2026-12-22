@@ -553,9 +553,19 @@ impl App {
             }
             let (first, last) = span_of(&waiting, &members);
             let others = read.lines_between(*account, shifted(first, -1), shifted(last, 1))?;
+            // A line can only repeat one with its amount, so each is compared with those
+            // alone, in the same order: not every line of a long statement with every other.
+            let mut by_amount: HashMap<Amount, Vec<&StatementLineRow>> = HashMap::new();
+            for other in &others {
+                by_amount.entry(other.amount).or_default().push(other);
+            }
             for at in members {
                 let item = &waiting[at];
-                let found = others.iter().find(|other| {
+                let same_amount = by_amount
+                    .get(&item.line.amount)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let found = same_amount.iter().copied().find(|other| {
                     other.id != item.line.id
                         && other.statement != item.line.statement
                         && other.state != LineState::Dismissed

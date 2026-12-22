@@ -1026,9 +1026,13 @@ read those totals, and are quicker for them (3 to 4 ms a month and 13 ms a year 
 Since milestone 6, what SQLite sets aside while it writes, so that one row can be taken back on its
 own, is kept in memory rather than in a temporary file, and large writes take less. Measured again
 in the same way: importing the statement takes 0.31 to 0.44 s, entering the ready lines 1.4 to
-1.5 s with the first answer, reconciling them 0.50 to 0.53 s, and, at the milestone's end, the
-inbox's first answer 0.35 s. `books sample` takes about 6 s, where just before the change it took
-17 s, and once 54 s.
+1.5 s with the first answer, and reconciling them 0.50 to 0.53 s. `books sample` takes about 6 s,
+where just before the change it took 17 s, and once 54 s.
+
+With the 10,000 lines waiting, the inbox's first answer takes 0.21 to 0.22 s, and entering the
+ready lines with it 1.15 to 1.27 s, where just before they took 0.47 to 0.48 s and 1.39 to 1.42 s:
+the transactions it learns from are read without copying each id as text, and a line's repeats
+are looked for only among the lines with its amount, not among all 10,000.
 
 ### A business from GnuCash
 
@@ -1083,7 +1087,7 @@ waiting:
 | The invoice journal                                           | 17 to 19 ms                   |
 | The statement of the busiest customer (25 lines)              | under 1 ms                    |
 | Who is due a reminder                                         | 5 to 7 ms                     |
-| The inbox's first answer after a change, 10,000 lines waiting | 0.26 s, then 2 ms             |
+| The inbox's first answer after a change, 10,000 lines waiting | 53 to 55 ms, then 2 ms        |
 | Upgrading the book to schema 20 (564 MB)                      | 0.5 s                         |
 
 The book keeps each transaction's part in a receivable or payable account beside it, up to date
@@ -1092,8 +1096,11 @@ reads every contact's parts rather than working them out from 303,448 splits; th
 pays for that. Everything after it is read from what the engine keeps, and a change catches up
 only the transactions it touched. From the command line, where each run starts afresh, the three
 reports over a year take 31 to 53 ms, the receivables ageing 88 to 90 ms and a statement 4 to
-6 ms, as it reads only its own contact's items; the inbox's first answer takes 0.75 to 0.78 s,
-against 0.35 s on the everyday book above.
+6 ms, as it reads only its own contact's items; the inbox's first answer takes 0.35 to 0.37 s,
+against 0.21 to 0.22 s on the everyday book above. Just before, it took 0.73 to 0.85 s, as besides
+learning from all 121,859 transactions it read every one of the account's 96,647 unreconciled
+splits to find those in the statement's dates; when fewer transactions lie in those dates, they
+are found through them instead.
 
 Each list comes 200 at a time, with how many there are and the figures over all of them: the
 first page of sales is 85 KB, where the whole list was 8.7 MB and took 168 to 184 ms. The engine

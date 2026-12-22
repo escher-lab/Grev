@@ -644,23 +644,41 @@ impl Queries<'_> {
         from: Date,
         to: Date,
     ) -> Result<Vec<OpenEntry>, StoreError> {
-        // Only the account's unreconciled splits are read, through the index that holds
-        // just those, however many reconciled ones it has.
-        let mut statement = self.conn.prepare_cached(
+        let (account, from, to) = (account.to_string(), from.to_string(), to.to_string());
+        // Read one of two ways. Usually through the account's unreconciled splits, by the index
+        // that holds just those, however many reconciled ones it has. But an account seldom or
+        // never reconciled may have a hundred thousand, and then through the transactions in
+        // the dates, each with all its splits, when there are under half as many. Both are
+        // counted from their indexes alone, the splits only as far as that needs.
+        let in_dates: i64 = self
+            .conn
+            .prepare_cached("SELECT count(*) FROM txn WHERE post_date >= ?1 AND post_date <= ?2")?
+            .query_row(params![from, to], |row| row.get(0))?;
+        let unreconciled: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT count(*) FROM (SELECT 1 FROM split INDEXED BY split_unreconciled
+                  WHERE account_id = ?1 AND reconcile <> 'y' LIMIT ?2)",
+            )?
+            .query_row(params![account, 2 * in_dates + 1], |row| row.get(0))?;
+        let route = if 2 * in_dates < unreconciled {
+            "FROM txn t INDEXED BY txn_order
+             CROSS JOIN split s INDEXED BY split_txn ON s.txn_id = t.id"
+        } else {
+            "FROM split s INDEXED BY split_unreconciled
+             JOIN txn t ON t.id = s.txn_id"
+        };
+        let mut statement = self.conn.prepare_cached(&format!(
             "SELECT s.txn_id, t.post_date, t.description, t.number, SUM(s.quantity),
                     COALESCE(GROUP_CONCAT(NULLIF(s.memo, ''), ' · '), ''),
                     MIN(CASE s.reconcile WHEN 'n' THEN 0 WHEN 'c' THEN 1 ELSE 2 END)
-               FROM split s INDEXED BY split_unreconciled
-               JOIN txn t ON t.id = s.txn_id
+               {route}
               WHERE s.account_id = ?1 AND s.reconcile <> 'y'
                 AND t.post_date >= ?2 AND t.post_date <= ?3
-              GROUP BY s.txn_id",
-        )?;
-        let mut rows = statement.query(params![
-            account.to_string(),
-            from.to_string(),
-            to.to_string()
-        ])?;
+              GROUP BY s.txn_id
+              ORDER BY s.txn_id"
+        ))?;
+        let mut rows = statement.query(params![account, from, to])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
@@ -684,54 +702,51 @@ impl Queries<'_> {
 
     /// Every transaction's words and accounts, in no particular order.
     pub fn transaction_words(&self) -> Result<Vec<TransactionWords>, StoreError> {
-        let mut headers: HashMap<String, (String, String)> = HashMap::new();
+        // Each table is read in its own order, which is quickest: the transactions, then each
+        // split into its own. Ids are parsed from the text where SQLite holds it and kept as
+        // ids, not copied and kept as text, which halves the time 300,000 splits take.
+        let mut found: Vec<TransactionWords> = Vec::new();
+        let mut place: HashMap<TransactionId, usize> = HashMap::new();
         let mut statement = self
             .conn
             .prepare("SELECT id, post_date, description FROM txn")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            headers.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+            let transaction: TransactionId = parse(text(row, 0)?, "transaction id")?;
+            place.insert(transaction, found.len());
+            found.push(TransactionWords {
+                transaction,
+                post_date: parse(text(row, 1)?, "posting date")?,
+                description: row.get(2)?,
+                memo: String::new(),
+                postings: Vec::new(),
+            });
         }
-        type Postings = (Vec<(String, i64)>, String);
-        let mut splits: HashMap<String, Postings> = HashMap::with_capacity(headers.len());
-        // Read in the table's own order, which is quickest; each transaction's splits are
-        // gathered together here.
         let mut statement = self
             .conn
             .prepare("SELECT txn_id, account_id, memo, quantity FROM split")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            let txn: String = row.get(0)?;
-            let account: String = row.get(1)?;
-            let memo: String = row.get(2)?;
+            let txn: TransactionId = parse(text(row, 0)?, "transaction id")?;
+            let Some(&at) = place.get(&txn) else {
+                continue;
+            };
+            let account: AccountId = parse(text(row, 1)?, "account id")?;
+            let memo = text(row, 2)?;
             let quantity: i64 = row.get(3)?;
-            let (postings, memos) = splits.entry(txn).or_default();
-            match postings.iter_mut().find(|(seen, _)| *seen == account) {
-                Some((_, total)) => *total = total.saturating_add(quantity),
-                None => postings.push((account, quantity)),
+            let words = &mut found[at];
+            match words.postings.iter_mut().find(|(seen, _)| *seen == account) {
+                Some((_, total)) => {
+                    *total = Amount::from_minor(total.minor().saturating_add(quantity));
+                }
+                None => words.postings.push((account, Amount::from_minor(quantity))),
             }
             if !memo.is_empty() {
-                if !memos.is_empty() {
-                    memos.push(' ');
+                if !words.memo.is_empty() {
+                    words.memo.push(' ');
                 }
-                memos.push_str(&memo);
+                words.memo.push_str(memo);
             }
-        }
-        let mut found = Vec::with_capacity(headers.len());
-        for (id, (date, description)) in headers {
-            let (postings, memo) = splits.remove(&id).unwrap_or_default();
-            found.push(TransactionWords {
-                transaction: parse(&id, "transaction id")?,
-                post_date: parse(&date, "posting date")?,
-                description,
-                memo,
-                postings: postings
-                    .iter()
-                    .map(|(account, quantity)| {
-                        Ok((parse(account, "account id")?, Amount::from_minor(*quantity)))
-                    })
-                    .collect::<Result<_, StoreError>>()?,
-            });
         }
         Ok(found)
     }
@@ -810,6 +825,14 @@ impl Queries<'_> {
         )?;
         Ok(Amount::from_minor(total))
     }
+}
+
+/// A column of text, read where SQLite holds it rather than copied.
+fn text<'r>(row: &'r Row<'_>, index: usize) -> Result<&'r str, StoreError> {
+    Ok(row
+        .get_ref(index)?
+        .as_str()
+        .map_err(rusqlite::Error::from)?)
 }
 
 fn unknown_state(text: &str) -> StoreError {
