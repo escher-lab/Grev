@@ -5,7 +5,7 @@
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 import { readBusinessSearch, sumOf } from "./business";
@@ -170,6 +170,13 @@ describe("business reports", () => {
   });
 
   it("open what a tax code taxed, and set out each job's margin", async () => {
+    // Asked for no dates, job profit is said to run up to today, so today is held at one day.
+    // Only Date is faked: the waiting and user-event keep their real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 21, 12));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { user } = await openBusinessReport("Tax by code");
     const table = within(
       await screen.findByRole("table", { name: "Sales and purchases by tax code" }),
