@@ -3755,6 +3755,11 @@ kind?: InvoiceKind,
  */
 state?: InvoiceState, 
 /**
+ * Only what is past due with something still to pay: never a credit, which is not owed,
+ * nor a quote, which expires rather than falls due.
+ */
+overdue: boolean, 
+/**
  * Only those with one contact: an id, one of its numbers, or its name.
  */
 contact?: string, 

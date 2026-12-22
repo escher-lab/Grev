@@ -291,6 +291,7 @@ impl App {
                     side,
                     kind: None,
                     state: None,
+                    overdue: false,
                     contact: None,
                     job: Some(job.id.to_string()),
                     search: String::new(),

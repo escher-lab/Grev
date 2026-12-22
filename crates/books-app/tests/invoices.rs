@@ -723,6 +723,7 @@ fn a_voucher_owes_the_employee_all_but_what_went_on_the_company_card() {
             side: InvoiceSide::Purchases,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: String::new(),
@@ -886,6 +887,7 @@ fn what_stops_an_issue_is_said_before_any_number_is_given() {
             side: InvoiceSide::Sales,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: String::new(),
@@ -947,6 +949,7 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             side: InvoiceSide::Sales,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: String::new(),
@@ -974,6 +977,7 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             side: InvoiceSide::Sales,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: "2026-0001".into(),
@@ -1020,6 +1024,7 @@ fn tiles_are_of_the_whole_tab_however_its_list_is_narrowed() {
         side,
         kind,
         state,
+        overdue: false,
         contact: None,
         job: None,
         search: search.into(),
@@ -1099,6 +1104,125 @@ fn tiles_are_of_the_whole_tab_however_its_list_is_narrowed() {
 }
 
 #[test]
+fn overdue_lists_only_what_is_owed_past_its_day_as_the_tile_counts_it() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const PAPER: &str = "Northmill Paper (made up)";
+    let mut app = studio();
+    let work = |price| vec![line("Design work", "1", price, "Income:Other income", "")];
+    let costs = |price| vec![line("Paper", "1", price, "Expenses:Other expenses", "")];
+    let due = |mut request: SaveInvoice, on: &str| {
+        request.due_date = Some(on.into());
+        request
+    };
+    // Today is 2027-01-15. Two invoices are past due and one is not yet; a draft, a credit note
+    // and a quote are past their day too, though none of them is owed.
+    let mut late = Vec::new();
+    for (date, on) in [("2026-11-01", "2026-12-01"), ("2026-12-20", "2027-01-05")] {
+        let id = save(
+            &mut app,
+            due(draft(InvoiceKind::Invoice, BAKERY, date, work("100")), on),
+        );
+        late.push(issue(&mut app, &id).0);
+    }
+    let current = due(
+        draft(InvoiceKind::Invoice, BAKERY, "2027-01-10", work("40")),
+        "2027-02-09",
+    );
+    let current = save(&mut app, current);
+    issue(&mut app, &current);
+    let unsent = due(
+        draft(InvoiceKind::Invoice, BAKERY, "2026-11-01", work("70")),
+        "2026-12-01",
+    );
+    save(&mut app, unsent);
+    let credit = save(
+        &mut app,
+        draft(InvoiceKind::CreditNote, BAKERY, "2026-11-15", work("30")),
+    );
+    issue(&mut app, &credit);
+    let quote = due(
+        draft(InvoiceKind::Quote, BAKERY, "2026-12-01", work("500")),
+        "2026-12-31",
+    );
+    let quote = save(&mut app, quote);
+    dispatch(&mut app, Command::IssueQuote(InvoiceRef { id: quote })).unwrap();
+    // Purchases: a bill past due, and one not yet.
+    let bill = due(
+        draft(InvoiceKind::Bill, PAPER, "2026-12-01", costs("200")),
+        "2026-12-31",
+    );
+    let bill = save(&mut app, bill);
+    let late_bill = enter(&mut app, &bill).0;
+    let next = due(
+        draft(InvoiceKind::Bill, PAPER, "2027-01-12", costs("80")),
+        "2027-02-11",
+    );
+    let next = save(&mut app, next);
+    enter(&mut app, &next);
+
+    let query = |side, kind, state| InvoicesQuery {
+        side,
+        kind,
+        state,
+        overdue: true,
+        contact: None,
+        job: None,
+        search: String::new(),
+        offset: 0,
+        limit: None,
+    };
+    let ask = |query: &InvoicesQuery| app.invoices_view(query).unwrap();
+    let numbers = |view: &InvoicesView| -> Vec<String> {
+        view.invoices.iter().map(|one| one.number.clone()).collect()
+    };
+    let sales = ask(&query(InvoiceSide::Sales, None, None));
+    // Newest first, as every list is, and just what the tile counts.
+    assert_eq!(numbers(&sales), [late[1].clone(), late[0].clone()]);
+    assert!(
+        sales
+            .invoices
+            .iter()
+            .all(|one| one.overdue && one.open == "100.00")
+    );
+    assert_eq!(
+        (sales.tiles.overdue.as_str(), sales.tiles.overdue_count),
+        ("200.00", 2)
+    );
+    // The figures the list leads with are of every document, however it is narrowed.
+    let every = ask(&InvoicesQuery {
+        overdue: false,
+        ..query(InvoiceSide::Sales, None, None)
+    });
+    assert_eq!((every.match_count, &every.tiles), (6, &sales.tiles));
+    for (kind, state, listed) in [
+        (Some(InvoiceKind::Invoice), None, 2),
+        (None, Some(InvoiceState::Issued), 2),
+        // A draft is not yet owed, a credit is never due, and a quote past its day expired.
+        (None, Some(InvoiceState::Draft), 0),
+        (Some(InvoiceKind::CreditNote), None, 0),
+        (Some(InvoiceKind::Quote), None, 0),
+    ] {
+        let view = ask(&query(InvoiceSide::Sales, kind, state));
+        assert_eq!(view.match_count, listed, "{kind:?} {state:?}");
+    }
+    let quotes = ask(&InvoicesQuery {
+        overdue: false,
+        ..query(InvoiceSide::Sales, Some(InvoiceKind::Quote), None)
+    });
+    assert_eq!(quotes.tiles.expired_count, 1);
+
+    let purchases = ask(&query(InvoiceSide::Purchases, None, None));
+    assert_eq!(numbers(&purchases), [late_bill]);
+    assert_eq!(
+        (
+            purchases.tiles.overdue.as_str(),
+            purchases.tiles.overdue_count
+        ),
+        ("200.00", 1)
+    );
+}
+
+#[test]
 fn a_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
     const BAKERY: &str = "Harbor Lane Bakery (made up)";
     let mut app = studio();
@@ -1125,6 +1249,7 @@ fn a_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
             side: InvoiceSide::Sales,
             kind: None,
             state,
+            overdue: false,
             contact: None,
             job: None,
             search: search.into(),
@@ -1144,6 +1269,7 @@ fn a_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
             side: InvoiceSide::Purchases,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: String::new(),

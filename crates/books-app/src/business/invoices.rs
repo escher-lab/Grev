@@ -1232,8 +1232,8 @@ impl App {
 
     /// One window of the documents of one side, with the figures the list leads with. The list
     /// is worked out once and kept until the book or the day changes, or another is asked for:
-    /// each window after the first, and each kind, state or words it is narrowed by, only looks
-    /// through what is kept.
+    /// each window after the first, and each kind, state, lateness or words it is narrowed by,
+    /// only looks through what is kept.
     pub fn invoices_view(&self, query: &InvoicesQuery) -> Result<InvoicesView, AppError> {
         let given = |reference: &Option<String>| {
             reference
@@ -1286,6 +1286,8 @@ impl App {
             .filter(|(at, entry)| {
                 query.kind.is_none_or(|wanted| wanted == entry.kind)
                     && query.state.is_none_or(|wanted| wanted == entry.state)
+                    // A quote past its day has expired, which owes nothing.
+                    && (!query.overdue || (entry.overdue && entry.kind.posts()))
                     && haystacks.is_none_or(|haystacks| {
                         words
                             .iter()

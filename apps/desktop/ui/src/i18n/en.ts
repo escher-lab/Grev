@@ -3564,10 +3564,12 @@ export const english = {
   "invoices.state.draft": "Drafts",
   "invoices.state.issued": "Issued",
   "invoices.state.entered": "Entered",
+  "invoices.state.overdue": "Overdue",
   "invoices.state.cancelled": "Cancelled",
   "invoices.state.accepted": "Accepted",
   "invoices.state.declined": "Declined",
   "invoices.none": "No document matches.",
+  "invoices.none.overdue": "Nothing is overdue.",
   "invoices.empty.sales": "No invoices yet",
   "invoices.empty.sales.body":
     "Write an invoice or a quote to a customer. Each stays a draft until you issue it, and only then is it numbered. An invoice is posted when it is issued; a quote never is.",

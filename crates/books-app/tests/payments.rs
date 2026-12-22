@@ -3409,6 +3409,7 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             side,
             kind: None,
             state: None,
+            overdue: false,
             contact: None,
             job: None,
             search: String::new(),

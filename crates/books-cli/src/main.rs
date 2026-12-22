@@ -1337,6 +1337,9 @@ enum Commands {
         /// Only draft, issued (or entered), cancelled, accepted or declined documents.
         #[arg(long)]
         state: Option<String>,
+        /// Only what is past due with something still to pay.
+        #[arg(long)]
+        overdue: bool,
         /// Only those with one contact: a name, a number or an id.
         #[arg(long)]
         contact: Option<String>,
@@ -3532,6 +3535,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             purchases,
             kind,
             state,
+            overdue,
             contact,
             job,
             search,
@@ -3542,6 +3546,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 purchases: *purchases,
                 kind: kind.as_deref(),
                 state: state.as_deref(),
+                overdue: *overdue,
                 contact: contact.as_deref(),
                 job: job.as_deref(),
                 search: search.as_deref(),

@@ -138,9 +138,10 @@ describe("the Overview", () => {
     expect(tile("You owe")).toHaveTextContent("200.00 due within seven days");
 
     const attention = within(screen.getByRole("region", { name: "Needs attention" }));
+    // The late invoice leads to the list of just what is overdue.
     expect(attention.getByRole("link", { name: "1 invoice is overdue" })).toHaveAttribute(
       "href",
-      "/#/business",
+      "/#/business?state=overdue",
     );
     expect(
       attention.getByRole("link", { name: "1 bill is due within seven days, or overdue" }),

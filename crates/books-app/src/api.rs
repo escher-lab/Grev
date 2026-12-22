@@ -7874,8 +7874,8 @@ pub struct IssuedInvoice {
     pub transaction: String,
 }
 
-/// Which documents to list, and which of them to send. A kind, a state or words narrow the list
-/// alone, and not the figures it leads with; a contact or a job narrows both.
+/// Which documents to list, and which of them to send. A kind, a state, being overdue or words
+/// narrow the list alone, and not the figures it leads with; a contact or a job narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoicesQuery {
@@ -7888,6 +7888,10 @@ pub struct InvoicesQuery {
     #[serde(default)]
     #[ts(optional)]
     pub state: Option<InvoiceState>,
+    /// Only what is past due with something still to pay: never a credit, which is not owed,
+    /// nor a quote, which expires rather than falls due.
+    #[serde(default)]
+    pub overdue: bool,
     /// Only those with one contact: an id, one of its numbers, or its name.
     #[serde(default)]
     #[ts(optional)]

@@ -265,7 +265,7 @@ function Attention(props: { t: Translate; view: OverviewView }) {
     items.push(
       <li key="overdue-invoices">
         <Icon name="warning" />
-        <Link to="/business">
+        <Link to="/business" search={{ state: "overdue" }}>
           {t("overview.attention.overdueInvoices", { count: attention.overdueInvoices })}
         </Link>
       </li>,

@@ -640,6 +640,7 @@ fn the_business_views_say_what_the_engine_says() {
                 side,
                 kind: None,
                 state: None,
+                overdue: false,
                 contact: None,
                 job: None,
                 search: String::new(),

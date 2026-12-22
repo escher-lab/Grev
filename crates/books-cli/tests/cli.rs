@@ -523,6 +523,17 @@ fn a_narrowed_list_of_documents_keeps_the_figures_over_it() {
     let none = sandbox.ok(&["invoices", &book, "--state", "cancelled"]);
     assert_eq!(none.lines().next(), whole.lines().next());
     assert!(none.ends_with("\nNo document matches.\n"), "{none}");
+
+    // Only what is overdue: an invoice in dollars and one in euros.
+    let overdue = sandbox.ok(&["invoices", &book, "--overdue"]);
+    assert_eq!(overdue.lines().next(), whole.lines().next());
+    assert_eq!(overdue.lines().count(), 5, "{overdue}");
+    for number in ["000001", "INV-00012"] {
+        assert!(
+            line_for(&overdue, number).ends_with("Issued, overdue"),
+            "{overdue}"
+        );
+    }
 }
 
 #[test]

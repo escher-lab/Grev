@@ -2220,6 +2220,8 @@ export function fakeInvoices(
             .filter((one) => sideOf(one.kind) === query.side)
             .filter((one) => !query.kind || one.kind === query.kind)
             .filter((one) => !query.state || one.state === query.state)
+            // A quote past its day has expired, which owes nothing.
+            .filter((one) => !query.overdue || (posts(one.kind) && overdue(one)))
             .filter((one) => {
               const haystack =
                 `${one.number} ${one.theirNumber} ${contactOf(one.contact).name}`.toLowerCase();

@@ -56,6 +56,52 @@ describe("sales", () => {
     expect(draft.getAllByText("59.97")).toHaveLength(1);
   });
 
+  it("show only what is overdue, under the same figures", async () => {
+    const { user, queried } = await openSales();
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    await user.selectOptions(screen.getByLabelText("Showing"), "Overdue");
+    await waitFor(() => expect(table.queryByRole("row", { name: /INV-2027-0001/ })).toBeNull());
+    const late = within(table.getByRole("row", { name: /INV-2026-0007/ }));
+    expect(late.getByText("Overdue")).toBeVisible();
+    // A draft is not yet owed.
+    expect(table.queryByRole("row", { name: /not yet numbered/ })).toBeNull();
+    const asked = queried.flatMap((one) => (one.type === "invoices" ? [one] : []));
+    expect(asked.at(-1)).toMatchObject({ side: "sales", overdue: true, offset: 0 });
+    expect(asked.at(-1)?.state).toBeUndefined();
+    // The figures are of every document, however the list is narrowed.
+    expect(within(tile("Owed to you")).getByText("$950.00")).toBeVisible();
+    expect(within(tile("Overdue")).getByText("On 1 invoice")).toBeVisible();
+
+    // A quote is never owed, so never overdue: quotes are listed in every state.
+    await user.click(screen.getByRole("button", { name: "Quotes" }));
+    await waitFor(() => expect(screen.getByLabelText("Showing")).toHaveValue(""));
+    const showing = within(screen.getByLabelText("Showing"));
+    expect(showing.queryByRole("option", { name: "Overdue" })).toBeNull();
+    // Going back to every kind does not bring it back unasked.
+    await user.click(screen.getByRole("button", { name: "All" }));
+    const every = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    expect(await every.findByRole("row", { name: /INV-2027-0001/ })).toBeVisible();
+    expect(screen.getByLabelText("Showing")).toHaveValue("");
+  });
+
+  it("open on just what is overdue from the Overview", async () => {
+    const fake = fakeEngine();
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: "1 invoice is overdue" }));
+    expect(await screen.findByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    const table = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    expect(screen.getByLabelText("Showing")).toHaveValue("overdue");
+    expect(table.getByRole("row", { name: /INV-2026-0007/ })).toBeVisible();
+    expect(table.queryByRole("row", { name: /INV-2027-0001/ })).toBeNull();
+  });
+
   it("say how many more are overdue in other currencies, as the Overview counts them", async () => {
     const { user } = await openSales({ lateInEuros: true });
     // The amount is in the book's currency, so it leaves out the invoice in euros and says so.
@@ -463,6 +509,22 @@ describe("purchases", () => {
     expect(bill.getByText("Northmill Paper (made up)")).toBeVisible();
     expect(screen.getByRole("button", { name: "New bill" })).toBeVisible();
     expect(screen.getByRole("button", { name: "New expense voucher" })).toBeVisible();
+  });
+
+  it("say when nothing is overdue, and never offer it for a supplier's credit", async () => {
+    const { user } = await openSales();
+    await user.click(screen.getByRole("link", { name: "Purchases" }));
+    await screen.findByRole("table", { name: "Bills, supplier credits and expense vouchers" });
+    // The bill falls due within the week, so it is not yet overdue.
+    await user.selectOptions(screen.getByLabelText("Showing"), "Overdue");
+    expect(await screen.findByText("Nothing is overdue.")).toBeVisible();
+    expect(within(tile("You owe")).getByText("$200.00")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Supplier credits" }));
+    await waitFor(() => expect(screen.getByLabelText("Showing")).toHaveValue(""));
+    const showing = within(screen.getByLabelText("Showing"));
+    expect(showing.queryByRole("option", { name: "Overdue" })).toBeNull();
+    expect(showing.getByRole("option", { name: "Entered" })).toBeInTheDocument();
   });
 
   it("take a bill back to a draft that keeps its number, and so cannot be deleted", async () => {

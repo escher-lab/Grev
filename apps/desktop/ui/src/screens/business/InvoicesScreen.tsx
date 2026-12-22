@@ -1,7 +1,8 @@
 // What the business issues, and what it enters. Sales lists invoices, credit notes and quotes,
 // and Purchases bills, suppliers' credits and expense vouchers. Figures first, as tiles: what is
 // owed and overdue, and what came this month. One control strip finds documents by their
-// words, kind and state; the table lists them, and each opens on its own page.
+// words, kind and state, or finds just what is overdue; the table lists them, and each opens on
+// its own page.
 
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
@@ -30,10 +31,13 @@ import { NewInvoiceDrawer } from "./NewInvoiceDrawer";
 import { isNought } from "./openItems";
 import { SetUpCard } from "./parts";
 
+/** Where the documents listed stand: one state, or overdue, which is not a state of its own. */
+export type Showing = InvoiceState | "overdue";
+
 export interface InvoicesSearch {
   q?: string;
   kind?: InvoiceKind;
-  state?: InvoiceState;
+  state?: Showing;
 }
 
 const KINDS: InvoiceKind[] = [
@@ -44,7 +48,25 @@ const KINDS: InvoiceKind[] = [
   "supplier_credit",
   "voucher",
 ];
-const STATES: InvoiceState[] = ["draft", "issued", "cancelled", "accepted", "declined"];
+const STATES: Showing[] = ["draft", "issued", "overdue", "cancelled", "accepted", "declined"];
+
+/**
+ * What a list of one kind, or of every kind on a side, can be narrowed to, in the order offered.
+ * Only what is owed falls due, never a credit or a quote; only a sale is cancelled, and only a
+ * quote is answered.
+ */
+function showings(side: InvoiceSide, kind: InvoiceKind | undefined): Showing[] {
+  const sales = side === "sales";
+  const owed = kind === undefined || kind === "invoice" || kind === "bill" || kind === "voucher";
+  const answered = sales && (kind === undefined || kind === "quote");
+  return [
+    "draft",
+    "issued",
+    ...(owed ? (["overdue"] as const) : []),
+    ...(sales ? (["cancelled"] as const) : []),
+    ...(answered ? (["accepted", "declined"] as const) : []),
+  ];
+}
 
 export function readInvoicesSearch(search: Record<string, unknown>): InvoicesSearch {
   const read: InvoicesSearch = {};
@@ -55,7 +77,7 @@ export function readInvoicesSearch(search: Record<string, unknown>): InvoicesSea
     read.kind = search.kind as InvoiceKind;
   }
   if (typeof search.state === "string" && (STATES as string[]).includes(search.state)) {
-    read.state = search.state as InvoiceState;
+    read.state = search.state as Showing;
   }
   return read;
 }
@@ -115,15 +137,25 @@ function InvoiceList(props: {
   const t = useT();
   const business = useBusiness();
   const { side, search } = props;
+  // A state the kind listed is never in, as an address can still ask for, shows every state.
+  const offered = showings(side, search.kind);
+  const showing = search.state && offered.includes(search.state) ? search.state : undefined;
   const query: InvoicesQuery = {
     side,
     kind: search.kind,
-    state: search.state,
+    state: showing === "overdue" ? undefined : showing,
+    overdue: showing === "overdue",
     search: search.q ?? "",
     offset: 0,
     limit: PAGE_SIZE,
   };
-  const key = keys.invoices(side, search.kind ?? "", search.state ?? "", query.search);
+  const key = keys.invoices(side, search.kind ?? "", showing ?? "", query.search);
+  // Another kind keeps the state shown where that kind can be in it.
+  const chooseKind = (kind: InvoiceKind | undefined) =>
+    props.onSearch({
+      kind,
+      state: showing && showings(side, kind).includes(showing) ? showing : undefined,
+    });
   const list = useQuery({
     queryKey: key,
     // The figures, how many documents there are, and the first page of them, with what was
@@ -211,7 +243,7 @@ function InvoiceList(props: {
                 <button
                   type="button"
                   aria-pressed={search.kind === undefined}
-                  onClick={() => props.onSearch({ kind: undefined })}
+                  onClick={() => chooseKind(undefined)}
                 >
                   {t("invoices.kind.all")}
                 </button>
@@ -220,7 +252,7 @@ function InvoiceList(props: {
                     key={kind}
                     type="button"
                     aria-pressed={search.kind === kind}
-                    onClick={() => props.onSearch({ kind })}
+                    onClick={() => chooseKind(kind)}
                   >
                     {t(PLURAL_KINDS[kind])}
                   </button>
@@ -230,35 +262,34 @@ function InvoiceList(props: {
                 <label htmlFor="invoices-state">{t("invoices.state")}</label>
                 <select
                   id="invoices-state"
-                  value={search.state ?? ""}
+                  value={showing ?? ""}
                   onChange={(event) =>
                     props.onSearch({
                       state:
-                        event.target.value === ""
-                          ? undefined
-                          : (event.target.value as InvoiceState),
+                        event.target.value === "" ? undefined : (event.target.value as Showing),
                     })
                   }
                 >
                   <option value="">{t("invoices.state.all")}</option>
-                  <option value="draft">{t("invoices.state.draft")}</option>
-                  <option value="issued">
-                    {t(sales ? "invoices.state.issued" : "invoices.state.entered")}
-                  </option>
-                  {sales && <option value="cancelled">{t("invoices.state.cancelled")}</option>}
-                  {/* Only a quote is answered. */}
-                  {sales && search.kind !== "invoice" && search.kind !== "credit_note" && (
-                    <>
-                      <option value="accepted">{t("invoices.state.accepted")}</option>
-                      <option value="declined">{t("invoices.state.declined")}</option>
-                    </>
-                  )}
+                  {offered.map((one) => (
+                    <option key={one} value={one}>
+                      {t(
+                        one === "issued" && !sales
+                          ? "invoices.state.entered"
+                          : (`invoices.state.${one}` as MessageId),
+                      )}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
             {view.matchCount === 0 ? (
-              search.q || search.kind || search.state ? (
-                <p>{t("invoices.none")}</p>
+              search.q || search.kind || showing ? (
+                <p>
+                  {t(
+                    showing === "overdue" && !search.q ? "invoices.none.overdue" : "invoices.none",
+                  )}
+                </p>
               ) : (
                 <div className="card pattern-blocks">
                   <div className="empty">
