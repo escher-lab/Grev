@@ -16,7 +16,7 @@ use books_domain::{
 };
 use books_store::{AllocationRow, PostedRow, Queries, RolePart};
 
-use super::invoices::{Tally, kind_of, money, state_of, summary_of};
+use super::invoices::{Tally, kind_of, money, state_of, summary_of, window};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
@@ -289,20 +289,6 @@ impl OpenBook {
         part.money.is_some() && !self.posted.contains_key(&part.txn)
     }
 
-    /// The allocations of each item, by item.
-    pub(crate) fn allocations_by_item(&self) -> HashMap<ItemKey, Vec<&AllocationRow>> {
-        let mut by: HashMap<ItemKey, Vec<&AllocationRow>> = HashMap::new();
-        for allocation in &self.allocations {
-            by.entry((allocation.debit, allocation.account))
-                .or_default()
-                .push(allocation);
-            by.entry((allocation.credit, allocation.account))
-                .or_default()
-                .push(allocation);
-        }
-        by
-    }
-
     /// What has been set against an item, through `allocations`: the other item of each, by
     /// its allocation, in `scale`.
     pub(crate) fn settled_views<'a>(
@@ -429,13 +415,15 @@ pub(crate) fn item_view(
     })
 }
 
-/// A payment, before it is written as text: what the Payments tab's figures are added from.
-struct PaymentFigures {
-    view: PaymentSummary,
+/// A payment, before it is written as text: what the Payments tab's figures are added from, and
+/// its part, which its row is written from.
+struct PaymentFigures<'a> {
+    part: &'a RolePart,
     kind: PaymentKind,
-    date: Date,
     commodity: CommodityId,
+    /// What it put through its account, as a positive figure.
     amount: i64,
+    /// What of that is not yet set against anything, as a positive figure.
     unallocated: i64,
 }
 
@@ -847,11 +835,11 @@ impl App {
             });
         }
 
-        let payments = self
-            .payment_figures(&book, &viewing, Some(party.id))?
-            .into_iter()
-            .map(|figures| figures.view)
-            .collect();
+        let payments = payment_views(
+            &book,
+            &viewing,
+            &payment_figures(&book, viewing.index, Some(party.id))?,
+        )?;
         let text = |sum: i128| money(i64::try_from(sum).unwrap_or(i64::MAX), scale);
         Ok(ContactPageView {
             contact: summary_of(&party),
@@ -977,8 +965,10 @@ impl App {
         }))
     }
 
-    /// Payments received and made, newest first, each with what it settled and what is left,
-    /// and the figures the tab leads with, in the book's currency.
+    /// One window of the payments received and made, newest first, each with what it settled
+    /// and what is left, and the figures the tab leads with, in the book's currency. Every
+    /// payment is counted and looked through from the open items; only those in the window are
+    /// written out.
     pub fn payments_view(&self, query: &PaymentsQuery) -> Result<PaymentsView, AppError> {
         let read = self.store.read();
         let index = AccountIndex::load(read)?;
@@ -1001,10 +991,11 @@ impl App {
         let month = (today.year(), today.month());
         let (mut received, mut paid) = (Tally::default(), Tally::default());
         let mut unallocated = Tally::default();
-        let mut payments = Vec::new();
-        for payment in self.payment_figures(&book, &viewing, contact)? {
+        let mut listed = Vec::new();
+        for payment in payment_figures(&book, &index, contact)? {
             let in_base = payment.commodity == base.id;
-            if (payment.date.year(), payment.date.month()) == month {
+            let part = payment.part;
+            if (part.date.year(), part.date.month()) == month {
                 match payment.kind {
                     PaymentKind::Received => received.add(payment.amount, in_base),
                     PaymentKind::Paid => paid.add(payment.amount, in_base),
@@ -1018,17 +1009,21 @@ impl App {
             if query.side.is_some_and(|side| side != payment.kind.side()) {
                 continue;
             }
-            let view = payment.view;
             if !words.is_empty() {
-                let haystack =
-                    format!("{} {} {}", view.contact_name, view.number, view.description)
-                        .to_lowercase();
+                let haystack = format!(
+                    "{} {} {}",
+                    viewing.name_of(part.party),
+                    part.number.as_deref().unwrap_or_default(),
+                    part.description
+                )
+                .to_lowercase();
                 if !words.iter().all(|word| haystack.contains(word.as_str())) {
                     continue;
                 }
             }
-            payments.push(view);
+            listed.push(payment);
         }
+        let (start, end) = window(listed.len(), query.offset, query.limit);
         let text = |sum: i128| money(i64::try_from(sum).unwrap_or(i64::MAX), base.scale);
         Ok(PaymentsView {
             currency: CommodityView::from(&base),
@@ -1041,68 +1036,100 @@ impl App {
                 unallocated: text(unallocated.amount),
                 unallocated_other_currencies: unallocated.other_currencies,
             },
-            payments,
+            match_count: u32::try_from(listed.len()).unwrap_or(u32::MAX),
+            offset: u32::try_from(start).unwrap_or(u32::MAX),
+            payments: payment_views(&book, &viewing, &listed[start..end])?,
         })
     }
+}
 
-    /// The payments of one contact or everyone's, newest first.
-    fn payment_figures(
-        &self,
-        book: &OpenBook,
-        viewing: &Viewing<'_>,
-        contact: Option<PartyId>,
-    ) -> Result<Vec<PaymentFigures>, AppError> {
-        let by_item = book.allocations_by_item();
-        let mut found = Vec::new();
-        for part in book.parts.iter().rev() {
-            if !book.is_payment(part) || contact.is_some_and(|contact| part.party != Some(contact))
-            {
-                continue;
+/// The payments of one contact or everyone's, newest first, with what each put through its
+/// account and what of that is not yet set against anything.
+fn payment_figures<'a>(
+    book: &'a OpenBook,
+    index: &AccountIndex,
+    contact: Option<PartyId>,
+) -> Result<Vec<PaymentFigures<'a>>, AppError> {
+    let mut found = Vec::new();
+    for part in book.parts.iter().rev() {
+        if !book.is_payment(part) || contact.is_some_and(|contact| part.party != Some(contact)) {
+            continue;
+        }
+        let Some(side) = book.side_of(part.account) else {
+            continue;
+        };
+        let owed = book.sign(part.account) * part.quantity;
+        found.push(PaymentFigures {
+            part,
+            kind: payment_kind(side, owed),
+            commodity: index.commodity_of(part.account)?.id,
+            amount: part.quantity.abs(),
+            unallocated: book
+                .open
+                .get(&(part.txn, part.account))
+                .copied()
+                .unwrap_or(0)
+                .abs(),
+        });
+    }
+    Ok(found)
+}
+
+/// Payments as a list shows them, each with what it settled and what is left of it.
+fn payment_views(
+    book: &OpenBook,
+    viewing: &Viewing<'_>,
+    payments: &[PaymentFigures<'_>],
+) -> Result<Vec<PaymentSummary>, AppError> {
+    // What these payments settled, by payment, in the order the allocations were made: only
+    // theirs, as a window of a long list needs no more.
+    let theirs: HashSet<ItemKey> = payments
+        .iter()
+        .map(|payment| (payment.part.txn, payment.part.account))
+        .collect();
+    let mut by_item: HashMap<ItemKey, Vec<&AllocationRow>> = HashMap::new();
+    for allocation in &book.allocations {
+        for item in [
+            (allocation.debit, allocation.account),
+            (allocation.credit, allocation.account),
+        ] {
+            if theirs.contains(&item) {
+                by_item.entry(item).or_default().push(allocation);
             }
-            let Some(side) = book.side_of(part.account) else {
-                continue;
-            };
+        }
+    }
+    payments
+        .iter()
+        .map(|payment| {
+            let part = payment.part;
             let currency = viewing.index.commodity_of(part.account)?;
             let scale = currency.scale;
-            let owed = book.sign(part.account) * part.quantity;
-            let kind = payment_kind(side, owed);
-            let key = (part.txn, part.account);
             let settled = book.settled_views(
                 part.txn,
                 by_item
-                    .get(&key)
+                    .get(&(part.txn, part.account))
                     .map(Vec::as_slice)
                     .unwrap_or_default()
                     .iter()
                     .copied(),
                 scale,
             );
-            let unallocated = book.open.get(&key).copied().unwrap_or(0).abs();
-            let amount = part.quantity.abs();
-            found.push(PaymentFigures {
-                view: PaymentSummary {
-                    transaction: part.txn.to_string(),
-                    kind,
-                    date: part.date.to_string(),
-                    contact: part.party.map(|party| party.to_string()),
-                    contact_name: viewing.name_of(part.party),
-                    number: part.number.clone().unwrap_or_default(),
-                    description: part.description.clone(),
-                    account: part
-                        .money
-                        .and_then(|account| viewing.index.account_ref(account).ok()),
-                    currency: CommodityView::from(currency),
-                    amount: money(amount, scale),
-                    settled,
-                    unallocated: money(unallocated, scale),
-                },
-                kind,
-                date: part.date,
-                commodity: currency.id,
-                amount,
-                unallocated,
-            });
-        }
-        Ok(found)
-    }
+            Ok(PaymentSummary {
+                transaction: part.txn.to_string(),
+                kind: payment.kind,
+                date: part.date.to_string(),
+                contact: part.party.map(|party| party.to_string()),
+                contact_name: viewing.name_of(part.party),
+                number: part.number.clone().unwrap_or_default(),
+                description: part.description.clone(),
+                account: part
+                    .money
+                    .and_then(|account| viewing.index.account_ref(account).ok()),
+                currency: CommodityView::from(currency),
+                amount: money(payment.amount, scale),
+                settled,
+                unallocated: money(payment.unallocated, scale),
+            })
+        })
+        .collect()
 }

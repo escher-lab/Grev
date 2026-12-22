@@ -3765,7 +3765,15 @@ job?: string,
 /**
  * Words to find in the number, the contact's name or the notes.
  */
-search: string, };
+search: string, 
+/**
+ * The first document to send, counting from 0 among those listed.
+ */
+offset: number, 
+/**
+ * How many to send from there; leave out for every one.
+ */
+limit?: number, };
 
 export type InvoiceSummary = { id: string, kind: InvoiceKind, state: InvoiceState, 
 /**
@@ -3871,7 +3879,19 @@ currency: CommodityView,
  * Of every document on the side, not only of those listed. Where quotes alone are listed,
  * of every quote.
  */
-tiles: InvoiceTiles, invoices: Array<InvoiceSummary>, };
+tiles: InvoiceTiles, 
+/**
+ * How many documents the list holds: those the kind, the state and the words keep.
+ */
+matchCount: number, 
+/**
+ * The position of the first document sent, among those listed.
+ */
+offset: number, 
+/**
+ * The documents from there, newest first, as many as were asked for.
+ */
+invoices: Array<InvoiceSummary>, };
 
 export type InvoicePageLine = { id: string, description: string, quantity: string, price: string, unit: string, 
 /**
@@ -4458,7 +4478,15 @@ contact?: string,
 /**
  * Words to find in the contact's name, the number or the description.
  */
-search: string, };
+search: string, 
+/**
+ * The first payment to send, counting from 0 among those listed.
+ */
+offset: number, 
+/**
+ * How many to send from there; leave out for every one.
+ */
+limit?: number, };
 
 export type SettledView = { allocation: string, transaction: string, invoice: string | null, kind: OpenItemKind, number: string, date: string, amount: string, };
 
@@ -4490,7 +4518,19 @@ unallocatedCount: number, unallocated: string,
  */
 unallocatedOtherCurrencies: number, };
 
-export type PaymentsView = { currency: CommodityView, tiles: PaymentTiles, payments: Array<PaymentSummary>, };
+export type PaymentsView = { currency: CommodityView, tiles: PaymentTiles, 
+/**
+ * How many payments the list holds: those the side and the words keep.
+ */
+matchCount: number, 
+/**
+ * The position of the first payment sent, among those listed.
+ */
+offset: number, 
+/**
+ * The payments from there, newest first, as many as were asked for.
+ */
+payments: Array<PaymentSummary>, };
 
 export type BillDraft = { 
 /**

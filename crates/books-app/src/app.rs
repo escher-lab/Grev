@@ -350,6 +350,10 @@ pub struct App {
     pub(crate) rates: RefCell<Option<(i64, CommodityId, std::sync::Arc<crate::convert::Rates>)>>,
     /// The open items as last worked out, kept until the book changes.
     pub(crate) open_items: RefCell<Option<crate::business::OpenItemsCache>>,
+    /// The lists of documents last asked for, the latest last, each kept until the book or the
+    /// day changes: so each window of a list after the first is quick, and so is going back to
+    /// Sales from Purchases.
+    pub(crate) invoice_lists: RefCell<Vec<crate::business::InvoiceList>>,
 }
 
 impl App {
@@ -382,6 +386,7 @@ impl App {
             investments: RefCell::new(None),
             rates: RefCell::new(None),
             open_items: RefCell::new(None),
+            invoice_lists: RefCell::new(Vec::new()),
         }
     }
 

@@ -14,9 +14,10 @@ use books_app::api::{
     InboxShow, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide, InvoicesQuery,
     IssueInvoice, NewSplit, OpenItemKind, OpenItemView, OpenItemsQuery, OverviewQuery,
     OverviewView, PaymentDraftQuery, PaymentDraftView, PaymentKind, PaymentShare, PaymentsQuery,
-    PostTransaction, Proposal, ProposalLevel, RecordPayment, RegisterQuery, SaveInvoice,
-    SaveTaxCode, SaveTaxRate, SaveTerms, SetPrice, StatementFile, StatementReading, TaxCodeInput,
-    TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView, TransactionChange, Unallocate,
+    PaymentsView, PostTransaction, Proposal, ProposalLevel, RecordPayment, RegisterQuery,
+    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SetPrice, StatementFile, StatementReading,
+    TaxCodeInput, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView, TransactionChange,
+    Unallocate,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -507,6 +508,8 @@ fn kind_of(app: &App, paid: &str) -> PaymentKind {
         side: None,
         contact: None,
         search: String::new(),
+        offset: 0,
+        limit: None,
     };
     let listed = app.payments_view(&everything).unwrap().payments;
     let found = listed.iter().find(|payment| payment.transaction == paid);
@@ -790,6 +793,8 @@ fn what_is_not_shared_out_waits_on_account_until_set_against_the_next_invoice() 
             side: None,
             contact: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(
@@ -2692,6 +2697,8 @@ fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
             side: Some(InvoiceSide::Purchases),
             contact: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     let kinds: Vec<PaymentKind> = purchases.payments.iter().map(|paid| paid.kind).collect();
@@ -2709,6 +2716,8 @@ fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
             side: None,
             contact: None,
             search: "robin".into(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(found.payments.len(), 1);
@@ -2746,6 +2755,8 @@ fn the_payments_figures_are_of_every_payment_however_its_list_is_narrowed() {
                 side,
                 contact: contact.map(Into::into),
                 search: search.into(),
+                offset: 0,
+                limit: None,
             })
             .unwrap();
         (view.payments.len(), view.tiles)
@@ -2795,6 +2806,78 @@ fn the_payments_figures_are_of_every_payment_however_its_list_is_narrowed() {
             "{search:?}"
         );
     }
+}
+
+#[test]
+fn the_payments_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
+    let mut app = studio();
+    // Five payments over five days: three received, from the bakery and the florist, two paid.
+    for (contact, kind, date, amount) in [
+        (BAKERY, PaymentKind::Received, "2027-01-04", "10"),
+        (PAPER, PaymentKind::Paid, "2027-01-05", "20"),
+        (FLORIST, PaymentKind::Received, "2027-01-06", "30"),
+        (BAKERY, PaymentKind::Received, "2027-01-07", "40"),
+        (PAPER, PaymentKind::Paid, "2027-01-08", "50"),
+    ] {
+        pay(&mut app, payment(contact, kind, date, amount, &[]));
+    }
+    let ask = |app: &App, side, search: &str, offset, limit| {
+        app.payments_view(&PaymentsQuery {
+            side,
+            contact: None,
+            search: search.into(),
+            offset,
+            limit,
+        })
+        .unwrap()
+    };
+    let ids = |view: &PaymentsView| -> Vec<String> {
+        view.payments
+            .iter()
+            .map(|paid| paid.transaction.clone())
+            .collect()
+    };
+    // Asked for no number of them, every one comes.
+    let whole = ask(&app, None, "", 0, None);
+    assert_eq!(
+        (whole.payments.len(), whole.match_count, whole.offset),
+        (5, 5, 0)
+    );
+
+    // Windows of two, one after the other, are the whole list in its order, and each counts all
+    // of it and leads with the figures of all of it.
+    let mut paged = Vec::new();
+    for offset in [0, 2, 4] {
+        let window = ask(&app, None, "", offset, Some(2));
+        assert_eq!((window.match_count, window.offset), (5, offset));
+        assert_eq!(window.tiles, whole.tiles);
+        paged.extend(ids(&window));
+    }
+    assert_eq!(paged, ids(&whole));
+    let past = ask(&app, None, "", 8, Some(2));
+    assert_eq!(
+        (past.payments.len(), past.match_count, past.offset),
+        (0, 5, 5)
+    );
+
+    // A side and words narrow the whole list before a window is taken from it.
+    let paid = ask(&app, Some(InvoiceSide::Purchases), "", 1, Some(1));
+    assert_eq!((paid.match_count, paid.payments.len()), (2, 1));
+    assert_eq!(paid.payments[0].date, "2027-01-05");
+    let bakery = ask(&app, None, "BAKERY", 1, Some(5));
+    assert_eq!((bakery.match_count, bakery.payments.len()), (2, 1));
+    assert_eq!(bakery.payments[0].date, "2027-01-04");
+
+    // The next window asked for has the payment made since.
+    pay(
+        &mut app,
+        payment(FLORIST, PaymentKind::Received, "2027-01-09", "60", &[]),
+    );
+    let newest = ask(&app, None, "", 0, Some(1));
+    assert_eq!(
+        (newest.match_count, newest.payments[0].date.as_str()),
+        (6, "2027-01-09")
+    );
 }
 
 #[test]
@@ -3329,6 +3412,8 @@ fn the_overview_says_what_is_owed_each_way_and_what_waits_to_be_done() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap()
         .tiles

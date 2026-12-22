@@ -9,10 +9,16 @@ import { Fragment, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
-import { RowsInView } from "../../components/RowsInView";
+import { PAGE_SIZE, type Pages, RowsInView } from "../../components/RowsInView";
 import { Tile } from "../../components/Tile";
 import { WithNumbers, WithPath } from "../../components/Words";
-import type { CommodityView, InvoiceSide, PaymentSummary, PaymentsView } from "../../engine";
+import type {
+  CommodityView,
+  InvoiceSide,
+  PaymentSummary,
+  PaymentsQuery,
+  PaymentsView,
+} from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
@@ -47,10 +53,18 @@ export function PaymentsScreen() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const business = useBusiness();
-  const query = { side: search.side, search: search.q ?? "" };
+  const query: PaymentsQuery = {
+    side: search.side,
+    search: search.q ?? "",
+    offset: 0,
+    limit: PAGE_SIZE,
+  };
+  const key = keys.payments(search.side ?? "", "", query.search);
   const list = useQuery({
-    queryKey: keys.payments(search.side ?? "", "", query.search),
-    queryFn: () => engine.payments(query),
+    queryKey: key,
+    // The figures, how many payments there are, and the first page of them, with what was
+    // asked: the other pages are asked for as they near the screen, of the same list.
+    queryFn: async () => ({ query, key, view: await engine.payments(query) }),
     // The list stays while another search's answer comes, so the search box is never taken
     // away from under the person typing in it.
     placeholderData: (previous) => previous,
@@ -58,7 +72,14 @@ export function PaymentsScreen() {
   const [announcement, announce] = useAnnouncement();
   const [paying, setPaying] = useState<PaymentStart | null>(null);
   const [settingUp, setSettingUp] = useState(false);
-  const view = list.data;
+  const answer = list.data;
+  const view = answer?.view;
+  const pages: Pages<PaymentSummary> | undefined = answer && {
+    key: answer.key,
+    count: answer.view.matchCount,
+    first: answer.view.payments,
+    page: async (offset) => (await engine.payments({ ...answer.query, offset })).payments,
+  };
   const setUp = business.data?.setUp;
 
   function setSearch(change: Partial<PaymentsSearch>) {
@@ -89,7 +110,7 @@ export function PaymentsScreen() {
             <Icon name="error" />
             <span>{describeError(t, list.error)}</span>
           </div>
-        ) : !view ? (
+        ) : !view || !pages ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
           </p>
@@ -135,7 +156,7 @@ export function PaymentsScreen() {
                 </button>
               </fieldset>
             </div>
-            {view.payments.length === 0 ? (
+            {view.matchCount === 0 ? (
               search.q || search.side ? (
                 <p>{t("payments.none")}</p>
               ) : (
@@ -148,8 +169,7 @@ export function PaymentsScreen() {
               )
             ) : (
               <PaymentsTable
-                long
-                payments={view.payments}
+                pages={pages}
                 currency={view.currency}
                 onChange={(payment) =>
                   setPaying({
@@ -215,20 +235,27 @@ function Tiles(props: { view: PaymentsView }) {
 const paymentKey = (payment: PaymentSummary) => payment.transaction;
 
 /** Payments, each with what it settled and what is left of it on account. */
-export function PaymentsTable(props: {
-  payments: readonly PaymentSummary[];
-  /** What the figures over the table are in: a payment in any other currency says which. */
-  currency: CommodityView;
-  onChange: (payment: PaymentSummary) => void;
-  /** Leave out the column of who each is with, where every one is with the same contact. */
-  oneContact?: boolean;
-  /** The rows scroll in a region of their own, and only those near the screen are drawn: for
-   * the Payments tab, which holds every payment there is. */
-  long?: boolean;
-}) {
+export function PaymentsTable(
+  props: (
+    | { payments: readonly PaymentSummary[]; pages?: undefined }
+    | {
+        payments?: undefined;
+        /** A list sent a page at a time, for the Payments tab, which holds every payment there
+         * is: the rows scroll in a region of their own, and only those near the screen are
+         * drawn. */
+        pages: Pages<PaymentSummary>;
+      }
+  ) & {
+    /** What the figures over the table are in: a payment in any other currency says which. */
+    currency: CommodityView;
+    onChange: (payment: PaymentSummary) => void;
+    /** Leave out the column of who each is with, where every one is with the same contact. */
+    oneContact?: boolean;
+  },
+) {
   const t = useT();
   const locale = readerLocale();
-  const long = props.long === true;
+  const long = props.pages !== undefined;
   const head = (
     <tr aria-rowindex={long ? 1 : undefined}>
       <th scope="col">{t("payments.column.date")}</th>
@@ -339,10 +366,10 @@ export function PaymentsTable(props: {
       </td>
     </tr>
   );
-  if (long) {
+  if (props.pages !== undefined) {
     return (
       <RowsInView
-        items={props.payments}
+        pages={props.pages}
         keyOf={paymentKey}
         columns={7 + (props.oneContact ? 0 : 1)}
         className="table payments-table"

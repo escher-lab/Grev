@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use books_app::api::{
     BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput, CreateAccount,
     DeleteTransaction, DocumentFormat, EditTransaction, InvoiceKind, InvoiceLineInput, InvoicePage,
-    InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, IssueInvoice, MarkSent, NewSplit,
-    SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesKind, TaxCodeInput, TaxRateInput,
-    TaxRateValueInput, TermsInput, TermsKindView,
+    InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, InvoicesView, IssueInvoice, MarkSent,
+    NewSplit, SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesKind, TaxCodeInput,
+    TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -726,6 +726,8 @@ fn a_voucher_owes_the_employee_all_but_what_went_on_the_company_card() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(purchases.invoices[0].open, "25.50");
@@ -887,6 +889,8 @@ fn what_stops_an_issue_is_said_before_any_number_is_given() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap()
         .invoices
@@ -946,6 +950,8 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(sales.invoices.len(), 3);
@@ -971,6 +977,8 @@ fn terms_set_when_an_invoice_falls_due_and_the_list_counts_what_is_owed() {
             contact: None,
             job: None,
             search: "2026-0001".into(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(found.invoices.len(), 1);
@@ -1015,6 +1023,8 @@ fn tiles_are_of_the_whole_tab_however_its_list_is_narrowed() {
         contact: None,
         job: None,
         search: search.into(),
+        offset: 0,
+        limit: None,
     };
     let ask = |query: &InvoicesQuery| app.invoices_view(query).unwrap();
     let sales = ask(&query(InvoiceSide::Sales, None, None, "")).tiles;
@@ -1085,5 +1095,120 @@ fn tiles_are_of_the_whole_tab_however_its_list_is_narrowed() {
     assert_eq!(
         (of_robin.invoices.len(), of_robin.tiles.open.as_str()),
         (0, "25.50")
+    );
+}
+
+#[test]
+fn a_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    let mut app = studio();
+    let work = |price| vec![line("Design work", "1", price, "Income:Other income", "")];
+    // Seven invoices over four days: two of them drafts, three of them for menu boards.
+    for (day, price, notes, issued) in [
+        ("2027-01-04", "10", "Menu boards", true),
+        ("2027-01-05", "20", "Shop front", true),
+        ("2027-01-05", "30", "Menu boards", false),
+        ("2027-01-06", "40", "Shop front", true),
+        ("2027-01-07", "50", "Menu boards", true),
+        ("2027-01-07", "60", "Shop front", false),
+        ("2027-01-07", "70", "Shop front", true),
+    ] {
+        let mut request = draft(InvoiceKind::Invoice, BAKERY, day, work(price));
+        request.notes = notes.into();
+        let id = save(&mut app, request);
+        if issued {
+            issue(&mut app, &id);
+        }
+    }
+    let ask = |app: &App, state, search: &str, offset, limit| {
+        app.invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Sales,
+            kind: None,
+            state,
+            contact: None,
+            job: None,
+            search: search.into(),
+            offset,
+            limit,
+        })
+        .unwrap()
+    };
+    let ids = |view: &InvoicesView| -> Vec<String> {
+        view.invoices
+            .iter()
+            .map(|invoice| invoice.id.clone())
+            .collect()
+    };
+    let purchases = |app: &App| {
+        app.invoices_view(&InvoicesQuery {
+            side: InvoiceSide::Purchases,
+            kind: None,
+            state: None,
+            contact: None,
+            job: None,
+            search: String::new(),
+            offset: 0,
+            limit: Some(3),
+        })
+        .unwrap()
+    };
+    // Asked for no number of them, every one comes.
+    let whole = ask(&app, None, "", 0, None);
+    assert_eq!(
+        (whole.invoices.len(), whole.match_count, whole.offset),
+        (7, 7, 0)
+    );
+
+    // Windows of three, one after the other, are the whole list in its order, and each counts
+    // all of it and leads with the figures of all of it.
+    let mut paged = Vec::new();
+    for offset in [0, 3, 6] {
+        let window = ask(&app, None, "", offset, Some(3));
+        assert_eq!((window.match_count, window.offset), (7, offset));
+        assert_eq!(window.tiles, whole.tiles);
+        paged.extend(ids(&window));
+    }
+    assert_eq!(paged, ids(&whole));
+    // A window past the end is empty and starts at the end; a window of none still counts.
+    let past = ask(&app, None, "", 9, Some(3));
+    assert_eq!(
+        (past.invoices.len(), past.match_count, past.offset),
+        (0, 7, 7)
+    );
+    let none = ask(&app, None, "", 0, Some(0));
+    assert_eq!(
+        (none.invoices.len(), none.match_count, &none.tiles),
+        (0, 7, &whole.tiles)
+    );
+
+    // Words and a state narrow the whole list before a window is taken from it.
+    let menus = ask(&app, None, "MENU", 0, None);
+    assert_eq!(menus.match_count, 3);
+    let first = ask(&app, None, "MENU", 0, Some(2));
+    let rest = ask(&app, None, "menu", 2, Some(2));
+    assert_eq!((first.match_count, rest.match_count), (3, 3));
+    assert_eq!([ids(&first), ids(&rest)].concat(), ids(&menus));
+    let drafts = ask(&app, Some(InvoiceState::Draft), "", 1, Some(1));
+    assert_eq!((drafts.match_count, drafts.invoices.len()), (2, 1));
+    let menu_drafts = ask(&app, Some(InvoiceState::Draft), "menu", 0, Some(5));
+    assert_eq!(menu_drafts.match_count, 1);
+
+    // Sales is kept while Purchases is asked for, and found as it was on coming back.
+    assert_eq!(purchases(&app).match_count, 0);
+    let again = ask(&app, None, "", 0, None);
+    assert_eq!((ids(&again), &again.tiles), (ids(&whole), &whole.tiles));
+
+    // The next window asked for has the change made since, though Purchases was asked for in
+    // between: a draft issued is a draft no longer.
+    let issued = drafts.invoices[0].id.clone();
+    issue(&mut app, &issued);
+    assert_eq!(purchases(&app).match_count, 0);
+    let drafts = ask(&app, Some(InvoiceState::Draft), "", 0, Some(1));
+    assert_eq!((drafts.match_count, drafts.tiles.drafts), (1, 1));
+    let whole = ask(&app, None, "", 0, None);
+    let found = whole.invoices.iter().find(|invoice| invoice.id == issued);
+    assert_eq!(
+        found.map(|invoice| invoice.state),
+        Some(InvoiceState::Issued)
     );
 }

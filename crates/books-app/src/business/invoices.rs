@@ -4,18 +4,21 @@
 //! A draft keeps its lines' amounts and its totals whenever it is saved, worked out from the
 //! rates on its tax point as they stand then. Issuing works them out once more, and keeps them.
 
+use std::cell::OnceCell;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use books_business::{Exact, Figures, Line, TaxPart, line_amount, work_out};
 use books_domain::{
-    Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding,
+    Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding, TermsId,
 };
 use books_store::{
-    BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceTaxRow, JobRow, PartyRow, TaxCodeRow,
-    TaxRateRow, TaxRateValueRow,
+    BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceTaxRow, JobRow, ListedInvoice, PartyRow,
+    TaxCodeRow, TaxRateRow, TaxRateValueRow,
 };
 
 use super::jobs::job_link;
+use super::open_items::names_of;
 use super::{percent_or_zero, percent_text, tidy};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
@@ -1227,79 +1230,182 @@ impl App {
         Ok(read.held_in(txn, account)?.abs() - read.allocated_to(txn, account)?)
     }
 
-    /// The documents of one side, with the figures the list leads with.
+    /// One window of the documents of one side, with the figures the list leads with. The list
+    /// is worked out once and kept until the book or the day changes, or another is asked for:
+    /// each window after the first, and each kind, state or words it is narrowed by, only looks
+    /// through what is kept.
     pub fn invoices_view(&self, query: &InvoicesQuery) -> Result<InvoicesView, AppError> {
-        let read = self.store.read();
-        let index = AccountIndex::load(read)?;
-        let book = self.book()?;
-        let base = index.commodity(book.base_currency)?.clone();
-        // The figures are of every document on the side, however the list is narrowed: a list of
-        // drafts must not say that nothing is overdue. Quotes ask for nothing to be paid, so a
-        // list of them has figures of its own.
-        let counted: &[InvoiceKind] = match (query.side, query.kind) {
-            (InvoiceSide::Sales, Some(InvoiceKind::Quote)) => &[InvoiceKind::Quote],
-            _ => InvoiceKind::of_side(query.side),
+        let given = |reference: &Option<String>| {
+            reference
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
         };
-        let kinds: Vec<&str> = counted.iter().map(|kind| kind.code()).collect();
-        let names: HashMap<PartyId, String> = read
-            .parties()?
-            .into_iter()
-            .map(|party| (party.id, party.name))
-            .collect();
-        let allocated = read.allocated_by_txn()?;
-        let held = read.held_by_invoice()?;
-        let sent = read.sent_invoices()?;
-        let invoiced = read.invoiced_quotes()?;
-        let today = self.local_today();
+        let key = InvoiceListKey {
+            change: self.store.read().latest_change()?,
+            today: self.local_today(),
+            side: query.side,
+            // Quotes ask for nothing to be paid, so a list of them has figures of its own.
+            quotes: query.side == InvoiceSide::Sales && query.kind == Some(InvoiceKind::Quote),
+            contact: given(&query.contact)
+                .map(|text| self.find_party(&text).map(|party| party.id))
+                .transpose()?,
+            job: given(&query.job)
+                .map(|text| self.find_job(&text).map(|job| job.id))
+                .transpose()?,
+        };
+        let mut kept = self.invoice_lists.borrow_mut();
+        // Lists from before the last change or before today are let go first: on a big book
+        // each holds tens of thousands of documents.
+        kept.retain(|list| list.key.change == key.change && list.key.today == key.today);
+        let list = match kept.iter().position(|list| list.key == key) {
+            Some(at) => kept.remove(at),
+            None => {
+                if kept.len() >= KEPT_LISTS {
+                    kept.remove(0);
+                }
+                self.work_out_invoice_list(key)?
+            }
+        };
+        kept.push(list);
+        let Some(list) = kept.last() else {
+            unreachable!("the list was just put there");
+        };
+
         let words: Vec<String> = query
             .search
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let contact: Option<PartyId> = match query.contact.as_deref().map(str::trim) {
-            Some(text) if !text.is_empty() => Some(self.find_party(text)?.id),
-            _ => None,
+        let haystacks = (!words.is_empty()).then(|| list.words());
+        let listed: Vec<&ListedEntry> = list
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(at, entry)| {
+                query.kind.is_none_or(|wanted| wanted == entry.kind)
+                    && query.state.is_none_or(|wanted| wanted == entry.state)
+                    && haystacks.is_none_or(|haystacks| {
+                        words
+                            .iter()
+                            .all(|word| haystacks[*at].contains(word.as_str()))
+                    })
+            })
+            .map(|(_, entry)| entry)
+            .collect();
+        let (start, end) = window(listed.len(), query.offset, query.limit);
+        let index = AccountIndex::load(self.store.read())?;
+        let invoices = listed[start..end]
+            .iter()
+            .map(|entry| entry.summary(&index, &list.names))
+            .collect::<Result<_, _>>()?;
+        Ok(InvoicesView {
+            side: query.side,
+            currency: list.currency.clone(),
+            tiles: list.tiles.clone(),
+            match_count: u32::try_from(listed.len()).unwrap_or(u32::MAX),
+            offset: u32::try_from(start).unwrap_or(u32::MAX),
+            invoices,
+        })
+    }
+
+    /// Every document a list counts, newest first, each with what is open on it, and the figures
+    /// the list leads with. What is open on a posted document is what the open items leave of
+    /// its part in its account.
+    fn work_out_invoice_list(&self, key: InvoiceListKey) -> Result<InvoiceList, AppError> {
+        let read = self.store.read();
+        let index = AccountIndex::load(read)?;
+        let base = index.commodity(self.book()?.base_currency)?.clone();
+        // The figures are of every document on the side, however the list is narrowed: a list of
+        // drafts must not say that nothing is overdue.
+        let counted: &[InvoiceKind] = if key.quotes {
+            &[InvoiceKind::Quote]
+        } else {
+            InvoiceKind::of_side(key.side)
         };
-        let of_job: Option<HashSet<InvoiceId>> = match query.job.as_deref().map(str::trim) {
-            Some(text) if !text.is_empty() => {
-                let job = self.find_job(text)?;
-                Some(
-                    read.invoices_of_job(job.id)?
-                        .into_iter()
-                        .map(|invoice| invoice.id)
-                        .collect(),
-                )
-            }
-            _ => None,
+        let kinds: Vec<&str> = counted.iter().map(|kind| kind.code()).collect();
+        let names = names_of(&read)?;
+        // Quotes post nothing, so a list of them asks nothing of the open items.
+        let open_items = if key.quotes {
+            None
+        } else {
+            Some(self.open_book()?)
         };
+        let sent = read.sent_invoices()?;
+        let invoiced = if counted.contains(&InvoiceKind::Quote) {
+            read.invoiced_quotes()?
+        } else {
+            HashSet::new()
+        };
+        let of_job: Option<HashSet<InvoiceId>> = match key.job {
+            Some(job) => Some(
+                read.invoices_of_job(job)?
+                    .into_iter()
+                    .map(|invoice| invoice.id)
+                    .collect(),
+            ),
+            None => None,
+        };
+        // Terms, read as a document with no due date of its own asks for them.
+        let mut terms: HashMap<TermsId, Option<books_store::TermsRow>> = HashMap::new();
+        let today = key.today;
         let soon = today
             .checked_add(jiff::Span::new().days(7))
             .unwrap_or(today);
         let month = (today.year(), today.month());
         let mut tiles = TileSums::default();
-        let mut invoices = Vec::new();
-        for invoice in read.invoices(&kinds)? {
-            let kind = kind_of(&invoice)?;
-            let state = state_of(&invoice)?;
+        let rows = read.listed_invoices(&kinds)?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            let kind = InvoiceKind::from_code(&row.kind)
+                .ok_or_else(|| corrupt(format!("document {} has kind `{}`", row.id, row.kind)))?;
+            let state = InvoiceState::from_code(&row.state)
+                .ok_or_else(|| corrupt(format!("document {} has state `{}`", row.id, row.state)))?;
             // A contact or a job says whose documents these are, so it narrows the figures too.
-            if contact.is_some_and(|wanted| wanted != invoice.party)
-                || of_job
-                    .as_ref()
-                    .is_some_and(|ids| !ids.contains(&invoice.id))
+            if key.contact.is_some_and(|wanted| wanted != row.party)
+                || of_job.as_ref().is_some_and(|ids| !ids.contains(&row.id))
             {
                 continue;
             }
-            let open = match (state, invoice.txn) {
+            let open = match (state, row.txn, row.account) {
                 // A quote asks for nothing to be paid.
                 _ if !kind.posts() => 0,
-                (InvoiceState::Draft, _) => invoice.total.abs(),
-                (_, Some(txn)) => {
-                    held.get(&invoice.id).copied().unwrap_or(0).abs()
-                        - allocated.get(&txn).copied().unwrap_or(0)
+                (InvoiceState::Draft, _, _) => row.total.abs(),
+                (_, Some(txn), Some(account)) => {
+                    let item = (txn, account);
+                    match open_items
+                        .as_deref()
+                        .and_then(|book| Some((book, book.part(&item)?)))
+                    {
+                        // What is left of what it put in its account, read as a figure owed: a
+                        // credit put in a credit, and what is left of it is one too.
+                        Some((book, part)) => {
+                            let left = book.open.get(&item).copied().unwrap_or(0);
+                            if part.quantity < 0 { -left } else { left }
+                        }
+                        // An account no longer receivable or payable holds no open items: what
+                        // is left on it is read from the book.
+                        None => {
+                            read.held_in(txn, account)?.abs() - read.allocated_to(txn, account)?
+                        }
+                    }
                 }
                 _ => 0,
             };
-            let due = self.due_of(&invoice)?;
+            let due = match (row.due_date, row.terms) {
+                (Some(due), _) => due,
+                (None, Some(id)) => {
+                    let kept = match terms.entry(id) {
+                        Entry::Occupied(kept) => kept.into_mut(),
+                        Entry::Vacant(slot) => slot.insert(read.terms(id)?),
+                    };
+                    kept.as_ref().map_or(row.date, |found| {
+                        super::terms::terms_of(found).due_on(row.date)
+                    })
+                }
+                (None, None) => row.date,
+            };
             // A credit is never due: what is left of one waits to be set against something. A
             // quote is never owed; it is good until its date, and expires after it.
             let posts = kind.posts();
@@ -1307,10 +1413,9 @@ impl App {
             let overdue = if posts {
                 owed && state == InvoiceState::Issued && open > 0 && due < today
             } else {
-                state == InvoiceState::Issued && invoice.due_date.is_some_and(|until| until < today)
+                state == InvoiceState::Issued && row.due_date.is_some_and(|until| until < today)
             };
-            let currency = index.commodity(invoice.currency)?;
-            let in_base = invoice.currency == base.id;
+            let in_base = row.currency == base.id;
             // Drafts and expired quotes are counted with no amount, so in any currency.
             if state == InvoiceState::Draft {
                 tiles.drafts += 1;
@@ -1320,9 +1425,9 @@ impl App {
                 // and not yet invoiced.
                 match state {
                     InvoiceState::Issued if overdue => tiles.expired_count += 1,
-                    InvoiceState::Issued => tiles.waiting.add(invoice.total.abs(), in_base),
-                    InvoiceState::Accepted if !invoiced.contains(&invoice.id) => {
-                        tiles.to_invoice.add(invoice.total.abs(), in_base);
+                    InvoiceState::Issued => tiles.waiting.add(row.total.abs(), in_base),
+                    InvoiceState::Accepted if !invoiced.contains(&row.id) => {
+                        tiles.to_invoice.add(row.total.abs(), in_base);
                     }
                     _ => {}
                 }
@@ -1346,58 +1451,28 @@ impl App {
                         tiles.to_reimburse.add(signed, in_base);
                     }
                 }
-                if state != InvoiceState::Draft
-                    && (invoice.date.year(), invoice.date.month()) == month
-                {
+                if state != InvoiceState::Draft && (row.date.year(), row.date.month()) == month {
                     let total = if kind.credits().is_some() {
-                        -invoice.total.abs()
+                        -row.total.abs()
                     } else {
-                        invoice.total.abs()
+                        row.total.abs()
                     };
                     tiles.this_month.add(total, in_base);
                 }
             }
-            // Counted; now, whether it is one of those asked for.
-            if query.kind.is_some_and(|wanted| wanted != kind)
-                || query.state.is_some_and(|wanted| wanted != state)
-            {
-                continue;
-            }
-            let name = names.get(&invoice.party).cloned().unwrap_or_default();
-            if !words.is_empty() {
-                let haystack = format!(
-                    "{} {} {} {} {}",
-                    invoice.number, invoice.their_number, name, invoice.notes, invoice.order_ref
-                )
-                .to_lowercase();
-                if !words.iter().all(|word| haystack.contains(word.as_str())) {
-                    continue;
-                }
-            }
-            invoices.push(InvoiceSummary {
-                id: invoice.id.to_string(),
+            entries.push(ListedEntry {
                 kind,
                 state,
-                number: invoice.number.clone(),
-                their_number: invoice.their_number.clone(),
-                date: invoice.date.to_string(),
-                due_date: if posts {
-                    (owed && state != InvoiceState::Draft).then(|| due.to_string())
-                } else {
-                    invoice.due_date.map(|until| until.to_string())
-                },
-                contact: invoice.party.to_string(),
-                contact_name: name,
-                currency: CommodityView::from(currency),
-                total: money(invoice.total, currency.scale),
-                open: money(open, currency.scale),
+                open,
+                due,
                 overdue,
-                sent: sent.contains(&invoice.id),
+                sent: sent.contains(&row.id),
+                row,
             });
         }
         let text = |sum: i128| money(i64::try_from(sum).unwrap_or(i64::MAX), base.scale);
-        Ok(InvoicesView {
-            side: query.side,
+        Ok(InvoiceList {
+            key,
             currency: CommodityView::from(&base),
             tiles: InvoiceTiles {
                 open: text(tiles.open.amount),
@@ -1420,7 +1495,9 @@ impl App {
                 to_invoice_other_currencies: tiles.to_invoice.other_currencies,
                 expired_count: tiles.expired_count,
             },
-            invoices,
+            entries,
+            names,
+            words: OnceCell::new(),
         })
     }
 
@@ -1726,6 +1803,114 @@ impl App {
             costs_waiting: u32::try_from(costs_waiting).unwrap_or(u32::MAX),
         })
     }
+}
+
+/// How many lists of documents are kept at once: enough for Sales, Purchases, quotes and a
+/// contact's or a job's.
+const KEPT_LISTS: usize = 4;
+
+/// What a list of documents was worked out for: after which change, on which day, and which
+/// documents it counts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct InvoiceListKey {
+    change: i64,
+    today: Date,
+    side: InvoiceSide,
+    /// Quotes alone, which have figures of their own.
+    quotes: bool,
+    contact: Option<PartyId>,
+    job: Option<JobId>,
+}
+
+/// A list of documents as last worked out, kept until the book or the day changes or another is
+/// asked for: every document it counts, and the figures it leads with.
+pub(crate) struct InvoiceList {
+    key: InvoiceListKey,
+    /// The book's own currency, which the figures are in.
+    currency: CommodityView,
+    tiles: InvoiceTiles,
+    /// Newest first, as the list shows them.
+    entries: Vec<ListedEntry>,
+    names: HashMap<PartyId, String>,
+    /// Each entry's words to search, in lower case, once a search has asked for them.
+    words: OnceCell<Vec<String>>,
+}
+
+impl InvoiceList {
+    /// What each entry is found by: its numbers, its contact's name, its notes and its order
+    /// reference.
+    fn words(&self) -> &[String] {
+        self.words.get_or_init(|| {
+            self.entries
+                .iter()
+                .map(|entry| {
+                    let row = &entry.row;
+                    let name = self.names.get(&row.party).map_or("", String::as_str);
+                    format!(
+                        "{} {} {name} {} {}",
+                        row.number, row.their_number, row.notes, row.order_ref
+                    )
+                    .to_lowercase()
+                })
+                .collect()
+        })
+    }
+}
+
+/// A document in a list, with what the list worked out for it.
+struct ListedEntry {
+    row: ListedInvoice,
+    kind: InvoiceKind,
+    state: InvoiceState,
+    /// What is still to be paid or credited on it, as a positive figure.
+    open: i64,
+    /// When it falls due, as kept or as its terms make it.
+    due: Date,
+    overdue: bool,
+    sent: bool,
+}
+
+impl ListedEntry {
+    fn summary(
+        &self,
+        index: &AccountIndex,
+        names: &HashMap<PartyId, String>,
+    ) -> Result<InvoiceSummary, AppError> {
+        let row = &self.row;
+        let currency = index.commodity(row.currency)?;
+        let posts = self.kind.posts();
+        let owed = self.kind.credits().is_none() && posts;
+        Ok(InvoiceSummary {
+            id: row.id.to_string(),
+            kind: self.kind,
+            state: self.state,
+            number: row.number.clone(),
+            their_number: row.their_number.clone(),
+            date: row.date.to_string(),
+            due_date: if posts {
+                (owed && self.state != InvoiceState::Draft).then(|| self.due.to_string())
+            } else {
+                row.due_date.map(|until| until.to_string())
+            },
+            contact: row.party.to_string(),
+            contact_name: names.get(&row.party).cloned().unwrap_or_default(),
+            currency: CommodityView::from(currency),
+            total: money(row.total, currency.scale),
+            open: money(self.open, currency.scale),
+            overdue: self.overdue,
+            sent: self.sent,
+        })
+    }
+}
+
+/// Where a window of `limit` from `offset` starts and ends among `count` listed: every one from
+/// `offset` on, where no limit is given.
+pub(super) fn window(count: usize, offset: u32, limit: Option<u32>) -> (usize, usize) {
+    let start = (offset as usize).min(count);
+    let end = limit.map_or(count, |limit| {
+        start.saturating_add(limit as usize).min(count)
+    });
+    (start, end)
 }
 
 /// The sums a list's tiles show, before they are written as text.

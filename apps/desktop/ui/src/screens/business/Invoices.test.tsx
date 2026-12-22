@@ -3,7 +3,7 @@
 // started, and Undo asking before it takes back a document that went out. Every name and
 // figure is made up.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
@@ -410,6 +410,42 @@ describe("sales", () => {
     await user.click(question.getByRole("button", { name: "Undo it" }));
     await waitFor(() => expect(lastOf(dispatched, "undoConfirmed")).toBeDefined());
     expect(dispatched.filter((command) => command.type === "undo")).toHaveLength(0);
+  });
+});
+
+describe("a long list of sales", () => {
+  it("comes a page at a time, each counted, and words find a document on any page", async () => {
+    // Four hundred older invoices, each paid in full.
+    const { user, queried } = await openSales({ older: 400 });
+    const table = await screen.findByRole("table", { name: "Invoices, credit notes and quotes" });
+    const count = Number(table.getAttribute("aria-rowcount")) - 1;
+    expect(count).toBeGreaterThan(400);
+    // The figures are of every document, though only the first page came with them.
+    expect(within(tile("Owed to you")).getByText("$950.00")).toBeVisible();
+    const asked = () => queried.flatMap((one) => (one.type === "invoices" ? [one] : []));
+    expect(asked()[0]).toMatchObject({ side: "sales", offset: 0, limit: 200 });
+    // The page after the first is asked for before a scroll or the keyboard reaches it.
+    await waitFor(() => expect(asked().map((one) => one.offset)).toContain(200));
+    expect(within(table).queryByText("INV-2025-0400")).toBeNull();
+
+    // The oldest is on the last page, asked for as it is scrolled to.
+    const region = table.parentElement as HTMLElement;
+    const scrollTo = (past: number) => {
+      Object.defineProperty(region, "scrollTop", { configurable: true, value: 44 * past });
+      fireEvent.scroll(region);
+    };
+    scrollTo(count - 5);
+    const oldest = await within(table).findByRole("row", { name: /^INV-2025-0400/ });
+    expect(oldest).toHaveAttribute("aria-rowindex", String(count + 1));
+    expect(within(oldest).getByText("Settled")).toBeVisible();
+    expect(asked().map((one) => one.offset)).toContain(400);
+
+    // Words are looked for in every document, not only in those sent so far.
+    scrollTo(0);
+    await user.type(screen.getByLabelText("Find documents"), "INV-2025-0399");
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "2"));
+    expect(within(table).getByRole("row", { name: /^INV-2025-0399/ })).toBeVisible();
+    expect(asked().at(-1)).toMatchObject({ search: "INV-2025-0399", offset: 0, limit: 200 });
   });
 });
 

@@ -9,13 +9,14 @@ import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
-import { RowsInView } from "../../components/RowsInView";
+import { PAGE_SIZE, type Pages, RowsInView } from "../../components/RowsInView";
 import type {
   CommodityView,
   InvoiceKind,
   InvoiceSide,
   InvoiceState,
   InvoiceSummary,
+  InvoicesQuery,
   InvoicesView,
 } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
@@ -114,15 +115,20 @@ function InvoiceList(props: {
   const t = useT();
   const business = useBusiness();
   const { side, search } = props;
-  const query = {
+  const query: InvoicesQuery = {
     side,
     kind: search.kind,
     state: search.state,
     search: search.q ?? "",
+    offset: 0,
+    limit: PAGE_SIZE,
   };
+  const key = keys.invoices(side, search.kind ?? "", search.state ?? "", query.search);
   const list = useQuery({
-    queryKey: keys.invoices(side, search.kind ?? "", search.state ?? "", query.search),
-    queryFn: () => engine.invoices(query),
+    queryKey: key,
+    // The figures, how many documents there are, and the first page of them, with what was
+    // asked: the other pages are asked for as they near the screen, of the same list.
+    queryFn: async () => ({ query, key, view: await engine.invoices(query) }),
     // The list stays while another search's answer comes, so the search box is never taken
     // away from under the person typing in it.
     placeholderData: (previous) => previous,
@@ -130,7 +136,14 @@ function InvoiceList(props: {
   const [announcement, announce] = useAnnouncement();
   const [making, setMaking] = useState<InvoiceKind | null>(null);
   const [settingUp, setSettingUp] = useState(false);
-  const view = list.data;
+  const answer = list.data;
+  const view = answer?.view;
+  const pages: Pages<InvoiceSummary> | undefined = answer && {
+    key: answer.key,
+    count: answer.view.matchCount,
+    first: answer.view.invoices,
+    page: async (offset) => (await engine.invoices({ ...answer.query, offset })).invoices,
+  };
   const setUp = business.data?.setUp;
   const sales = side === "sales";
   // The first is the primary action: a quote's, where only quotes are listed.
@@ -170,7 +183,7 @@ function InvoiceList(props: {
             <Icon name="error" />
             <span>{describeError(t, list.error)}</span>
           </div>
-        ) : !view ? (
+        ) : !view || !pages ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
           </p>
@@ -243,7 +256,7 @@ function InvoiceList(props: {
                 </select>
               </div>
             </div>
-            {view.invoices.length === 0 ? (
+            {view.matchCount === 0 ? (
               search.q || search.kind || search.state ? (
                 <p>{t("invoices.none")}</p>
               ) : (
@@ -258,11 +271,10 @@ function InvoiceList(props: {
               )
             ) : (
               <InvoiceTable
-                invoices={view.invoices}
+                pages={pages}
                 currency={view.currency}
                 caption={t(sales ? "invoices.caption.sales" : "invoices.caption.purchases")}
                 quotes={search.kind === "quote"}
-                long
               />
             )}
           </>
@@ -409,22 +421,29 @@ function Tiles(props: { view: InvoicesView; kind?: InvoiceKind }) {
 const invoiceKey = (invoice: InvoiceSummary) => invoice.id;
 
 /** Documents, each opening on its own page. */
-export function InvoiceTable(props: {
-  invoices: readonly InvoiceSummary[];
-  /** What the figures over the table are in: a document in any other currency says which. */
-  currency: CommodityView;
-  caption: string;
-  /** Leave out the column of who each is with, where every one is with the same contact. */
-  oneContact?: boolean;
-  /** Every one is a quote: its date is the last day it holds, and nothing is open on it. */
-  quotes?: boolean;
-  /** The rows scroll in a region of their own, and only those near the screen are drawn: for
-   * the Sales and Purchases tabs, which hold every document there is. */
-  long?: boolean;
-}) {
+export function InvoiceTable(
+  props: (
+    | { invoices: readonly InvoiceSummary[]; pages?: undefined }
+    | {
+        invoices?: undefined;
+        /** A list sent a page at a time, for the Sales and Purchases tabs, which hold every
+         * document there is: the rows scroll in a region of their own, and only those near the
+         * screen are drawn. */
+        pages: Pages<InvoiceSummary>;
+      }
+  ) & {
+    /** What the figures over the table are in: a document in any other currency says which. */
+    currency: CommodityView;
+    caption: string;
+    /** Leave out the column of who each is with, where every one is with the same contact. */
+    oneContact?: boolean;
+    /** Every one is a quote: its date is the last day it holds, and nothing is open on it. */
+    quotes?: boolean;
+  },
+) {
   const t = useT();
   const locale = readerLocale();
-  const long = props.long === true;
+  const long = props.pages !== undefined;
   const head = (
     <tr aria-rowindex={long ? 1 : undefined}>
       <th scope="col">{t("invoices.column.number")}</th>
@@ -487,10 +506,10 @@ export function InvoiceTable(props: {
       </td>
     </tr>
   );
-  if (long) {
+  if (props.pages !== undefined) {
     return (
       <RowsInView
-        items={props.invoices}
+        pages={props.pages}
         keyOf={invoiceKey}
         columns={5 + (props.oneContact ? 0 : 1) + (props.quotes ? 0 : 1)}
         className="table invoices-table"

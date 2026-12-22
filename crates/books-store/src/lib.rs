@@ -52,7 +52,7 @@ pub use documents::{
 pub use error::StoreError;
 pub use invoices::{
     AllocationRow, CostRow, Holder, InvoiceLineRow, InvoiceRow, InvoiceSentRow, InvoiceSnapshotRow,
-    InvoiceTaxRow, JobLineRow,
+    InvoiceTaxRow, JobLineRow, ListedInvoice,
 };
 pub use jobs::JobRow;
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};

@@ -560,6 +560,8 @@ export interface FakeEngine {
   engine: Engine;
   /** Every command the interface sent, oldest first. */
   dispatched: Command[];
+  /** Every question the interface asked, oldest first. */
+  queried: Query[];
   /** Every report saved as a file, oldest first. */
   saved: SavedFile[];
   /** Every business document saved as a file, oldest first. */
@@ -634,6 +636,9 @@ export function fakeEngine(
     /** Holds each business document's file until it settles, as a real engine takes a moment
      * to make one. */
     fileWait?: Promise<void>;
+    /** How many invoices the bakery was sent before the rest, each paid in full when it fell
+     * due: the Sales and Payments lists then run to pages. */
+    older?: number;
   } = {},
 ): FakeEngine {
   let book: BookView | null = options.open === false ? null : BOOK;
@@ -673,6 +678,7 @@ export function fakeEngine(
     jobsIn: options.jobsInEuros ? EUR : undefined,
     writesOff: options.writesOff,
     refundCharged: options.refundCharged,
+    older: options.older,
   });
   if (options.receivable) {
     transactions = [
@@ -701,6 +707,7 @@ export function fakeEngine(
   }));
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
+  const queried: Query[] = [];
   const created: NewBookRequest[] = [];
   const saved: SavedFile[] = [];
   const savedInvoices: SavedInvoiceFile[] = [];
@@ -1115,6 +1122,7 @@ export function fakeEngine(
       }
     },
     query: async (query: Query): Promise<Answer> => {
+      queried.push(query);
       if (book === null) {
         throw new Error("No book is open.");
       }
@@ -1237,6 +1245,7 @@ export function fakeEngine(
   return {
     engine: new Engine(transport),
     dispatched,
+    queried,
     saved,
     savedInvoices,
     savedTemplates,

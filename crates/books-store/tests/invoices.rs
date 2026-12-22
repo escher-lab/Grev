@@ -666,3 +666,63 @@ fn a_payment_keeps_its_contact_while_allocated_and_verify_finds_a_misdated_alloc
     let codes: Vec<&str> = problems.iter().map(|problem| problem.code()).collect();
     assert_eq!(codes, vec!["verify.allocation_mismatch"]);
 }
+
+#[test]
+fn a_list_reads_documents_newest_first_then_by_number_and_never_the_other_side() {
+    let mut book = Book::new();
+    let party = book.party("Harbor Lane Bakery (made up)");
+    let made = |book: &mut Book, kind: &str, on: &str, number: &str| InvoiceRow {
+        kind: kind.into(),
+        date: date(on),
+        number: number.into(),
+        ..book.invoice(party.id)
+    };
+    // Written in an order unlike the list's, so the list's order is its own.
+    let older = made(&mut book, "invoice", "2027-01-14", "INV-0002");
+    let first_draft = made(&mut book, "invoice", "2027-01-15", "");
+    let second_draft = made(&mut book, "invoice", "2027-01-15", "");
+    let low = made(&mut book, "invoice", "2027-01-15", "INV-0003");
+    let credit = made(&mut book, "credit_note", "2027-01-15", "CN-0001");
+    let high = made(&mut book, "invoice", "2027-01-15", "INV-0010");
+    let bill = made(&mut book, "bill", "2027-01-16", "B-0001");
+    let change = book.change("invoice.save");
+    book.store
+        .write(&change, |writer| {
+            for row in [
+                &second_draft,
+                &low,
+                &bill,
+                &older,
+                &high,
+                &first_draft,
+                &credit,
+            ] {
+                writer.insert_invoice(row)?;
+            }
+            Ok::<(), StoreError>(())
+        })
+        .unwrap();
+
+    let listed = book
+        .store
+        .read()
+        .listed_invoices(&["invoice", "credit_note"])
+        .unwrap();
+    let order: Vec<InvoiceId> = listed.iter().map(|row| row.id).collect();
+    // Among a day's, the highest number first, as text compares, so a credit note's CN comes
+    // after an invoice's INV; drafts with no number come last, by id.
+    assert_eq!(
+        order,
+        vec![
+            high.id,
+            low.id,
+            credit.id,
+            first_draft.id,
+            second_draft.id,
+            older.id
+        ]
+    );
+    let bills = book.store.read().listed_invoices(&["bill"]).unwrap();
+    assert_eq!(bills.len(), 1);
+    assert_eq!((bills[0].id, bills[0].number.as_str()), (bill.id, "B-0001"));
+}

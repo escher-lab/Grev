@@ -293,6 +293,9 @@ export function fakeInvoices(
     refundCharged?: boolean;
     /** What a contact takes their documents as; PDF where not said. */
     formatOf?: (contactId: string) => DocumentFormat;
+    /** How many invoices the bakery was sent before these, each paid in full when it fell due,
+     * so that the Sales and Payments lists run to pages. */
+    older?: number;
   },
 ): FakeInvoices {
   let made = 0;
@@ -605,6 +608,51 @@ export function fakeInvoices(
       },
     );
   }
+  // The older invoices, one a day back from the end of October 2026, and their payments. Each
+  // is paid in full, so the figures over the lists stay what they are without them.
+  const olderPayments: Payment[] = [];
+  const olderAllocations: Allocation[] = [];
+  for (let at = 0; options.seeded && at < (options.older ?? 0); at += 1) {
+    const day = (offset: number) =>
+      new Date(Date.UTC(2026, 9, 31 - at + offset)).toISOString().slice(0, 10);
+    const paid = `txn-pay-older-${at}`;
+    seeds.push({
+      id: `doc-older-${at}`,
+      kind: "invoice",
+      state: "issued",
+      contact: "contact-bakery",
+      date: day(0),
+      dueDate: day(30),
+      number: `INV-2025-${String(at + 1).padStart(4, "0")}`,
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      lines: [line("Bread labels", "1", "100")],
+      sends: [],
+    });
+    olderPayments.push({
+      transaction: paid,
+      kind: "received",
+      contact: "contact-bakery",
+      date: day(30),
+      account: "Assets:Checking",
+      amount: 10000,
+      beyond: 0,
+      number: String(5001 + at),
+      description: "",
+    });
+    olderAllocations.push({
+      id: `alloc-older-${at}`,
+      first: paid,
+      second: `txn-doc-older-${at}`,
+      amount: 10000,
+      discount: 0,
+    });
+  }
   const documents: Document[] = options.seeded ? seeds : [];
   const paying = options.seeded && options.payments === true;
   let payments: Payment[] = paying
@@ -709,6 +757,8 @@ export function fakeInvoices(
       },
     ];
   }
+  payments = [...payments, ...olderPayments];
+  allocations = [...allocations, ...olderAllocations];
 
   const find = (reference: string) => {
     const found = documents.find((one) => one.id === reference || one.number === reference);
@@ -1564,6 +1614,7 @@ export function fakeInvoices(
         .length;
     const everyWaiting = payments.map(paymentSummary).filter((one) => one.unallocated !== "0.00");
     const waiting = everyWaiting.filter((one) => one.currency.id === usd.id);
+    const from = Math.min(query.offset, listed.length);
     return {
       currency: usd,
       tiles: {
@@ -1575,7 +1626,9 @@ export function fakeInvoices(
         unallocated: text(waiting.reduce((sum, one) => sum + (cents(one.unallocated) ?? 0), 0)),
         unallocatedOtherCurrencies: everyWaiting.length - waiting.length,
       },
-      payments: listed,
+      matchCount: listed.length,
+      offset: from,
+      payments: listed.slice(from, query.limit === undefined ? undefined : from + query.limit),
     };
   };
 
@@ -2198,6 +2251,7 @@ export function fakeInvoices(
           const toInvoice = everyToInvoice.filter((one) => !one.currency);
           const totals = (chosen: Document[]) =>
             text(chosen.reduce((all, one) => all + totalOf(one), 0));
+          const from = Math.min(query.offset, listed.length);
           return {
             type: "invoices",
             side: query.side,
@@ -2245,7 +2299,11 @@ export function fakeInvoices(
               toInvoiceOtherCurrencies: everyToInvoice.length - toInvoice.length,
               expiredCount: quotes.filter(expired).length,
             },
-            invoices: listed.map(summary),
+            matchCount: listed.length,
+            offset: from,
+            invoices: listed
+              .slice(from, query.limit === undefined ? undefined : from + query.limit)
+              .map(summary),
           };
         }
         case "invoice":

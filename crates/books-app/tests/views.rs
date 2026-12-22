@@ -643,6 +643,8 @@ fn the_business_views_say_what_the_engine_says() {
                 contact: None,
                 job: None,
                 search: String::new(),
+                offset: 0,
+                limit: None,
             })
             .unwrap();
         for doc in listed.invoices {

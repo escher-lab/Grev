@@ -7874,8 +7874,8 @@ pub struct IssuedInvoice {
     pub transaction: String,
 }
 
-/// Which documents to list. A kind, a state or words narrow the list alone, and not the figures
-/// it leads with; a contact or a job narrows both.
+/// Which documents to list, and which of them to send. A kind, a state or words narrow the list
+/// alone, and not the figures it leads with; a contact or a job narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoicesQuery {
@@ -7899,6 +7899,13 @@ pub struct InvoicesQuery {
     /// Words to find in the number, the contact's name or the notes.
     #[serde(default)]
     pub search: String,
+    /// The first document to send, counting from 0 among those listed.
+    #[serde(default)]
+    pub offset: u32,
+    /// How many to send from there; leave out for every one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
 }
 
 /// A document in a list.
@@ -7973,6 +7980,7 @@ pub struct InvoiceTiles {
     pub expired_count: u32,
 }
 
+/// A window of a list of documents, with the figures the list leads with.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoicesView {
@@ -7982,6 +7990,11 @@ pub struct InvoicesView {
     /// Of every document on the side, not only of those listed. Where quotes alone are listed,
     /// of every quote.
     pub tiles: InvoiceTiles,
+    /// How many documents the list holds: those the kind, the state and the words keep.
+    pub match_count: u32,
+    /// The position of the first document sent, among those listed.
+    pub offset: u32,
+    /// The documents from there, newest first, as many as were asked for.
     pub invoices: Vec<InvoiceSummary>,
 }
 
@@ -9120,8 +9133,8 @@ pub struct ContactPageView {
     pub payments: Vec<PaymentSummary>,
 }
 
-/// Which payments to list. A side or words narrow the list alone, and not the figures it leads
-/// with; a contact narrows both.
+/// Which payments to list, and which of them to send. A side or words narrow the list alone, and
+/// not the figures it leads with; a contact narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentsQuery {
@@ -9136,6 +9149,13 @@ pub struct PaymentsQuery {
     /// Words to find in the contact's name, the number or the description.
     #[serde(default)]
     pub search: String,
+    /// The first payment to send, counting from 0 among those listed.
+    #[serde(default)]
+    pub offset: u32,
+    /// How many to send from there; leave out for every one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
 }
 
 /// Something a payment settles.
@@ -9190,11 +9210,17 @@ pub struct PaymentTiles {
     pub unallocated_other_currencies: u32,
 }
 
+/// A window of the list of payments, with the figures the tab leads with.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentsView {
     pub currency: CommodityView,
     pub tiles: PaymentTiles,
+    /// How many payments the list holds: those the side and the words keep.
+    pub match_count: u32,
+    /// The position of the first payment sent, among those listed.
+    pub offset: u32,
+    /// The payments from there, newest first, as many as were asked for.
     pub payments: Vec<PaymentSummary>,
 }
 

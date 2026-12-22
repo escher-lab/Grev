@@ -135,6 +135,8 @@ fn tiles(app: &App, side: InvoiceSide, kind: Option<InvoiceKind>) -> InvoiceTile
         contact: None,
         job: None,
         search: String::new(),
+        offset: 0,
+        limit: None,
     })
     .unwrap()
     .tiles
@@ -225,6 +227,8 @@ fn a_gnucash_business_comes_across_and_leaves_open_what_gnucash_did() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap()
         .invoices
@@ -275,6 +279,8 @@ fn the_sales_tab_and_the_overview_count_the_same_invoices_overdue() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     let late: Vec<(&str, &str, &str)> = sales
@@ -410,6 +416,8 @@ fn payments_in_other_currencies_are_counted_beside_the_amount_that_leaves_them_o
             side: None,
             contact: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         };
         let tiles = app.payments_view(&every).unwrap().tiles;
         (
@@ -551,6 +559,8 @@ fn every_amount_says_how_many_in_other_currencies_it_leaves_out() {
             side: None,
             contact: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         };
         let tiles = app.payments_view(&every).unwrap().tiles;
         (tiles.received_this_month, tiles.received_other_currencies)
@@ -807,6 +817,8 @@ fn every_payment_opens_and_saves_as_it_was() {
         side: None,
         contact: None,
         search: String::new(),
+        offset: 0,
+        limit: None,
     };
     // What each settles is written anew as it is saved, so under another id.
     let listed = |app: &App| {

@@ -17,17 +17,17 @@ use crate::error::StoreError;
 use crate::queries::{Queries, parse};
 use crate::store::Writer;
 
-// What a transaction holds in an account, and each posted document in its own, are found by the
-// transaction's splits. Left to itself, SQLite walks every split in the account for each instead,
-// tens of thousands in a busy receivable: with 20,000 invoices the Sales list took minutes. The
-// `+` keeps it off the account's index.
+// What a transaction holds in an account is found by the transaction's splits. Left to itself,
+// SQLite walks every split in the account instead, tens of thousands in a busy receivable: with
+// 20,000 invoices, finding each one's this way once took the Sales list minutes. The `+` keeps it
+// off the account's index.
 const HELD_IN: &str = "SELECT COALESCE(SUM(quantity), 0) FROM split
                         WHERE txn_id = ?1 AND +account_id = ?2";
-const HELD_BY_INVOICE: &str = "SELECT i.id, COALESCE(SUM(s.quantity), 0)
-                                 FROM invoice i
-                                 JOIN split s ON s.txn_id = i.txn_id AND +s.account_id = i.account_id
-                                WHERE i.state <> 'draft'
-                                GROUP BY i.id";
+// The quotes invoices were made from are found among the few documents made from one. Left to
+// itself, SQLite read every issued document by its state to find them: with 20,000 issued, several
+// milliseconds of each list of sales. The `+` keeps it off that index.
+const INVOICED_QUOTES: &str = "SELECT DISTINCT quote_id FROM invoice
+                                WHERE quote_id IS NOT NULL AND +state IN ('draft', 'issued')";
 
 /// A business document, as kept.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -75,6 +75,27 @@ pub struct InvoiceRow {
     /// For a template: whether the invoices it makes are issued at once, rather than left as
     /// drafts.
     pub repeat_issues: bool,
+}
+
+/// A document as a list of them reads it: what its row shows, what finds it, and what the list's
+/// figures count.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ListedInvoice {
+    pub id: InvoiceId,
+    pub kind: String,
+    pub state: String,
+    pub party: PartyId,
+    pub date: Date,
+    pub due_date: Option<Date>,
+    pub currency: CommodityId,
+    pub terms: Option<TermsId>,
+    pub account: Option<AccountId>,
+    pub txn: Option<TransactionId>,
+    pub number: String,
+    pub their_number: String,
+    pub order_ref: String,
+    pub notes: String,
+    pub total: i64,
 }
 
 /// One line of a document.
@@ -170,6 +191,49 @@ pub(crate) const INVOICE_COLUMNS: &str =
      their_number, order_ref, buyer_ref, notes, memo, credits_id, document_id, net, tax,
      rounding, total, rate_num, rate_den, created_at, issued_at, job_id, quote_id, schedule_id,
      repeat_issues";
+
+/// What a list reads of each document, in the order `read_listed` takes it.
+const LISTED_COLUMNS: &str = "id, kind, state, party_id, date, due_date, currency_id, terms_id,
+     account_id, txn_id, number, their_number, order_ref, notes, total";
+
+/// A list reads tens of thousands of documents, so it reads only the columns it shows and counts,
+/// and each id and date from the column's text where it lies, not from a copy of it.
+fn read_listed(row: &Row<'_>) -> Result<ListedInvoice, StoreError> {
+    fn at<T: std::str::FromStr>(row: &Row<'_>, at: usize, what: &str) -> Result<T, StoreError> {
+        parse(
+            row.get_ref(at)?.as_str().map_err(rusqlite::Error::from)?,
+            what,
+        )
+    }
+    fn maybe<T: std::str::FromStr>(
+        row: &Row<'_>,
+        at: usize,
+        what: &str,
+    ) -> Result<Option<T>, StoreError> {
+        row.get_ref(at)?
+            .as_str_or_null()
+            .map_err(rusqlite::Error::from)?
+            .map(|text| parse(text, what))
+            .transpose()
+    }
+    Ok(ListedInvoice {
+        id: at(row, 0, "document id")?,
+        kind: row.get(1)?,
+        state: row.get(2)?,
+        party: at(row, 3, "contact id")?,
+        date: at(row, 4, "date")?,
+        due_date: maybe(row, 5, "date")?,
+        currency: at(row, 6, "commodity id")?,
+        terms: maybe(row, 7, "terms id")?,
+        account: maybe(row, 8, "account id")?,
+        txn: maybe(row, 9, "transaction id")?,
+        number: row.get(10)?,
+        their_number: row.get(11)?,
+        order_ref: row.get(12)?,
+        notes: row.get(13)?,
+        total: row.get(14)?,
+    })
+}
 
 pub(crate) fn read_invoice(row: &Row<'_>) -> Result<InvoiceRow, StoreError> {
     let id: String = row.get(0)?;
@@ -635,21 +699,29 @@ impl Queries<'_> {
         self.collect_invoices(&sql, params![number.trim()])
     }
 
-    /// Every document of the kinds given, newest first. All kinds when none are given.
-    pub fn invoices(&self, kinds: &[&str]) -> Result<Vec<InvoiceRow>, StoreError> {
-        if kinds.is_empty() {
-            let sql = format!(
-                "SELECT {INVOICE_COLUMNS} FROM invoice ORDER BY date DESC, number DESC, id"
-            );
-            return self.collect_invoices(&sql, params![]);
-        }
+    /// Every document of the kinds given, as a list reads it: newest first, and among those of a
+    /// day, the highest number first.
+    pub fn listed_invoices(&self, kinds: &[&str]) -> Result<Vec<ListedInvoice>, StoreError> {
         let marks: Vec<String> = (1..=kinds.len()).map(|n| format!("?{n}")).collect();
         let sql = format!(
-            "SELECT {INVOICE_COLUMNS} FROM invoice WHERE kind IN ({})
-              ORDER BY date DESC, number DESC, id",
+            "SELECT {LISTED_COLUMNS} FROM invoice WHERE kind IN ({})",
             marks.join(", ")
         );
-        self.collect_invoices(&sql, params_from_iter(kinds.iter()))
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let mut rows = statement.query(params_from_iter(kinds.iter()))?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(read_listed(row)?);
+        }
+        // Sorted here, not by SQLite, which on 20,000 sales takes longer to sort them than to
+        // read them. The order is the same: a date and a number compare as their text does, and
+        // so does an id, written in lower case.
+        found.sort_by(|a, b| {
+            (b.date, &b.number)
+                .cmp(&(a.date, &a.number))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(found)
     }
 
     /// How many documents of the kinds given are drafts.
@@ -801,26 +873,6 @@ impl Queries<'_> {
         Ok(found)
     }
 
-    /// How much is allocated to each transaction that has allocations, both sides together.
-    pub fn allocated_by_txn(
-        &self,
-    ) -> Result<std::collections::HashMap<TransactionId, i64>, StoreError> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT txn, SUM(amount) FROM (
-                 SELECT debit_txn_id AS txn, amount FROM allocation
-                 UNION ALL
-                 SELECT credit_txn_id AS txn, amount FROM allocation
-             ) GROUP BY txn",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut found = std::collections::HashMap::new();
-        while let Some(row) = rows.next()? {
-            let txn: String = row.get(0)?;
-            found.insert(parse(&txn, "transaction id")?, row.get(1)?);
-        }
-        Ok(found)
-    }
-
     /// The documents that have gone out at least once.
     pub fn sent_invoices(&self) -> Result<std::collections::HashSet<InvoiceId>, StoreError> {
         let mut statement = self
@@ -837,10 +889,7 @@ impl Queries<'_> {
 
     /// The quotes a draft or issued invoice was made from: once one is, the quote is invoiced.
     pub fn invoiced_quotes(&self) -> Result<std::collections::HashSet<InvoiceId>, StoreError> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT DISTINCT quote_id FROM invoice
-              WHERE quote_id IS NOT NULL AND state IN ('draft', 'issued')",
-        )?;
+        let mut statement = self.conn.prepare_cached(INVOICED_QUOTES)?;
         let mut rows = statement.query([])?;
         let mut found = std::collections::HashSet::new();
         while let Some(row) = rows.next()? {
@@ -936,18 +985,6 @@ impl Queries<'_> {
             .conn
             .prepare_cached(HELD_IN)?
             .query_row([txn.to_string(), account.to_string()], |row| row.get(0))?)
-    }
-
-    /// What each posted document's transaction holds in the document's own account.
-    pub fn held_by_invoice(&self) -> Result<std::collections::HashMap<InvoiceId, i64>, StoreError> {
-        let mut statement = self.conn.prepare_cached(HELD_BY_INVOICE)?;
-        let mut rows = statement.query([])?;
-        let mut found = std::collections::HashMap::new();
-        while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            found.insert(parse(&id, "document id")?, row.get(1)?);
-        }
-        Ok(found)
     }
 
     /// The documents a contact names, the transactions and documents with them, its jobs, and
@@ -1169,17 +1206,24 @@ fn read_line_at(row: &Row<'_>, at: usize) -> Result<InvoiceLineRow, StoreError> 
 
 #[cfg(test)]
 mod tests {
-    use super::{HELD_BY_INVOICE, HELD_IN};
+    use super::{HELD_IN, INVOICED_QUOTES};
     use crate::query_plan::plan;
 
     #[test]
     fn what_a_document_holds_is_found_by_its_transaction_not_by_walking_its_account() {
         let folder = tempfile::tempdir().unwrap();
         let store = crate::Store::create(&folder.path().join("book")).unwrap();
-        for (sql, arguments) in [(HELD_IN, &["t", "a"][..]), (HELD_BY_INVOICE, &[][..])] {
-            let plan = plan(&store, sql, arguments);
-            assert!(plan.contains("split_txn"), "{plan}");
-            assert!(!plan.contains("split_account"), "{plan}");
-        }
+        let plan = plan(&store, HELD_IN, &["t", "a"]);
+        assert!(plan.contains("split_txn"), "{plan}");
+        assert!(!plan.contains("split_account"), "{plan}");
+    }
+
+    #[test]
+    fn invoiced_quotes_are_found_among_documents_made_from_one_not_by_state() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::Store::create(&folder.path().join("book")).unwrap();
+        let plan = plan(&store, INVOICED_QUOTES, &[]);
+        assert!(plan.contains("invoice_by_quote"), "{plan}");
+        assert!(!plan.contains("invoice_by_state"), "{plan}");
     }
 }

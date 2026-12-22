@@ -571,6 +571,8 @@ pub(crate) fn invoices(dir: &Path, json: bool, given: &ListArguments<'_>) -> Res
         contact: given.contact.map(str::to_owned),
         job: given.job.map(str::to_owned),
         search: given.search.unwrap_or_default().to_owned(),
+        offset: 0,
+        limit: None,
     };
     let view = app.invoices_view(&query)?;
     print(json, &view, || render_list(&view, &query));

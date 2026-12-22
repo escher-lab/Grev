@@ -727,7 +727,9 @@ what is still owed on it, under tiles for what customers owe, what is overdue, w
 month and the drafts. The tiles count every document, however the list is narrowed. Their amounts
 are in the book's currency, each saying how many documents in other currencies it leaves out, and
 the overdue tile says how many invoices in other currencies are overdue too; in the list, a figure
-in another currency has its code beside it. A new invoice is a draft, written on its own page line
+in another currency has its code beside it. However long the list, only the rows on screen are
+drawn, and the engine sends them a page at a time, as it does on the Purchases and Payments tabs.
+A new invoice is a draft, written on its own page line
 by line as the register is: a description, a quantity, a price, a discount, the account and the tax
 code, with Enter for the next line. A line's amount is its quantity times its price, less its
 discount, rounded to the cent once, half away from nought. Tax is worked out for each tax code and
@@ -1063,9 +1065,11 @@ waiting:
 | Every contact's open items after a change, then again         | 28 to 30 ms, then 5 to 16 ms |
 | Issuing an invoice, entering a bill, recording a payment      | 3 to 5 ms each               |
 | A draft's figures, each time one of its lines changes         | 4.5 to 9 ms                  |
-| A contact's page                                              | 9 to 10 ms                   |
-| The Sales list, all 20,606 documents                          | 168 to 184 ms                |
-| The Purchases list, all 4,000                                 | 84 to 92 ms                  |
+| A contact's page                                              | 4 to 6 ms                    |
+| The Sales list's first page after a change, then again        | 23 to 31 ms, then 1 to 2 ms  |
+| A page from its middle; what a customer's name finds          | 1 to 2 ms; 5 ms, then 1 ms   |
+| The Purchases list's first page after a change, then again    | 8 to 15 ms, then 1 to 2 ms   |
+| The Payments list: any page, or what a name finds             | 6 to 11 ms                   |
 | Sales tax by jurisdiction                                     | 27 to 42 ms                  |
 | Tax by code                                                   | 22 to 26 ms                  |
 | Sales by customer                                             | 12 to 26 ms                  |
@@ -1083,11 +1087,15 @@ transactions it touched. From the command line, where each run starts afresh, th
 over a year take 31 to 53 ms, a statement 230 ms and the inbox's first answer 0.84 s, against
 0.35 s on the everyday book above: most of each is working out every contact's open items first.
 
-The Sales and Purchases lists are each the engine's whole answer, every document at once, 8.7 MB of
-it for the 20,606 sales: so they miss the plan's 50 ms for a list's first page, and sending a page
-at a time is still to do. On screen, the Sales, Purchases and Payments tabs draw only the rows in
-view, so on this book each opens in 0.15 to 0.26 s (in the browser, against the development
-server), where drawing every row took 2 to 10 s.
+Each list comes 200 at a time, with how many there are and the figures over all of them: the
+first page of sales is 85 KB, where the whole list was 8.7 MB and took 168 to 184 ms. The engine
+works out a side's documents once after each change, most of what the first page takes, and keeps
+the last four lists it was asked for; a page of payments is worked out from the open items each
+time. Straight after the engine starts, a list asked for before anything else also works out every
+contact's open items, and its first page takes 0.4 s. On screen, the Sales, Purchases and Payments
+tabs draw only the rows in view and ask for each page as its rows come near, so on this book each
+opens in 34 to 69 ms (in a browser, against the development server), against 0.15 to 0.26 s when
+the whole list came at once.
 
 An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
 the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in

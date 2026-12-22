@@ -165,6 +165,40 @@ describe("the Payments tab", () => {
     );
   });
 
+  it("comes a page at a time, each counted, and words find a payment on any page", async () => {
+    // Four hundred older payments, each of an invoice paid in full.
+    const { user, queried } = await openBusiness({ older: 400 });
+    await user.click(screen.getByRole("link", { name: "Payments" }));
+    const table = await screen.findByRole("table", { name: "Payments received and made" });
+    expect(table).toHaveAttribute("aria-rowcount", "401");
+    // The figures are of every payment, though only the first page came with them.
+    expect(within(tile("Not yet set against anything")).getByText("$0.00")).toBeVisible();
+    const asked = () => queried.flatMap((one) => (one.type === "payments" ? [one] : []));
+    expect(asked()[0]).toMatchObject({ offset: 0, limit: 200 });
+    // The page after the first is asked for before a scroll or the keyboard reaches it.
+    await waitFor(() => expect(asked().map((one) => one.offset)).toContain(200));
+
+    // The oldest is on the second and last page, which was there before it was scrolled to.
+    const region = table.parentElement as HTMLElement;
+    const scrollTo = (past: number) => {
+      Object.defineProperty(region, "scrollTop", { configurable: true, value: 44 * past });
+      fireEvent.scroll(region);
+    };
+    scrollTo(395);
+    const oldest = await within(table).findByRole("row", { name: /^10\/27\/2025/ });
+    expect(oldest).toHaveAttribute("aria-rowindex", "401");
+    expect(within(oldest).getByText("· 5400")).toBeVisible();
+    expect(within(oldest).getByRole("link", { name: "INV-2025-0400 (100.00)" })).toBeVisible();
+    expect(asked().map((one) => one.offset)).toEqual([0, 200]);
+
+    // Words are looked for in every payment, not only in those sent so far.
+    scrollTo(0);
+    await user.type(screen.getByLabelText("Find payments"), "5400");
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "2"));
+    expect(within(table).getByRole("row", { name: /^10\/27\/2025/ })).toBeVisible();
+    expect(asked().at(-1)).toMatchObject({ search: "5400", offset: 0, limit: 200 });
+  });
+
   it("say so when there are none yet", async () => {
     const { user } = await openBusiness();
     await user.click(screen.getByRole("link", { name: "Payments" }));

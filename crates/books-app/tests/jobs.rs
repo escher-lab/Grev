@@ -281,6 +281,8 @@ fn list(
         contact: None,
         job: None,
         search: String::new(),
+        offset: 0,
+        limit: None,
     })
     .unwrap()
     .invoices
@@ -395,6 +397,8 @@ fn a_job_is_numbered_and_adds_up_what_it_earned_less_what_it_cost() {
             contact: None,
             job: Some("J-0001".into()),
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(of_job.invoices.len(), 1);
@@ -867,6 +871,8 @@ fn a_quote_is_numbered_posts_nothing_and_becomes_one_invoice_once_accepted() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(sales.tiles.open, "0.00");
@@ -881,6 +887,8 @@ fn a_quote_is_numbered_posts_nothing_and_becomes_one_invoice_once_accepted() {
             contact: None,
             job: None,
             search: String::new(),
+            offset: 0,
+            limit: None,
         })
         .unwrap()
         .tiles
@@ -1015,6 +1023,8 @@ fn an_invoice_repeats_from_a_template_that_its_schedule_issues() {
             contact: None,
             job: None,
             search: "INV-2027-0002".into(),
+            offset: 0,
+            limit: None,
         })
         .unwrap();
     assert_eq!(february.invoices[0].total, "320.00");

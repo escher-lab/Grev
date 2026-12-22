@@ -164,6 +164,8 @@ export function fakeBusiness(
     writesOff?: boolean;
     /** Whether the bakery has been paid something back, less a charge. */
     refundCharged?: boolean;
+    /** How many invoices, each paid in full, the bakery was sent before the rest. */
+    older?: number;
   },
 ): FakeBusiness {
   let setUp = options.setUp;
@@ -485,6 +487,7 @@ export function fakeBusiness(
       refundCharged: options.refundCharged,
       formatOf: (contactId) =>
         contacts.find((one) => one.id === contactId)?.contact.documentFormat ?? "pdf",
+      older: options.older,
     },
   );
 

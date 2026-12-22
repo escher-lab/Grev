@@ -294,6 +294,8 @@ impl App {
                     contact: None,
                     job: Some(job.id.to_string()),
                     search: String::new(),
+                    offset: 0,
+                    limit: None,
                 })?
                 .invoices,
             );

@@ -1,10 +1,11 @@
 // Times the business's answers from the engine itself, over the development server. First the
 // reports: sales tax by jurisdiction, tax by code, sales by customer and purchases by supplier
 // over a year; the statement over a year of the customer with the most documents in it; ageing
-// of every contact; job profit; the invoice journal; and who is due a reminder. Then the Sales
-// and Purchases lists, a contact's page, and a draft's figures each time it is saved. Last, it
-// issues an invoice, enters a bill and records a payment, asking after each for every contact's
-// open items and their ageing, and where lines wait in the inbox, for its first answer.
+// of every contact; job profit; the invoice journal; and who is due a reminder. Then the Sales,
+// Purchases and Payments lists a page at a time, a contact's page, and a draft's figures each
+// time it is saved. Last, it issues an invoice, enters a bill and records a payment, asking
+// after each for every contact's open items and their ageing, and where lines wait in the
+// inbox, for its first answer.
 //
 //   1. python tools/perf/make_gnucash_book.py . <folder> --invoices 20000 --others 80000
 //   2. books import <folder>/business.gnucash <dir>   an optimized build of the command line
@@ -99,13 +100,37 @@ timings.statement = {
 
 timings.reminders = await thrice({ type: "reminders", on: to });
 
-// The lists, as the Sales and Purchases tabs ask for them: every document on that side.
+// The lists, as the Sales, Purchases and Payments tabs ask for them: the figures, how many there
+// are, and the first page of 200, the first time each is asked for and twice more. Then a page
+// from the middle, as a scroll there asks for it, and the first page of what the busiest
+// customer's name finds, wherever those are in the list.
+const pageOf = (body, offset) => ({ ...body, offset, limit: 200 });
 timings.lists = {};
-for (const side of ["sales", "purchases"]) {
-  const body = { type: "invoices", side, search: "" };
-  const runs = await thrice(body);
-  timings.lists[side] = { documents: (await query(body)).answer.invoices.length, runs };
+for (const [name, body] of [
+  ["sales", { type: "invoices", side: "sales", search: "" }],
+  ["purchases", { type: "invoices", side: "purchases", search: "" }],
+  ["payments", { type: "payments", search: "" }],
+]) {
+  const firstPage = [];
+  let count = 0;
+  for (let run = 0; run < 3; run++) {
+    const asked = await query(pageOf(body, 0));
+    firstPage.push(asked.ms);
+    count = asked.answer.matchCount;
+  }
+  timings.lists[name] = {
+    count,
+    firstPage,
+    middlePage: await thrice(pageOf(body, Math.floor(count / 400) * 200)),
+    found: await thrice(pageOf({ ...body, search: busiest.contact.name }, 0)),
+  };
 }
+// The Sales tab's first page after a change, when its list is worked out anew.
+await dispatch({ type: "setYearStart", yearStart: "01-02" });
+timings.lists.salesAfterAChange = await thrice(
+  pageOf({ type: "invoices", side: "sales", search: "" }, 0),
+);
+await undo(1);
 
 timings.contactPage = await thrice({ type: "contactPage", id: customer });
 

@@ -11,6 +11,8 @@ export const english = {
   "app.name": "Books",
   "app.loading": "Opening your book",
   "app.retry": "Try again",
+  // A row of a long list, while the page it is on is still on its way.
+  "list.loadingRow": "Loading",
 
   "nav.sections": "Sections",
   "nav.overview": "Overview",
