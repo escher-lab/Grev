@@ -10,7 +10,7 @@
 //! Every file is read back by Books' own reader before it is handed over, and must say all it
 //! was given.
 
-use books_business::{Exact, Line, work_out};
+use books_business::{Exact, ExactError, Line, work_out};
 use books_docs::einvoice::{self, Need, Profile};
 use books_docs::invoice::{
     Endpoint, Invoice, InvoiceLine, InvoiceSyntax, Party, Payment, TaxBreakdown,
@@ -253,9 +253,13 @@ impl App {
                 }
             }
         }
+        // What is outside the scope of VAT has no rate, and the standard lets it be left out.
+        // XRechnung wants one for every tax all the same (BR-DE-14), so there it is nought.
+        let no_rate = (profile == Profile::Xrechnung).then(|| Rate::ZERO.to_percent(0));
         let taxes: Vec<TaxBreakdown> = groups
             .iter()
             .map(|(group, base, amount, _)| TaxBreakdown {
+                rate: group.rate.clone().or_else(|| no_rate.clone()),
                 base: Some(money(*base, scale)),
                 amount: Some(money(*amount, scale)),
                 ..group.clone()
@@ -266,21 +270,19 @@ impl App {
         let mut written = Vec::with_capacity(lines.len());
         for (place, line) in lines.iter().enumerate() {
             let code = line_codes[place].map(|code| &used[code]);
-            let quantity = Exact::new(line.quantity.0, line.quantity.1)?;
-            let discount = Rate::new(line.discount.0, line.discount.1)?;
             let prices = line_prices(
-                line,
-                quantity,
-                discount,
+                Exact::new(line.quantity.0, line.quantity.1)?,
+                Exact::new(line.price.0, line.price.1)?,
+                Rate::new(line.discount.0, line.discount.1)?,
                 nets[place],
                 scale,
                 invoice.prices_include_tax,
                 code.map_or(Rate::ZERO, |code| code.rate),
-            );
+            )?;
             written.push(InvoiceLine {
                 id: Some((place + 1).to_string()),
                 name: given(&line.description),
-                quantity: Some(quantity.to_decimal()),
+                quantity: Some(prices.quantity.to_decimal()),
                 unit: Some(einvoice::unit_code(&line.unit).to_owned()),
                 unit_price: Some(prices.net),
                 gross_price: prices.gross,
@@ -578,25 +580,41 @@ fn party_of(side: &SideSnapshot, endpoint: Option<Endpoint>) -> Party {
     }
 }
 
-/// The prices a line gives an e-invoice: the price of one without tax, after any discount on
-/// it, and where prices exclude tax and there is a discount, the price before it and the
+/// What a line gives an e-invoice: how many, the price of one without tax, after any discount
+/// on it, and where prices exclude tax and there is a discount, the price before it and the
 /// discount.
 struct Prices {
+    quantity: Exact,
     net: String,
     gross: Option<String>,
     discount: Option<String>,
 }
 
+/// EN 16931 has no price below nought, so a line at one has its quantity turned below nought
+/// instead. No price is typed below nought, but the cents that prices including tax leave over
+/// can take the net of something that costs next to nothing there.
 fn line_prices(
-    line: &InvoiceLineRow,
     quantity: Exact,
+    price: Exact,
     discount: Rate,
     net: i64,
     scale: Scale,
     include_tax: bool,
     rate: Rate,
-) -> Prices {
-    let (price_num, price_den) = (i128::from(line.price.0), i128::from(line.price.1));
+) -> Result<Prices, ExactError> {
+    let below = if include_tax && !quantity.is_zero() {
+        net != 0 && (net < 0) != quantity.is_negative()
+    } else {
+        price.is_negative()
+    };
+    let turned = |figure: Exact| Exact::new(-figure.numerator(), figure.denominator());
+    let (quantity, price) = if below {
+        (turned(quantity)?, turned(price)?)
+    } else {
+        (quantity, price)
+    };
+    let price_num = i128::from(price.numerator());
+    let price_den = i128::from(price.denominator());
     // The price after its discount: price × (1 − discount).
     let kept = i128::from(discount.denominator()) - i128::from(discount.numerator());
     let after = (
@@ -606,22 +624,24 @@ fn line_prices(
     if !include_tax {
         let net_price = decimal(after.0, after.1);
         if discount.is_zero() {
-            return Prices {
+            return Ok(Prices {
+                quantity,
                 net: net_price,
                 gross: None,
                 discount: None,
-            };
+            });
         }
         // The discount on one: the price times the discount.
         let off = (
             price_num * i128::from(discount.numerator()),
             price_den * i128::from(discount.denominator()),
         );
-        return Prices {
+        return Ok(Prices {
+            quantity,
             net: net_price,
             gross: Some(decimal(price_num, price_den)),
             discount: Some(decimal(off.0, off.1)),
-        };
+        });
     }
     // Where prices include tax, the price of one is the line's net shared over its quantity;
     // with no quantity, the price after its discount less its tax.
@@ -637,11 +657,12 @@ fn line_prices(
             unit * i128::from(quantity.numerator()),
         )
     };
-    Prices {
+    Ok(Prices {
+        quantity,
         net: net_price,
         gross: None,
         discount: None,
-    }
+    })
 }
 
 /// A fraction as decimal text: exactly where it ends within ten places, and otherwise rounded
@@ -763,6 +784,48 @@ mod tests {
         assert_eq!(decimal(-1, 4), "-0.25");
         assert_eq!(decimal(100, 3), "33.333333");
         assert_eq!(decimal(0, 7), "0");
+    }
+
+    #[test]
+    fn no_price_is_below_nought() {
+        let said = |quantity: &str, price: &str, discount: &str, net, include_tax| {
+            let prices = line_prices(
+                Exact::parse(quantity).unwrap(),
+                Exact::parse(price).unwrap(),
+                Rate::parse_percent(discount).unwrap(),
+                net,
+                Scale::new(2).unwrap(),
+                include_tax,
+                Rate::parse_percent("19").unwrap(),
+            )
+            .unwrap();
+            [
+                prices.quantity.to_decimal(),
+                prices.net,
+                prices.gross.unwrap_or_default(),
+                prices.discount.unwrap_or_default(),
+            ]
+        };
+        // So many fewer at the price are as they were typed.
+        assert_eq!(said("-2", "50", "0", -10_000, false), ["-2", "50", "", ""]);
+        assert_eq!(said("-2", "119", "0", -20_000, true), ["-2", "100", "", ""]);
+        // One kept at a price below nought is one fewer at that price, and what it was before
+        // its discount and what came off it are turned with it.
+        assert_eq!(
+            said("1", "-100", "0", -10_000, false),
+            ["-1", "100", "", ""]
+        );
+        assert_eq!(
+            said("2", "-50", "10", -9_000, false),
+            ["-2", "45", "50", "5"]
+        );
+        assert_eq!(said("1", "-119", "0", -10_000, true), ["-1", "100", "", ""]);
+        // So is one whose net the cents left over took below nought, either way round.
+        assert_eq!(said("1", "0.03", "0", -2, true), ["-1", "0.02", "", ""]);
+        assert_eq!(said("-1", "0.03", "0", 2, true), ["1", "0.02", "", ""]);
+        // None of something still has its price.
+        assert_eq!(said("0", "119", "0", 0, true), ["0", "100", "", ""]);
+        assert_eq!(said("3", "0", "0", 0, true), ["3", "0", "", ""]);
     }
 
     #[test]

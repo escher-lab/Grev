@@ -840,8 +840,9 @@ impl App {
 
     /// Adds a line for each cost to charge on, after the lines typed: at its quantity and unit
     /// and its price less any discount where that is exact and the bill's prices are without
-    /// tax, otherwise one of it at its net; with the markup added. It posts to the account for
-    /// costs charged on, or the customer's own, and is taxed as the customer is.
+    /// tax, otherwise one of it at its net, or one less than none where it was given back; with
+    /// the markup added. It posts to the account for costs charged on, or the customer's own,
+    /// and is taxed as the customer is.
     fn add_costs(
         &self,
         context: &DraftContext<'_>,
@@ -948,14 +949,18 @@ impl App {
             .scale
             .places();
         let figure = || books_business::FiguresError::TooLarge;
-        let num = i128::from(net).checked_mul(up_num).ok_or_else(figure)?;
+        // A price is never below nought, so it is how many that says a cost was given back.
+        let num = i128::from(net)
+            .abs()
+            .checked_mul(up_num)
+            .ok_or_else(figure)?;
         let den = 10_i128
             .checked_pow(u32::from(places))
             .and_then(|power| power.checked_mul(up_den))
             .ok_or_else(figure)?;
         let price = exact_of(num, den).ok_or_else(figure)?;
         Ok(Charged {
-            quantity: (1, 1),
+            quantity: (if net < 0 { -1 } else { 1 }, 1),
             price: (price.numerator(), price.denominator()),
             unit: String::new(),
         })

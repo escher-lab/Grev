@@ -784,9 +784,10 @@ European standard's CII syntax: Factur-X, the same as ZUGFeRD, a PDF/A-3b of the
 data inside, at the EN 16931 profile; or XRechnung 3.0, the data alone, as German public bodies
 take it. The format a contact takes comes first. The data is the document's own, as kept when it
 was issued, with tax codes of one category and rate added together as the standard asks, so it
-says exactly what the paper says. Typst sets the PDF and attaches the data, and Factur-X's own
-description of it, which Typst cannot write, is added to the file's metadata as an update at its
-end. A draft has no number, so it is never written as an e-invoice.
+says exactly what the paper says. The standard has no price below nothing, so a line that takes
+something off has a quantity below nothing instead. Typst sets the PDF and attaches the data, and
+Factur-X's own description of it, which Typst cannot write, is added to the file's metadata as an
+update at its end. A draft has no number, so it is never written as an e-invoice.
 
 What each format needs is checked, and anything missing is named: the business's contact and
 phone, the customer's reference (such as a Leitweg-ID) and electronic address, how to pay, a tax
@@ -798,14 +799,14 @@ with, so a detail given later reaches only documents issued after it; an invoice
 one is cancelled and issued again to go out this way.
 
 Before a file is handed over, Books reads it back with its own reader, and it must say all it was
-given. Both formats pass the official checks, run on this computer on twelve made-up documents that
-cover every sales code in the German pack, for a public body and for firms, with prices including
-tax, an early-payment discount, a credit note and a cancellation: KoSIT's validator 1.6.3, with the
-XRechnung 3.0.2 configuration of 31 August 2026, accepts every XRechnung file, and Mustang 2.26.0
-finds every Factur-X file valid, as PDF/A-3b and as EN 16931 data, and one more for a sale outside
-the scope of VAT. Neither validator is part of Books, nor run by it. An invoice for less than
-nothing keeps to the standard's sums and is read back as the others are, but neither validator has
-seen one yet.
+given. Both formats pass the official checks, run on this computer on 46 made-up documents, each
+written both ways: KoSIT's validator 1.6.3, with the XRechnung 3.0.2 configuration of 31 August
+2026, accepts every XRechnung file and the data in every Factur-X file, and Mustang 2.26.0 finds
+every Factur-X file valid, as PDF/A-3b and as EN 16931 data. The documents are for a public body,
+firms and a private customer. They cover every sales code in the German pack and a sale outside the
+scope of VAT, prices including tax, discounts, credit notes, cancellations, part payments, costs
+charged on and another currency, and 22 of them are for less than nothing. Neither validator is
+part of Books, nor run by it.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
@@ -898,7 +899,8 @@ their jobs. It then waits as a cost to charge on, and a draft invoice to that cu
 same currency, offers "Add costs to charge on": each cost chosen becomes a line at what it cost,
 or with a markup, posted to the business's account for costs charged on, or else the customer's
 income account, or else the account the cost itself was posted to, and taxed as the customer
-is. The line names the cost it charges, so no cost is charged twice: deleting the draft, or
+is. What was given back to the supplier comes off the invoice in the same way, as a quantity below
+nothing. The line names the cost it charges, so no cost is charged twice: deleting the draft, or
 taking the line off it, frees the cost again, and a bill whose cost an invoice charges on cannot
 be taken back to a draft.
 

@@ -738,6 +738,78 @@ fn a_cost_waits_until_one_invoice_charges_it_on() {
 }
 
 #[test]
+fn a_cost_given_back_is_charged_on_as_one_fewer_never_at_a_price_below_nothing() {
+    let mut app = studio();
+    // Frames bought at prices with their tax of 5% in them, and one sent back.
+    let to_charge = |description: &str, quantity: &str| InvoiceLineInput {
+        tax_code: "LATE".into(),
+        charge_to: BAKERY.into(),
+        ..line(description, quantity, "105", COSTS)
+    };
+    let mut bought = draft(
+        InvoiceKind::Bill,
+        PAPER,
+        "2027-06-05",
+        vec![to_charge("Frames", "3"), to_charge("Frame sent back", "-1")],
+    );
+    bought.prices_include_tax = Some(true);
+    let bill = save(&mut app, bought);
+    enter(&mut app, &bill);
+    let costs = app
+        .costs_view(&CostsQuery {
+            contact: Some(BAKERY.into()),
+            job: None,
+            currency: None,
+        })
+        .unwrap()
+        .costs;
+    assert_eq!(
+        costs
+            .iter()
+            .map(|cost| cost.net.as_str())
+            .collect::<Vec<_>>(),
+        ["300.00", "-100.00"]
+    );
+
+    let mut request = draft(InvoiceKind::Invoice, BAKERY, "2027-06-12", Vec::new());
+    request.costs = costs
+        .into_iter()
+        .map(|cost| CostToCharge {
+            line: cost.line,
+            markup: "10".into(),
+        })
+        .collect();
+    let invoice = save(&mut app, request);
+    let charged = page(&app, &invoice).lines;
+    assert_eq!(
+        charged
+            .iter()
+            .map(|line| [&line.quantity, &line.price, &line.amount].map(String::as_str))
+            .collect::<Vec<_>>(),
+        [["1", "330", "330.00"], ["-1", "110", "-110.00"]]
+    );
+
+    // So the draft can be saved again as the editor sends it back, which takes no price below
+    // nothing, and neither does an e-invoice.
+    let mut again = draft(
+        InvoiceKind::Invoice,
+        BAKERY,
+        "2027-06-12",
+        charged
+            .iter()
+            .map(|one| InvoiceLineInput {
+                id: Some(one.id.clone()),
+                charges: one.charges.as_ref().map(|link| link.line.clone()),
+                ..line(&one.description, &one.quantity, &one.price, COSTS)
+            })
+            .collect(),
+    );
+    again.id = Some(invoice.clone());
+    save(&mut app, again);
+    assert_eq!(page(&app, &invoice).lines, charged);
+}
+
+#[test]
 fn a_quote_is_numbered_posts_nothing_and_becomes_one_invoice_once_accepted() {
     let mut app = studio();
     let mut quoted = draft(

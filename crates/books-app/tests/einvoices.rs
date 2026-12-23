@@ -124,8 +124,27 @@ fn firm() -> ContactInput {
     }
 }
 
-/// A made-up German design studio with every detail an e-invoice asks of a seller, the German
-/// VAT pack, a second code sharing 19% with the pack's own, and terms with a discount.
+/// The details of a made-up German design studio: all an e-invoice asks of a seller.
+fn details() -> BusinessDetailsInput {
+    BusinessDetailsInput {
+        name: "Lindenhof Gestaltung GmbH (erfunden)".into(),
+        address: address("Lindenallee 7", "12345", "Musterstadt", "DE"),
+        contact: "Mara Beispiel".into(),
+        email: "rechnung@example.com".into(),
+        phone: "+49 30 0000000".into(),
+        vat_id: "DE000000000".into(),
+        tax_number: "12/345/67890".into(),
+        iban: "DE00 0000 0000 0000 0000 00".into(),
+        bic: "TESTDEFFXXX".into(),
+        language: "de".into(),
+        receivable: "Assets:Accounts receivable".into(),
+        payable: "Liabilities:Accounts payable".into(),
+        ..BusinessDetailsInput::default()
+    }
+}
+
+/// The studio's book, with the German VAT pack, a second code sharing 19% with the pack's own,
+/// and terms with a discount.
 fn atelier() -> App {
     let new = NewBook {
         name: "Atelier".into(),
@@ -137,25 +156,7 @@ fn atelier() -> App {
         actor: "tester".into(),
     };
     let mut app = App::in_memory(&new, identity, Box::<TestEnvironment>::default()).unwrap();
-    dispatch(
-        &mut app,
-        Command::SetBusinessDetails(BusinessDetailsInput {
-            name: "Lindenhof Gestaltung GmbH (erfunden)".into(),
-            address: address("Lindenallee 7", "12345", "Musterstadt", "DE"),
-            contact: "Mara Beispiel".into(),
-            email: "rechnung@example.com".into(),
-            phone: "+49 30 0000000".into(),
-            vat_id: "DE000000000".into(),
-            tax_number: "12/345/67890".into(),
-            iban: "DE00 0000 0000 0000 0000 00".into(),
-            bic: "TESTDEFFXXX".into(),
-            language: "de".into(),
-            receivable: "Assets:Accounts receivable".into(),
-            payable: "Liabilities:Accounts payable".into(),
-            ..BusinessDetailsInput::default()
-        }),
-    )
-    .unwrap();
+    dispatch(&mut app, Command::SetBusinessDetails(details())).unwrap();
     dispatch(
         &mut app,
         Command::InstallTaxPack(InstallTaxPack {
@@ -825,6 +826,98 @@ fn an_invoice_below_nothing_says_how_much_the_seller_owes() {
             figures(&written(&app)),
             ["-400.00", "-76.00", "-476.00", "-76.00", "-400.00"]
         );
+    }
+}
+
+#[test]
+fn what_tiny_prices_leave_over_puts_no_price_below_nothing() {
+    let mut app = atelier();
+    // Ten copies at three cents each, tax included, a line apiece. Each is worth 0.03 without
+    // its tax and all of them 0.25, and the five cents too many come off the first.
+    let mut request = draft(CITY, vec![line("Kopie", "1", "0.03", "", "DE19"); 10]);
+    request.prices_include_tax = Some(true);
+    let id = save(&mut app, request);
+    issue(&mut app, &id).unwrap();
+    let (_, _, xml) = file(&app, &id, InvoiceFormat::Xrechnung).unwrap();
+    let invoice = read(&xml);
+    assert_eq!(
+        [&invoice.net, &invoice.tax, &invoice.gross]
+            .map(|figure| figure.as_deref().unwrap_or_default()),
+        ["0.25", "0.05", "0.30"]
+    );
+    // The standard has no price below nothing, so it is how many that goes below it.
+    let lines: Vec<_> = invoice
+        .lines
+        .iter()
+        .map(|line| {
+            [&line.quantity, &line.unit_price, &line.net]
+                .map(|figure| figure.as_deref().unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(lines[0], ["-1", "0.02", "-0.02"]);
+    assert_eq!(lines[1..], [["1", "0.03", "0.03"]; 9]);
+}
+
+#[test]
+fn a_sale_outside_vat_gives_xrechnung_a_rate_of_nothing() {
+    let mut app = atelier();
+    let printer = with_printer(&mut app);
+    // Outside the scope of VAT the seller's VAT id may not be shown, so its registration says
+    // who it is.
+    dispatch(
+        &mut app,
+        Command::SetBusinessDetails(BusinessDetailsInput {
+            registration: "HRB 00000 Musterstadt".into(),
+            ..details()
+        }),
+    )
+    .unwrap();
+    dispatch(
+        &mut app,
+        Command::SaveTaxCode(SaveTaxCode {
+            id: None,
+            code: TaxCodeInput {
+                code: "AUSSER".into(),
+                name: "Nicht steuerbar".into(),
+                sales: true,
+                purchases: false,
+                recoverable: false,
+                self_assessed: false,
+                category: "O".into(),
+                exemption_code: "VATEX-EU-O".into(),
+                exemption_reason: "Nicht steuerbar".into(),
+                discount_lowers: false,
+                notes: Default::default(),
+                active: true,
+                rates: Vec::new(),
+            },
+        }),
+    )
+    .unwrap();
+    for (quantity, due) in [("1", "300.00"), ("-1", "-300.00")] {
+        let damages = line("Schadenersatz", quantity, "300", "", "AUSSER");
+        let id = save(&mut app, draft(CITY, vec![damages]));
+        issue(&mut app, &id).unwrap();
+        let (_, _, xml) = file(&app, &id, InvoiceFormat::Xrechnung).unwrap();
+        file(&app, &id, InvoiceFormat::FacturX).unwrap();
+        let attached = printer.attached.lock().unwrap().last().unwrap().1.clone();
+        // XRechnung wants the tax's rate even so (BR-DE-14), which the standard has left out.
+        // No line has one in either (BR-O-05).
+        for (xml, rate) in [(xml, Some("0")), (attached, None)] {
+            let invoice = read(&xml);
+            assert_eq!(invoice.due.as_deref(), Some(due));
+            assert_eq!(invoice.seller.vat_id, None);
+            assert_eq!(invoice.taxes.len(), 1);
+            let (tax, line) = (&invoice.taxes[0], &invoice.lines[0]);
+            assert_eq!(
+                (tax.category.as_deref(), tax.rate.as_deref()),
+                (Some("O"), rate)
+            );
+            assert_eq!(
+                (line.category.as_deref(), line.rate.as_deref()),
+                (Some("O"), None)
+            );
+        }
     }
 }
 
