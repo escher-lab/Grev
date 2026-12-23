@@ -36,7 +36,7 @@
     "copyright": "Copyright © 2026 Escher Labs",
     "license": "GPL-3.0-or-later",
     "homepage": "https://github.com/escher-lab/Grev",
-    "targets": "all",
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -43,7 +43,9 @@ serve book:
 ui:
     pnpm --filter @grev/ui dev
 
-# Build an installer for this system, in a folder of its own: Windows does not tell the
-# desktop app's Grev.exe from the command line's grev.exe.
-build:
-    pnpm --filter @grev/desktop tauri build -- --target-dir "{{justfile_directory()}}/target/desktop"
+# Build an installer for Windows, with PDFium and the models inside it. It has a build folder of
+# its own, target/desktop: Windows does not tell the desktop app's Grev.exe from the command
+# line's grev.exe.
+installer:
+    node tools/native/fetch.mjs
+    pnpm --filter @grev/desktop installer

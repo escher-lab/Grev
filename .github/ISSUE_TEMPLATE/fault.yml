@@ -1,0 +1,56 @@
+name: Something is wrong
+description: Report a fault in Grev.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time.
+
+        **Please never post a real book, bank statement, receipt, invoice or key here.** Anyone can
+        read this page, and what has been posted is hard to take back. Cover names, account numbers
+        and amounts in pictures. If you can, show the fault in a made-up book.
+
+        If somebody could use what you found to do harm, please
+        [report it privately](https://github.com/escher-lab/Grev/security/advisories/new) instead.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Give the exact words of any message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be seen again?
+      description: Each step from opening the app, with made-up names and amounts.
+      placeholder: |
+        1. Open a new book
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Which version of Grev?
+      description: '"About Grev" on the first screen says. If you built it yourself, give the commit.'
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Which version of Windows, or which other system?
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: There is nothing real or private in this report or in anything attached to it.
+          required: true

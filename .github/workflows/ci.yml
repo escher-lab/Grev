@@ -1,57 +1,66 @@
-name: CI
-
-# Not yet run: this file was written before the repository was first pushed. Expect to
-# adjust it on its first run.
+name: Checks
 
 on:
   push:
     branches: [main]
   pull_request:
 
+# Nothing here needs to change the repository, so nothing here may.
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # With its debugging details, a build for the tests takes more room than these computers have.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
+# What others made is named by its exact commit, which nobody can move to other code later, as
+# they could the name of a version. rust-toolchain.toml names the version of Rust.
 jobs:
+  # Grev is for Windows first, so Windows must pass. The engine's tests run on Linux and macOS as
+  # well, to show what a version for them would need, but hold nothing up.
   engine:
     name: Engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The workspace includes the desktop shell, which needs the system's web view
       # libraries to compile on Linux.
-      - name: Install Linux libraries
+      - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
+      - name: Rust
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Formatting
+        if: runner.os == 'Windows'
         run: cargo fmt --all --check
       - name: Lints
+        if: runner.os == 'Windows'
         run: cargo clippy --workspace --all-targets -- -D warnings
       # PDFium and the text recognition models, at pinned releases checked by their SHA-256,
       # placed beside the built programs. The tests then insist on them.
       - name: Native files
         run: node tools/native/fetch.mjs
       - name: Tests
-        run: cargo nextest run --workspace
+        run: cargo test --workspace
         env:
           GREV_REQUIRE_NATIVE: "1"
 
@@ -59,9 +68,11 @@ jobs:
     name: Interface
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
@@ -76,35 +87,35 @@ jobs:
       - name: Build
         run: pnpm --filter @grev/ui build
 
-  # Unsigned installers for each system, from every commit on main, so a broken package
-  # is found the day it breaks rather than at release.
-  installers:
-    name: Installers (${{ matrix.os }})
+  # An installer for Windows from every commit on main, with PDFium and the models inside it, so
+  # that a broken one is found the day it breaks. It is for trying, and is not a release.
+  installer:
+    name: Installer
     if: github.event_name == 'push'
     needs: [engine, interface]
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: Install Linux libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target/desktop"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @grev/desktop tauri build
-      - uses: actions/upload-artifact@v7
+      - name: Native files
+        run: node tools/native/fetch.mjs
+      - name: Installer
+        run: pnpm --filter @grev/desktop installer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installers-${{ matrix.os }}
-          path: target/release/bundle/
+          name: installer-for-trying
+          path: target/desktop/release/bundle/nsis/*.exe
           if-no-files-found: error
+          retention-days: 7

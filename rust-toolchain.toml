@@ -1,3 +1,6 @@
+# The version of Rust that Grev is built with, here and on GitHub's computers, so that a new release
+# of Rust cannot break a build by itself. To move to another, change it here and run every check.
 [toolchain]
-channel = "stable"
+channel = "1.100.0"
+profile = "minimal"
 components = ["clippy", "rustfmt"]

@@ -1,9 +1,31 @@
 # Grev
 
-A modern successor to GnuCash: double-entry accounting for everyday money, investments
-and small-business books, as a local-first desktop app.
+Grev keeps accounts on your own computer: everyday money, investments, and the books of a small
+business. It is double-entry accounting in a desktop app, in the spirit of
+[GnuCash](https://www.gnucash.org), and it can bring in a GnuCash book.
 
-**Status: milestone 6, business, done.** You can import a GnuCash book, then work in
+**There is nothing to download yet.** The first release will be for Windows. Until then, Grev can be
+[built from this code](#working-on-it) and tried on the made-up books it can make. It is young:
+please do not trust it with the only copy of anything.
+
+- **Your accounts stay with you.** A book is a folder on your computer. There is nothing to sign up
+  for, and nothing is sent anywhere unless you turn on fetching prices, which first shows you what
+  it would send, and to whom.
+- **Mistakes can be taken back.** Changes can be undone, and a book keeps the history of every one.
+- **Papers belong to the book.** Receipts, invoices and statements are read on your computer, and
+  matched to their transactions.
+- **It is free software,** under the [GNU General Public License](#licence).
+
+Is something wrong? [Report it](https://github.com/escher-lab/Grev/issues/new/choose), but never with
+a real book or statement. A security problem goes [another way](SECURITY.md). To help with the code,
+start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Grev is not part of the GnuCash project, which has not endorsed it. It was written with the help of
+an AI, Claude, as its commits show.
+
+## What it does so far
+
+You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -1345,9 +1367,12 @@ links the same.
 
 ## Working on it
 
-You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build tools.
+You need [rustup](https://rustup.rs), which fetches the version of Rust that `rust-toolchain.toml`
+names, Node, pnpm, and on Windows the Visual Studio C++ build tools.
 
 ```
+git clone https://github.com/escher-lab/Grev.git
+cd Grev
 pnpm install
 node tools/native/fetch.mjs
 cargo test --workspace
@@ -1355,7 +1380,16 @@ pnpm --filter @grev/ui test
 pnpm --filter @grev/desktop tauri dev
 ```
 
-The `justfile` lists the everyday tasks if you use [just](https://just.systems).
+The `justfile` lists the everyday tasks if you use [just](https://just.systems), and
+[CONTRIBUTING.md](CONTRIBUTING.md) what a change must pass. To build an installer for Windows, with
+PDFium and the models inside it:
+
+```
+pnpm --filter @grev/desktop installer
+```
+
+It is built in `target/desktop`, away from the command line: Windows does not tell the desktop app's
+`Grev.exe` from the command line's `grev.exe`.
 
 From a terminal, without the app:
 

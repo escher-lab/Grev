@@ -4,7 +4,7 @@
 //
 //   node tools/native/fetch.mjs
 //
-// The files go into Cargo's target folder, outside the project: each download under
+// The files go into Cargo's target folder, which git ignores: each download under
 // native/downloads, what is taken from it under native/lib (with licences under
 // native/licenses), and a copy beside the built programs in debug, release and
 // desktop/release, which is where the reading helper looks. A download already made is
