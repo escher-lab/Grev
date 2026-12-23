@@ -3,6 +3,7 @@ name = "grev-business"
 description = "A business's figures: due dates, numbers, tax on documents, open items and ageing. Pure: no files, no database, no clock."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

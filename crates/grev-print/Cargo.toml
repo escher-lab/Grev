@@ -3,6 +3,7 @@ name = "grev-print"
 description = "Reports as files: CSV, spreadsheet workbooks, and PDFs set by Typst. Kept apart from the engine, which the command line and the desktop app hand it to."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

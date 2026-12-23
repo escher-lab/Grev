@@ -6,6 +6,7 @@ import { useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { describeError, useT } from "../../i18n";
+import { AboutDrawer } from "./AboutDrawer";
 import { NewBookDrawer } from "./NewBookDrawer";
 
 export function WelcomeScreen() {
@@ -13,6 +14,7 @@ export function WelcomeScreen() {
   const queryClient = useQueryClient();
   const t = useT();
   const [creating, setCreating] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const open = useMutation({
     mutationFn: () => engine.openBook(),
@@ -39,6 +41,11 @@ export function WelcomeScreen() {
     <div className="app">
       <header className="topbar">
         <strong className="topbar-name">{t("app.name")}</strong>
+        <div className="topbar-actions">
+          <button type="button" className="bar-button" onClick={() => setAboutOpen(true)}>
+            {t("about.title")}
+          </button>
+        </div>
       </header>
       <main className="main welcome pattern-blocks">
         <div className="card welcome-card">
@@ -89,6 +96,7 @@ export function WelcomeScreen() {
         </div>
       </main>
       <NewBookDrawer isOpen={creating} onClose={() => setCreating(false)} />
+      <AboutDrawer isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 }

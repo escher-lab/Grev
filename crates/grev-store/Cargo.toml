@@ -3,6 +3,7 @@ name = "grev-store"
 description = "A book on disk: the SQLite schema, migrations, change sets, undo and queries."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

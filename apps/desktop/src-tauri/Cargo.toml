@@ -3,6 +3,7 @@ name = "grev-desktop"
 description = "The desktop app: a window around the interface, with the engine inside it."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

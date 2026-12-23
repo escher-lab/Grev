@@ -3,6 +3,7 @@ name = "grev-app"
 description = "The application service: the one entry point through which every command and query reaches a book."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

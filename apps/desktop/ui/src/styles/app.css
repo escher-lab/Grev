@@ -770,6 +770,24 @@ input.cell-input {
   margin: var(--space-3) 0 0;
 }
 
+/* What Grev is, and the licence in full. Its paragraphs fill the width there is, but for its
+ * titles and notices, which keep the lines they have. */
+.about p {
+  margin: 0;
+}
+.licence-text {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+.licence-text h4,
+.licence-notice {
+  white-space: pre-line;
+}
+.licence-inset {
+  padding-inline-start: var(--space-5);
+}
+
 /* --- the inbox ----------------------------------------------------------------------------- */
 
 /* The actions at the right of a page's head. */

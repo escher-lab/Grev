@@ -3,6 +3,7 @@ name = "grev-fetch"
 description = "Prices and exchange rates from the internet: EODHD's prices and the European Central Bank's rates, and the key kept in the system's keychain. Only the command line and the desktop shell link it; the engine never opens a connection."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

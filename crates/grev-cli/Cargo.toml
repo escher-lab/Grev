@@ -3,6 +3,7 @@ name = "grev-cli"
 description = "The command line: the same commands and queries as the desktop app, from a terminal."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

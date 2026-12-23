@@ -3,6 +3,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import LICENCE from "../../../../../LICENSE?raw";
 import { fakeEngine } from "../test/fakeEngine";
 import { App } from "./App";
 
@@ -188,6 +189,33 @@ describe("with no book open", () => {
     expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Accounts" }));
     expect(await screen.findByText("Workshop, kept in USD")).toBeVisible();
+  });
+
+  it("says which version it is and under which licence, with the licence in full", async () => {
+    const { user } = await openApp({ open: false });
+
+    await user.click(await screen.findByRole("button", { name: "About Grev" }));
+    const about = within(await screen.findByRole("dialog", { name: "About Grev" }));
+
+    expect(about.getByText(/^Version \d+\.\d+\.\d+$/)).toBeVisible();
+    expect(about.getByText(/Copyright © 2026 Escher Labs/)).toBeVisible();
+    expect(about.getByText(/GNU General Public License, version 3 or/)).toBeVisible();
+    expect(about.getByText(/^It comes with no warranty/)).toBeVisible();
+    expect(about.getByText("Its source code is at github.com/escher-lab/Grev.")).toBeVisible();
+    // Set in paragraphs, but with every letter of the file that goes with the code.
+    const licence = about.getByRole("region", { name: "The licence in full" });
+    const letters = (text: string | null) => text?.replace(/\s+/g, "");
+    expect(letters(licence.textContent)).toBe(letters(`The licence in full${LICENCE}`));
+    const title = { name: "15. Disclaimer of Warranty.", level: 4 };
+    expect(within(licence).getByRole("heading", title)).toBeVisible();
+
+    // Long, so it can be reached and scrolled by keyboard alone.
+    await user.tab();
+    await user.tab();
+    expect(licence).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 

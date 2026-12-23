@@ -3,6 +3,7 @@ name = "grev-import"
 description = "Reading other programs' books and statements, starting with GnuCash."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

@@ -1,6 +1,7 @@
 {
   "name": "grev",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev:ui": "pnpm --filter @grev/ui dev",

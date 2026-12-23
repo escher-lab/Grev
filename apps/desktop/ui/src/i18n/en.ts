@@ -1538,6 +1538,16 @@ export const english = {
   "newBook.cancel": "Cancel",
   "newBook.close": "Close",
 
+  "about.title": "About Grev",
+  "about.version": "Version {version}",
+  "about.copyright": "Copyright © 2026 Escher Labs",
+  "about.free":
+    "Grev is free software. You may use it, study it, share it and change it under the terms of the GNU General Public License, version 3 or (at your option) any later version.",
+  "about.warranty": "It comes with no warranty of any kind, as far as the law allows.",
+  "about.source": "Its source code is at {address}.",
+  "about.licence": "The licence in full",
+  "about.close": "Close",
+
   "error.dismiss": "Dismiss",
   "error.engine.unreachable": "The app could not reach its engine. {message}",
   "error.store.not_a_book": "That folder does not hold a book.",

@@ -3,6 +3,7 @@ name = "grev-docs"
 description = "Documents: what a file is, what a document says, and what it means for the book. No native code."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

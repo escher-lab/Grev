@@ -1,6 +1,7 @@
 {
   "name": "@grev/desktop",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "tauri": "tauri"
   },
