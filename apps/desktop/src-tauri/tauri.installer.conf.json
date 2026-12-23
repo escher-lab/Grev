@@ -5,7 +5,7 @@
       "../../../target/native/lib/pdfium.dll": "pdfium.dll",
       "../../../target/native/lib/ocr/": "ocr/",
       "../../../LICENSE": "LICENSE.txt",
-      "../../../LICENSE-EXCEPTION.md": "LICENSE-EXCEPTION.md",
+      "../../../GPL-EXCEPTION.md": "GPL-EXCEPTION.md",
       "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
     }
   }

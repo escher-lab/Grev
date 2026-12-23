@@ -149,7 +149,7 @@ const parts = readdirSync(join(pdfium, "licenses"))
 const notices = `# Third-party notices
 
 Grev is built on the work of others. Nearly all of it is under permissive licences. Two sets of
-data inside Typst are not, and \`LICENSE-EXCEPTION.md\` says how they may be part of Grev. This
+data inside Typst are not, and \`GPL-EXCEPTION.md\` says how they may be part of Grev. This
 file gives the licences of what Grev ships beside its own program in full, and lists the
 crates and packages it depends on directly. The notices of every crate and package, those
 they depend on in turn included, are made for the first release.

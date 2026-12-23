@@ -41,5 +41,5 @@ What the code keeps to:
 ## The licence of what you send
 
 By sending a change you agree that it is under the same licence as Grev: the GNU General Public
-License, version 3 or any later version, with the [permission added to it](LICENSE-EXCEPTION.md).
+License, version 3 or any later version, with the [permission added to it](GPL-EXCEPTION.md).
 The copyright in your change stays yours.

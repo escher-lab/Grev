@@ -1804,8 +1804,7 @@ Copyright © 2026 Escher Labs.
 Grev is free software. You may use it, study it, share it and change it under the terms of the GNU
 General Public License, version 3 or (at your option) any later version, as the Free Software
 Foundation publishes it. [LICENSE](LICENSE) holds its text, and
-[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md) a permission added to it for two sets of data inside
-Typst.
+[GPL-EXCEPTION.md](GPL-EXCEPTION.md) a permission added to it for two sets of data inside Typst.
 
 Grev comes with no warranty of any kind, as far as the law allows. The licence says more.
 

@@ -2,9 +2,11 @@
 
 ## Reporting a problem
 
-Please do not describe a security problem in a public issue. Report it privately instead: on
-[Grev's page on GitHub](https://github.com/escher-lab/Grev), open **Security**, then **Report a
-vulnerability**. Only the people who look after Grev can read it there.
+Please do not describe a security problem in a public issue. Report it privately instead,
+[with this form](https://github.com/escher-lab/Grev/security/advisories/new). Only the people who
+look after Grev can read it there. The form can also be reached from
+[Grev's page on GitHub](https://github.com/escher-lab/Grev): open **Security and quality**, then
+**Report a vulnerability**.
 
 Say which version you have, what somebody could do, and how to see it happen. Use made-up data.
 **Never send a real book, bank statement, receipt or price key,** not even privately.
