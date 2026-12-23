@@ -2,8 +2,8 @@
 // first page, any later page of 200 rows, a save and the register catching up, filters
 // over every transaction, and autocomplete. The save is undone at the end.
 //
-//   1. books sample <dir>                      a book of 100,000 transactions
-//   2. books serve <dir> --port 4329           an optimized build of the command line
+//   1. grev sample <dir>                      a book of 100,000 transactions
+//   2. grev serve <dir> --port 4329           an optimized build of the command line
 //   3. node tools/perf/measure-engine.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer.

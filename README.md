@@ -1,7 +1,7 @@
-# Books
+# Grev
 
 A modern successor to GnuCash: double-entry accounting for everyday money, investments
-and small-business books, as a local-first desktop app. `Books` is a working name.
+and small-business books, as a local-first desktop app.
 
 **Status: milestone 6, business, done.** You can import a GnuCash book, then work in
 each account's register: enter and change transactions in place, split them across
@@ -64,14 +64,14 @@ final notice, each kept with the book. The Explorer groups by contact.
 | ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | Interface           | `apps/desktop/ui`        | Screens, in React and TypeScript, styled with Nordic Light. Holds no accounting rules and never touches the database |
 | Shell               | `apps/desktop/src-tauri` | The desktop window (Tauri 2). Keeps track of which book is open and passes calls through                             |
-| Command line        | `crates/books-cli`       | The same commands and queries from a terminal                                                                        |
-| Application service | `crates/books-app`       | The one entry point: run a command, answer a query                                                                   |
-| Import              | `crates/books-import`    | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
-| Documents           | `crates/books-docs`      | What a file is, what reading it found, e-invoices read exactly and written, and the cache of it all. No native code  |
-| Reading             | `crates/books-reader`    | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
-| Store               | `crates/books-store`     | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
-| Business            | `crates/books-business`  | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
-| Domain              | `crates/books-domain`    | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
+| Command line        | `crates/grev-cli`        | The same commands and queries from a terminal                                                                        |
+| Application service | `crates/grev-app`        | The one entry point: run a command, answer a query                                                                   |
+| Import              | `crates/grev-import`     | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
+| Documents           | `crates/grev-docs`       | What a file is, what reading it found, e-invoices read exactly and written, and the cache of it all. No native code  |
+| Reading             | `crates/grev-reader`     | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
+| Store               | `crates/grev-store`      | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
+| Business            | `crates/grev-business`   | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
+| Domain              | `crates/grev-domain`     | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
 
 Three ideas carry the design:
 
@@ -201,7 +201,7 @@ first release.
 
 Two engines were tried on the same pictures, on this computer (Ryzen 9 7945HX, optimized
 build): 120 made-up receipts and invoices in US and UK English, German and French, each
-clean, scanned, photographed on a table or printed on thermal paper (`books
+clean, scanned, photographed on a table or printed on thermal paper (`grev
 sample-documents --trial`), and the 100 photographed receipts of CORD v2's test set (CC BY
 4.0), which are annotated only in part, so for them only the words found count.
 
@@ -217,8 +217,8 @@ or on your own receipts (a picture and a JSON file of its `lines` each; nothing 
 computer):
 
 ```
-cargo run --release -p books-cli -- sample-documents ./trial --trial
-cargo run --release -p books-reader --features windows-ocr --example ocr-trial -- ./trial
+cargo run --release -p grev-cli -- sample-documents ./trial --trial
+cargo run --release -p grev-reader --features windows-ocr --example ocr-trial -- ./trial
 ```
 
 ### Reviewing
@@ -255,7 +255,7 @@ how they fare on real receipts; every field stays editable, and nothing is enter
 without a person confirming it. To run it again:
 
 ```
-cargo run --release -p books-reader --example field-trial -- ./trial
+cargo run --release -p grev-reader --example field-trial -- ./trial
 ```
 
 ### Finding and keeping
@@ -290,7 +290,7 @@ held is passed over. The desktop app keeps the folder for each book with this co
 settings, not in the book; the development server takes one when it starts:
 
 ```
-cargo run -p books-cli -- serve ./my-book --watch ./scans
+cargo run -p grev-cli -- serve ./my-book --watch ./scans
 ```
 
 ## The Overview
@@ -446,7 +446,7 @@ the reader's way of writing dates and figures, with every row, folded or not.
 - **CSV:** data for other programs: UTF-8, commas, plain decimals with a minus sign, days as
   YYYY-MM-DD, and each account by its full name.
 
-The template every PDF is set with is `crates/books-print/templates/report.typ`; edit it to
+The template every PDF is set with is `crates/grev-print/templates/report.typ`; edit it to
 change how every report prints. A test sets it with a report of every shape, so a change that
 breaks it fails the build. Typst sees only the template, the report and the typeface, never a
 file from the disk or a package from the internet. It is built into the command line and the
@@ -499,7 +499,7 @@ dates and cost. Capital returned lowers what the shares cost, and beyond that is
 typed by hand, or brought from GnuCash, counts the same way, and a gain posted beside it to an
 account marked as receiving gains is part of what it brought. A trade that would give up more
 shares than the account holds on its date is refused, and one dated before a later sale says
-when it would leave that sale short. `books verify` checks that every account's lots add up to
+when it would leave that sale short. `grev verify` checks that every account's lots add up to
 the shares it holds.
 
 A split is entered by its ratio, new shares for old: 2 for 1, or 1 for 5 in a reverse split.
@@ -532,14 +532,14 @@ short term, counting from the day after they were bought. A holding period carri
 through splits, moves, mergers and spin-offs; reinvested dividends start their own. A sale at
 a loss with shares of the same security bought within thirty days either side, in any
 account, an IRA's included, is listed as a possible wash sale with the part of the loss that
-may not be allowed. It is not adjusted, and wherever it appears Books says so.
+may not be allowed. It is not adjusted, and wherever it appears Grev says so.
 
 ### Lots and gains from GnuCash
 
 GnuCash keeps lots as groups of an account's splits, and posts each gain as a transaction of
 its own: a split of no shares carrying the gain in the security's account, against an income
 account, linked to the sale. A book brought across keeps both. Each GnuCash lot becomes the
-lots its sales chose, the oldest purchase in it first, so the gains Books works out follow
+lots its sales chose, the oldest purchase in it first, so the gains Grev works out follow
 the lots GnuCash used; accounts with lots choose theirs. Each gain posted on its own is marked
 and joined to its sale, and the income accounts gains were posted to, an Orphaned Gains
 account included, are marked as receiving them, so nothing is counted twice. Lot titles and
@@ -591,8 +591,8 @@ so every computer gives the same answer.
 ### Prices from the internet
 
 Fetching is off for every book on every computer until it is turned on, in the Prices tab's
-"Prices from the internet" drawer or with `books fetch-prices --on`. Before anything is sent,
-the drawer, and `books fetch-prices --what`, say what would be sent and to whom, naming each
+"Prices from the internet" drawer or with `grev fetch-prices --on`. Before anything is sent,
+the drawer, and `grev fetch-prices --what`, say what would be sent and to whom, naming each
 symbol and the days wanted:
 
 - **To eodhd.com,** over HTTPS: your EODHD key, and for each security with "Fetch its prices"
@@ -605,13 +605,13 @@ symbol and the days wanted:
 Nothing else in the book leaves the computer. The connection is checked against the system's
 own certificates, and `HTTPS_PROXY` is honoured.
 
-EODHD gives a key to anyone who signs up with it; Books never signs up for anything. The key is
-kept in the system's keychain, under "Books": Windows Credential Manager, the macOS Keychain, or
+EODHD gives a key to anyone who signs up with it; Grev never signs up for anything. The key is
+kept in the system's keychain, under "Grev": Windows Credential Manager, the macOS Keychain, or
 the Secret Service on Linux, such as GNOME Keyring or KWallet. It is never written into the book,
 its history, a settings file, a log, an export or an error message, and never shown again once
-saved: the drawer says where it is kept, with Replace and Forget. `books price-key --set` reads
+saved: the drawer says where it is kept, with Replace and Forget. `grev price-key --set` reads
 it from standard input into the same entry, and `--forget` removes it. On Linux without a Secret
-Service the key cannot be saved, and Books says so.
+Service the key cannot be saved, and Grev says so.
 
 A price fetched is the day's close as traded, never the adjusted close, kept exactly as EODHD
 gives it. Prices given in hundredths, such as a London share's in pence (`GBX`), are kept in
@@ -622,7 +622,7 @@ only where the book keeps more than one currency.
 
 Each problem is said in words, for the security or currency it is about: the key refused, the
 day's calls used up (EODHD's free plan allows 20 a day, counted again after midnight GMT), asked
-too fast (Books waits as long as it is told, up to a minute, and asks once more), a symbol EODHD
+too fast (Grev waits as long as it is told, up to a minute, and asks once more), a symbol EODHD
 does not know or your plan does not cover, no connection, or a currency the bank gives no rate
 for. A refused key or a day's calls used up stops the asking; what did come is stored, and
 nothing is half stored. The drawer keeps the last fetch's report, whether asked for or made as
@@ -635,7 +635,7 @@ prices each gave. Where fetching is on and a key is saved, a security's drawer c
 symbol and the currency of its prices at EODHD by its name or ISIN, for one call.
 
 Tests and the development server never reach either service. They answer from recorded
-responses in `crates/books-fetch/tests/responses`, written by hand from each service's
+responses in `crates/grev-fetch/tests/responses`, written by hand from each service's
 documentation with made-up figures: answers, a refused key, the day's calls used up, a symbol
 outside the plan, an unknown one, and a request to wait.
 
@@ -701,7 +701,7 @@ cost as US sales tax is, worked out by the buyer under reverse charge, its categ
 e-invoice, and what an invoice under it must say. A rate that changes is changed once, for every
 code that adds it up, and a code says what it charges on any day.
 
-Two packs come with Books, in `packs/tax/`:
+Two packs come with Grev, in `packs/tax/`:
 
 - **United States sales tax:** each state's own rate, as Tax Foundation's table of 1 July 2026
   gives it, California, Utah and Virginia with their statewide local taxes as that table counts
@@ -718,7 +718,7 @@ Two packs come with Books, in `packs/tax/`:
 Installing a pack asks what to install and where its tax is kept: in one account, or in one for
 each rate. County, city and district rates are typed, or read from a state's published file, whose
 columns are proposed and can be changed; the preview says which lines are new rates, new values or
-no change, and a file read again changes only what changed. Books never looks a rate up.
+no change, and a file read again changes only what changed. Grev never looks a rate up.
 
 **Terms.** Terms say when payment is due: so many days after a document's date, or a day of the
 next month, a month later for a document dated after the cutoff, as GnuCash's do, with an
@@ -786,7 +786,7 @@ the copy; undoing that asks first, as marking it sent does. A draft's PDF is mar
 has no number, and records nothing.
 
 The Settings tab shows the logo, chosen in the business's details and kept with the book as a
-document, and the template documents are set with: the one Books comes with, which can be saved
+document, and the template documents are set with: the one Grev comes with, which can be saved
 to a file to start from, or a book's own Typst file, tried on a made-up invoice before the book
 keeps it and refused with Typst's own message when it fails. "Use the built-in template" goes back.
 
@@ -809,7 +809,7 @@ number goes to an invoice that cannot be sent. An issued document keeps the deta
 with, so a detail given later reaches only documents issued after it; an invoice issued without
 one is cancelled and issued again to go out this way.
 
-Before a file is handed over, Books reads it back with its own reader, and it must say all it was
+Before a file is handed over, Grev reads it back with its own reader, and it must say all it was
 given. Both formats pass the official checks, run on this computer on 46 made-up documents, each
 written both ways: KoSIT's validator 1.6.3, with the XRechnung 3.0.2 configuration of 31 August
 2026, accepts every XRechnung file and the data in every Factur-X file, and Mustang 2.26.0 finds
@@ -817,7 +817,7 @@ every Factur-X file valid, as PDF/A-3b and as EN 16931 data. The documents are f
 firms and a private customer. They cover every sales code in the German pack and a sale outside the
 scope of VAT, prices including tax, discounts, credit notes, cancellations, part payments, costs
 charged on and another currency, and 22 of them are for less than nothing. Neither validator is
-part of Books, nor run by it.
+part of Grev, nor run by it.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
@@ -939,7 +939,7 @@ page, and each invoice takes them as they are on its date.
 employees as contacts under their own numbers, jobs, payment terms, the firm's details, tax tables
 as tax codes, and invoices, bills, expense vouchers and credit notes. A posted document comes
 across as issued, with the lines, tax and total GnuCash posted; any other is a draft. GnuCash cuts
-a payment into a piece for each lot it settles; Books leaves the payment whole and pairs it with
+a payment into a piece for each lot it settles; Grev leaves the payment whole and pairs it with
 what it settled, so each document is as open as it was. A payment sent back is paired with its
 reversal, which leaves its invoice open again. The numbers GnuCash gave are kept in closed series
 of their own, and new documents carry on from the highest.
@@ -947,8 +947,8 @@ of their own, and new documents carry on from the highest.
 Some of what GnuCash allows is kept for the documents that used it, and offered for nothing new: a
 tax that is a fixed amount, or that takes a percentage off, and an earlier version of a tax table
 since changed. Where GnuCash took a discount alongside its tax or after it, or rounded a tax
-otherwise than Books would, the document keeps GnuCash's figures. The import's report lists these,
-and whatever had to change or could not be brought across: orders, which Books does not have, a
+otherwise than Grev would, the document keeps GnuCash's figures. The import's report lists these,
+and whatever had to change or could not be brought across: orders, which Grev does not have, a
 number two contacts shared, and what GnuCash's own Check & Repair would mend. Each document's and
 payment's open amount is checked against the file's lots once written, and any that differ are
 listed.
@@ -1026,12 +1026,12 @@ The first time a milestone 5 book is opened, its upgrade to schema 19 takes 0.45
 adds 0.1 s. Not yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to
 be shown.
 
-Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
+Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `grev sample` writes
 it in about 6 s. More than half of it is the change history. To see where the bytes go,
 table by table and index by index:
 
 ```
-cargo run --release -p books-store --example space -- ./big-book
+cargo run --release -p grev-store --example space -- ./big-book
 ```
 
 ### Everyday money
@@ -1059,7 +1059,7 @@ read those totals, and are quicker for them (3 to 4 ms a month and 13 ms a year 
 Since milestone 6, what SQLite sets aside while it writes, so that one row can be taken back on its
 own, is kept in memory rather than in a temporary file, and large writes take less. Measured again
 in the same way: importing the statement takes 0.31 to 0.44 s, entering the ready lines 1.4 to
-1.5 s with the first answer, and reconciling them 0.50 to 0.53 s. `books sample` takes about 6 s,
+1.5 s with the first answer, and reconciling them 0.50 to 0.53 s. `grev sample` takes about 6 s,
 where just before the change it took 17 s, and once 54 s.
 
 With the 10,000 lines waiting, the inbox's first answer takes 0.21 to 0.22 s, and entering the
@@ -1146,11 +1146,11 @@ book each opens in 34 to 69 ms (in a browser, against the development server), a
 0.26 s when the whole list came at once.
 
 An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
-the engine starts takes 21 ms, reading the typefaces. `books verify` reads the bigger book in
+the engine starts takes 21 ms, reading the typefaces. `grev verify` reads the bigger book in
 4.2 to 4.5 s, checking each kept part against the splits it comes from.
 
 Most of the room a business takes is its change history, which lets each step be undone and shows
-how each record came to be as it is. The sample's ten-year book (`books sample --spread --business
+how each record came to be as it is. The sample's ten-year book (`grev sample --spread --business
 --years 10`), with 99,877 transactions and 30,782 invoices, bills and other business documents,
 takes 680 MB, 402 MB of it history. The spread sample's household, whose small business has none of
 those documents, takes 241 MB for 99,530 transactions, 136 MB of it history. About 330 MB of the
@@ -1163,7 +1163,7 @@ issues each document in one step; saving a draft of two lines again, with one pr
 ### Documents
 
 On a copy of the 100,000-transaction book with 1,000 made-up receipts waiting: 300 for
-transactions in it, 492 from shops it knows and 208 from places it has never seen (`books
+transactions in it, 492 from shops it knows and 208 from places it has never seen (`grev
 sample-documents --book`). The optimized build, timed with the `review-speed` example, again at
 milestone 6's end:
 
@@ -1183,8 +1183,8 @@ row is milestone 3's, timed in the browser against the unoptimized development s
 asking to a decoded page, without drawing it.
 
 ```
-cargo run --release -p books-cli -- sample-documents ./receipts --book ./big-docs --count 1000
-cargo run --release -p books-app --example review-speed -- ./big-docs ./receipts
+cargo run --release -p grev-cli -- sample-documents ./receipts --book ./big-docs --count 1000
+cargo run --release -p grev-app --example review-speed -- ./big-docs ./receipts
 ```
 
 With 9,000 more made-up receipts on that book, 10,000 in all, each added and read, the
@@ -1218,13 +1218,13 @@ a 2 MB file 17 to 24 ms, with the list caught up 0.07 s later, or 0.14 s when th
 being read meanwhile, as the list is then worked out twice.
 
 ```
-cargo run --release -p books-app --example search-speed -- ./big-docs
+cargo run --release -p grev-app --example search-speed -- ./big-docs
 ```
 
 ### Reports
 
 On a made-up household book of 99,530 transactions over eight years and 89 accounts
-(`books sample --spread`), the optimized build, each a whole round trip over the
+(`grev sample --spread`), the optimized build, each a whole round trip over the
 development server with `tools/perf/measure-reports.mjs`, measured again for milestone 5:
 
 | What                                                    | Measured                   |
@@ -1271,7 +1271,7 @@ be grouped by contact.
 
 On a made-up book of 98,606 transactions over ten years, with 61 securities held in 62
 accounts, 13,962 trades (two splits, a merger and a spin-off among them), 2,051 lots chosen for
-sales and 162,323 prices (`books sample --spread --years 10 --transactions 85000 --investments
+sales and 162,323 prices (`grev sample --spread --years 10 --transactions 85000 --investments
 --securities 60`), the optimized build, each a whole round trip over the development server
 with `tools/perf/measure-investments.mjs`, measured again at the milestone's end:
 
@@ -1330,7 +1330,7 @@ timed on a copy of the 100,000-transaction book above, from milestone 4's schema
 milestone 6's end, each answer is within a tenth of these tables.
 
 Fetching, on a copy of the same book with all 61 securities set to be fetched and the services
-stood in for (`crates/books-fetch/tests/speed.rs`), the optimized build:
+stood in for (`crates/grev-fetch/tests/speed.rs`), the optimized build:
 
 | What                                                          | Measured |
 | ------------------------------------------------------------- | -------- |
@@ -1351,8 +1351,8 @@ You need Rust (stable), Node, pnpm, and on Windows the Visual Studio C++ build t
 pnpm install
 node tools/native/fetch.mjs
 cargo test --workspace
-pnpm --filter @books/ui test
-pnpm --filter @books/desktop tauri dev
+pnpm --filter @grev/ui test
+pnpm --filter @grev/desktop tauri dev
 ```
 
 The `justfile` lists the everyday tasks if you use [just](https://just.systems).
@@ -1360,31 +1360,31 @@ The `justfile` lists the everyday tasks if you use [just](https://just.systems).
 From a terminal, without the app:
 
 ```
-cargo run -p books-cli -- new ./my-book --name Household --currency USD
-cargo run -p books-cli -- post ./my-book -d "Weekly shop" -s "Groceries=54.20" -s "Checking=-54.20"
-cargo run -p books-cli -- register ./my-book Checking --filter "amount>50"
-cargo run -p books-cli -- undo ./my-book
-cargo run -p books-cli -- history ./my-book
-cargo run -p books-cli -- verify ./my-book
-cargo run -p books-cli -- import ./household.gnucash ./imported-book
-cargo run -p books-cli -- sample ./big-book --transactions 100000
+cargo run -p grev-cli -- new ./my-book --name Household --currency USD
+cargo run -p grev-cli -- post ./my-book -d "Weekly shop" -s "Groceries=54.20" -s "Checking=-54.20"
+cargo run -p grev-cli -- register ./my-book Checking --filter "amount>50"
+cargo run -p grev-cli -- undo ./my-book
+cargo run -p grev-cli -- history ./my-book
+cargo run -p grev-cli -- verify ./my-book
+cargo run -p grev-cli -- import ./household.gnucash ./imported-book
+cargo run -p grev-cli -- sample ./big-book --transactions 100000
 ```
 
 Statements, the inbox, reconciliation, schedules and budgets:
 
 ```
-cargo run -p books-cli -- import-statement ./my-book ./statement.ofx --account Assets:Checking
-cargo run -p books-cli -- inbox ./my-book --enter-ready
-cargo run -p books-cli -- reconcile ./my-book --account Assets:Checking --finish
-cargo run -p books-cli -- schedules ./my-book --enter-due
-cargo run -p books-cli -- budgets ./my-book --create 2027 --start 2027-01 --from-last-year
-cargo run -p books-cli -- sample-statement ./big-book ./statement.ofx --lines 10000
+cargo run -p grev-cli -- import-statement ./my-book ./statement.ofx --account Assets:Checking
+cargo run -p grev-cli -- inbox ./my-book --enter-ready
+cargo run -p grev-cli -- reconcile ./my-book --account Assets:Checking --finish
+cargo run -p grev-cli -- schedules ./my-book --enter-due
+cargo run -p grev-cli -- budgets ./my-book --create 2027 --start 2027-01 --from-last-year
+cargo run -p grev-cli -- sample-statement ./big-book ./statement.ofx --lines 10000
 ```
 
 `import` makes a new book from a GnuCash file and only reads the file. Every account's
 balance is checked against the file once written, and so is what its lots leave open on each
 business document and payment; anything adjusted or not brought across (a business's orders, and
-any schedules and budgets Books cannot yet repeat or plan by) is listed, and so is any gain
+any schedules and budgets Grev cannot yet repeat or plan by) is listed, and so is any gain
 GnuCash posted that differs from the one its lots give. Prices come across with the securities'
 exchanges and codes: what was typed in GnuCash's price editor as typed, everything else as
 GnuCash's. `sample-statement` writes a made-up statement for a sample book: some lines the book
@@ -1393,53 +1393,53 @@ already has, some from shops it knows, some it has never seen.
 To run the interface in an ordinary browser, with the engine served on a local port:
 
 ```
-cargo run -p books-cli -- serve ./my-book
-pnpm --filter @books/ui dev
+cargo run -p grev-cli -- serve ./my-book
+pnpm --filter @grev/ui dev
 ```
 
-After changing a type in `crates/books-app/src/api.rs`, regenerate the interface's copy:
+After changing a type in `crates/grev-app/src/api.rs`, regenerate the interface's copy:
 
 ```
-cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
+cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 ```
 
 `tools/native/fetch.mjs` downloads what reading documents needs at run time: PDFium
 (chromium/8125) and PaddleOCR's two models. Each comes from a pinned release, is checked
 against its SHA-256, and is placed beside the built programs. Without them the app works,
 and says that documents cannot be read. Tests that need them say so and pass, unless
-`BOOKS_REQUIRE_NATIVE` is set.
+`GREV_REQUIRE_NATIVE` is set.
 
 Documents from a terminal:
 
 ```
-cargo run -p books-cli -- add-document ./my-book ./receipt.pdf --wait
-cargo run -p books-cli -- documents ./my-book --filter "supplier:grocer linked:no"
-cargo run -p books-cli -- read-documents-again ./my-book
-cargo run -p books-cli -- verify ./my-book --originals
-cargo run -p books-cli -- sample-documents ./made-up --count 12
-cargo run -p books-cli -- sample-documents ./receipts --book ./my-book --count 12
+cargo run -p grev-cli -- add-document ./my-book ./receipt.pdf --wait
+cargo run -p grev-cli -- documents ./my-book --filter "supplier:grocer linked:no"
+cargo run -p grev-cli -- read-documents-again ./my-book
+cargo run -p grev-cli -- verify ./my-book --originals
+cargo run -p grev-cli -- sample-documents ./made-up --count 12
+cargo run -p grev-cli -- sample-documents ./receipts --book ./my-book --count 12
 ```
 
 Reports from a terminal:
 
 ```
-cargo run -p books-cli -- report ./my-book balance-sheet --on 2025-12-31
-cargo run -p books-cli -- report ./my-book balance-sheet --currency EUR
-cargo run -p books-cli -- report ./my-book income-statement --period last-year --by quarter --compare year --depth 2
-cargo run -p books-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
-cargo run -p books-cli -- year-start ./my-book 04-06
-cargo run -p books-cli -- sample ./report-book --spread --years 8
-cargo run -p books-cli -- sample ./business-de --spread --business --country de --years 3 --transactions 5000
-cargo run -p books-cli -- report ./my-book balance-sheet --format pdf --out balance.pdf --paper letter
-cargo run -p books-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
-cargo run -p books-cli -- explore ./my-book --account Expenses --rows account:2 --columns month --from 2025-01 --to 2025-12
-cargo run -p books-cli -- explore ./my-book --account Checking --rows other --measure money-out --period last-year
-cargo run -p books-cli -- explore ./my-book --rows account --currency EUR --own
-cargo run -p books-cli -- reports ./my-book
-cargo run -p books-cli -- report ./my-book --saved "Spending by month"
-cargo run -p books-cli -- reconciliation ./my-book --account Checking --on 2025-08-31
-cargo run -p books-cli -- report ./my-book sales-tax --period last-year --by quarter
-cargo run -p books-cli -- report ./my-book tax-lines --period last-year --line "Wages=Salary,Bonus"
+cargo run -p grev-cli -- report ./my-book balance-sheet --on 2025-12-31
+cargo run -p grev-cli -- report ./my-book balance-sheet --currency EUR
+cargo run -p grev-cli -- report ./my-book income-statement --period last-year --by quarter --compare year --depth 2
+cargo run -p grev-cli -- report ./my-book cash-flow --period this-year --filter "amount>100" --time
+cargo run -p grev-cli -- year-start ./my-book 04-06
+cargo run -p grev-cli -- sample ./report-book --spread --years 8
+cargo run -p grev-cli -- sample ./business-de --spread --business --country de --years 3 --transactions 5000
+cargo run -p grev-cli -- report ./my-book balance-sheet --format pdf --out balance.pdf --paper letter
+cargo run -p grev-cli -- report ./my-book income-statement --by month --format xlsx --out income.xlsx
+cargo run -p grev-cli -- explore ./my-book --account Expenses --rows account:2 --columns month --from 2025-01 --to 2025-12
+cargo run -p grev-cli -- explore ./my-book --account Checking --rows other --measure money-out --period last-year
+cargo run -p grev-cli -- explore ./my-book --rows account --currency EUR --own
+cargo run -p grev-cli -- reports ./my-book
+cargo run -p grev-cli -- report ./my-book --saved "Spending by month"
+cargo run -p grev-cli -- reconciliation ./my-book --account Checking --on 2025-08-31
+cargo run -p grev-cli -- report ./my-book sales-tax --period last-year --by quarter
+cargo run -p grev-cli -- report ./my-book tax-lines --period last-year --line "Wages=Salary,Bonus"
 ```
 
 `--format` writes the statement to `--out` as a PDF, a workbook or a CSV file, in the command
@@ -1478,17 +1478,17 @@ seen, each with a file of what it says and the transaction it is for.
 
 `tools/gnucash-crosscheck` compares the importer's balances, book by book, with an
 independent reading of the same GnuCash files, and the prices and lots brought across with
-the counts that reading expects, and each account's realized gains, as Books works them out
+the counts that reading expects, and each account's realized gains, as Grev works them out
 from the lots, with the gains GnuCash posted. Of a business it compares how many contacts and
 documents came across, each posted document's total and what its lot leaves open on it, and what
-is open with each contact, with what `books open-items` gives. On GnuCash's own example and test
+is open with each contact, with what `grev open-items` gives. On GnuCash's own example and test
 books, with this repository's six made-up ones beside them: 27 books, 891 transactions, every
 one of 549 balances identical, every count of prices and lots as expected, all 11 posted
 documents agreeing to the cent, and realized gains agreeing in every account but the one where
 the made-up `investments.gnucash` posts a gain ten dollars short on purpose, which the import
 reports.
 
-`THIRD-PARTY-NOTICES.md` gives the licences of what Books ships that others made: PDFium and
+`THIRD-PARTY-NOTICES.md` gives the licences of what Grev ships that others made: PDFium and
 everything built into it, PaddleOCR's models and the typeface, in full, and the crates and
 packages it depends on directly. After `tools/native/fetch.mjs`, write it again with:
 
@@ -1499,15 +1499,15 @@ node tools/notices/write.mjs
 Securities and prices from a terminal:
 
 ```
-cargo run -p books-cli -- security ./my-book --add NWT --name "Northwind Tools" --exchange NYSE --places 4
-cargo run -p books-cli -- security ./my-book --edit NYSE:NWT --identifier XX0000000001
-cargo run -p books-cli -- securities ./my-book
-cargo run -p books-cli -- price ./my-book NWT 2026-11-20 187.45
-cargo run -p books-cli -- price ./my-book EUR 2026-11-20 1.0823 --currency USD
-cargo run -p books-cli -- import-prices ./my-book ./prices.csv --preview
-cargo run -p books-cli -- import-prices ./my-book ./nwt.csv --security NYSE:NWT
-cargo run -p books-cli -- prices ./my-book
-cargo run -p books-cli -- prices ./my-book NWT --from 2026-11-01
+cargo run -p grev-cli -- security ./my-book --add NWT --name "Northwind Tools" --exchange NYSE --places 4
+cargo run -p grev-cli -- security ./my-book --edit NYSE:NWT --identifier XX0000000001
+cargo run -p grev-cli -- securities ./my-book
+cargo run -p grev-cli -- price ./my-book NWT 2026-11-20 187.45
+cargo run -p grev-cli -- price ./my-book EUR 2026-11-20 1.0823 --currency USD
+cargo run -p grev-cli -- import-prices ./my-book ./prices.csv --preview
+cargo run -p grev-cli -- import-prices ./my-book ./nwt.csv --security NYSE:NWT
+cargo run -p grev-cli -- prices ./my-book
+cargo run -p grev-cli -- prices ./my-book NWT --from 2026-11-01
 ```
 
 A security is named by its symbol, or as `EXCHANGE:SYMBOL` where two exchanges list it.
@@ -1517,16 +1517,16 @@ currency where the file names them; `--security` and `--currency` say what the f
 Prices from the internet from a terminal:
 
 ```
-cargo run -p books-cli -- security ./my-book --edit NWT --fetch yes
-cargo run -p books-cli -- security ./my-book --edit LSE:BRLO --quote-symbol BRLO.LSE --quote-currency GBX --fetch yes
-cargo run -p books-cli -- fetch-prices ./my-book --what
-cargo run -p books-cli -- fetch-prices ./my-book --on --rates yes --on-open no
-cargo run -p books-cli -- price-key --set
-cargo run -p books-cli -- fetch-prices ./my-book
-cargo run -p books-cli -- fetch-prices ./my-book --search "Northwind Tools"
-cargo run -p books-cli -- price-key --forget
-cargo run -p books-cli -- fetch-prices ./my-book --fixtures crates/books-fetch/tests/responses --today 2026-11-27
-cargo run -p books-cli -- serve ./my-book --fetch-fixtures crates/books-fetch/tests/responses
+cargo run -p grev-cli -- security ./my-book --edit NWT --fetch yes
+cargo run -p grev-cli -- security ./my-book --edit LSE:BRLO --quote-symbol BRLO.LSE --quote-currency GBX --fetch yes
+cargo run -p grev-cli -- fetch-prices ./my-book --what
+cargo run -p grev-cli -- fetch-prices ./my-book --on --rates yes --on-open no
+cargo run -p grev-cli -- price-key --set
+cargo run -p grev-cli -- fetch-prices ./my-book
+cargo run -p grev-cli -- fetch-prices ./my-book --search "Northwind Tools"
+cargo run -p grev-cli -- price-key --forget
+cargo run -p grev-cli -- fetch-prices ./my-book --fixtures crates/grev-fetch/tests/responses --today 2026-11-27
+cargo run -p grev-cli -- serve ./my-book --fetch-fixtures crates/grev-fetch/tests/responses
 ```
 
 `fetch-prices` with `--on`, `--off`, `--rates` or `--on-open` changes the book's settings on this
@@ -1539,12 +1539,12 @@ never from the services: without it, the development server offers no fetching a
 Investment reports from a terminal, shown as columns of text or written as a file:
 
 ```
-cargo run -p books-cli -- report ./my-book portfolio --period this-year
-cargo run -p books-cli -- report ./my-book lots --account Brokerage:NWT --sold
-cargo run -p books-cli -- report ./my-book realized-gains --year 2026 --untaxed --format pdf --out gains.pdf
-cargo run -p books-cli -- report ./my-book price-history --security NWT --period last-12-months
-cargo run -p books-cli -- report ./my-book cost-basis --account Brokerage:NWT --from 2026-04-01
-cargo run -p books-cli -- report ./my-book performance --security NWT --format xlsx --out performance.xlsx
+cargo run -p grev-cli -- report ./my-book portfolio --period this-year
+cargo run -p grev-cli -- report ./my-book lots --account Brokerage:NWT --sold
+cargo run -p grev-cli -- report ./my-book realized-gains --year 2026 --untaxed --format pdf --out gains.pdf
+cargo run -p grev-cli -- report ./my-book price-history --security NWT --period last-12-months
+cargo run -p grev-cli -- report ./my-book cost-basis --account Brokerage:NWT --from 2026-04-01
+cargo run -p grev-cli -- report ./my-book performance --security NWT --format xlsx --out performance.xlsx
 ```
 
 `report` takes an investment report's code where it takes a statement's, with `--account` (one
@@ -1556,27 +1556,27 @@ with `--saved` as a statement does.
 Trades and lots from a terminal:
 
 ```
-cargo run -p books-cli -- trade ./my-book buy --account Brokerage:NWT --shares 10 --price 150 --fees 4.95 --cash Brokerage:Cash
-cargo run -p books-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --preview
-cargo run -p books-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --lot LOT-ID=4
-cargo run -p books-cli -- trade ./my-book dividend --account Brokerage:NWT --total 12.50 --cash Brokerage:Cash --income Dividends
-cargo run -p books-cli -- trade ./my-book reinvest --account Brokerage:NWT --shares 0.065 --price 192 --income Dividends
-cargo run -p books-cli -- trade ./my-book opening --account Brokerage:NWT --shares 100 --total 5000 --cash "Opening balances" --acquired 2015-06-03
-cargo run -p books-cli -- trade ./my-book move --account Brokerage:NWT --shares 5 --to "Other broker:NWT"
-cargo run -p books-cli -- trade ./my-book split --account Brokerage:NWT --ratio 2:1
-cargo run -p books-cli -- trade ./my-book split --account Brokerage:NWT --ratio 1:5 --total 21 --cash Brokerage:Cash
-cargo run -p books-cli -- trade ./my-book merger --account Brokerage:NWT --to Brokerage:WGT --shares 30 --price 95 --total 300 --cash Brokerage:Cash
-cargo run -p books-cli -- trade ./my-book spin-off --account Brokerage:NWT --to Brokerage:WGT --shares 6 --cost-share 12.5
-cargo run -p books-cli -- mark ./my-book TRANSACTION-ID merger
-cargo run -p books-cli -- holdings ./my-book
-cargo run -p books-cli -- investments ./my-book --as-of 2026-06-30 --sold
-cargo run -p books-cli -- security ./my-book --show NWT
-cargo run -p books-cli -- performance ./my-book
-cargo run -p books-cli -- performance ./my-book --security NWT
-cargo run -p books-cli -- lots ./my-book --account Brokerage:NWT
-cargo run -p books-cli -- investing ./my-book --cost-basis fifo --tax-rules us
-cargo run -p books-cli -- investing ./my-book --account Brokerage:NWT --cost-basis chosen
-cargo run -p books-cli -- sample ./invest-book --spread --years 3 --investments --securities 8
+cargo run -p grev-cli -- trade ./my-book buy --account Brokerage:NWT --shares 10 --price 150 --fees 4.95 --cash Brokerage:Cash
+cargo run -p grev-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --preview
+cargo run -p grev-cli -- trade ./my-book sell --account Brokerage:NWT --shares 4 --price 190 --cash Brokerage:Cash --lot LOT-ID=4
+cargo run -p grev-cli -- trade ./my-book dividend --account Brokerage:NWT --total 12.50 --cash Brokerage:Cash --income Dividends
+cargo run -p grev-cli -- trade ./my-book reinvest --account Brokerage:NWT --shares 0.065 --price 192 --income Dividends
+cargo run -p grev-cli -- trade ./my-book opening --account Brokerage:NWT --shares 100 --total 5000 --cash "Opening balances" --acquired 2015-06-03
+cargo run -p grev-cli -- trade ./my-book move --account Brokerage:NWT --shares 5 --to "Other broker:NWT"
+cargo run -p grev-cli -- trade ./my-book split --account Brokerage:NWT --ratio 2:1
+cargo run -p grev-cli -- trade ./my-book split --account Brokerage:NWT --ratio 1:5 --total 21 --cash Brokerage:Cash
+cargo run -p grev-cli -- trade ./my-book merger --account Brokerage:NWT --to Brokerage:WGT --shares 30 --price 95 --total 300 --cash Brokerage:Cash
+cargo run -p grev-cli -- trade ./my-book spin-off --account Brokerage:NWT --to Brokerage:WGT --shares 6 --cost-share 12.5
+cargo run -p grev-cli -- mark ./my-book TRANSACTION-ID merger
+cargo run -p grev-cli -- holdings ./my-book
+cargo run -p grev-cli -- investments ./my-book --as-of 2026-06-30 --sold
+cargo run -p grev-cli -- security ./my-book --show NWT
+cargo run -p grev-cli -- performance ./my-book
+cargo run -p grev-cli -- performance ./my-book --security NWT
+cargo run -p grev-cli -- lots ./my-book --account Brokerage:NWT
+cargo run -p grev-cli -- investing ./my-book --cost-basis fifo --tax-rules us
+cargo run -p grev-cli -- investing ./my-book --account Brokerage:NWT --cost-basis chosen
+cargo run -p grev-cli -- sample ./invest-book --spread --years 3 --investments --securities 8
 ```
 
 `trade` takes the kind first, then what that kind needs; `--preview` shows the transaction it
@@ -1598,73 +1598,73 @@ and later merges into the first.
 The business from a terminal:
 
 ```
-cargo run -p books-cli -- business ./my-book --name "Harbor Lane Studio" --city Seattle --region WA --country US --receivable "Assets:Accounts receivable" --payable "Liabilities:Accounts payable"
-cargo run -p books-cli -- business ./my-book
-cargo run -p books-cli -- terms ./my-book --add "Net 30, 2% in 10" --days 30 --discount 2 --discount-days 10
-cargo run -p books-cli -- terms ./my-book --add "10th of next month" --day-of-next-month 10 --cutoff 25
-cargo run -p books-cli -- contact ./my-book --add "Harbor Lane Bakery" --email orders@example.com --terms "Net 30, 2% in 10"
-cargo run -p books-cli -- contact ./my-book --add "Northmill Paper" --roles supplier
-cargo run -p books-cli -- contact ./my-book --edit C-0001 --tax-code SEA
-cargo run -p books-cli -- contact ./my-book --add "Robin Vale" --roles employee --card-account "Liabilities:Company card"
-cargo run -p books-cli -- contacts ./my-book --role customer --search bakery
-cargo run -p books-cli -- tax-pack ./my-book
-cargo run -p books-cli -- tax-pack ./my-book us --states WA,OR --sales-account "Liabilities:Sales tax payable" --per-rate
-cargo run -p books-cli -- tax-pack ./my-book de --sales-account "Liabilities:VAT payable" --purchases-account "Assets:Input VAT"
-cargo run -p books-cli -- tax-rate ./my-book WA-SEA --name Seattle --rate 3.85 --from 2027-01-01 --sales-account "Liabilities:Sales tax payable:WA"
-cargo run -p books-cli -- tax-code ./my-book SEA --name Seattle --rates WA,WA-SEA
-cargo run -p books-cli -- tax-codes ./my-book --on 2027-01-01
-cargo run -p books-cli -- import-tax-rates ./my-book ./local-rates.csv --preview
-cargo run -p books-cli -- series ./my-book
-cargo run -p books-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
-cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --date 2027-01-15 --line "Design work;10;85;Income:Services;SEA" --issue
-cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --line "Deliveries;5;40;Income:Services;SEA;for 2027-01-04 to 2027-01-08"
-cargo run -p books-cli -- invoice ./my-book --show INV-2027-0001
-cargo run -p books-cli -- invoice ./my-book --mark-sent INV-2027-0001 --note "By email"
-cargo run -p books-cli -- invoices ./my-book --state issued --search bakery
-cargo run -p books-cli -- credit ./my-book INV-2027-0001 --date 2027-01-20
-cargo run -p books-cli -- cancel ./my-book INV-2027-0001
-cargo run -p books-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4471 --date 2027-01-12 --line "Paper stock;10;20;Expenses:Office supplies;" --enter
-cargo run -p books-cli -- bill ./my-book --reopen BILL-2027-0001
-cargo run -p books-cli -- voucher ./my-book --new --for E-001 --date 2027-01-14 --line "Train;1;40;Expenses:Travel;;card" --enter
-cargo run -p books-cli -- invoices ./my-book --purchases
-cargo run -p books-cli -- invoices ./my-book --kind bill --due
-cargo run -p books-cli -- undo ./my-book --confirm
-cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 935 --account Checking --for INV-2027-0001
-cargo run -p books-cli -- pay ./my-book --to "Northmill Paper" --amount 150 --account Checking --for BILL-2027-0001:150 --number 1043
-cargo run -p books-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 50 --on-account
-cargo run -p books-cli -- allocate ./my-book CN-2027-0001 --to INV-2027-0002
-cargo run -p books-cli -- open-items ./my-book --contact "Harbor Lane Bakery"
-cargo run -p books-cli -- ageing ./my-book --on 2027-03-31
-cargo run -p books-cli -- business ./my-book --logo ./logo.png
-cargo run -p books-cli -- invoice-file ./my-book INV-2027-0001 --out INV-2027-0001.pdf
-cargo run -p books-cli -- invoice-file ./my-book INV-2027-0002 --out look.pdf --preview
-cargo run -p books-cli -- business ./my-book --contact "Robin Vale" --phone "+1 206 555 0100"
-cargo run -p books-cli -- contact ./my-book --edit C-0002 --format xrechnung --reference 991-12345-67 --endpoint 0204:991-12345-67
-cargo run -p books-cli -- invoice-file ./my-book INV-2027-0003 --format factur-x --out INV-2027-0003.pdf
-cargo run -p books-cli -- invoice-file ./my-book INV-2027-0004 --format xrechnung --out INV-2027-0004.xml
-cargo run -p books-cli -- template ./my-book --save-built-in ./invoice-template.typ
-cargo run -p books-cli -- template ./my-book --use ./invoice-template.typ
-cargo run -p books-cli -- template ./my-book --built-in
-cargo run -p books-cli -- job ./my-book --add "Shop fit-out" --for "Harbor Lane Bakery" --reference BK-77 --rate 85
-cargo run -p books-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4502 --line "Shelving;2;60;Expenses:Materials;" --job J-0001 --charge-to "Harbor Lane Bakery" --enter
-cargo run -p books-cli -- costs ./my-book --for "Harbor Lane Bakery"
-cargo run -p books-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --job J-0001 --line "Fitting;6;;Income:Services;SEA" --charge-costs --markup 10
-cargo run -p books-cli -- jobs ./my-book
-cargo run -p books-cli -- job ./my-book --show J-0001
-cargo run -p books-cli -- quote ./my-book --new --to "Harbor Lane Bakery" --valid-until 2027-02-05 --line "Shop sign;1;500;Income:Services;SEA" --issue
-cargo run -p books-cli -- quote ./my-book --accept Q-2027-0001
-cargo run -p books-cli -- quote ./my-book --invoice Q-2027-0001
-cargo run -p books-cli -- invoices ./my-book --kind quote
-cargo run -p books-cli -- invoice ./my-book --repeat INV-2027-0001 --every monthly --draft-each
-cargo run -p books-cli -- job ./my-book --close J-0001
-cargo run -p books-cli -- report ./my-book receivables-ageing --on 2027-03-31 --sort oldest
-cargo run -p books-cli -- report ./my-book contact-statement --contact "Harbor Lane Bakery" --period this-year
-cargo run -p books-cli -- report ./my-book sales-tax-by-jurisdiction --period last-quarter --format pdf --out sales-tax.pdf
-cargo run -p books-cli -- report ./my-book invoice-journal --tax-code SEA --period this-year
-cargo run -p books-cli -- report ./my-book invoice-journal --not-taxed exempt:resale --period this-year
-cargo run -p books-cli -- statement-letter ./my-book --contact "Harbor Lane Bakery" --period this-year --out statement.pdf
-cargo run -p books-cli -- reminders ./my-book
-cargo run -p books-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out reminder.pdf
+cargo run -p grev-cli -- business ./my-book --name "Harbor Lane Studio" --city Seattle --region WA --country US --receivable "Assets:Accounts receivable" --payable "Liabilities:Accounts payable"
+cargo run -p grev-cli -- business ./my-book
+cargo run -p grev-cli -- terms ./my-book --add "Net 30, 2% in 10" --days 30 --discount 2 --discount-days 10
+cargo run -p grev-cli -- terms ./my-book --add "10th of next month" --day-of-next-month 10 --cutoff 25
+cargo run -p grev-cli -- contact ./my-book --add "Harbor Lane Bakery" --email orders@example.com --terms "Net 30, 2% in 10"
+cargo run -p grev-cli -- contact ./my-book --add "Northmill Paper" --roles supplier
+cargo run -p grev-cli -- contact ./my-book --edit C-0001 --tax-code SEA
+cargo run -p grev-cli -- contact ./my-book --add "Robin Vale" --roles employee --card-account "Liabilities:Company card"
+cargo run -p grev-cli -- contacts ./my-book --role customer --search bakery
+cargo run -p grev-cli -- tax-pack ./my-book
+cargo run -p grev-cli -- tax-pack ./my-book us --states WA,OR --sales-account "Liabilities:Sales tax payable" --per-rate
+cargo run -p grev-cli -- tax-pack ./my-book de --sales-account "Liabilities:VAT payable" --purchases-account "Assets:Input VAT"
+cargo run -p grev-cli -- tax-rate ./my-book WA-SEA --name Seattle --rate 3.85 --from 2027-01-01 --sales-account "Liabilities:Sales tax payable:WA"
+cargo run -p grev-cli -- tax-code ./my-book SEA --name Seattle --rates WA,WA-SEA
+cargo run -p grev-cli -- tax-codes ./my-book --on 2027-01-01
+cargo run -p grev-cli -- import-tax-rates ./my-book ./local-rates.csv --preview
+cargo run -p grev-cli -- series ./my-book
+cargo run -p grev-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
+cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --date 2027-01-15 --line "Design work;10;85;Income:Services;SEA" --issue
+cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --line "Deliveries;5;40;Income:Services;SEA;for 2027-01-04 to 2027-01-08"
+cargo run -p grev-cli -- invoice ./my-book --show INV-2027-0001
+cargo run -p grev-cli -- invoice ./my-book --mark-sent INV-2027-0001 --note "By email"
+cargo run -p grev-cli -- invoices ./my-book --state issued --search bakery
+cargo run -p grev-cli -- credit ./my-book INV-2027-0001 --date 2027-01-20
+cargo run -p grev-cli -- cancel ./my-book INV-2027-0001
+cargo run -p grev-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4471 --date 2027-01-12 --line "Paper stock;10;20;Expenses:Office supplies;" --enter
+cargo run -p grev-cli -- bill ./my-book --reopen BILL-2027-0001
+cargo run -p grev-cli -- voucher ./my-book --new --for E-001 --date 2027-01-14 --line "Train;1;40;Expenses:Travel;;card" --enter
+cargo run -p grev-cli -- invoices ./my-book --purchases
+cargo run -p grev-cli -- invoices ./my-book --kind bill --due
+cargo run -p grev-cli -- undo ./my-book --confirm
+cargo run -p grev-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 935 --account Checking --for INV-2027-0001
+cargo run -p grev-cli -- pay ./my-book --to "Northmill Paper" --amount 150 --account Checking --for BILL-2027-0001:150 --number 1043
+cargo run -p grev-cli -- pay ./my-book --from "Harbor Lane Bakery" --amount 50 --on-account
+cargo run -p grev-cli -- allocate ./my-book CN-2027-0001 --to INV-2027-0002
+cargo run -p grev-cli -- open-items ./my-book --contact "Harbor Lane Bakery"
+cargo run -p grev-cli -- ageing ./my-book --on 2027-03-31
+cargo run -p grev-cli -- business ./my-book --logo ./logo.png
+cargo run -p grev-cli -- invoice-file ./my-book INV-2027-0001 --out INV-2027-0001.pdf
+cargo run -p grev-cli -- invoice-file ./my-book INV-2027-0002 --out look.pdf --preview
+cargo run -p grev-cli -- business ./my-book --contact "Robin Vale" --phone "+1 206 555 0100"
+cargo run -p grev-cli -- contact ./my-book --edit C-0002 --format xrechnung --reference 991-12345-67 --endpoint 0204:991-12345-67
+cargo run -p grev-cli -- invoice-file ./my-book INV-2027-0003 --format factur-x --out INV-2027-0003.pdf
+cargo run -p grev-cli -- invoice-file ./my-book INV-2027-0004 --format xrechnung --out INV-2027-0004.xml
+cargo run -p grev-cli -- template ./my-book --save-built-in ./invoice-template.typ
+cargo run -p grev-cli -- template ./my-book --use ./invoice-template.typ
+cargo run -p grev-cli -- template ./my-book --built-in
+cargo run -p grev-cli -- job ./my-book --add "Shop fit-out" --for "Harbor Lane Bakery" --reference BK-77 --rate 85
+cargo run -p grev-cli -- bill ./my-book --new --from "Northmill Paper" --number NP-4502 --line "Shelving;2;60;Expenses:Materials;" --job J-0001 --charge-to "Harbor Lane Bakery" --enter
+cargo run -p grev-cli -- costs ./my-book --for "Harbor Lane Bakery"
+cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --job J-0001 --line "Fitting;6;;Income:Services;SEA" --charge-costs --markup 10
+cargo run -p grev-cli -- jobs ./my-book
+cargo run -p grev-cli -- job ./my-book --show J-0001
+cargo run -p grev-cli -- quote ./my-book --new --to "Harbor Lane Bakery" --valid-until 2027-02-05 --line "Shop sign;1;500;Income:Services;SEA" --issue
+cargo run -p grev-cli -- quote ./my-book --accept Q-2027-0001
+cargo run -p grev-cli -- quote ./my-book --invoice Q-2027-0001
+cargo run -p grev-cli -- invoices ./my-book --kind quote
+cargo run -p grev-cli -- invoice ./my-book --repeat INV-2027-0001 --every monthly --draft-each
+cargo run -p grev-cli -- job ./my-book --close J-0001
+cargo run -p grev-cli -- report ./my-book receivables-ageing --on 2027-03-31 --sort oldest
+cargo run -p grev-cli -- report ./my-book contact-statement --contact "Harbor Lane Bakery" --period this-year
+cargo run -p grev-cli -- report ./my-book sales-tax-by-jurisdiction --period last-quarter --format pdf --out sales-tax.pdf
+cargo run -p grev-cli -- report ./my-book invoice-journal --tax-code SEA --period this-year
+cargo run -p grev-cli -- report ./my-book invoice-journal --not-taxed exempt:resale --period this-year
+cargo run -p grev-cli -- statement-letter ./my-book --contact "Harbor Lane Bakery" --period this-year --out statement.pdf
+cargo run -p grev-cli -- reminders ./my-book
+cargo run -p grev-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out reminder.pdf
 ```
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
@@ -1717,7 +1717,7 @@ it; a draft's or an expense claim's is only written. `--format factur-x` writes 
 credit note as Factur-X, a PDF with its data inside, and `--format xrechnung` as XRechnung's XML;
 each is kept and recorded as a PDF is, and anything its format needs that is missing is named.
 `template` says which template documents are
-set with; `--save` writes it to a file, `--save-built-in` writes the one Books comes with, `--use`
+set with; `--save` writes it to a file, `--save-built-in` writes the one Grev comes with, `--use`
 sets documents with a Typst file once it has set a made-up invoice, and `--built-in` goes back.
 `business --logo` takes a PNG, JPEG, GIF or WebP picture for the head of each document.
 

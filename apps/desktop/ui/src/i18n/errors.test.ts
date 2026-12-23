@@ -133,10 +133,10 @@ describe("failures in words", () => {
     expect(told("payable")).toContain("already holds what is owed to suppliers");
   });
 
-  it("say what to do about a tax Books cannot work out", () => {
+  it("say what to do about a tax Grev cannot work out", () => {
     expect(describeError(t, failure("tax.fixed_amount", { code: "RECYCLING" }))).toBe(
       "Tax code RECYCLING charges a fixed amount, or takes a percentage off, as GnuCash’s tax " +
-        "tables can. Books cannot work that out on a new document: choose another code for the " +
+        "tables can. Grev cannot work that out on a new document: choose another code for the " +
         "line, and add the amount as a line of its own.",
     );
   });

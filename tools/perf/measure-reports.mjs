@@ -4,8 +4,8 @@
 // history, the register of Expenses with every account below it, sales tax, tax lines and the
 // reconciliation report, and statements made into PDFs, workbooks and CSV files.
 //
-//   1. books sample <dir> --spread            a household book of about 100,000 transactions
-//   2. books serve <dir> --port 4329          an optimized build of the command line
+//   1. grev sample <dir> --spread            a household book of about 100,000 transactions
+//   2. grev serve <dir> --port 4329          an optimized build of the command line
 //   3. node tools/perf/measure-reports.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer: the first time

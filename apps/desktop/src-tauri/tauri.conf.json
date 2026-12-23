@@ -1,18 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Books",
-  "version": "0.0.0",
-  "identifier": "dev.books-placeholder.desktop",
+  "productName": "Grev",
+  "mainBinaryName": "Grev",
+  "identifier": "io.github.escher-lab.grev",
   "build": {
-    "beforeDevCommand": "pnpm --filter @books/ui dev",
+    "beforeDevCommand": "pnpm --filter @grev/ui dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm --filter @books/ui build",
+    "beforeBuildCommand": "pnpm --filter @grev/ui build",
     "frontendDist": "../ui/dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Books",
+        "title": "Grev",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -32,6 +32,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Escher Labs",
     "targets": "all",
     "icon": [
       "icons/32x32.png",

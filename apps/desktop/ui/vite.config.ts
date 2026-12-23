@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// Where `books serve` listens. In development the interface runs in an ordinary browser
+// Where `grev serve` listens. In development the interface runs in an ordinary browser
 // and reaches the engine through this proxy; in the desktop app it calls the engine
 // directly and the proxy is never used.
 const ENGINE = "http://127.0.0.1:4319";

@@ -1,0 +1,40 @@
+[package]
+name = "grev-cli"
+description = "The command line: the same commands and queries as the desktop app, from a terminal."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "grev"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[features]
+default = ["dev-server"]
+# `grev serve`: the engine over a local HTTP port, so the interface can run in an
+# ordinary browser during development and in end-to-end tests. Not for shipped builds.
+dev-server = ["dep:axum", "dep:tokio", "dep:tokio-stream"]
+
+[dependencies]
+base64 = "0.23"
+grev-app = { workspace = true }
+grev-docs = { workspace = true }
+grev-domain = { workspace = true }
+grev-fetch = { workspace = true }
+grev-print = { workspace = true }
+grev-reader = { workspace = true }
+clap = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-stream = { workspace = true, optional = true }
+
+[dev-dependencies]
+pdfium-render = { version = "=0.9.5", default-features = false, features = ["image_025", "pdfium_8125", "thread_safe"] }
+tempfile = { workspace = true }

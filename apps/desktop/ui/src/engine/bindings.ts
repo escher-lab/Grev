@@ -1,5 +1,5 @@
-// Generated from the Rust types in crates/books-app/src/api.rs. Do not edit by hand.
-// To regenerate: cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
+// Generated from the Rust types in crates/grev-app/src/api.rs. Do not edit by hand.
+// To regenerate: cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
 export type Command = { "type": "createAccount" } & CreateAccount | { "type": "postTransaction" } & PostTransaction | { "type": "editTransaction" } & EditTransaction | { "type": "deleteTransaction" } & DeleteTransaction | { "type": "setCleared" } & SetCleared | { "type": "importStatement" } & ImportStatement | { "type": "saveCsvLayout" } & SaveCsvLayout | { "type": "deleteCsvLayout" } & LayoutRef | { "type": "chooseForLine" } & ChooseForLine | { "type": "enterLines" } & EnterLines | { "type": "matchLine" } & MatchLine | { "type": "dismissLines" } & LineIds | { "type": "restoreLines" } & LineIds | { "type": "createRule" } & RuleInput | { "type": "editRule" } & EditRule | { "type": "moveRule" } & MoveRule | { "type": "deleteRule" } & RuleRef | { "type": "finishReconciliation" } & FinishReconciliation | { "type": "saveReconciliation" } & SaveReconciliation | { "type": "reopenReconciliation" } & ReconciliationRef | { "type": "createSchedule" } & ScheduleInput | { "type": "editSchedule" } & EditSchedule | { "type": "deleteSchedule" } & ScheduleRef | { "type": "enterScheduled" } & ScheduledDates | { "type": "skipScheduled" } & ScheduledDates | { "type": "enterDueSchedules" } & ScheduleDay | { "type": "createBudget" } & BudgetInput | { "type": "editBudget" } & EditBudget | { "type": "deleteBudget" } & BudgetRef | { "type": "setBudgetAmounts" } & SetBudgetAmounts | { "type": "setYearStart" } & SetYearStart | { "type": "saveReport" } & SaveReport | { "type": "editReport" } & EditReport | { "type": "deleteReport" } & SavedReportRef | { "type": "addDocuments" } & AddDocuments | { "type": "editDocument" } & EditDocument | { "type": "linkDocument" } & DocumentLink | { "type": "unlinkDocument" } & DocumentLink | { "type": "fileDocuments" } & DocumentIds | { "type": "returnDocuments" } & DocumentIds | { "type": "deleteDocuments" } & DocumentIds | { "type": "readAgain" } & DocumentIds | { "type": "confirmDocument" } & ConfirmDocument | { "type": "linkSureMatches" } & LinkSureMatches | { "type": "supersedeDocument" } & SupersedeDocument | { "type": "setRetention" } & SetRetention | { "type": "removeOriginals" } & RemoveOriginals | { "type": "createSecurity" } & SecurityInput | { "type": "editSecurity" } & EditSecurity | { "type": "deleteSecurity" } & SecurityRef | { "type": "setPrice" } & SetPrice | { "type": "deletePrices" } & PriceIds | { "type": "importPrices" } & PriceFileInput | { "type": "addFetchedPrices" } & AddFetchedPrices | { "type": "enterTrade" } & TradeInput | { "type": "markTrade" } & MarkTrade | { "type": "editTrade" } & EditTrade | { "type": "setInvestmentSettings" } & InvestmentSettingsInput | { "type": "setAccountInvesting" } & AccountInvestingInput | { "type": "setBusinessDetails" } & BusinessDetailsInput | { "type": "createContact" } & ContactInput | { "type": "editContact" } & EditContact | { "type": "deleteContact" } & ContactRef | { "type": "saveTerms" } & SaveTerms | { "type": "deleteTerms" } & TermsRef | { "type": "saveTaxRate" } & SaveTaxRate | { "type": "deleteTaxRate" } & TaxRef | { "type": "saveTaxCode" } & SaveTaxCode | { "type": "deleteTaxCode" } & TaxRef | { "type": "installTaxPack" } & InstallTaxPack | { "type": "importTaxRates" } & TaxRateFileInput | { "type": "saveSeries" } & SaveSeries | { "type": "saveInvoice" } & SaveInvoice | { "type": "deleteInvoice" } & InvoiceRef | { "type": "issueInvoice" } & IssueInvoice | { "type": "cancelInvoice" } & CancelInvoice | { "type": "postBill" } & IssueInvoice | { "type": "reopenBill" } & InvoiceRef | { "type": "markSent" } & MarkSent | { "type": "saveInvoiceFile" } & SaveInvoiceFile | { "type": "setTemplate" } & SetTemplate | { "type": "recordPayment" } & RecordPayment | { "type": "editPayment" } & EditPayment | { "type": "allocate" } & Allocate | { "type": "unallocate" } & Unallocate | { "type": "saveJob" } & SaveJob | { "type": "deleteJob" } & JobRef | { "type": "issueQuote" } & InvoiceRef | { "type": "acceptQuote" } & InvoiceRef | { "type": "declineQuote" } & InvoiceRef | { "type": "quoteToInvoice" } & InvoiceRef | { "type": "repeatInvoice" } & RepeatInvoice | { "type": "sendReminder" } & SendReminder | { "type": "undo" } | { "type": "undoConfirmed" } | { "type": "redo" };
 
@@ -2725,7 +2725,7 @@ missing: Array<string>, };
 
 export type BillLineView = { description: string, quantity: string, 
 /**
- * What is counted, in Books' words, such as `hour`; empty for pieces of nothing in
+ * What is counted, in Grev's words, such as `hour`; empty for pieces of nothing in
  * particular.
  */
 unit: string, price: string, amount: string, 
@@ -4635,7 +4635,7 @@ export type SetTemplate = { kind: TemplateKind, template?: TemplateFile, };
 
 export type TemplateSet = { kind: TemplateKind, 
 /**
- * The file the book's own template came from; none for the one Books comes with.
+ * The file the book's own template came from; none for the one Grev comes with.
  */
 fileName: string | null, };
 
@@ -4649,7 +4649,7 @@ export type TemplateView = { kind: TemplateKind,
  */
 own: OwnTemplate | null, 
 /**
- * The template Books comes with, to save and start one from; empty where this engine
+ * The template Grev comes with, to save and start one from; empty where this engine
  * has no printer.
  */
 builtIn: string, };

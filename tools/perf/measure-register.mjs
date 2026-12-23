@@ -2,8 +2,8 @@
 // it, a steady scroll, a fast fling, a jump to the middle, and typing in the new line.
 //
 // On Windows:
-//   1. books sample <dir>                      a book of 100,000 transactions
-//   2. pnpm --filter @books/desktop tauri build --no-bundle
+//   1. grev sample <dir>                      a book of 100,000 transactions
+//   2. pnpm --filter @grev/desktop tauri build --no-bundle
 //   3. Start the app with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
 //      and open the sample book in it. Keep its window in view: a hidden window draws
 //      less often, and the figures would be wrong.

@@ -3,21 +3,21 @@ resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
-books-domain = { path = "crates/books-domain" }
-books-store = { path = "crates/books-store" }
-books-app = { path = "crates/books-app" }
-books-business = { path = "crates/books-business" }
-books-docs = { path = "crates/books-docs" }
-books-print = { path = "crates/books-print" }
-books-reader = { path = "crates/books-reader" }
-books-import = { path = "crates/books-import" }
-books-invest = { path = "crates/books-invest" }
-books-fetch = { path = "crates/books-fetch" }
+grev-domain = { path = "crates/grev-domain" }
+grev-store = { path = "crates/grev-store" }
+grev-app = { path = "crates/grev-app" }
+grev-business = { path = "crates/grev-business" }
+grev-docs = { path = "crates/grev-docs" }
+grev-print = { path = "crates/grev-print" }
+grev-reader = { path = "crates/grev-reader" }
+grev-import = { path = "crates/grev-import" }
+grev-invest = { path = "crates/grev-invest" }
+grev-fetch = { path = "crates/grev-fetch" }
 
 axum = "0.8"
 blake3 = "1"

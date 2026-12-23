@@ -4,10 +4,10 @@
 // catching up. The file added is undone and removed for good at the end, so the book keeps only
 // that step in its history.
 //
-//   1. books sample <dir>                                  a book of 100,000 transactions
-//   2. books sample-documents <receipts> --book <dir> --count 1000
-//      books add-document <dir> --wait <receipts>/*.pdf    in batches of a hundred or so
-//   3. books serve <dir> --port 4329                       an optimized build of the command line
+//   1. grev sample <dir>                                  a book of 100,000 transactions
+//   2. grev sample-documents <receipts> --book <dir> --count 1000
+//      grev add-document <dir> --wait <receipts>/*.pdf    in batches of a hundred or so
+//   3. grev serve <dir> --port 4329                       an optimized build of the command line
 //   4. node tools/perf/measure-documents.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer.

@@ -1,4 +1,4 @@
-// Installing tax codes and rates from a pack Books comes with: the United States' sales tax by
+// Installing tax codes and rates from a pack Grev comes with: the United States' sales tax by
 // state, or German VAT. What the pack holds is listed with each one's rate today, and what the
 // book has already is said; the accounts the tax is kept in are chosen, or made.
 

@@ -8,8 +8,8 @@
 // inbox, for its first answer.
 //
 //   1. python tools/perf/make_gnucash_book.py . <folder> --invoices 20000 --others 80000
-//   2. books import <folder>/business.gnucash <dir>   an optimized build of the command line
-//   3. books serve <dir> --port 4329
+//   2. grev import <folder>/business.gnucash <dir>   an optimized build of the command line
+//   3. grev serve <dir> --port 4329
 //   4. node tools/perf/measure-business.mjs [port] [year]
 //
 // The year is the last one the generated book covers, 2024, unless given. It prints JSON, in

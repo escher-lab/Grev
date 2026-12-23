@@ -8,7 +8,7 @@
 // treats as an escape character.
 
 export const english = {
-  "app.name": "Books",
+  "app.name": "Grev",
   "app.loading": "Opening your book",
   "app.retry": "Try again",
   // A row of a long list, while the page it is on is still on its way.
@@ -904,7 +904,7 @@ export const english = {
   "report.chart.largestSpending": "The largest spending",
   "report.chart.largestAssets": "What is owned, the largest first",
   "report.print.filter": "Only what the filter keeps: {filter}",
-  "report.print.footer": "Made by Books on {date} · Page {page} of {pages}",
+  "report.print.footer": "Made by Grev on {date} · Page {page} of {pages}",
   "report.print.differs": "Differs by {amount}",
   "report.savedLine": "{report} · {dates}",
 
@@ -1287,7 +1287,7 @@ export const english = {
   "reconcile.reopened": "Reopened the reconciliation of {date}",
   "reconcile.past": "Reconciliations",
   "reconcile.past.caption": "Reconciliations of this account, latest first",
-  "reconcile.past.empty": "This account has not been reconciled in Books yet.",
+  "reconcile.past.empty": "This account has not been reconciled in Grev yet.",
   "reconcile.past.date": "Statement date",
   "reconcile.past.from": "From",
   "reconcile.past.to": "To",
@@ -1390,13 +1390,13 @@ export const english = {
   "import.schedules":
     "{count, plural, one {# scheduled transaction} other {# scheduled transactions}} came across as schedules, to repeat as before.",
   "import.note.scheduled":
-    "{count, plural, one {# scheduled transaction} other {# scheduled transactions}} Books cannot repeat yet",
+    "{count, plural, one {# scheduled transaction} other {# scheduled transactions}} Grev cannot repeat yet",
   "import.note.templates":
     "{count, plural, one {# template} other {# templates}} that belong to no scheduled transaction",
   "import.budgets":
     "{count, plural, one {# budget} other {# budgets}} came across, to set against what you do.",
   "import.note.budgets":
-    "{count, plural, one {# budget} other {# budgets}} Books cannot plan by yet",
+    "{count, plural, one {# budget} other {# budgets}} Grev cannot plan by yet",
   "import.prices":
     "{count, plural, one {# price or exchange rate} other {# prices and exchange rates}} came across.",
   "import.note.budget_amounts":
@@ -1414,23 +1414,23 @@ export const english = {
   "import.note.lot_titles":
     "{count, plural, one {# lot title or note} other {# lot titles and notes}}, not brought across",
   "import.note.gains_joined":
-    "{count, plural, one {# gain} other {# gains}} GnuCash posted on their own, kept and joined to their sales; Books works out each sale’s gain from its lots",
+    "{count, plural, one {# gain} other {# gains}} GnuCash posted on their own, kept and joined to their sales; Grev works out each sale’s gain from its lots",
   "import.note.gains_differ":
     "{count, plural, one {# sale} other {# sales}} whose gain GnuCash posted differs from the gain its lots give",
   "import.note.business":
-    "{count, plural, one {# business record} other {# business records}} of a kind Books does not know, not brought across",
+    "{count, plural, one {# business record} other {# business records}} of a kind Grev does not know, not brought across",
   "import.note.orders":
-    "{count, plural, one {# order} other {# orders}}, not brought across: Books has no orders",
+    "{count, plural, one {# order} other {# orders}}, not brought across: Grev has no orders",
   "import.note.business_details":
     "{count, plural, one {# detail} other {# details}} of the business to look at",
   "import.note.terms":
-    "{count, plural, one {# set of payment terms} other {# sets of payment terms}} changed to what Books can keep",
+    "{count, plural, one {# set of payment terms} other {# sets of payment terms}} changed to what Grev can keep",
   "import.note.contacts":
-    "{count, plural, one {# change} other {# changes}} to contacts and jobs, to fit how Books keeps them",
+    "{count, plural, one {# change} other {# changes}} to contacts and jobs, to fit how Grev keeps them",
   "import.note.tax_tables_changed":
     "{count, plural, one {# earlier version of a tax table, which has} other {# earlier versions of tax tables, which have}} since changed; documents keep the tax they were charged",
   "import.note.tax_fixed_amounts":
-    "{count, plural, one {# tax} other {# taxes}} kept for past documents only: Books cannot charge a fixed amount, or take a percentage off, on new ones",
+    "{count, plural, one {# tax} other {# taxes}} kept for past documents only: Grev cannot charge a fixed amount, or take a percentage off, on new ones",
   "import.note.invoices_left_out":
     "{count, plural, one {# document or line} other {# documents or lines}} not brought across: the file does not say whose {count, plural, one {it is} other {they are}}",
   "import.note.invoices_unposted":
@@ -1438,7 +1438,7 @@ export const english = {
   "import.note.invoice_totals_differ":
     "{count, plural, one {# document} other {# documents}} whose lines do not add up to the total posted, which is kept",
   "import.note.invoice_tax":
-    "{count, plural, one {# document} other {# documents}} whose tax Books would work out differently; posted ones keep GnuCash’s figures",
+    "{count, plural, one {# document} other {# documents}} whose tax Grev would work out differently; posted ones keep GnuCash’s figures",
   "import.note.allocation_capped":
     "{count, plural, one {# settlement} other {# settlements}} that could not be made in full; what is left stays open",
   "import.note.business_repairs":
@@ -1549,11 +1549,11 @@ export const english = {
   "error.book.unknown_currency": "{code} is not a currency this version knows.",
   "error.book.missing": "That folder holds a database with no book in it.",
   "error.report.not_found":
-    "There is no such report. A saved one may have been deleted, or the report is not one this version of Books knows.",
+    "There is no such report. A saved one may have been deleted, or the report is not one this version of Grev knows.",
   "error.report.name_required": "Give the report a name.",
   "error.report.name_taken": "A report is already saved as “{name}”. Give this one another name.",
   "error.report.newer_definition":
-    "“{name}” was saved by a later version of Books, which this one cannot open.",
+    "“{name}” was saved by a later version of Grev, which this one cannot open.",
   "error.report.kind_fixed":
     "“{name}” stays the kind of report it was saved as. Save this one as a new report.",
   "error.explore.dimension": "“{text}” is not something the Explorer can group by.",
@@ -1593,14 +1593,14 @@ export const english = {
   "error.account.not_found": "There is no account called {reference}.",
   "error.account.ambiguous": "{reference} could be any of: {candidates}.",
   "error.statement.unrecognised":
-    "That file is not a bank statement in a form Books reads: OFX, QFX, QIF, CSV, CAMT.053 or MT940.",
+    "That file is not a bank statement in a form Grev reads: OFX, QFX, QIF, CSV, CAMT.053 or MT940.",
   "error.statement.empty": "That file holds no statement.",
   "error.statement.investment":
     "That file is an investment account’s statement. Those arrive with investments.",
   "error.statement.damaged": "That statement file is damaged, so it could not be read.",
   "error.statement.no_such_part":
     "The file holds {parts} statements, so there is no statement {part}.",
-  "error.statement.too_large": "That file is larger than any statement Books takes.",
+  "error.statement.too_large": "That file is larger than any statement Grev takes.",
   "error.statement.not_base64": "The file did not reach the engine whole. Try again.",
   "error.statement.layout_incomplete":
     "First say which column holds the date and which the amount.",
@@ -2301,7 +2301,7 @@ export const english = {
   "tax.rate.edit": "Change the rate {code}",
   "tax.empty.title": "No tax codes yet",
   "tax.empty.body":
-    "Install the codes and rates of a pack Books comes with, such as US sales tax by state, or add your own.",
+    "Install the codes and rates of a pack Grev comes with, such as US sales tax by state, or add your own.",
   "tax.saved": "Saved {code}.",
   "tax.deleted": "Deleted {code}.",
   "tax.installed":
@@ -2464,7 +2464,7 @@ export const english = {
   "businessSettings.logo": "Logo",
   "businessSettings.template": "Invoice template",
   "businessSettings.template.builtIn":
-    "Invoices, credit notes and expense claims are set with the template Books comes with.",
+    "Invoices, credit notes and expense claims are set with the template Grev comes with.",
   "businessSettings.template.own":
     "Invoices, credit notes and expense claims are set with this book’s own template, {name}, brought in on {date}.",
   "businessSettings.template.hint":
@@ -2637,7 +2637,7 @@ export const english = {
   "trade.warning.currencies": "The shares cost another currency, so the gain needs a rate.",
   "trade.warning.later_short": "A later sale would then sell more shares than are held.",
   "trade.warning.wash_sale":
-    "Shares of it were bought within 30 days of this loss, so under United States rules it may be a wash sale. Books lists it but does not change the loss.",
+    "Shares of it were bought within 30 days of this loss, so under United States rules it may be a wash sale. Grev lists it but does not change the loss.",
   "trade.edited":
     "This transaction was changed in the register after it was entered as a trade. Saving here enters it again as the trade below.",
   "trade.unreadable": "Type a figure, such as 12.5.",
@@ -3298,7 +3298,7 @@ export const english = {
   "fetch.title": "Prices from the internet",
   "fetch.close": "Close",
   "fetch.lead":
-    "Books can fetch the closing prices of your securities from EODHD, and exchange rates from the European Central Bank. It stays off until you turn it on.",
+    "Grev can fetch the closing prices of your securities from EODHD, and exchange rates from the European Central Bank. It stays off until you turn it on.",
   "fetch.on": "Fetch prices from the internet for this book",
   "fetch.on.hint": "On this computer only.",
   "fetch.sent.title": "What is sent, and to whom",
@@ -3394,7 +3394,7 @@ export const english = {
   "error.tax.in_use":
     "{code} is named by {uses, plural, one {# record} other {# records}}, so it can only stop being offered.",
   "error.tax.not_found": "That tax code or rate is not in this book.",
-  "error.tax.pack_unknown": "Books has no tax pack “{pack}”.",
+  "error.tax.pack_unknown": "Grev has no tax pack “{pack}”.",
   "error.tax.pack_choice": "The {pack} pack has nothing called {choice}.",
   "error.tax.pack_sales_account": "Choose the account the tax charged on sales is kept in.",
   "error.tax.pack_purchases_account":
@@ -3459,7 +3459,7 @@ export const english = {
   "error.einvoice.tax_code":
     "Tax code {code} cannot go on an e-invoice: {why, select, category {it has no e-invoice category. Give it one in the tax code} rate {its rate does not fit its e-invoice category} other {a supply outside VAT cannot share a document with taxed ones}}.",
   "error.einvoice.read_back_differs":
-    "The {format, select, xrechnung {XRechnung} other {Factur-X}} Books wrote did not read back as the document says ({field}), so nothing was saved.",
+    "The {format, select, xrechnung {XRechnung} other {Factur-X}} Grev wrote did not read back as the document says ({field}), so nothing was saved.",
   "einvoice.field.seller_name": "your business’s name",
   "einvoice.field.seller_country": "your business’s country",
   "einvoice.field.seller_city": "your business’s town",
@@ -3486,7 +3486,7 @@ export const english = {
   "error.tax.no_rate":
     "Tax code {code} has no rate on {date}. Give its rates a value from that day.",
   "error.tax.fixed_amount":
-    "Tax code {code} charges a fixed amount, or takes a percentage off, as GnuCash’s tax tables can. Books cannot work that out on a new document: choose another code for the line, and add the amount as a line of its own.",
+    "Tax code {code} charges a fixed amount, or takes a percentage off, as GnuCash’s tax tables can. Grev cannot work that out on a new document: choose another code for the line, and add the amount as a line of its own.",
   "error.tax.account_required":
     "Tax rate {code} has no account for the tax on {side, select, sales {sales} other {purchases}}. Choose one in the rate.",
   "error.bill.allocated":
@@ -3698,7 +3698,7 @@ export const english = {
   "invoice.markSent": "Mark as sent",
   "invoice.markSent.title": "Mark {number} as sent?",
   "invoice.markSent.body":
-    "Say so once it has gone out by post, by hand or by email outside Books. Undoing this later asks you first.",
+    "Say so once it has gone out by post, by hand or by email outside Grev. Undoing this later asks you first.",
   "invoice.markSent.done": "Marked {number} as sent.",
   "invoice.credit": "Credit",
   "invoice.creditBill": "Record a credit",

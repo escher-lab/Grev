@@ -610,7 +610,7 @@ export function fakeEngine(
     /** Whether the bakery has a job, with a cost from Northmill waiting to be charged on, and an
      * issued quote. */
     jobs?: boolean;
-    /** Whether the business's records came from GnuCash, with what Books never makes itself. */
+    /** Whether the business's records came from GnuCash, with what Grev never makes itself. */
     fromGnucash?: boolean;
     /** Whether the bakery also owes an invoice in euros, past due. */
     lateInEuros?: boolean;

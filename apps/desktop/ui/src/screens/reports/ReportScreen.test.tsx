@@ -255,7 +255,7 @@ describe("reports", () => {
       "1 account in EUR is shown in EUR and not added into the totals.",
     ]);
     expect(report?.footer).toMatch(
-      /^Made by Books on \d\d\/\d\d\/\d{4} · Page \{page\} of \{pages\}$/,
+      /^Made by Grev on \d\d\/\d\d\/\d{4} · Page \{page\} of \{pages\}$/,
     );
   });
 });

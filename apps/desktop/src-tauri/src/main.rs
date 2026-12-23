@@ -6,8 +6,8 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // Started again as the reading helper, this program reads documents and shows no window.
     if std::env::args().nth(1).as_deref() == Some("--read-documents") {
-        return books_reader::helper::run();
+        return grev_reader::helper::run();
     }
-    books_desktop_lib::run();
+    grev_desktop_lib::run();
     ExitCode::SUCCESS
 }

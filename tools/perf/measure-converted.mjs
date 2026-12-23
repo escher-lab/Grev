@@ -4,8 +4,8 @@
 // Investments screen, and the register of an account in another currency shown in the book's.
 // Each is asked for first after a change that touches no account, then three times more.
 //
-//   1. books sample <dir> --spread --years 10 --transactions 85000 --investments --securities 60
-//   2. books serve <dir> --port 4329          an optimized build of the command line
+//   1. grev sample <dir> --spread --years 10 --transactions 85000 --investments --securities 60
+//   2. grev serve <dir> --port 4329          an optimized build of the command line
 //   3. node tools/perf/measure-converted.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer. The change made to

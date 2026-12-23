@@ -271,7 +271,7 @@ describe("the business's paper", () => {
     const inside = within(section);
     expect(
       inside.getByText(
-        "Invoices, credit notes and expense claims are set with the template Books comes with.",
+        "Invoices, credit notes and expense claims are set with the template Grev comes with.",
       ),
     ).toBeVisible();
 

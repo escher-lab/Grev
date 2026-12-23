@@ -2458,7 +2458,7 @@ export function fakeInvoices(
             type: "template",
             kind: query.kind,
             own: template,
-            builtIn: "// The template Books comes with, as the stand-in has it.\n",
+            builtIn: "// The template Grev comes with, as the stand-in has it.\n",
           };
         case "invoicePreview": {
           const document = find(query.id);

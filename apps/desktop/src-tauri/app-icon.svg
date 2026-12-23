@@ -4,7 +4,7 @@
      (the ground, ink and accent tokens in tokens.css). Every size of icon in icons/
      is generated from this file with: pnpm tauri icon src-tauri/app-icon.svg -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>Books</title>
+  <title>Grev</title>
   <rect x="32" y="32" width="960" height="960" rx="176" fill="#ffffff"/>
   <g stroke="#000000" stroke-width="30" stroke-linejoin="round">
     <path d="M512 176 803 344 512 512 221 344Z" fill="#ffffff"/>

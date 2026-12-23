@@ -1,5 +1,5 @@
 """Writes CORD v2's test receipts as pictures, each with a JSON file of what it says, for the
-text recognition trial (crates/books-reader/examples/ocr-trial.rs).
+text recognition trial (crates/grev-reader/examples/ocr-trial.rs).
 
 CORD v2 (huggingface.co/datasets/naver-clova-ix/cord-v2, CC BY 4.0) is photographs of receipts
 from shops in Indonesia, with the words of each annotated. Only part of each receipt is

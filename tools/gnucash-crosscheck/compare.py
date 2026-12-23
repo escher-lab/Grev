@@ -1,20 +1,20 @@
 """Compares the importer's balances with the independent reading, book by book.
 
-Usage: compare.py <books.exe> <samples folder> <work folder> <oracle.py>
+Usage: compare.py <grev.exe> <samples folder> <work folder> <oracle.py>
 
 The samples folder holds GnuCash books to import: for instance the test files and
 examples in GnuCash's own source. Those are licensed under the GPL, so they are never
-copied into this repository; fetch them where you run this. Books' own made-up fixtures,
-such as crates/books-import/tests/fixtures/investments.gnucash, can go in beside them.
+copied into this repository; fetch them where you run this. Grev's own made-up fixtures,
+such as crates/grev-import/tests/fixtures/investments.gnucash, can go in beside them.
 
 Beyond balances, it compares the prices and lots brought across with the counts the
-reading expects, and each account's realized gains, as Books works them out from the lots,
+reading expects, and each account's realized gains, as Grev works them out from the lots,
 with the gains GnuCash posted. A difference the import itself reported, as
 `import.gains_differ`, is shown as reported rather than counted as a fault.
 
 For business it compares how many contacts and documents came across, what each posted
 document came to and what is still open on it, and what is open with each contact, from
-`books open-items`. What is open may differ where the import said so, as
+`grev open-items`. What is open may differ where the import said so, as
 `import.lots_differ`; that too is shown as reported.
 """
 
@@ -37,7 +37,7 @@ def run(command):
     return subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
 
 
-def compare_business(books, target, report, expected):
+def compare_business(grev, target, report, expected):
     """How the business records compare: documents posted and alike, faults, and the
     differences the import reported itself."""
     problems = []
@@ -47,7 +47,7 @@ def compare_business(books, target, report, expected):
             problems.append(f"{count} {what} expected, {report.get(what, 0)} brought across")
 
     # Every item in an account for what is owed, settled or not, the way GnuCash signs it.
-    answer = run([books, "--json", "open-items", target, "--settled"])
+    answer = run([grev, "--json", "open-items", target, "--settled"])
     ours = {}
     open_with = {}
     for item in json.loads(answer.stdout)["items"]:
@@ -89,10 +89,10 @@ def compare_business(books, target, report, expected):
     return len(posted), agree, problems, reported
 
 
-def main(books, samples, work, oracle):
+def main(grev, samples, work, oracle):
     os.makedirs(work, exist_ok=True)
     env_dir = os.path.join(work, "settings")
-    os.environ["BOOKS_CONFIG_DIR"] = env_dir
+    os.environ["GREV_CONFIG_DIR"] = env_dir
     totals = {
         "books": 0,
         "accounts": 0,
@@ -111,7 +111,7 @@ def main(books, samples, work, oracle):
         expected = json.loads(run([sys.executable, "-I", oracle, path]).stdout)
         target = os.path.join(work, name + ".book")
         shutil.rmtree(target, ignore_errors=True)
-        imported = run([books, "--json", "import", path, target])
+        imported = run([grev, "--json", "import", path, target])
         short = name.split("__")[-1]
 
         if expected["format"] != "gnc-v2":
@@ -124,7 +124,7 @@ def main(books, samples, work, oracle):
             continue
 
         report = json.loads(imported.stdout)
-        ours = json.loads(run([books, "--json", "accounts", target]).stdout)["accounts"]
+        ours = json.loads(run([grev, "--json", "accounts", target]).stdout)["accounts"]
         by_id = {account["id"]: account for account in ours}
         problems = []
         matched = 0
@@ -150,11 +150,11 @@ def main(books, samples, work, oracle):
                     f"{expected.get(what, 0)} {what} expected, {report.get(what, 0)} brought across"
                 )
 
-        # Realized gains: Books' worked out from the lots, against GnuCash's posted.
+        # Realized gains: Grev's worked out from the lots, against GnuCash's posted.
         reported = any(note["code"] == "import.gains_differ" for note in report["notes"])
         gains_line = ""
         if expected.get("gains"):
-            sales = json.loads(run([books, "--json", "lots", target]).stdout)["sales"]
+            sales = json.loads(run([grev, "--json", "lots", target]).stdout)["sales"]
             worked = {}
             for sale in sales:
                 if sale.get("gain") is not None:
@@ -180,7 +180,7 @@ def main(books, samples, work, oracle):
         business_line = ""
         business = expected["business"]
         if business["contacts"] or business["documents"] or report.get("contacts", 0):
-            posted, agree, faults, reported_open = compare_business(books, target, report, business)
+            posted, agree, faults, reported_open = compare_business(grev, target, report, business)
             problems += faults
             for line in reported_open:
                 print(f"    {line} (the import reported it)")

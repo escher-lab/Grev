@@ -1,7 +1,7 @@
 # Third-party notices
 
-Books is built on the work of others. Everything here is under a permissive licence. This
-file gives the licences of what Books ships beside its own program in full, and lists the
+Grev is built on the work of others. Everything here is under a permissive licence. This
+file gives the licences of what Grev ships beside its own program in full, and lists the
 crates and packages it depends on directly. The notices of every crate and package, those
 they depend on in turn included, are made for the first release.
 
@@ -9,7 +9,7 @@ Written by `tools/notices/write.mjs`; edit that, not this.
 
 ## PDFium
 
-Books reads PDFs with PDFium, as built by Benoit Blanchon's pdfium-binaries project
+Grev reads PDFs with PDFium, as built by Benoit Blanchon's pdfium-binaries project
 (github.com/bblanchon/pdfium-binaries), and loaded at run time from a library beside the
 program. The build is under the MIT licence:
 
@@ -2767,7 +2767,7 @@ Under Zlib.
 
 ## PaddleOCR's models
 
-Books recognises the text in photos and scans with PaddleOCR's models, as PaddlePaddle
+Grev recognises the text in photos and scans with PaddleOCR's models, as PaddlePaddle
 publishes them in ONNX form on Hugging Face, under the Apache License 2.0, whose text is given
 in full under Abseil, above:
 
@@ -2778,7 +2778,7 @@ They are run by rten, in Rust, so no other program is shipped to run them.
 
 ## Hanken Grotesk
 
-The interface is set in Hanken Grotesk, which travels inside it, and so are the PDFs Books
+The interface is set in Hanken Grotesk, which travels inside it, and so are the PDFs Grev
 makes, from the face's variable fonts built into the program. It is under the SIL Open Font
 License 1.1:
 
@@ -2880,13 +2880,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Typst, and the data it carries
 
-Books sets PDFs with Typst (typst.app), under the Apache License 2.0, whose text is given in full
+Grev sets PDFs with Typst (typst.app), under the Apache License 2.0, whose text is given in full
 under Abseil, above. Typst carries data inside every program that has it, which cannot be left
-out though Books uses little of it:
+out though Grev uses little of it:
 
 - Citation styles and locales from the Citation Style Language project, in the hayagriva crate,
   under Creative Commons Attribution-ShareAlike 3.0 (creativecommons.org/licenses/by-sa/3.0/).
-  That licence covers the styles and locales alone, not Books.
+  That licence covers the styles and locales alone, not Grev.
 - Syntax definitions for showing code, from the bat project, in the two-face crate, each under
   its own permissive licence, as two-face's acknowledgements list them.
 - Hyphenation patterns, in the hypher crate, each under the licence it states: the LPPL, MPL,
@@ -3344,7 +3344,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Crates
 
-The Rust crates Books depends on directly, outside the project itself:
+The Rust crates Grev depends on directly, outside the project itself:
 
 | Name                | Version | Licence                                                 |
 | ------------------- | ------- | ------------------------------------------------------- |

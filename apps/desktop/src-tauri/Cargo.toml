@@ -1,5 +1,5 @@
 [package]
-name = "books-desktop"
+name = "grev-desktop"
 description = "The desktop app: a window around the interface, with the engine inside it."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ publish.workspace = true
 
 [lib]
 # The library and the program need different names on Windows.
-name = "books_desktop_lib"
+name = "grev_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 # Tauri's macros generate code this workspace's own lints would refuse, so this crate
@@ -20,10 +20,10 @@ all = { level = "warn", priority = -1 }
 tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
-books-app = { workspace = true }
-books-fetch = { workspace = true }
-books-print = { workspace = true }
-books-reader = { workspace = true }
+grev-app = { workspace = true }
+grev-fetch = { workspace = true }
+grev-print = { workspace = true }
+grev-reader = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tauri = { version = "=2.12.5", features = [] }

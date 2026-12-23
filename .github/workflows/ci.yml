@@ -53,7 +53,7 @@ jobs:
       - name: Tests
         run: cargo nextest run --workspace
         env:
-          BOOKS_REQUIRE_NATIVE: "1"
+          GREV_REQUIRE_NATIVE: "1"
 
   interface:
     name: Interface
@@ -70,11 +70,11 @@ jobs:
       - name: Formatting and lints
         run: pnpm exec biome ci .
       - name: Types
-        run: pnpm --filter @books/ui check
+        run: pnpm --filter @grev/ui check
       - name: Tests
-        run: pnpm --filter @books/ui test
+        run: pnpm --filter @grev/ui test
       - name: Build
-        run: pnpm --filter @books/ui build
+        run: pnpm --filter @grev/ui build
 
   # Unsigned installers for each system, from every commit on main, so a broken package
   # is found the day it breaks rather than at release.
@@ -102,7 +102,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @books/desktop tauri build
+      - run: pnpm --filter @grev/desktop tauri build
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.os }}

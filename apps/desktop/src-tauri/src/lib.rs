@@ -17,17 +17,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use books_app::api::{
+use grev_app::api::{
     Answer, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
     FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat, NewBookRequest, Outcome,
     PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile, SendReminder, Session,
     StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
 };
-use books_app::{
+use grev_app::{
     App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
     known_currencies,
 };
-use books_fetch::{InMemory, Keychain, Transport};
+use grev_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -328,15 +328,15 @@ impl Desk {
             .as_ref()
             .filter(|(id, _)| *id == book_id)
             .map(|(_, report)| report.clone());
-        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
-        Ok(books_fetch::view(settings, self.keychain.as_ref(), last))
+        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        Ok(grev_fetch::view(settings, self.keychain.as_ref(), last))
     }
 
     /// Keeps the open book's choices. The day of the last fetch is kept as it is.
     fn save_fetch_settings(&self, given: FetchSettings) -> Reply<FetchSettingsView> {
         let book_id = self.open_book_id()?;
-        let last = books_fetch::settings::load(&self.config_dir, &book_id).last;
-        books_fetch::settings::save(&self.config_dir, &book_id, &FetchSettings { last, ..given })
+        let last = grev_fetch::settings::load(&self.config_dir, &book_id).last;
+        grev_fetch::settings::save(&self.config_dir, &book_id, &FetchSettings { last, ..given })
             .map_err(|error| shell_failure("fetch.settings", error))?;
         self.fetch_view()
     }
@@ -344,14 +344,14 @@ impl Desk {
     fn save_price_key(&self, key: &str) -> Reply<FetchSettingsView> {
         self.keychain
             .save(key)
-            .map_err(|error| books_fetch::keychain_refusal(&error))?;
+            .map_err(|error| grev_fetch::keychain_refusal(&error))?;
         self.fetch_view()
     }
 
     fn forget_price_key(&self) -> Reply<FetchSettingsView> {
         self.keychain
             .forget()
-            .map_err(|error| books_fetch::keychain_refusal(&error))?;
+            .map_err(|error| grev_fetch::keychain_refusal(&error))?;
         self.fetch_view()
     }
 
@@ -371,8 +371,8 @@ impl Desk {
         let transport = self.transport()?;
         let _one_at_a_time = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
         let book_id = self.open_book_id()?;
-        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
-        let report = books_fetch::fetch(
+        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        let report = grev_fetch::fetch(
             &settings,
             self.keychain.as_ref(),
             transport.as_ref(),
@@ -393,7 +393,7 @@ impl Desk {
             },
         )?;
         // The prices are stored; failing to note the day only means asking again.
-        let _ = books_fetch::settings::note_fetched(&self.config_dir, &book_id, &report.day);
+        let _ = grev_fetch::settings::note_fetched(&self.config_dir, &book_id, &report.day);
         *self
             .last_fetch
             .lock()
@@ -404,8 +404,8 @@ impl Desk {
     /// Fetches for the open book if it fetches as it opens and has not fetched today.
     fn fetch_if_due(&self, told: &dyn Fn(&Outcome)) -> Reply<Option<FetchReport>> {
         let book_id = self.open_book_id()?;
-        let settings = books_fetch::settings::load(&self.config_dir, &book_id);
-        if !books_fetch::settings::due_on_open(&settings) {
+        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        if !grev_fetch::settings::due_on_open(&settings) {
             return Ok(None);
         }
         self.fetch_prices(told).map(Some)
@@ -414,7 +414,7 @@ impl Desk {
     /// Asks EODHD for the securities a name or an ISIN finds: one call.
     fn search_symbols(&self, words: &str) -> Reply<Vec<SymbolFound>> {
         let transport = self.transport()?;
-        books_fetch::find_symbols(words, self.keychain.as_ref(), transport.as_ref())
+        grev_fetch::find_symbols(words, self.keychain.as_ref(), transport.as_ref())
     }
 }
 
@@ -780,7 +780,7 @@ async fn send_reminder(
 }
 
 /// Saves a template where the person chooses, offering `name` and `label` for a Typst file:
-/// with `built_in`, the one Books comes with, to start a book's own from; without, the book's
+/// with `built_in`, the one Grev comes with, to start a book's own from; without, the book's
 /// own. Answers where it went, or nothing if they chose nowhere.
 #[tauri::command]
 async fn save_template_file(
@@ -951,9 +951,9 @@ pub fn run() {
                 .ok_or("this system has no folder for application settings")?;
             let identity = Identity::load_or_create(&config_dir)?;
             let mut desk = Desk::new(config_dir, identity);
-            desk.printer = Some(Arc::new(books_print::Printer::new()));
-            desk.keychain = Arc::new(books_fetch::System);
-            desk.transport = Some(Arc::new(books_fetch::Https::new()));
+            desk.printer = Some(Arc::new(grev_print::Printer::new()));
+            desk.keychain = Arc::new(grev_fetch::System);
+            desk.transport = Some(Arc::new(grev_fetch::Https::new()));
             // A book that fetches as it opens does so in the background, and every window
             // hears of the prices stored. What it did shows with the fetching settings.
             let windows = app.handle().clone();
@@ -971,7 +971,7 @@ pub fn run() {
                     return;
                 };
                 let reader =
-                    books_reader::HelperReader::new(program, vec!["--read-documents".to_owned()]);
+                    grev_reader::HelperReader::new(program, vec!["--read-documents".to_owned()]);
                 let windows = handle.clone();
                 // A book whose documents cannot be read still opens: they say so one by one.
                 let _ = book.start_reading(
@@ -1032,7 +1032,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use books_app::{Picture, PrintFailure};
+    use grev_app::{Picture, PrintFailure};
 
     use super::*;
 
@@ -1044,11 +1044,18 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_folder_is_named_by_the_apps_own_id() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], Identity::APP_ID);
+    }
+
+    #[test]
     fn an_imported_book_is_open_and_is_opened_again_next_time() {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../crates/books-import/tests/fixtures/household.gnucash");
+            .join("../../../crates/grev-import/tests/fixtures/household.gnucash");
         let dir = books.path().join("household");
 
         let desk = Desk::new(settings.path().to_owned(), identity());
@@ -1164,7 +1171,7 @@ mod tests {
     /// A household in dollars with a euro account and a made-up share set to be fetched,
     /// each last priced on 20 November 2026.
     fn priced_book(desk: &Desk, dir: &Path) {
-        use books_app::api::{CreateAccount, SecurityInput, SetPrice};
+        use grev_app::api::{CreateAccount, SecurityInput, SetPrice};
         desk.create(dir, &request("Household")).unwrap();
         let mut book = desk.book();
         let app = book.as_mut().unwrap();
@@ -1221,8 +1228,8 @@ mod tests {
             "fetch.unavailable"
         );
         let responses = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../crates/books-fetch/tests/responses");
-        desk.transport = Some(Arc::new(books_fetch::Recorded::open(&responses).unwrap()));
+            .join("../../../crates/grev-fetch/tests/responses");
+        desk.transport = Some(Arc::new(grev_fetch::Recorded::open(&responses).unwrap()));
         assert_eq!(desk.fetch_prices(&tell).unwrap_err().code, "fetch.off");
         assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 0);
 
@@ -1265,7 +1272,7 @@ mod tests {
         assert_eq!(desk.fetch_if_due(&tell).unwrap(), None);
 
         assert!(!desk.forget_price_key().unwrap().key_saved);
-        let kept = fs::read_to_string(settings.path().join(books_fetch::settings::FILE)).unwrap();
+        let kept = fs::read_to_string(settings.path().join(grev_fetch::settings::FILE)).unwrap();
         assert!(!kept.contains(key), "the key is never in the settings");
         let found = desk.search_symbols("Northwind").unwrap_err();
         assert_eq!(found.code, "fetch.no_key");
@@ -1369,15 +1376,15 @@ mod tests {
     impl PrintReports for StandIn {
         fn print(
             &self,
-            _report: &books_app::api::PrintedReport,
-            _format: books_app::api::FileFormat,
+            _report: &grev_app::api::PrintedReport,
+            _format: grev_app::api::FileFormat,
         ) -> Result<Vec<u8>, PrintFailure> {
             Err(PrintFailure::new("reports are not printed here"))
         }
 
         fn document(
             &self,
-            print: &books_app::api::InvoicePrint,
+            print: &grev_app::api::InvoicePrint,
             _template: Option<&str>,
             _logo: Option<&Picture>,
         ) -> Result<Vec<u8>, PrintFailure> {
@@ -1386,7 +1393,7 @@ mod tests {
 
         fn letter(
             &self,
-            print: &books_app::api::LetterPrint,
+            print: &grev_app::api::LetterPrint,
             _logo: Option<&Picture>,
         ) -> Result<Vec<u8>, PrintFailure> {
             Ok(format!("%PDF-stand-in {} {}", print.kind, print.id).into_bytes())

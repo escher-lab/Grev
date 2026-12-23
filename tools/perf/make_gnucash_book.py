@@ -17,7 +17,7 @@ Documents are posted, paid and written by tools/gnucash-crosscheck/make_business
 their figures and lots are as GnuCash would have them. Time the imports with the optimized
 build, for instance:
 
-    books import <out folder>/business.gnucash <a new folder>
+    grev import <out folder>/business.gnucash <a new folder>
 """
 
 import argparse

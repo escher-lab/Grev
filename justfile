@@ -13,13 +13,13 @@ setup:
 # Run every test: the engine's, then the interface's.
 test:
     cargo test --workspace
-    pnpm --filter @books/ui test
+    pnpm --filter @grev/ui test
 
 # Check formatting, lints and types without changing anything.
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
-    pnpm --filter @books/ui check
+    pnpm --filter @grev/ui check
     pnpm exec biome check .
 
 # Format everything.
@@ -29,20 +29,21 @@ format:
 
 # Regenerate the TypeScript the interface is built against, from the Rust types.
 bindings:
-    cargo run -p books-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
+    cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 
 # Run the desktop app, reloading as the code changes.
 dev:
-    pnpm --filter @books/desktop tauri dev
+    pnpm --filter @grev/desktop tauri dev
 
 # Serve one book over a local port, for the interface in an ordinary browser.
 serve book:
-    cargo run -p books-cli -- serve "{{book}}"
+    cargo run -p grev-cli -- serve "{{book}}"
 
 # Run the interface alone at http://localhost:5173. Needs `just serve` running.
 ui:
-    pnpm --filter @books/ui dev
+    pnpm --filter @grev/ui dev
 
-# Build an installer for this system.
+# Build an installer for this system, in a folder of its own: Windows does not tell the
+# desktop app's Grev.exe from the command line's grev.exe.
 build:
-    pnpm --filter @books/desktop tauri build
+    pnpm --filter @grev/desktop tauri build -- --target-dir "{{justfile_directory()}}/target/desktop"

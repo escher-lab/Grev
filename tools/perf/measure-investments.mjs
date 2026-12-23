@@ -4,8 +4,8 @@
 // security, the prices, the Investments screen, a security's page, the returns, and the six
 // investment reports.
 //
-//   1. books sample <dir> --spread --years 10 --transactions 85000 --investments --securities 60
-//   2. books serve <dir> --port 4329          an optimized build of the command line
+//   1. grev sample <dir> --spread --years 10 --transactions 85000 --investments --securities 60
+//   2. grev serve <dir> --port 4329          an optimized build of the command line
 //   3. node tools/perf/measure-investments.mjs [port]
 //
 // It prints JSON, in milliseconds, each a whole round trip on this computer. A trade entered

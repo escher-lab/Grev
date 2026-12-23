@@ -2,7 +2,7 @@
 //
 // Screens never talk to the database and hold no accounting rules. They send commands
 // and ask queries through an `Engine`, and the engine answers. How the call travels is a
-// `Transport`: the desktop app's own bridge in the shipped app, or HTTP to `books serve`
+// `Transport`: the desktop app's own bridge in the shipped app, or HTTP to `grev serve`
 // when the interface runs in an ordinary browser for development and tests.
 
 import type {
@@ -257,7 +257,7 @@ export interface Transport {
 
   /**
    * Saves a template as a Typst file where the person chooses, offering `name` and `label`: with
-   * `builtIn`, the one Books comes with, to start a book's own from; without, the book's own.
+   * `builtIn`, the one Grev comes with, to start a book's own from; without, the book's own.
    * Resolves with where it went, or null if they chose nowhere. Only the desktop app can;
    * elsewhere the browser downloads the file.
    */
@@ -829,14 +829,14 @@ export class Engine {
     return download(copy.content, sent.mediaType, sent.fileName);
   }
 
-  /** The book's own template of a kind, if it keeps one, and the one Books comes with. */
+  /** The book's own template of a kind, if it keeps one, and the one Grev comes with. */
   async template(kind: TemplateKind): Promise<TemplateView> {
     return answerOf(await this.#transport.query({ type: "template", kind }), "template");
   }
 
   /**
    * Saves a template as a Typst file: where the person chooses in the desktop app, and as a
-   * download in a browser. With `builtIn`, the one Books comes with; without, the book's own.
+   * download in a browser. With `builtIn`, the one Grev comes with; without, the book's own.
    * Resolves with where it went, or null if they chose nowhere.
    */
   async saveTemplateFile(

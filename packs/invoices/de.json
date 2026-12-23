@@ -2,7 +2,7 @@
   "format": 1,
   "language": "de",
   "name": "Deutsch",
-  "note": "The words Books prints on invoices, credit notes, quotes, expense claims, statements and reminders written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording, the reminders' above all, should be checked by someone who knows German invoicing before real use.",
+  "note": "The words Grev prints on invoices, credit notes, quotes, expense claims, statements and reminders written in German. Figures are written 1.234,50 and dates 15.01.2027. A credit note is a Rechnungskorrektur, since in German VAT law a Gutschrift is an invoice the buyer writes. The date of supply is always given, as § 14 UStG asks. The wording, the reminders' above all, should be checked by someone who knows German invoicing before real use.",
   "titles": {
     "invoice": "Rechnung",
     "credit_note": "Rechnungskorrektur",

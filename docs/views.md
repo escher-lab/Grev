@@ -6,14 +6,14 @@ data import, a notebook, a query tool, a script. The views hold nothing of their
 worked out from the book's tables whenever it is read, so it is always up to date.
 
 **The views are the book's public face for reading.** The tables behind them can change from
-one version of Books to the next; the views do not. A later version may add columns to a
+one version of Grev to the next; the views do not. A later version may add columns to a
 view, at the end, but never renames or removes one, and never changes what one means. Each
 change is a new edition of this document.
 
 **Only read.** Open the database read-only, for example `file:book.db?mode=ro` with SQLite's
-URI names, or copy the file first. Books records every change it makes, and a write from
-another program would bypass that record: Books refuses writes it did not make itself, and
-`books verify` would report the damage.
+URI names, or copy the file first. Grev records every change it makes, and a write from
+another program would bypass that record: Grev refuses writes it did not make itself, and
+`grev verify` would report the damage.
 
 Edition 3, with schema version 19. Edition 1, with schema version 12, had the first four views,
 and edition 2, with schema version 13, added `report_prices`. This one adds the business: its
@@ -114,7 +114,7 @@ values add up to nought.
 
 ## `report_months`
 
-What each account's splits add up to in each month: the totals Books keeps for its reports.
+What each account's splits add up to in each month: the totals Grev keeps for its reports.
 A month whose splits in an account come to nought, or that has none, is left out.
 
 | Column           | Type    | What it holds                                                                                     |

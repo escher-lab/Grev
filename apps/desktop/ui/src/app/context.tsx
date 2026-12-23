@@ -75,11 +75,11 @@ export const keys = {
   terms: ["book", "terms"],
   /** Every tax code and rate, with what each is on a day. */
   taxCodes: (on: string) => ["book", "taxCodes", on] as const,
-  /** The tax packs Books comes with. */
+  /** The tax packs Grev comes with. */
   taxPacks: ["book", "taxPacks"],
   /** Every series numbers are given from. */
   series: ["book", "series"],
-  /** The book's own template of a kind, if it keeps one, and the one Books comes with. */
+  /** The book's own template of a kind, if it keeps one, and the one Grev comes with. */
   template: (kind: string) => ["book", "template", kind] as const,
   /** The business's logo, as the picture kept. */
   logo: (id: string) => ["book", "documents", "logo", id] as const,

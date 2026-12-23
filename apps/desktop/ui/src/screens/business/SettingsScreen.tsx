@@ -316,7 +316,7 @@ function SeriesTable(props: {
 }
 
 /** The template invoices, credit notes and expense claims are set with: the book's own, brought
- * in from a file and tried on a made-up invoice first, or the one Books comes with. */
+ * in from a file and tried on a made-up invoice first, or the one Grev comes with. */
 function TemplateSection(props: { onDone: (text: string) => void }) {
   const engine = useEngine();
   const queryClient = useQueryClient();

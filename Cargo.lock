@@ -526,202 +526,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "books-app"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "blake3",
- "books-business",
- "books-docs",
- "books-domain",
- "books-import",
- "books-invest",
- "books-store",
- "directories",
- "jiff 1.0.0",
- "notify",
- "proptest",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "ts-rs",
- "uuid",
-]
-
-[[package]]
-name = "books-business"
-version = "0.0.0"
-dependencies = [
- "books-domain",
- "jiff 1.0.0",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "books-cli"
-version = "0.0.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "books-app",
- "books-docs",
- "books-domain",
- "books-fetch",
- "books-print",
- "books-reader",
- "clap",
- "jiff 1.0.0",
- "pdfium-render",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
-name = "books-desktop"
-version = "0.0.0"
-dependencies = [
- "books-app",
- "books-fetch",
- "books-print",
- "books-reader",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tempfile",
-]
-
-[[package]]
-name = "books-docs"
-version = "0.0.0"
-dependencies = [
- "jiff 1.0.0",
- "proptest",
- "quick-xml 0.42.0",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "books-domain"
-version = "0.0.0"
-dependencies = [
- "jiff 1.0.0",
- "proptest",
- "serde",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "books-fetch"
-version = "0.0.0"
-dependencies = [
- "books-app",
- "books-domain",
- "jiff 1.0.0",
- "keyring",
- "quick-xml 0.42.0",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "ureq",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "books-import"
-version = "0.0.0"
-dependencies = [
- "books-business",
- "books-domain",
- "csv",
- "encoding_rs",
- "flate2",
- "jiff 1.0.0",
- "proptest",
- "quick-xml 0.42.0",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "books-invest"
-version = "0.0.0"
-dependencies = [
- "books-domain",
- "jiff 1.0.0",
- "proptest",
- "uuid",
-]
-
-[[package]]
-name = "books-print"
-version = "0.0.0"
-dependencies = [
- "books-app",
- "books-docs",
- "books-reader",
- "comemo",
- "rust_xlsxwriter",
- "serde",
- "serde_json",
- "typst",
- "typst-layout",
- "typst-pdf",
- "zip",
-]
-
-[[package]]
-name = "books-reader"
-version = "0.0.0"
-dependencies = [
- "books-docs",
- "image",
- "imageproc",
- "jiff 1.0.0",
- "pdf-writer",
- "pdfium-render",
- "rten",
- "rten-tensor",
- "serde",
- "serde_json",
- "tiff",
- "win32job",
- "windows",
-]
-
-[[package]]
-name = "books-store"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "books-domain",
- "jiff 1.0.0",
- "proptest",
- "rusqlite",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2396,6 +2200,202 @@ dependencies = [
  "glib-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "grev-app"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "blake3",
+ "directories",
+ "grev-business",
+ "grev-docs",
+ "grev-domain",
+ "grev-import",
+ "grev-invest",
+ "grev-store",
+ "jiff 1.0.0",
+ "notify",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "grev-business"
+version = "0.1.0"
+dependencies = [
+ "grev-domain",
+ "jiff 1.0.0",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "grev-cli"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "grev-app",
+ "grev-docs",
+ "grev-domain",
+ "grev-fetch",
+ "grev-print",
+ "grev-reader",
+ "jiff 1.0.0",
+ "pdfium-render",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
+name = "grev-desktop"
+version = "0.1.0"
+dependencies = [
+ "grev-app",
+ "grev-fetch",
+ "grev-print",
+ "grev-reader",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tempfile",
+]
+
+[[package]]
+name = "grev-docs"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.0.0",
+ "proptest",
+ "quick-xml 0.42.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "grev-domain"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.0.0",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "grev-fetch"
+version = "0.1.0"
+dependencies = [
+ "grev-app",
+ "grev-domain",
+ "jiff 1.0.0",
+ "keyring",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "grev-import"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "encoding_rs",
+ "flate2",
+ "grev-business",
+ "grev-domain",
+ "jiff 1.0.0",
+ "proptest",
+ "quick-xml 0.42.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "grev-invest"
+version = "0.1.0"
+dependencies = [
+ "grev-domain",
+ "jiff 1.0.0",
+ "proptest",
+ "uuid",
+]
+
+[[package]]
+name = "grev-print"
+version = "0.1.0"
+dependencies = [
+ "comemo",
+ "grev-app",
+ "grev-docs",
+ "grev-reader",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+ "typst",
+ "typst-layout",
+ "typst-pdf",
+ "zip",
+]
+
+[[package]]
+name = "grev-reader"
+version = "0.1.0"
+dependencies = [
+ "grev-docs",
+ "image",
+ "imageproc",
+ "jiff 1.0.0",
+ "pdf-writer",
+ "pdfium-render",
+ "rten",
+ "rten-tensor",
+ "serde",
+ "serde_json",
+ "tiff",
+ "win32job",
+ "windows",
+]
+
+[[package]]
+name = "grev-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "grev-domain",
+ "jiff 1.0.0",
+ "proptest",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

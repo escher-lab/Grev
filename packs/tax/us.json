@@ -4,7 +4,7 @@
   "name": "United States sales tax",
   "checked": "2026-12-01",
   "reclaimed": false,
-  "note": "Each state's own sales tax rate, as Tax Foundation's table of 1 July 2026 gives it, with California, Utah and Virginia including their statewide local taxes, as that table does. Values run from 1 January 2020; the changes since then that were found are given with their own sources: Louisiana in 2025, New Mexico in 2022 and 2023, South Dakota in 2023, and the District of Columbia's rise to 7% scheduled for 1 October 2027. South Dakota's 2023 cut is set to end in June 2027: check it before then. County, city and district rates are not here: they are typed, or read from a state's published file. Books never looks a rate up.",
+  "note": "Each state's own sales tax rate, as Tax Foundation's table of 1 July 2026 gives it, with California, Utah and Virginia including their statewide local taxes, as that table does. Values run from 1 January 2020; the changes since then that were found are given with their own sources: Louisiana in 2025, New Mexico in 2022 and 2023, South Dakota in 2023, and the District of Columbia's rise to 7% scheduled for 1 October 2027. South Dakota's 2023 cut is set to end in June 2027: check it before then. County, city and district rates are not here: they are typed, or read from a state's published file. Grev never looks a rate up.",
   "exemptions": [
     {
       "code": "resale",

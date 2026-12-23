@@ -1,6 +1,6 @@
 // The engine over HTTP, for development and tests.
 //
-// `books serve <book>` exposes one book on a local port, and Vite proxies `/api` to it.
+// `grev serve <book>` exposes one book on a local port, and Vite proxies `/api` to it.
 // The requests are the same commands and queries the desktop app sends over its bridge.
 
 import type { BookChanged, ErrorReport } from "./bindings";

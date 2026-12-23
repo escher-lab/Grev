@@ -1,4 +1,4 @@
-"""Writes the invented GnuCash book with business records that Books' import tests read.
+"""Writes the invented GnuCash book with business records that Grev's import tests read.
 
 Everything in the book is made up: the firm, its contacts, documents and figures. Its posted
 figures follow GnuCash's rules, as read in GnuCash's own source as a specification (nothing is
@@ -16,7 +16,7 @@ copied from it):
   lot tied to the invoice; lines paid by company card credit the employee's card account.
 
 Run it as `python -I make_business_fixture.py <repository root>`. It writes
-crates/books-import/tests/fixtures/business.gnucash and business-sqlite.sql, and prints each
+crates/grev-import/tests/fixtures/business.gnucash and business-sqlite.sql, and prints each
 document's figures and each lot's balance.
 """
 
@@ -1288,7 +1288,7 @@ def report():
 
 def main():
     root = pathlib.Path(sys.argv[1])
-    fixtures = root / "crates" / "books-import" / "tests" / "fixtures"
+    fixtures = root / "crates" / "grev-import" / "tests" / "fixtures"
     write_xml(fixtures / "business.gnucash")
     write_sql(fixtures / "business-sqlite.sql")
     report()

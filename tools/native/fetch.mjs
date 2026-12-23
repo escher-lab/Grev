@@ -1,4 +1,4 @@
-// Fetches the native files Books loads at run time, each from a pinned release and checked
+// Fetches the native files Grev loads at run time, each from a pinned release and checked
 // against its SHA-256 before it is used: PDFium, which reads PDFs, and PaddleOCR's models,
 // which recognise the text in photos and scans.
 //
@@ -6,8 +6,9 @@
 //
 // The files go into Cargo's target folder, outside the project: each download under
 // native/downloads, what is taken from it under native/lib (with licences under
-// native/licenses), and a copy beside the built programs in debug and release, which is
-// where the reading helper looks. A download already made is checked again and reused.
+// native/licenses), and a copy beside the built programs in debug, release and
+// desktop/release, which is where the reading helper looks. A download already made is
+// checked again and reused.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -217,7 +218,7 @@ async function fetchPaddle(native, programs) {
 
 const target = targetFolder();
 const native = join(target, "native");
-const programs = [join(target, "debug"), join(target, "release")];
+const programs = ["debug", "release", "desktop/release"].map((folder) => join(target, folder));
 await fetchPdfium(native, programs);
 await fetchPaddle(native, programs);
 console.log(`Native files are in ${native}.`);

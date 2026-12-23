@@ -1,13 +1,13 @@
 {
-  "name": "books",
+  "name": "grev",
   "private": true,
   "packageManager": "pnpm@12.21.0",
   "scripts": {
-    "dev:ui": "pnpm --filter @books/ui dev",
-    "build:ui": "pnpm --filter @books/ui build",
-    "check:ui": "pnpm --filter @books/ui check",
-    "test:ui": "pnpm --filter @books/ui test",
-    "tauri": "pnpm --filter @books/desktop tauri",
+    "dev:ui": "pnpm --filter @grev/ui dev",
+    "build:ui": "pnpm --filter @grev/ui build",
+    "check:ui": "pnpm --filter @grev/ui check",
+    "test:ui": "pnpm --filter @grev/ui test",
+    "tauri": "pnpm --filter @grev/desktop tauri",
     "lint": "biome check .",
     "format": "biome check --write ."
   },

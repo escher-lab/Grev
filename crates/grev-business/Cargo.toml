@@ -1,0 +1,17 @@
+[package]
+name = "grev-business"
+description = "A business's figures: due dates, numbers, tax on documents, open items and ageing. Pure: no files, no database, no clock."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+grev-domain = { workspace = true }
+jiff = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

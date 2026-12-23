@@ -2,7 +2,7 @@
   "format": 1,
   "language": "en",
   "name": "English",
-  "note": "The words Books prints on invoices, credit notes, quotes, expense claims, statements and reminders written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
+  "note": "The words Grev prints on invoices, credit notes, quotes, expense claims, statements and reminders written in English. Figures are written 1,234.50 and dates 15 January 2027, or January 15, 2027 for a business in the United States.",
   "titles": {
     "invoice": "Invoice",
     "credit_note": "Credit note",

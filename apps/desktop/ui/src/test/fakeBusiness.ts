@@ -149,7 +149,7 @@ export function fakeBusiness(
     bakeryTakes?: DocumentFormat;
     /** Whether the bakery has a job, a cost waiting to be charged on and an issued quote. */
     jobs?: boolean;
-    /** Whether its records came from GnuCash, with what Books never makes itself: two accounts
+    /** Whether its records came from GnuCash, with what Grev never makes itself: two accounts
      * for what customers owe, a tax that is a fixed amount, and a closed series. */
     fromGnucash?: boolean;
     /** Another currency the bakery owes an invoice in, past due. */

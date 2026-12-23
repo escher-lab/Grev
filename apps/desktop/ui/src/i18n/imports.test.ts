@@ -2,8 +2,8 @@
 // And every way an import can fail has words of its own.
 
 import { describe, expect, it } from "vitest";
-import appErrors from "../../../../../crates/books-app/src/error.rs?raw";
-import importErrors from "../../../../../crates/books-import/src/error.rs?raw";
+import appErrors from "../../../../../crates/grev-app/src/error.rs?raw";
+import importErrors from "../../../../../crates/grev-import/src/error.rs?raw";
 import { EngineError } from "../engine";
 import { createI18n, describeError, type MessageId, type Translate } from ".";
 import { english, isMessageId } from "./en";
@@ -67,7 +67,7 @@ describe("import notes in words", () => {
 
   it("say what became of GnuCash's business records", () => {
     expect(t("import.note.orders", { count: 1 })).toBe(
-      "1 order, not brought across: Books has no orders",
+      "1 order, not brought across: Grev has no orders",
     );
     expect(t("import.note.invoices_left_out", { count: 1 })).toBe(
       "1 document or line not brought across: the file does not say whose it is",

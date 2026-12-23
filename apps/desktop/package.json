@@ -1,7 +1,6 @@
 {
-  "name": "@books/desktop",
+  "name": "@grev/desktop",
   "private": true,
-  "version": "0.0.0",
   "scripts": {
     "tauri": "tauri"
   },
