@@ -3423,6 +3423,8 @@ export const english = {
     "Line {line}: {why, select, price {it needs a price, nought or more} quantity {its quantity cannot be read} discount {its discount must be between nought and a hundred percent} account {it needs an account to post to} account_kind {its account cannot be a placeholder} tax_side {its tax code is not offered on this side} period {its period of service must end after it starts} card {it was paid by company card, and the employee has no card account} charge {only a line of a bill or an expense voucher can be charged on, and only to a customer} cost {the cost it charges on is not waiting for this customer, or it is charged twice} other {a figure is too large}}.",
   "error.invoice.kind": "That cannot be done with this kind of document.",
   "error.invoice.credits": "A credit must be of an issued document with the same contact.",
+  "error.invoice.credit_currency":
+    "{number} is in {wanted}, so a credit of it cannot be in {currency}. Delete this draft, then credit {number} again.",
   "error.invoice.credit_exceeds":
     "{why, select, way {A credit of {credit} would add to the {open} still open on {number}, not take from it.} other {The credit of {credit} goes beyond the {open} still open on {number}.}}",
   "error.invoice.rate":
@@ -3634,6 +3636,8 @@ export const english = {
   "invoice.date": "Date",
   "invoice.supplyDate": "Date of supply",
   "invoice.supplyDate.hint": "The tax point, where it is not the document’s own date.",
+  "invoice.supplyDate.hint.credit":
+    "The tax point, where it is not the document’s own date. Its tax rates stay those of {number}.",
   "invoice.terms": "Terms",
   "invoice.terms.none": "None: due on its date",
   "invoice.dueDate": "Due",

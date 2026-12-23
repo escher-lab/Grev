@@ -698,7 +698,9 @@ function DraftDocument(props: {
                   onChange={(event) => change({ supplyDate: event.target.value })}
                 />
                 <span id={`${ids.supply}-hint`} className="field-hint">
-                  {t("invoice.supplyDate.hint")}
+                  {view.credits
+                    ? t("invoice.supplyDate.hint.credit", { number: view.credits.number })
+                    : t("invoice.supplyDate.hint")}
                 </span>
               </div>
             </>

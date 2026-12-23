@@ -471,6 +471,14 @@ pub enum AppError {
     },
     #[error("a credit must be of an issued document of the same kind and contact")]
     InvoiceCredits,
+    #[error("{number} is in {wanted}, so a credit of it must be too, not in {currency}")]
+    InvoiceCreditCurrency {
+        number: String,
+        /// The credit's own currency.
+        currency: String,
+        /// The currency of what it credits.
+        wanted: String,
+    },
     #[error("{}", credit_words(number, credit, open, why))]
     InvoiceCreditExceeds {
         number: String,
@@ -918,6 +926,7 @@ impl ErrorCode for AppError {
             AppError::InvoiceLine { .. } => "invoice.line",
             AppError::InvoiceKindWrong { .. } => "invoice.kind",
             AppError::InvoiceCredits => "invoice.credits",
+            AppError::InvoiceCreditCurrency { .. } => "invoice.credit_currency",
             AppError::InvoiceCreditExceeds { .. } => "invoice.credit_exceeds",
             AppError::InvoiceRate { .. } => "invoice.rate",
             AppError::TaxNoRate { .. } => "tax.no_rate",
@@ -1251,6 +1260,15 @@ impl AppError {
                 vec![("line", line.to_string()), ("why", (*why).to_owned())]
             }
             AppError::InvoiceKindWrong { kind, .. } => vec![("kind", (*kind).to_owned())],
+            AppError::InvoiceCreditCurrency {
+                number,
+                currency,
+                wanted,
+            } => vec![
+                ("number", number.clone()),
+                ("currency", currency.clone()),
+                ("wanted", wanted.clone()),
+            ],
             AppError::InvoiceCreditExceeds {
                 number,
                 credit,

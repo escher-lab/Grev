@@ -3562,10 +3562,7 @@ impl App {
                     kind: kind.code().to_owned(),
                     state: InvoiceState::Draft.code().to_owned(),
                     date: plan.date,
-                    supply_date: plan
-                        .share
-                        .is_none()
-                        .then_some(credited.supply_date.unwrap_or(credited.date)),
+                    supply_date: None,
                     due_date: None,
                     account: None,
                     txn: None,

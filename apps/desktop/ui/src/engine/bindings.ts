@@ -3665,7 +3665,8 @@ contact: string,
  */
 date?: string, 
 /**
- * The date of supply, the tax point, where it is not the document's date.
+ * The date of supply, the tax point, where it is not the document's date. On a credit it
+ * is the day its tax counts on; its rates are always those of what it credits.
  */
 supplyDate?: string, 
 /**
@@ -3674,11 +3675,14 @@ supplyDate?: string,
  */
 dueDate?: string, 
 /**
- * The currency's code; leave out for the contact's, or the book's.
+ * The currency's code. Left out, a credit is in the currency of what it credits, and a
+ * draft saved again for the same contact keeps its own; anything else is in the contact's,
+ * or the book's.
  */
 currency?: string, 
 /**
- * Whether prices include tax; leave out for what the contact says.
+ * Whether prices include tax. Left out, a draft saved again for the same contact stays as
+ * it is, and a new credit is as what it credits; anything else is as the contact says.
  */
 pricesIncludeTax?: boolean, 
 /**
@@ -3733,7 +3737,7 @@ rate?: string, };
 
 export type CancelInvoice = { id: string, 
 /**
- * The credit note's date, as `YYYY-MM-DD`; leave out for today.
+ * The credit note's date, as `YYYY-MM-DD`, which its tax counts on; leave out for today.
  */
 date?: string, };
 

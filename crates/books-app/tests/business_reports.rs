@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use books_app::api::{
     AddressInput, BusinessDetailsInput, BusinessReportBody, BusinessReportKind,
-    BusinessReportQuery, BusinessReportView, BusinessSort, ByContactReport, Command, CommandResult,
-    ContactInput, CreateAccount, DocumentFormat, InvoiceKind, InvoiceLineInput, InvoiceSide,
-    IssueInvoice, JournalReport, LetterPrint, OpenItemKind, OpenItemsQuery, PaymentKind,
-    PaymentShare, RecordPayment, RemindersQuery, RemindersView, SaveInvoice, SaveJob, SaveTaxCode,
-    SaveTaxRate, SendReminder, StatementLetterQuery, TaxCodeInput, TaxRateInput, TaxRateValueInput,
-    UntaxedReason,
+    BusinessReportQuery, BusinessReportView, BusinessSort, ByContactReport, CancelInvoice, Command,
+    CommandResult, ContactInput, CreateAccount, DocumentFormat, InvoiceKind, InvoiceLineInput,
+    InvoiceSide, IssueInvoice, JournalReport, LetterPrint, OpenItemKind, OpenItemsQuery,
+    PaymentKind, PaymentShare, RecordPayment, RemindersQuery, RemindersView, SaveInvoice, SaveJob,
+    SaveTaxCode, SaveTaxRate, SendReminder, StatementLetterQuery, TaxCodeInput, TaxRateInput,
+    TaxRateValueInput, UntaxedReason,
 };
 use books_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -872,6 +872,110 @@ fn tax_by_code_counts_each_codes_lines_once_and_what_is_reclaimed() {
         (total.documents, total.net.as_str(), total.tax.as_str()),
         (2, "300.00", "57.00")
     );
+}
+
+#[test]
+fn tax_given_back_comes_off_in_its_own_month_at_the_rate_it_was_charged() {
+    let mut studio = studio();
+    // A town whose rate goes up in February.
+    dispatch(
+        &mut studio.app,
+        Command::SaveTaxRate(SaveTaxRate {
+            id: None,
+            rate: TaxRateInput {
+                code: "ZZ-BAY".into(),
+                name: "Bay town (made up)".into(),
+                sales_account: "Liabilities:Sales tax payable".into(),
+                purchases_account: String::new(),
+                active: true,
+                values: [("2020-01-01", "10"), ("2027-02-01", "12")]
+                    .map(|(from, rate)| TaxRateValueInput {
+                        id: None,
+                        from: from.into(),
+                        rate: rate.into(),
+                        source: String::new(),
+                    })
+                    .into(),
+            },
+        }),
+    )
+    .unwrap();
+    tax_code(&mut studio.app, "BAY", &["ZZ-BAY"], false);
+    let month = |app: &App, from: &str, to: &str| {
+        let asked = |report| BusinessReportQuery {
+            from: Some(from.into()),
+            to: Some(to.into()),
+            ..query(report)
+        };
+        let BusinessReportBody::SalesTax(tax) =
+            report(app, &asked(BusinessReportKind::SalesTaxByJurisdiction)).body
+        else {
+            panic!("expected sales tax");
+        };
+        let by_place: Vec<(Vec<String>, String, String)> = (tax.groups.into_iter())
+            .flat_map(|group| group.jurisdictions)
+            .filter(|row| row.rate.code == "ZZ-BAY")
+            .map(|row| (row.percents, row.taxable, row.tax))
+            .collect();
+        let BusinessReportBody::TaxByCode(by_code) =
+            report(app, &asked(BusinessReportKind::TaxByCode)).body
+        else {
+            panic!("expected tax by code");
+        };
+        let by_code: Vec<(String, String)> = (by_code.groups.into_iter())
+            .flat_map(|group| group.rows)
+            .filter(|row| row.code.as_ref().is_some_and(|code| code.code == "BAY"))
+            .map(|row| (row.sales_net, row.sales_tax))
+            .collect();
+        (by_place, by_code)
+    };
+    let january = |app: &App| month(app, "2027-01-01", "2027-01-31");
+    let february = |app: &App| month(app, "2027-02-01", "2027-02-28");
+    let counted = |net: &str, tax: &str| {
+        (
+            vec![(vec!["10".to_owned()], net.to_owned(), tax.to_owned())],
+            vec![(net.to_owned(), tax.to_owned())],
+        )
+    };
+
+    let [credited, cancelled] =
+        [("2027-01-10", "200"), ("2027-01-12", "300")].map(|(date, price)| {
+            posted(
+                &mut studio.app,
+                InvoiceKind::Invoice,
+                BAKERY,
+                date,
+                None,
+                None,
+                vec![line("Signs", "1", price, INCOME, "BAY")],
+            )
+            .0
+        });
+    let sold = counted("500.00", "50.00");
+    assert_eq!(january(&studio.app), sold);
+    // One credited and one cancelled in February, after January's tax was filed and the rate had
+    // gone up: January stays as it was filed, and February takes off just what January charged.
+    posted(
+        &mut studio.app,
+        InvoiceKind::CreditNote,
+        BAKERY,
+        "2027-02-05",
+        None,
+        Some(&credited),
+        Vec::new(),
+    );
+    assert_eq!(january(&studio.app), sold);
+    assert_eq!(february(&studio.app), counted("-200.00", "-20.00"));
+    dispatch(
+        &mut studio.app,
+        Command::CancelInvoice(CancelInvoice {
+            id: cancelled,
+            date: Some("2027-02-08".into()),
+        }),
+    )
+    .unwrap();
+    assert_eq!(january(&studio.app), sold);
+    assert_eq!(february(&studio.app), counted("-500.00", "-50.00"));
 }
 
 #[test]

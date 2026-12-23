@@ -750,8 +750,14 @@ one typed.
 
 "Credit" writes a draft credit note with the invoice's lines, to change, and "Cancel" issues one
 for all of it and marks the invoice cancelled. Either is set against the invoice when issued, and
-never credits more than is still owed on it. "Mark as sent" records that a document went out some
-other way; undoing that asks first, since its number has left the building.
+never credits more than is still owed on it. Either is in the invoice's currency, gives its prices
+with or without tax as the invoice does, and gives tax back at the rates the invoice charged, even
+where a rate has changed since, so a credit of every line comes to exactly what the invoice did.
+In the tax reports the tax comes off on the credit note's own date, so a month already filed stays
+as it was. Its e-invoice still gives the invoice's date of supply, as its paper does wherever the
+invoice's does. A date of supply typed on a credit note stands for both. A supplier's credit follows
+its bill in the same way. "Mark as sent" records that a document went out some other way; undoing
+that asks first, since its number has left the building.
 
 **For less than nothing.** A line's quantity can be less than nought, for a correction or a deposit
 given back, so an invoice or a bill can come to less than nothing. The money is then owed the other
@@ -1670,8 +1676,9 @@ given; `--preview` says what posting a draft would do, `--show` shows a document
 id, and `--delete` deletes a draft. `--credit-note` writes a credit note, and `bill --credit` a
 supplier's credit. `--prices-include-tax` takes prices as including tax, and `--rate` gives the
 rate for a document in another currency. `credit` writes a credit note of an invoice, or a credit
-of a bill, with its lines, issued at once with `--issue`; `cancel` issues one for all of an
-invoice. `undo` refuses to take back a document marked as sent until it is given `--confirm`.
+of a bill, with its lines, in its currency and at its tax rates, issued at once with `--issue`;
+`cancel` issues one for all of an invoice. `undo` refuses to take back a document marked as sent
+until it is given `--confirm`.
 
 `pay` records money `--from` a customer or `--to` a supplier or employee, or with `--refund` money
 paid back, through `--account` (the last one used when left out), on `--date`. Each `--for` names

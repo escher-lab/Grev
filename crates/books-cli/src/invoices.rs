@@ -466,8 +466,9 @@ pub(crate) fn credit(
         date: date.map(str::to_owned),
         supply_date: None,
         due_date: None,
-        currency: Some(credited.currency.code.clone()),
-        prices_include_tax: Some(credited.prices_include_tax),
+        // Left out, both are the credited document's.
+        currency: None,
+        prices_include_tax: None,
         terms: None,
         their_number: String::new(),
         order_ref: credited.order_ref.clone(),

@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AddressInput, BusinessDetailsInput, Command, CommandResult, ContactInput, CreateAccount,
-    DocumentFormat, DocumentIds, DocumentLink, DocumentTargetRef, EditContact, InvoiceFileQuery,
-    InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoicePrint, InvoiceRef,
-    IssueInvoice, PaymentKind, PaymentShare, RecordPayment, SaveInvoice, SaveInvoiceFile,
-    SaveTaxCode, SaveTaxRate, SetTemplate, TargetId, TaxCodeInput, TaxRateInput, TaxRateValueInput,
-    TemplateFile, TemplateKind, TemplateQuery,
+    AddressInput, BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput,
+    CreateAccount, DocumentFormat, DocumentIds, DocumentLink, DocumentTargetRef, EditContact,
+    InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoicePrint,
+    InvoiceRef, IssueInvoice, PaymentKind, PaymentShare, RecordPayment, SaveInvoice,
+    SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SetTemplate, TargetId, TaxCodeInput, TaxRateInput,
+    TaxRateValueInput, TemplateFile, TemplateKind, TemplateQuery,
 };
 use books_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -583,6 +583,96 @@ fn a_customer_who_reads_german_gets_german_words_and_figures() {
     assert_eq!(print.lines[0].tax, "10,35 %");
     assert_eq!(print.totals.last().unwrap().value, "1.009,15 USD");
     assert_eq!(print.page, "Seite {page} von {pages}");
+}
+
+#[test]
+fn a_credit_note_gives_the_date_of_supply_where_its_invoice_does() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    let mut app = studio();
+    let printer = with_printer(&mut app);
+    // The days a document's paper says its work was done.
+    let done = |app: &App, id: &str| -> Vec<String> {
+        file(app, id);
+        (last_print(&printer).facts.into_iter())
+            .filter(|fact| ["Leistungsdatum", "Date of supply"].contains(&fact.label.as_str()))
+            .map(|fact| fact.value)
+            .collect()
+    };
+    let work = || vec![line("Work", "1", "100", "Income:Other income", "VAT19")];
+    let supplied_on = |request: SaveInvoice, day: Option<&str>| SaveInvoice {
+        supply_date: day.map(Into::into),
+        ..request
+    };
+    for (language, papers) in [
+        // In German always, as the law asks: the invoice's own day where no other is typed.
+        (
+            "de",
+            [
+                (None, vec!["15.01.2027"]),
+                (Some("2027-01-08"), vec!["08.01.2027"]),
+            ],
+        ),
+        // In English only where a day is typed.
+        (
+            "en",
+            [
+                (None, vec![]),
+                (Some("2027-01-08"), vec!["January 8, 2027"]),
+            ],
+        ),
+    ] {
+        let mut input = contact(BAKERY, true, false, false);
+        input.language = language.into();
+        let bakery = bakery_id(&app);
+        dispatch(
+            &mut app,
+            Command::EditContact(EditContact {
+                id: bakery,
+                contact: input,
+            }),
+        )
+        .unwrap();
+        for (supplied, days) in papers {
+            let request = draft(InvoiceKind::Invoice, BAKERY, "2027-01-15", work());
+            let id = save(&mut app, supplied_on(request, supplied));
+            issue(&mut app, &id);
+            assert_eq!(done(&app, &id), days, "{language}, the invoice");
+
+            // Cancelled later, which is then taken back.
+            let cancelled = dispatch(
+                &mut app,
+                Command::CancelInvoice(CancelInvoice {
+                    id: id.clone(),
+                    date: Some("2027-02-20".into()),
+                }),
+            )
+            .unwrap();
+            let CommandResult::InvoiceCancelled(whole) = cancelled else {
+                panic!("expected a cancellation, got {cancelled:?}");
+            };
+            assert_eq!(done(&app, &whole.id), days, "{language}, cancelled");
+            app.dispatch(Command::Undo).unwrap();
+
+            // Credited later.
+            let mut credit = draft(InvoiceKind::CreditNote, BAKERY, "2027-02-20", Vec::new());
+            credit.credits = Some(id);
+            let credit = save(&mut app, credit);
+            assert_eq!(done(&app, &credit), days, "{language}, a draft credit");
+            issue(&mut app, &credit);
+            assert_eq!(done(&app, &credit), days, "{language}, credited");
+        }
+
+        // A day typed on the credit itself is the day it gives; one that credits nothing in
+        // particular goes by its own.
+        let credit = draft(InvoiceKind::CreditNote, BAKERY, "2027-02-20", work());
+        let typed = save(&mut app, supplied_on(credit.clone(), Some("2027-02-18")));
+        let own = save(&mut app, credit);
+        let days: [&[&str]; 2] = match language {
+            "de" => [&["18.02.2027"], &["20.02.2027"]],
+            _ => [&["February 18, 2027"], &[]],
+        };
+        assert_eq!([done(&app, &typed), done(&app, &own)], days);
+    }
 }
 
 /// What a paper says under its lines: its figures, each with its label, and how it is settled.

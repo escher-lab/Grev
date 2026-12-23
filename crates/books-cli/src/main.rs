@@ -1485,7 +1485,7 @@ enum Commands {
         dir: PathBuf,
         /// The invoice's number, or its id.
         invoice: String,
-        /// The credit note's date; today when left out.
+        /// The credit note's date, which its tax counts on; today when left out.
         #[arg(long)]
         date: Option<String>,
     },

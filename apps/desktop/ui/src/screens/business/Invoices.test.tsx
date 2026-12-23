@@ -227,6 +227,58 @@ describe("sales", () => {
     expect(screen.getByText("Issued INV-2027-0002.")).toBeVisible();
   });
 
+  it("credit an invoice as it was: its lines, and whether its prices include tax", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    // The customer's prices do not usually include tax; this invoice's do.
+    const included = await screen.findByLabelText("Prices include tax");
+    expect(included).not.toBeChecked();
+    expect(screen.getByLabelText("Date of supply")).toHaveAccessibleDescription(
+      "The tax point, where it is not the document’s own date.",
+    );
+    await user.click(included);
+    await user.click(screen.getByRole("button", { name: "Save the draft" }));
+    expect(await screen.findByText("Saved the draft.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Issue" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Issue this document" }));
+    await user.click(await drawer.findByRole("button", { name: "Issue INV-2027-0002" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0002", level: 1 }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Credit" }));
+    expect(
+      await screen.findByRole("heading", { name: "Draft credit note", level: 1 }),
+    ).toBeVisible();
+    // The engine is told what is credited, and nothing it would have to agree with.
+    const asked = lastOf(dispatched, "saveInvoice");
+    expect(asked).toMatchObject({ kind: "credit_note", credits: "doc-draft", lines: [] });
+    for (const own of ["currency", "pricesIncludeTax", "supplyDate"]) {
+      expect(asked).not.toHaveProperty(own);
+    }
+    expect(screen.getByLabelText("Line 1: Description")).toHaveValue("Printing");
+    expect(screen.getByLabelText("Prices include tax")).toBeChecked();
+    expect(screen.getByLabelText("Date of supply")).toHaveValue("");
+    expect(screen.getByLabelText("Date of supply")).toHaveAccessibleDescription(
+      "The tax point, where it is not the document’s own date. Its tax rates stay those of INV-2027-0002.",
+    );
+  });
+
+  it("credit an invoice in the currency it is in", async () => {
+    const { user } = await openSales({ lateInEuros: true });
+    await user.click(await screen.findByRole("link", { name: "INV-2026-0008" }));
+    await user.click(await screen.findByRole("button", { name: "Credit" }));
+    expect(
+      await screen.findByRole("heading", { name: "Draft credit note", level: 1 }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Business" }));
+    const sales = within(
+      await screen.findByRole("table", { name: "Invoices, credit notes and quotes" }),
+    );
+    const drafted = within(sales.getByRole("row", { name: /Credit note, not yet numbered/ }));
+    expect(drafted.getByText("500.00 EUR")).toBeVisible();
+  });
+
   it("show the days a line was for, and keep them when its draft is saved", async () => {
     const { user, dispatched } = await openSales({ fromGnucash: true });
     const table = within(

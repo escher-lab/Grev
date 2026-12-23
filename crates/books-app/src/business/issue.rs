@@ -7,7 +7,7 @@
 //! more than the highest given in its series and year, so undoing an issue gives its number
 //! back, and the next issue takes it again: no gap can arise.
 
-use books_business::{Pattern, share_out};
+use books_business::{Pattern, TaxPart, share_out};
 use books_domain::{
     AccountId, AllocationId, Amount, CommodityId, Date, InvoiceId, InvoiceLineId, InvoiceSentId,
     InvoiceSnapshotId, InvoiceTaxId, Price, Rate, ReconcileState, Rounding, SeriesId, Split,
@@ -232,9 +232,9 @@ fn post(postings: &mut Vec<Posting>, account: AccountId, value: i128, memo: &str
     }
 }
 
-/// Puts the tax kept when a document was issued in place of what its lines would be taxed now.
-/// Where its codes no longer have all the rates it was taxed at, the figures stay as they are
-/// worked out.
+/// Puts the tax kept when a document was issued in place of what its lines come to at the same
+/// rates. Where a code no longer has a rate it was taxed at, which only happens where the tax
+/// kept cannot say what its rates were, the figures stay as they are worked out.
 fn tax_as_kept(
     worked: &mut Worked,
     issued: &InvoiceRow,
@@ -249,9 +249,8 @@ fn tax_as_kept(
     let Some(places) = kept.iter().map(place_of).collect::<Option<Vec<_>>>() else {
         return Ok(());
     };
-    for part in (worked.figures.taxes.iter_mut()).chain(&mut worked.assessed) {
-        part.amount = 0;
-    }
+    worked.figures.taxes.clear();
+    worked.assessed.clear();
     for (row, (code, part)) in kept.iter().zip(places) {
         // The tax the buyer works out is beside the document's own.
         let parts = if worked.taxed.codes[code].self_assessed {
@@ -259,14 +258,14 @@ fn tax_as_kept(
         } else {
             &mut worked.figures.taxes
         };
-        if let Some(found) = parts
-            .iter_mut()
-            .find(|one| one.code == code && one.part == part)
-        {
-            found.rate = Rate::new(row.rate.0, row.rate.1)?;
-            found.base = row.base;
-            found.amount = row.amount;
-        }
+        // Row by row, since a rate can have been charged at two values.
+        parts.push(TaxPart {
+            code,
+            part,
+            rate: Rate::new(row.rate.0, row.rate.1)?,
+            base: row.base,
+            amount: row.amount,
+        });
     }
     worked.figures.tax = issued.tax;
     worked.figures.rounding = issued.rounding;
@@ -463,6 +462,14 @@ impl App {
                     || credited.party != invoice.party
                 {
                     return Err(AppError::InvoiceCredits);
+                }
+                // In another currency, it could not be set against it.
+                if credited.currency != invoice.currency {
+                    return Err(AppError::InvoiceCreditCurrency {
+                        number: credited.number,
+                        wanted: index.commodity(credited.currency)?.code.clone(),
+                        currency: currency.code,
+                    });
                 }
                 Some(credited)
             }
@@ -919,13 +926,14 @@ impl App {
             })
             .collect();
         let now = self.environment.now();
-        // Taxed as the invoice was, on its tax point, so that it is undone exactly.
+        // Taxed at the rates the invoice was, so that it is undone exactly, but on its own day, so
+        // that a month whose tax has been filed stays as it was.
         let credit = InvoiceRow {
             id: InvoiceId::from_uuid(self.environment.new_uuid()),
             kind: InvoiceKind::CreditNote.code().to_owned(),
             state: InvoiceState::Draft.code().to_owned(),
             date,
-            supply_date: Some(invoice.supply_date.unwrap_or(invoice.date)),
+            supply_date: None,
             due_date: None,
             account: None,
             txn: None,

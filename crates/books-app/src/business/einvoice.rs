@@ -363,7 +363,7 @@ impl App {
             number: given(&invoice.number),
             issued_on: Some(invoice.date.to_string()),
             due_on,
-            delivered_on: Some(invoice.supply_date.unwrap_or(invoice.date).to_string()),
+            delivered_on: Some(self.supplied_on(invoice)?.to_string()),
             deliver_to: shipped_abroad.then(|| deliver_to(&theirs, &buyer)),
             currency: Some(currency.code.clone()),
             tax_currency: None,

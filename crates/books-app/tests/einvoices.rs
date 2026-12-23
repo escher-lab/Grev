@@ -733,6 +733,50 @@ fn a_credit_note_is_written_as_one_naming_what_it_credits() {
 }
 
 #[test]
+fn a_credit_note_names_the_day_of_the_supply_it_credits() {
+    let mut app = atelier();
+    let mut request = draft(CITY, vec![line("Beratung", "2", "150", "hour", "DE19")]);
+    request.supply_date = Some("2027-02-20".into());
+    let id = save(&mut app, request);
+    issue(&mut app, &id).unwrap();
+    let supplied = |app: &App, id: &str| {
+        let (_, _, xml) = file(app, id, InvoiceFormat::Xrechnung).unwrap();
+        read(&xml).delivered_on
+    };
+    assert_eq!(supplied(&app, &id).as_deref(), Some("2027-02-20"));
+
+    // Half of it credited twice: once naming no day, and once with a day of its own.
+    for (typed, day) in [(None, "2027-02-20"), (Some("2027-03-04"), "2027-03-04")] {
+        let mut credit = draft(CITY, vec![line("Beratung", "1", "150", "hour", "DE19")]);
+        credit.kind = InvoiceKind::CreditNote;
+        credit.date = Some("2027-03-05".into());
+        credit.supply_date = typed.map(Into::into);
+        credit.credits = Some(id.clone());
+        let credit = save(&mut app, credit);
+        issue(&mut app, &credit).unwrap();
+        assert_eq!(supplied(&app, &credit).as_deref(), Some(day));
+    }
+
+    // One cancelled in another month: the credit note names the day of the work all the same.
+    let mut request = draft(CITY, vec![line("Beratung", "2", "150", "hour", "DE19")]);
+    request.supply_date = Some("2027-02-20".into());
+    let id = save(&mut app, request);
+    issue(&mut app, &id).unwrap();
+    let cancelled = dispatch(
+        &mut app,
+        Command::CancelInvoice(CancelInvoice {
+            id,
+            date: Some("2027-04-02".into()),
+        }),
+    )
+    .unwrap();
+    let CommandResult::InvoiceCancelled(whole) = cancelled else {
+        panic!("expected a cancellation, got {cancelled:?}");
+    };
+    assert_eq!(supplied(&app, &whole.id).as_deref(), Some("2027-02-20"));
+}
+
+#[test]
 fn an_invoice_below_nothing_says_how_much_the_seller_owes() {
     let mut app = atelier();
     let printer = with_printer(&mut app);

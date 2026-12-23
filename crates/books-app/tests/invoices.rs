@@ -9,7 +9,7 @@ use books_app::api::{
     DeleteTransaction, DocumentFormat, EditTransaction, InvoiceKind, InvoiceLineInput, InvoicePage,
     InvoiceRef, InvoiceSide, InvoiceState, InvoicesQuery, InvoicesView, IssueInvoice, MarkSent,
     NewSplit, SaveInvoice, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesKind, TaxCodeInput,
-    TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
+    TaxCodesQuery, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
@@ -693,6 +693,550 @@ fn a_document_below_nothing_is_credited_and_cancelled_the_other_way_round() {
     assert_eq!(page(&app, &bill).open, "-35.70");
     assert_eq!(page(&app, &part).open, "0.00");
     assert!(app.verify_view().unwrap().healthy);
+}
+
+/// Issues or enters a draft, whichever its kind asks for.
+fn post(app: &mut App, id: &str) -> Result<CommandResult, AppError> {
+    let request = IssueInvoice {
+        id: id.into(),
+        rate: None,
+    };
+    match page(app, id).kind.side() {
+        InvoiceSide::Sales => dispatch(app, Command::IssueInvoice(request)),
+        InvoiceSide::Purchases => dispatch(app, Command::PostBill(request)),
+    }
+}
+
+/// A draft credit of a document as the interface's "Credit" and "Record a credit" ask for one:
+/// saying nothing of its lines, its currency, whether its prices include tax or its tax point.
+fn credit_of(app: &mut App, id: &str, date: &str) -> String {
+    let credited = page(app, id);
+    let kind = match credited.kind {
+        InvoiceKind::Invoice => InvoiceKind::CreditNote,
+        _ => InvoiceKind::SupplierCredit,
+    };
+    let mut credit = draft(kind, &credited.contact.id, date, Vec::new());
+    credit.credits = Some(id.into());
+    save(app, credit)
+}
+
+/// Credits all of a document that way, checks that the credit undoes it to the cent, and that
+/// undo and redo take back and give back both steps. An invoice is cancelled first, which comes
+/// to the same, and that is taken back. Gives back the credit.
+fn credited_in_full(app: &mut App, id: &str, date: &str) -> InvoicePage {
+    let credited = page(app, id);
+    let before = app.content_digest().unwrap();
+    let figures = |page: &InvoicePage| {
+        (
+            page.currency.code.clone(),
+            page.prices_include_tax,
+            page.taxes.clone(),
+            [&page.net, &page.tax, &page.rounding, &page.total].map(Clone::clone),
+        )
+    };
+    if credited.kind == InvoiceKind::Invoice {
+        let cancelled = dispatch(
+            app,
+            Command::CancelInvoice(CancelInvoice {
+                id: id.into(),
+                date: Some(date.into()),
+            }),
+        )
+        .unwrap();
+        let CommandResult::InvoiceCancelled(whole) = cancelled else {
+            panic!("expected a cancellation, got {cancelled:?}");
+        };
+        let whole = page(app, &whole.id);
+        assert_eq!(figures(&whole), figures(&credited));
+        // The day its tax counts from is its own, as a credit's is.
+        assert_eq!((whole.date.as_str(), &whole.supply_date), (date, &None));
+        assert_eq!(page(app, id).open, "0.00");
+        app.dispatch(Command::Undo).unwrap();
+        assert_eq!(app.content_digest().unwrap(), before);
+    }
+    let credit = credit_of(app, id, date);
+    let drafted = page(app, &credit);
+    assert!(drafted.problems.is_empty(), "{:?}", drafted.problems);
+    assert_eq!(figures(&drafted), figures(&credited));
+    post(app, &credit).unwrap();
+    let after = app.content_digest().unwrap();
+    assert_eq!(figures(&page(app, &credit)), figures(&credited));
+    assert_eq!(page(app, id).open, "0.00");
+
+    for _ in 0..2 {
+        app.dispatch(Command::Undo).unwrap();
+    }
+    assert_eq!(app.content_digest().unwrap(), before);
+    for _ in 0..2 {
+        app.dispatch(Command::Redo).unwrap();
+    }
+    assert_eq!(app.content_digest().unwrap(), after);
+    page(app, &credit)
+}
+
+#[test]
+fn a_credit_gives_its_prices_as_what_it_credits_does() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const PAPER: &str = "Northmill Paper (made up)";
+    const SHOP: &str = "Lakeside Shop (made up)";
+    const KIOSK: &str = "Quay Kiosk (made up)";
+    let mut app = studio();
+    // Two whose prices usually include tax, beside the two whose do not.
+    for (name, customer) in [(SHOP, true), (KIOSK, false)] {
+        let mut input = contact(name, customer, !customer, false);
+        input.prices_include_tax = true;
+        dispatch(&mut app, Command::CreateContact(input)).unwrap();
+    }
+    let (income, costs) = ("Income:Other income", "Expenses:Other expenses");
+    for (kind, contact, account, include_tax, total) in [
+        // The contact's usual way, and the other.
+        (InvoiceKind::Invoice, BAKERY, income, None, "141.61"),
+        (InvoiceKind::Invoice, BAKERY, income, Some(true), "119.00"),
+        (InvoiceKind::Invoice, SHOP, income, None, "119.00"),
+        (InvoiceKind::Invoice, SHOP, income, Some(false), "141.61"),
+        (InvoiceKind::Bill, PAPER, costs, None, "141.61"),
+        (InvoiceKind::Bill, PAPER, costs, Some(true), "119.00"),
+        (InvoiceKind::Bill, KIOSK, costs, None, "119.00"),
+        (InvoiceKind::Bill, KIOSK, costs, Some(false), "141.61"),
+    ] {
+        let mut request = draft(
+            kind,
+            contact,
+            "2027-01-10",
+            vec![line("Work", "1", "119", account, "VAT19")],
+        );
+        request.prices_include_tax = include_tax;
+        let id = save(&mut app, request);
+        post(&mut app, &id).unwrap();
+        assert_eq!(page(&app, &id).total, total, "{contact}, {include_tax:?}");
+        credited_in_full(&mut app, &id, "2027-01-12");
+    }
+
+    // What a request says outright still wins: a refund agreed before tax, of an invoice whose
+    // prices include it.
+    let mut request = draft(
+        InvoiceKind::Invoice,
+        SHOP,
+        "2027-01-10",
+        vec![line("Work", "1", "119", income, "VAT19")],
+    );
+    request.prices_include_tax = Some(true);
+    let id = save(&mut app, request);
+    post(&mut app, &id).unwrap();
+    let mut part = draft(
+        InvoiceKind::CreditNote,
+        SHOP,
+        "2027-01-12",
+        vec![line("Agreed refund", "1", "50", income, "VAT19")],
+    );
+    part.credits = Some(id.clone());
+    part.prices_include_tax = Some(false);
+    let part = save(&mut app, part);
+    assert_eq!(page(&app, &part).total, "59.50");
+    post(&mut app, &part).unwrap();
+    assert_eq!(page(&app, &id).open, "59.50");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_credit_is_in_the_currency_of_what_it_credits() {
+    const RHINE: &str = "Rhine Bindery (made up)";
+    let mut app = studio();
+    // Bought from and sold to, and usually in euros; but these documents are in dollars.
+    let mut input = contact(RHINE, true, true, false);
+    input.currency = "EUR".into();
+    dispatch(&mut app, Command::CreateContact(input)).unwrap();
+    let in_dollars = |kind, account| SaveInvoice {
+        currency: Some("USD".into()),
+        ..draft(
+            kind,
+            RHINE,
+            "2027-01-10",
+            vec![line("Binding", "1", "100", account, "VAT19")],
+        )
+    };
+    for (kind, account) in [
+        (InvoiceKind::Invoice, "Income:Other income"),
+        (InvoiceKind::Bill, "Expenses:Other expenses"),
+    ] {
+        let id = save(&mut app, in_dollars(kind, account));
+        post(&mut app, &id).unwrap();
+        let credit = credited_in_full(&mut app, &id, "2027-01-12");
+        assert_eq!(credit.currency.code, "USD");
+    }
+
+    // In another currency it could never be set against the invoice, and the draft says why.
+    let id = save(
+        &mut app,
+        in_dollars(InvoiceKind::Invoice, "Income:Other income"),
+    );
+    let (number, _) = issue(&mut app, &id);
+    let wrong = SaveInvoice {
+        credits: Some(id.clone()),
+        currency: Some("EUR".into()),
+        ..draft(InvoiceKind::CreditNote, RHINE, "2027-01-12", Vec::new())
+    };
+    let credit = save(&mut app, wrong.clone());
+    let told = post(&mut app, &credit).unwrap_err().report();
+    assert_eq!(told.code, "invoice.credit_currency");
+    assert_eq!(
+        ["number", "wanted", "currency"].map(|name| told.details[name].as_str()),
+        [number.as_str(), "USD", "EUR"]
+    );
+    assert_eq!(page(&app, &credit).problems, [told]);
+    // Saved again without naming one, as the editor saves a draft, it is put right.
+    let again = page(&app, &credit).lines[0].clone();
+    save(
+        &mut app,
+        SaveInvoice {
+            id: Some(credit.clone()),
+            credits: None,
+            currency: None,
+            lines: vec![InvoiceLineInput {
+                id: Some(again.id),
+                ..line("Binding", "1", "100", "Income:Other income", "VAT19")
+            }],
+            ..wrong
+        },
+    );
+    assert_eq!(page(&app, &credit).currency.code, "USD");
+    post(&mut app, &credit).unwrap();
+    assert_eq!(page(&app, &id).open, "0.00");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_draft_saved_again_keeps_its_currency_and_its_way_of_giving_prices() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const RHINE: &str = "Rhine Bindery (made up)";
+    let mut app = studio();
+    let mut input = contact(RHINE, true, false, false);
+    input.currency = "EUR".into();
+    input.prices_include_tax = true;
+    dispatch(&mut app, Command::CreateContact(input)).unwrap();
+    let request = draft(
+        InvoiceKind::Invoice,
+        RHINE,
+        "2027-01-10",
+        vec![line("Binding", "1", "100", "Income:Other income", "VAT19")],
+    );
+    let says = |app: &App, id: &str| {
+        let page = page(app, id);
+        (page.currency.code, page.prices_include_tax, page.total)
+    };
+    // The contact's own way, where nothing else is said.
+    let usual = save(&mut app, request.clone());
+    let theirs = ("EUR".to_owned(), true, "100.00".to_owned());
+    assert_eq!(says(&app, &usual), theirs);
+
+    // Another way, said once: the editor, which has no field for the currency, sends none.
+    let id = save(
+        &mut app,
+        SaveInvoice {
+            currency: Some("USD".into()),
+            prices_include_tax: Some(false),
+            ..request.clone()
+        },
+    );
+    let ours = ("USD".to_owned(), false, "119.00".to_owned());
+    assert_eq!(says(&app, &id), ours);
+    let again = SaveInvoice {
+        id: Some(id.clone()),
+        ..request
+    };
+    save(&mut app, again.clone());
+    assert_eq!(says(&app, &id), ours);
+
+    // Made out to another contact, it goes by that contact's way.
+    save(
+        &mut app,
+        SaveInvoice {
+            id: Some(usual.clone()),
+            contact: BAKERY.into(),
+            ..again
+        },
+    );
+    assert_eq!(says(&app, &usual), ours);
+}
+
+#[test]
+fn a_credit_is_taxed_at_the_rates_its_document_was() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    const PAPER: &str = "Northmill Paper (made up)";
+    let mut app = studio();
+    // Two rates lowered for the second half of 2026, as Germany's were in 2020.
+    let values = |usual: &str, lowered: &str| -> Vec<TaxRateValueInput> {
+        [
+            ("2020-01-01", usual),
+            ("2026-07-01", lowered),
+            ("2027-01-01", usual),
+        ]
+        .map(|(from, rate)| TaxRateValueInput {
+            id: None,
+            from: from.into(),
+            rate: rate.into(),
+            source: String::new(),
+        })
+        .into()
+    };
+    let half_year = |code: &str, values: Vec<TaxRateValueInput>| TaxRateInput {
+        code: code.into(),
+        name: format!("{code} (made up)"),
+        sales_account: "Liabilities:Sales tax payable".into(),
+        purchases_account: "Assets:Input tax".into(),
+        active: true,
+        values,
+    };
+    let mut standard = String::new();
+    for (code, usual, lowered) in [("FULL", "19", "16"), ("LOW", "7", "5")] {
+        let saved = dispatch(
+            &mut app,
+            Command::SaveTaxRate(SaveTaxRate {
+                id: None,
+                rate: half_year(code, values(usual, lowered)),
+            }),
+        )
+        .unwrap();
+        let CommandResult::TaxRateSaved(made) = saved else {
+            panic!("expected a rate, got {saved:?}");
+        };
+        if code == "FULL" {
+            standard = made.id;
+        }
+        tax_code(&mut app, code, &[code], true, false);
+    }
+    tax_code(&mut app, "REVERSE", &["FULL"], true, true);
+    let (income, costs) = ("Income:Other income", "Expenses:Other expenses");
+    let work = |quantity, account, code| vec![line("Work", quantity, "100", account, code)];
+    let rates = |page: &InvoicePage| -> Vec<(String, String)> {
+        page.taxes
+            .iter()
+            .map(|tax| (tax.rate.clone(), tax.amount.clone()))
+            .collect()
+    };
+    let at = |rate: &str, amount: &str| vec![(rate.to_owned(), amount.to_owned())];
+
+    for (kind, contact, account, code) in [
+        (InvoiceKind::Invoice, BAKERY, income, "FULL"),
+        (InvoiceKind::Bill, PAPER, costs, "FULL"),
+        // Its tax worked out by the buyer, beside the bill.
+        (InvoiceKind::Bill, PAPER, costs, "REVERSE"),
+    ] {
+        for (date, supplied, credited_on, rate, amount) in [
+            // Before the rate went back up, and credited after.
+            ("2026-12-15", None, "2027-01-12", "16", "16.00"),
+            // Before it went down, and credited while it was lower: never too little.
+            ("2026-06-15", None, "2026-12-10", "19", "19.00"),
+            // Invoiced after, for work done before.
+            (
+                "2027-01-05",
+                Some("2026-12-20"),
+                "2027-01-12",
+                "16",
+                "16.00",
+            ),
+        ] {
+            let mut request = draft(kind, contact, date, work("1", account, code));
+            request.supply_date = supplied.map(Into::into);
+            let id = save(&mut app, request);
+            post(&mut app, &id).unwrap();
+            assert_eq!(rates(&page(&app, &id)), at(rate, amount));
+            let credit = credited_in_full(&mut app, &id, credited_on);
+            assert_eq!(rates(&credit), at(rate, amount));
+            // The day its tax counts from is its own.
+            assert_eq!(credit.supply_date, None);
+        }
+    }
+
+    // Changed before it is issued, a credit keeps those rates: for part of a line, whatever day
+    // its tax is to count from, and for a code the invoice did not charge, on the invoice's day.
+    let id = save(
+        &mut app,
+        draft(
+            InvoiceKind::Invoice,
+            BAKERY,
+            "2026-12-15",
+            work("1", income, "FULL"),
+        ),
+    );
+    issue(&mut app, &id);
+    let credit = credit_of(&mut app, &id, "2027-01-12");
+    let mut change = |supplied: Option<&str>, lines| {
+        let mut request = draft(InvoiceKind::CreditNote, BAKERY, "2027-01-12", lines);
+        request.id = Some(credit.clone());
+        request.supply_date = supplied.map(Into::into);
+        save(&mut app, request);
+        rates(&page(&app, &credit))
+    };
+    assert_eq!(change(None, work("0.5", income, "FULL")), at("16", "8.00"));
+    assert_eq!(
+        change(Some("2027-01-10"), work("0.5", income, "FULL")),
+        at("16", "8.00")
+    );
+    assert_eq!(change(None, work("0.5", income, "LOW")), at("5", "2.50"));
+
+    // A rate put right after the invoice went out changes neither it nor what is credited.
+    dispatch(
+        &mut app,
+        Command::SaveTaxRate(SaveTaxRate {
+            id: Some(standard),
+            rate: half_year("FULL", values("19", "15")),
+        }),
+    )
+    .unwrap();
+    assert_eq!(rates(&page(&app, &id)), at("16", "16.00"));
+    let credit = credited_in_full(&mut app, &id, "2027-01-12");
+    assert_eq!(rates(&credit), at("16", "16.00"));
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_code_given_a_rate_since_credits_what_was_charged_without_one() {
+    const BAKERY: &str = "Harbor Lane Bakery (made up)";
+    let mut app = studio();
+    // Set up without its rate, and an invoice sent before anyone noticed.
+    tax_code(&mut app, "TOWN", &[], true, false);
+    let work = |date| {
+        let mut request = draft(
+            InvoiceKind::Invoice,
+            BAKERY,
+            date,
+            vec![line("Work", "1", "119", "Income:Other income", "TOWN")],
+        );
+        request.prices_include_tax = Some(true);
+        request
+    };
+    let id = save(&mut app, work("2027-01-10"));
+    issue(&mut app, &id);
+    let taxes = app.tax_codes_view(&TaxCodesQuery::default()).unwrap();
+    let town = taxes.codes.iter().find(|one| one.code.code == "TOWN");
+    let town = town.unwrap().clone();
+    dispatch(
+        &mut app,
+        Command::SaveTaxCode(SaveTaxCode {
+            id: Some(town.id),
+            code: TaxCodeInput {
+                rates: vec!["VAT".into()],
+                ..town.code
+            },
+        }),
+    )
+    .unwrap();
+
+    // The invoice charged no tax, so its credit gives none back; what follows is taxed.
+    let issued = page(&app, &id);
+    assert_eq!(
+        (issued.net.as_str(), issued.tax.as_str()),
+        ("119.00", "0.00")
+    );
+    assert_eq!(issued.lines[0].net, "119.00");
+    let credit = credited_in_full(&mut app, &id, "2027-01-12");
+    assert_eq!(credit.tax, "0.00");
+    let next = save(&mut app, work("2027-01-12"));
+    let next = page(&app, &next);
+    assert_eq!((next.net.as_str(), next.tax.as_str()), ("100.00", "19.00"));
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_draft_credit_of_a_bill_taken_back_waits_for_it_with_its_tax() {
+    let mut app = studio();
+    let bill = save(
+        &mut app,
+        draft(
+            InvoiceKind::Bill,
+            "Northmill Paper (made up)",
+            "2027-01-10",
+            vec![line("Card", "1", "100", "Expenses:Other expenses", "VAT19")],
+        ),
+    );
+    post(&mut app, &bill).unwrap();
+    let credit = credit_of(&mut app, &bill, "2027-01-12");
+    let reopen = Command::ReopenBill(InvoiceRef { id: bill.clone() });
+    dispatch(&mut app, reopen).unwrap();
+
+    // Nothing is kept of the bill's tax until it is entered again, so the credit is worked out
+    // at the rates in force on its day, and cannot be entered.
+    let waiting = page(&app, &credit);
+    assert_eq!(
+        (waiting.tax.as_str(), waiting.total.as_str()),
+        ("19.00", "119.00")
+    );
+    assert_eq!(waiting.problems[0].code, "invoice.credits");
+    assert_eq!(code_of(post(&mut app, &credit)), "invoice.credits");
+    post(&mut app, &bill).unwrap();
+    post(&mut app, &credit).unwrap();
+    assert_eq!(page(&app, &bill).open, "0.00");
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_rate_put_right_leaves_the_lines_of_what_was_issued_as_they_were() {
+    let mut app = studio();
+    let rate = |id: Option<String>, percent: &str| {
+        Command::SaveTaxRate(SaveTaxRate {
+            id,
+            rate: TaxRateInput {
+                code: "TOWN".into(),
+                name: "Town (made up)".into(),
+                sales_account: "Liabilities:Sales tax payable".into(),
+                purchases_account: "Assets:Input tax".into(),
+                active: true,
+                values: vec![TaxRateValueInput {
+                    id: None,
+                    from: "2020-01-01".into(),
+                    rate: percent.into(),
+                    source: String::new(),
+                }],
+            },
+        })
+    };
+    let CommandResult::TaxRateSaved(made) = dispatch(&mut app, rate(None, "25")).unwrap() else {
+        panic!("expected a rate");
+    };
+    tax_code(&mut app, "TOWN", &["TOWN"], true, false);
+    let nets = |app: &App, id: &str| -> Vec<String> {
+        let page = page(app, id);
+        page.lines.into_iter().map(|line| line.net).collect()
+    };
+    // Prices that include tax: each line's net is worked out from its rate.
+    let mut documents = Vec::new();
+    for (kind, contact, account) in [
+        (
+            InvoiceKind::Invoice,
+            "Harbor Lane Bakery (made up)",
+            "Income:Other income",
+        ),
+        (
+            InvoiceKind::Bill,
+            "Northmill Paper (made up)",
+            "Expenses:Other expenses",
+        ),
+    ] {
+        let mut request = draft(
+            kind,
+            contact,
+            "2027-01-10",
+            vec![
+                line("Work", "1", "100", account, "TOWN"),
+                line("Delivery", "1", "50", account, "TOWN"),
+            ],
+        );
+        request.prices_include_tax = Some(true);
+        let unposted = save(&mut app, request.clone());
+        let id = save(&mut app, request);
+        post(&mut app, &id).unwrap();
+        assert_eq!(nets(&app, &id), ["80.00", "40.00"]);
+        documents.push((id, unposted));
+    }
+
+    // The rate was wrong all along. What went out keeps what it said; a draft is put right.
+    dispatch(&mut app, rate(Some(made.id), "20")).unwrap();
+    for (id, unposted) in documents {
+        assert_eq!(page(&app, &id).net, "120.00");
+        assert_eq!(nets(&app, &id), ["80.00", "40.00"]);
+        assert_eq!(nets(&app, &unposted), ["83.33", "41.67"]);
+    }
 }
 
 #[test]

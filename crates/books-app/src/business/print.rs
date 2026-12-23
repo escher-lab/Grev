@@ -696,10 +696,12 @@ impl App {
             fact(pack.numbers.of(kind), invoice.number.clone());
         }
         fact(pack.dates.of(kind), date(invoice.date));
-        match invoice.supply_date {
+        // A credit note gives the date of supply where the paper of what it credits does.
+        let supplying = self.supplying(invoice)?;
+        match supplying.supply_date {
             Some(supplied) => fact(&pack.words.supply_date, date(supplied)),
             None if pack.always_supply_date && kind != InvoiceKind::Voucher => {
-                fact(&pack.words.supply_date, date(invoice.date));
+                fact(&pack.words.supply_date, date(supplying.date));
             }
             None => {}
         }

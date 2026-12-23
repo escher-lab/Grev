@@ -1914,7 +1914,10 @@ export function fakeInvoices(
             buyerRef: command.buyerRef,
             notes: command.notes,
             memo: command.memo,
-            pricesIncludeTax: command.pricesIncludeTax ?? false,
+            // As the engine: a credit is in the currency of what it credits, and gives its
+            // prices as that does.
+            currency: credited?.currency,
+            pricesIncludeTax: command.pricesIncludeTax ?? credited?.pricesIncludeTax ?? false,
             credits: credited?.id ?? null,
             lines,
             sends: [],

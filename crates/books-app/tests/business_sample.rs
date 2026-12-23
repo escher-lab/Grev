@@ -105,6 +105,11 @@ fn assert_has_everything(dir: &tempfile::TempDir) {
         "cancelled invoice",
         "SELECT count(*) FROM invoice WHERE state = 'cancelled'",
     );
+    has(
+        "cancellation counted on its own day",
+        "SELECT count(*) FROM invoice c JOIN invoice i ON i.id = c.credits_id
+          WHERE i.state = 'cancelled' AND c.supply_date IS NULL",
+    );
     has("bills", "SELECT count(*) FROM invoice WHERE kind = 'bill'");
     has(
         "supplier credits",

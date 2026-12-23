@@ -7771,7 +7771,8 @@ pub struct SaveInvoice {
     #[serde(default)]
     #[ts(optional)]
     pub date: Option<String>,
-    /// The date of supply, the tax point, where it is not the document's date.
+    /// The date of supply, the tax point, where it is not the document's date. On a credit it
+    /// is the day its tax counts on; its rates are always those of what it credits.
     #[serde(default)]
     #[ts(optional)]
     pub supply_date: Option<String>,
@@ -7780,11 +7781,14 @@ pub struct SaveInvoice {
     #[serde(default)]
     #[ts(optional)]
     pub due_date: Option<String>,
-    /// The currency's code; leave out for the contact's, or the book's.
+    /// The currency's code. Left out, a credit is in the currency of what it credits, and a
+    /// draft saved again for the same contact keeps its own; anything else is in the contact's,
+    /// or the book's.
     #[serde(default)]
     #[ts(optional)]
     pub currency: Option<String>,
-    /// Whether prices include tax; leave out for what the contact says.
+    /// Whether prices include tax. Left out, a draft saved again for the same contact stays as
+    /// it is, and a new credit is as what it credits; anything else is as the contact says.
     #[serde(default)]
     #[ts(optional)]
     pub prices_include_tax: Option<bool>,
@@ -7849,7 +7853,7 @@ pub struct IssueInvoice {
 #[serde(rename_all = "camelCase")]
 pub struct CancelInvoice {
     pub id: String,
-    /// The credit note's date, as `YYYY-MM-DD`; leave out for today.
+    /// The credit note's date, as `YYYY-MM-DD`, which its tax counts on; leave out for today.
     #[serde(default)]
     #[ts(optional)]
     pub date: Option<String>,

@@ -1271,6 +1271,63 @@ fn cancelling_an_invoice_gnucash_taxed_undoes_it_to_the_cent() {
     healthy(&app);
 }
 
+#[test]
+fn an_invoice_gnucash_taxed_by_two_copies_of_a_table_is_credited_and_cancelled() {
+    // Unposted and posted again, an invoice of GnuCash's can have one line taxed by an older
+    // copy of the table that taxes another: here at 2% where the other is at 2.25%.
+    const FLYERS: &str = "66000000000000000000000000000009";
+    let taxed_by = |xml: &str, copy: &str| -> String {
+        let start = format!("<entry:guid type=\"guid\">{FLYERS}</entry:guid>");
+        within(xml, &start, "</gnc:GncEntry>", |entry| {
+            within(entry, "<entry:i-taxtable", "</entry:i-taxtable>", |_| {
+                format!("<entry:i-taxtable type=\"guid\">{copy}")
+            })
+        })
+    };
+    let (_dir, mut app, _) = altered(|xml| taxed_by(&xml, "67000000000000000000000000000002"));
+    let taxes = |page: &InvoicePage| -> Vec<(String, String)> {
+        (page.taxes.iter())
+            .map(|tax| (tax.rate.clone(), tax.amount.clone()))
+            .collect()
+    };
+    let rows = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        (rows.iter())
+            .map(|(rate, amount)| ((*rate).to_owned(), (*amount).to_owned()))
+            .collect()
+    };
+    let invoice = page(&app, "invoice 000002");
+    let posted = rows(&[("6.5", "27.63"), ("2.25", "5.67"), ("2", "3.89")]);
+    assert_eq!(taxes(&invoice), posted);
+
+    // Crediting it, what was kept cannot say which line had which rate, so its lines are taxed
+    // as the table was that day: never at both.
+    let credit = saved(send(
+        &mut app,
+        json!({
+            "type": "saveInvoice", "kind": "credit_note", "contact": invoice.contact.id,
+            "date": "2027-01-15", "credits": invoice.id,
+        }),
+    ));
+    let drafted = page(&app, &credit);
+    assert_eq!(taxes(&drafted), rows(&[("6.5", "26.00"), ("2.25", "9.00")]));
+
+    // Cancelling it gives back each row as it was posted.
+    let ids: Vec<&str> = (invoice.settled_by.iter())
+        .map(|one| one.allocation.as_str())
+        .collect();
+    send(&mut app, json!({"type": "unallocate", "ids": ids})).unwrap();
+    send(
+        &mut app,
+        json!({"type": "cancelInvoice", "id": invoice.id, "date": "2027-01-15"}),
+    )
+    .unwrap();
+    let cancelled = page(&app, "CN-2027-0001");
+    assert_eq!(taxes(&cancelled), posted);
+    assert_eq!(cancelled.total, invoice.total);
+    assert_eq!(page(&app, &invoice.id).open, "0.00");
+    healthy(&app);
+}
+
 /// Notes what it was asked to set.
 #[derive(Default)]
 struct StandIn {

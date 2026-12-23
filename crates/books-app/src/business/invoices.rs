@@ -2,15 +2,18 @@
 //! alone and in lists. Issuing, entering, cancelling and the rest are in `issue`.
 //!
 //! A draft keeps its lines' amounts and its totals whenever it is saved, worked out from the
-//! rates on its tax point as they stand then. Issuing works them out once more, and keeps them.
+//! rates on its tax point as they stand then, or for a credit, from those its document was taxed
+//! at. Issuing works them out once more, and keeps them.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use books_business::{Exact, Figures, Line, TaxPart, line_amount, work_out};
 use books_domain::{
-    Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding, TermsId,
+    Amount, CommodityId, Date, InvoiceId, InvoiceLineId, JobId, PartyId, Rate, Rounding, TaxCodeId,
+    TaxRateId, TermsId,
 };
 use books_store::{
     BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceTaxRow, JobRow, ListedInvoice, PartyRow,
@@ -343,13 +346,17 @@ impl DraftContext<'_> {
     }
 }
 
-/// The tax codes a document's lines are taxed under, in order of first use, each with its
-/// rates and their values on the document's tax point.
+/// The tax codes a document's lines are taxed under, in order of first use, each with the
+/// rates it is taxed at.
 pub(crate) struct Taxed {
     pub(crate) codes: Vec<TaxCodeRow>,
-    /// Each code's parts: the rate, and its value on the tax point where it has one.
+    /// Each code's parts: the rate, and what it charges, where that can be said.
     pub(crate) parts: Vec<Vec<(TaxRateRow, Option<Rate>)>>,
 }
+
+/// What an issued document charged under each tax code on its lines: each rate, with what it
+/// was, or `None` for a fixed amount, which is at no rate.
+type RatesCharged = HashMap<TaxCodeId, Vec<(TaxRateId, Option<Rate>)>>;
 
 /// What a document's lines come to.
 pub(crate) struct Worked {
@@ -419,16 +426,6 @@ impl App {
         };
         let supply_date = optional_date(&request.supply_date)?;
         let due_date = optional_date(&request.due_date)?;
-        let currency = match &request.currency {
-            Some(code) if !code.trim().is_empty() => {
-                self.find_commodity(code.trim())?
-                    .ok_or_else(|| AppError::CommodityNotFound {
-                        code: code.trim().to_owned(),
-                    })?
-                    .id
-            }
-            _ => party.currency.unwrap_or(book.base_currency),
-        };
         let terms = match &request.terms {
             Some(text) if !text.trim().is_empty() => Some(self.find_terms(text)?.id),
             Some(_) => None,
@@ -456,13 +453,35 @@ impl App {
             }
             _ => None,
         };
+        // A draft saved again without saying keeps its currency and its way of giving prices,
+        // unless it is made out to another contact. A credit is in the currency of what it
+        // credits, or it could not be set against it, and a new one gives its prices as that
+        // does. Anything else goes by what is usual for the contact.
+        let own = existing.as_ref().filter(|found| found.party == party.id);
+        let currency = match &request.currency {
+            Some(code) if !code.trim().is_empty() => {
+                self.find_commodity(code.trim())?
+                    .ok_or_else(|| AppError::CommodityNotFound {
+                        code: code.trim().to_owned(),
+                    })?
+                    .id
+            }
+            _ => (credits.as_ref().or(own))
+                .map(|found| found.currency)
+                .or(party.currency)
+                .unwrap_or(book.base_currency),
+        };
+        let prices_include_tax = request
+            .prices_include_tax
+            .or_else(|| {
+                own.or(credits.as_ref())
+                    .map(|found| found.prices_include_tax)
+            })
+            .unwrap_or(party.prices_include_tax);
         let id = existing.as_ref().map_or_else(
             || InvoiceId::from_uuid(self.environment.new_uuid()),
             |found| found.id,
         );
-        let prices_include_tax = request
-            .prices_include_tax
-            .unwrap_or(party.prices_include_tax);
         let scale = index.commodity(currency)?.scale;
         let job = match (&credits, &existing, request.job.trim()) {
             // A new credit is for the job of what it credits, open or closed, so that the job's
@@ -984,14 +1003,63 @@ impl App {
         Ok(self.work_out_document(bill, &lines)?.figures.nets[place])
     }
 
-    /// Works out a document's figures from its lines and the rates on its tax point.
+    /// The document that says when what this one is for was supplied: itself, or for a credit
+    /// given no date of supply, the one it credits.
+    pub(crate) fn supplying<'a>(
+        &self,
+        invoice: &'a InvoiceRow,
+    ) -> Result<Cow<'a, InvoiceRow>, AppError> {
+        let credited = match (invoice.supply_date, invoice.credits) {
+            (None, Some(credited)) => self.store.read().invoice(credited)?,
+            _ => None,
+        };
+        Ok(credited.map_or(Cow::Borrowed(invoice), Cow::Owned))
+    }
+
+    /// The day that what a document is for was supplied: the date of supply given, or else the
+    /// document's own.
+    pub(crate) fn supplied_on(&self, invoice: &InvoiceRow) -> Result<Date, AppError> {
+        let supplying = self.supplying(invoice)?;
+        Ok(supplying.supply_date.unwrap_or(supplying.date))
+    }
+
+    /// What an issued document charged under each tax code on its lines, as it was kept: none,
+    /// for a code that had no rates then. A code is left out where one of its rates was charged
+    /// at two values, as two copies of a GnuCash tax table can be, since what was kept does not
+    /// say which line had which.
+    fn rates_charged(
+        &self,
+        document: InvoiceId,
+        lines: &[InvoiceLineRow],
+    ) -> Result<RatesCharged, AppError> {
+        let mut charged: RatesCharged = (lines.iter())
+            .filter_map(|line| Some((line.tax_code?, Vec::new())))
+            .collect();
+        for tax in self.store.read().invoice_taxes(document)? {
+            let value = (!was_fixed(&tax)).then(|| Rate::new(tax.rate.0, tax.rate.1));
+            let parts = charged.entry(tax.tax_code).or_default();
+            parts.push((tax.tax_rate, value.transpose()?));
+        }
+        charged.retain(|_, parts| {
+            let mut seen = HashSet::new();
+            parts.iter().all(|(rate, _)| seen.insert(*rate))
+        });
+        Ok(charged)
+    }
+
+    /// Works out a document's figures from its lines and the rates they are taxed at.
+    ///
+    /// Once issued, those are the rates it was issued with, whatever a rate has become since. A
+    /// draft credit gives back the tax that was charged, so its rates are those of the document
+    /// it credits, whichever day its own tax counts on. Otherwise, and for a code that document
+    /// did not charge, they are the rates in force on the day of the supply.
     pub(crate) fn work_out_document(
         &self,
         invoice: &InvoiceRow,
         lines: &[InvoiceLineRow],
     ) -> Result<Worked, AppError> {
         let read = self.store.read();
-        let tax_point = invoice.supply_date.unwrap_or(invoice.date);
+        let tax_point = self.supplied_on(invoice)?;
         let mut taxed = Taxed {
             codes: Vec::new(),
             parts: Vec::new(),
@@ -1008,6 +1076,18 @@ impl App {
             } else {
                 (Vec::new(), Vec::new(), Vec::new())
             };
+        let mut charged = match (state_of(invoice)?, invoice.credits) {
+            _ if !needed => RatesCharged::new(),
+            (InvoiceState::Draft, None) => RatesCharged::new(),
+            (InvoiceState::Draft, Some(credited)) => match read.invoice(credited)? {
+                // A bill taken back to a draft has no tax kept until it is entered again.
+                Some(credited) if state_of(&credited)? != InvoiceState::Draft => {
+                    self.rates_charged(credited.id, &read.invoice_lines(credited.id)?)?
+                }
+                _ => RatesCharged::new(),
+            },
+            _ => self.rates_charged(invoice.id, lines)?,
+        };
         let mut missing = None;
         for line in lines {
             let Some(code_id) = line.tax_code else {
@@ -1023,17 +1103,23 @@ impl App {
                 .find(|code| code.id == code_id)
                 .ok_or_else(|| corrupt(format!("tax code {code_id} is missing")))?
                 .clone();
-            let mut parts = Vec::with_capacity(code.parts.len());
-            for (_, rate_id) in &code.parts {
+            let kept = charged.remove(&code_id);
+            let as_charged = kept.is_some();
+            let at = kept.unwrap_or_else(|| {
+                (code.parts.iter())
+                    .map(|(_, rate)| (*rate, super::tax::value_on(&values, *rate, tax_point)))
+                    .collect()
+            });
+            let mut parts = Vec::with_capacity(at.len());
+            for (rate_id, value) in at {
                 let rate = rates
                     .iter()
-                    .find(|rate| rate.id == *rate_id)
+                    .find(|rate| rate.id == rate_id)
                     .ok_or_else(|| corrupt(format!("tax rate {rate_id} is missing")))?
                     .clone();
-                let value = super::tax::value_on(&values, rate.id, tax_point);
                 if value.is_none() && missing.is_none() {
                     let code = code.code.clone();
-                    missing = Some(if super::tax::is_fixed(&rate, &values) {
+                    missing = Some(if as_charged || super::tax::is_fixed(&rate, &values) {
                         AppError::TaxFixedAmount { code }
                     } else {
                         AppError::TaxNoRate {
