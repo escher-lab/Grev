@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use jiff::tz::TimeZone;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -38,7 +39,7 @@ const BUSINESS_SLOTS: &[&str] = &[
     "job-rate",
 ];
 
-pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
+pub(super) fn read(path: &Path, zone: &TimeZone) -> Result<GnuCashBook, ImportError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)?;
 
@@ -204,7 +205,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
             posted_text
                 .as_deref()
                 .and_then(stored_time)
-                .map(posting_date)
+                .map(|moment| posting_date(moment, zone))
         });
         let voided =
             void_reasons.contains_key(&guid) || splits.iter().any(|split| split.state == 'v');
@@ -223,7 +224,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
                 .remove(&guid)
                 .as_deref()
                 .and_then(stored_time)
-                .map(posting_date),
+                .map(|moment| posting_date(moment, zone)),
             kind: business_slots
                 .kinds
                 .remove(&guid)
@@ -262,7 +263,7 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         .collect::<Result<_, _>>()?;
 
     if tables.contains("prices") {
-        book.prices = prices(&conn, &commodities)?;
+        book.prices = prices(&conn, &commodities, zone)?;
     }
 
     if tables.contains("lots") {
@@ -291,7 +292,14 @@ pub(super) fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
         }
     }
 
-    read_business(&conn, &tables, &commodities, &mut business_slots, &mut book)?;
+    read_business(
+        &conn,
+        &tables,
+        &commodities,
+        &mut business_slots,
+        zone,
+        &mut book,
+    )?;
     book.business.orders = count("orders")?;
     Ok(book)
 }
@@ -487,8 +495,13 @@ impl Columns {
     }
 
     /// The date of a moment kept in UTC, as GnuCash shows it.
-    fn date(&self, row: &rusqlite::Row<'_>, name: &str) -> Option<books_domain::Date> {
-        stored_time(&self.text(row, name)).map(posting_date)
+    fn date(
+        &self,
+        row: &rusqlite::Row<'_>,
+        name: &str,
+        zone: &TimeZone,
+    ) -> Option<books_domain::Date> {
+        stored_time(&self.text(row, name)).map(|moment| posting_date(moment, zone))
     }
 
     fn currency(
@@ -552,6 +565,7 @@ fn read_business(
     tables: &HashSet<String>,
     commodities: &HashMap<String, CommodityRef>,
     slots: &mut BusinessSlots,
+    zone: &TimeZone,
     book: &mut GnuCashBook,
 ) -> Result<(), ImportError> {
     let business = &mut book.business;
@@ -690,8 +704,8 @@ fn read_business(
             business.invoices.push(GcInvoice {
                 id: c.text(row, "id").trim().to_owned(),
                 owner: c.owner(row, "owner"),
-                opened: c.date(row, "date_opened"),
-                posted: c.date(row, "date_posted"),
+                opened: c.date(row, "date_opened", zone),
+                posted: c.date(row, "date_posted", zone),
                 terms: c.guid(row, "terms"),
                 billing_id: c.text(row, "billing_id"),
                 notes: c.text(row, "notes"),
@@ -720,7 +734,7 @@ fn read_business(
             };
             business.entries.push(GcEntry {
                 guid: c.text(row, "guid"),
-                date: c.date(row, "date"),
+                date: c.date(row, "date", zone),
                 entered: stored_time(&c.text(row, "date_entered")),
                 description: c.text(row, "description"),
                 action: c.text(row, "action"),
@@ -761,6 +775,7 @@ fn read_business(
 fn prices(
     conn: &Connection,
     commodities: &HashMap<String, CommodityRef>,
+    zone: &TimeZone,
 ) -> Result<Vec<GcPrice>, ImportError> {
     let mut statement = conn.prepare(
         "SELECT guid, commodity_guid, currency_guid, date, source, value_num, value_denom
@@ -783,7 +798,7 @@ fn prices(
             guid: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
             commodity: commodity.and_then(|guid| commodities.get(&guid).cloned()),
             currency: currency.and_then(|guid| commodities.get(&guid).cloned()),
-            date: time.map(posting_date),
+            date: time.map(|moment| posting_date(moment, zone)),
             time,
             source: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
             value,

@@ -16,7 +16,7 @@ use books_app::api::{
     InvoiceSide, IssueInvoice, JournalReport, LetterPrint, OpenItemKind, OpenItemsQuery,
     PaymentKind, PaymentShare, RecordPayment, RemindersQuery, RemindersView, SaveInvoice, SaveJob,
     SaveTaxCode, SaveTaxRate, SendReminder, StatementLetterQuery, TaxCodeInput, TaxRateInput,
-    TaxRateValueInput, UntaxedReason,
+    TaxRateValueInput, UntaxedReason, UntaxedRef,
 };
 use books_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -820,6 +820,111 @@ fn sales_tax_is_added_up_by_jurisdiction_with_what_was_not_taxed_by_why() {
         (total.documents, total.net.as_str(), total.tax.as_str()),
         (2, "900.00", "58.50")
     );
+}
+
+#[test]
+fn what_was_not_taxed_opens_the_sales_it_adds_up() {
+    let mut studio = studio();
+    // The bakery is not exempt, so what it buys under EXEMPT is untaxed for the code's sake, and
+    // what the florist does for the florist's. Some of each is taxed, or under no code.
+    let (sale, _) = posted(
+        &mut studio.app,
+        InvoiceKind::Invoice,
+        BAKERY,
+        "2027-03-10",
+        None,
+        None,
+        vec![
+            line("Gift card", "1", "70", INCOME, "EXEMPT"),
+            line("Poster", "1", "30", INCOME, "SEA"),
+            line("Delivery", "1", "8", INCOME, ""),
+        ],
+    );
+    posted(
+        &mut studio.app,
+        InvoiceKind::Invoice,
+        FLORIST,
+        "2027-03-11",
+        None,
+        None,
+        vec![
+            line("Ribbon", "1", "20", INCOME, "EXEMPT"),
+            line("Delivery", "1", "10", INCOME, ""),
+        ],
+    );
+    posted(
+        &mut studio.app,
+        InvoiceKind::CreditNote,
+        BAKERY,
+        "2027-03-12",
+        None,
+        Some(&sale),
+        vec![line("Gift card", "1", "15", INCOME, "EXEMPT")],
+    );
+    let BusinessReportBody::SalesTax(tax) = report(
+        &studio.app,
+        &query(BusinessReportKind::SalesTaxByJurisdiction),
+    )
+    .body
+    else {
+        panic!("expected sales tax");
+    };
+    let opened: Vec<(UntaxedReason, String, u32)> = tax.groups[0]
+        .untaxed
+        .iter()
+        .map(|row| {
+            let mut asked = query(BusinessReportKind::InvoiceJournal);
+            asked.untaxed = Some(match &row.reason {
+                UntaxedReason::Exemption { reason } => UntaxedRef::Exemption {
+                    reason: reason.clone(),
+                },
+                UntaxedReason::Code { code } => UntaxedRef::Code {
+                    code: code.id.clone(),
+                },
+                UntaxedReason::NoCode => UntaxedRef::NoCode,
+            });
+            let view = report(&studio.app, &asked);
+            assert_eq!(view.untaxed.as_ref(), Some(&row.reason));
+            let BusinessReportBody::Journal(journal) = view.body else {
+                panic!("expected the journal");
+            };
+            assert!(journal.by_tax);
+            let total = &journal.groups[0].total;
+            assert_eq!(total.tax, "0.00");
+            // It comes to what the row it was opened from says.
+            assert_eq!(
+                (&total.net, total.documents),
+                (&row.amount, row.documents),
+                "{:?}",
+                row.reason
+            );
+            (row.reason.clone(), total.net.clone(), total.documents)
+        })
+        .collect();
+    let figures: Vec<(&str, u32)> = opened
+        .iter()
+        .map(|(_, net, documents)| (net.as_str(), *documents))
+        .collect();
+    // For resale, under a code that charges nothing, and under none.
+    assert_eq!(figures, [("430.00", 2), ("55.00", 2), ("13.00", 2)]);
+    assert!(matches!(
+        &opened[1].0,
+        UntaxedReason::Code { code } if code.code == "EXEMPT"
+    ));
+
+    // The code's own journal has everything under it, whoever it was sold to.
+    let mut under = query(BusinessReportKind::InvoiceJournal);
+    under.tax_code = Some("EXEMPT".into());
+    let all = journal(&studio.app, &under);
+    assert_eq!(all.groups[0].total.net, "475.00");
+
+    // A code the book has not got is refused, as elsewhere.
+    let mut unknown = query(BusinessReportKind::InvoiceJournal);
+    unknown.untaxed = Some(UntaxedRef::Code {
+        code: "NOPE".into(),
+    });
+    let refused = studio.app.business_report_view(&unknown).unwrap_err();
+    assert_eq!(refused.code(), "tax.not_found");
 }
 
 #[test]

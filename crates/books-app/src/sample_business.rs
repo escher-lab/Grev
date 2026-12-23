@@ -22,7 +22,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use base64::Engine as _;
-use books_business::{Exact, Terms, TermsKind, early_discount, line_amount, share_out};
+use books_business::{
+    Exact, Terms, TermsKind, check_digits, early_discount, line_amount, share_out,
+};
 use books_domain::recurrence::End;
 use books_domain::{
     AccountId, AccountKind, AllocationId, Amount, CommodityId, Date, InvoiceId, InvoiceLineId,
@@ -984,24 +986,9 @@ fn day_of(month: Date, day: i8) -> Date {
     Date::new(month.year(), month.month(), day.min(last.day())).unwrap_or(last)
 }
 
-/// The two check digits ISO 7064's MOD 97-10 gives a text of digits and capital letters, as an
-/// IBAN and a Leitweg-ID carry them.
-fn check_digits(text: &str) -> u32 {
-    let mut rest = 0_u32;
-    for character in text.chars().chain("00".chars()) {
-        let value = character.to_digit(36).unwrap_or(0);
-        if value >= 10 {
-            rest = (rest * 100 + value) % 97;
-        } else {
-            rest = (rest * 10 + value) % 97;
-        }
-    }
-    98 - rest
-}
-
 /// An IBAN, its check digits worked out.
 fn iban(country: &str, bban: &str) -> String {
-    let check = check_digits(&format!("{bban}{country}"));
+    let check = check_digits(&format!("{bban}{country}")).unwrap_or(0);
     format!("{country}{check:02}{bban}")
 }
 
@@ -1549,7 +1536,8 @@ impl<'a> Studio<'a> {
                 Some("xrechnung") => {
                     party.document_format = "xrechnung".to_owned();
                     let routing = "0401100012345";
-                    party.buyer_reference = format!("04011000-12345-{:02}", check_digits(routing));
+                    party.buyer_reference =
+                        format!("04011000-12345-{:02}", check_digits(routing).unwrap_or(0));
                     party.endpoint_scheme = "EM".to_owned();
                     party.endpoint_id = "rechnungen@hafenstadt.example".to_owned();
                     party.email = "rechnungen@hafenstadt.example".to_owned();

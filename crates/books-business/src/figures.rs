@@ -7,8 +7,11 @@
 //!   sum of the amounts of the lines taxed under the code, at the part's rate, rounded half away
 //!   from nought.
 //! - Where prices include tax, each code's lines add up to its gross, and its net is taken out
-//!   of that gross; each line's net is its share of it. What is left between the gross and the
-//!   net and tax worked out from it, a cent or so, is the document's rounding amount.
+//!   of that gross; each line's net is its share of it, never a whole cent out. What is left
+//!   between the gross and the net and tax worked out from it, a cent or so, is the document's
+//!   rounding amount.
+
+use std::cmp::Reverse;
 
 use books_domain::{Rate, Rounding};
 
@@ -116,23 +119,21 @@ pub fn work_out(
                 .iter()
                 .map(|&index| i128::from(lines[index].amount))
                 .sum();
-            let base = net_of(gross, whole).ok_or_else(too_large)?;
-            // Each line's net is taken out of its own gross, and whatever their rounding leaves
-            // between them and the code's net goes to the largest line, so that they add up.
-            let mut sum = 0_i128;
-            for &index in &members {
-                let net = net_of(i128::from(lines[index].amount), whole).ok_or_else(too_large)?;
-                nets[index] = i64::try_from(net).map_err(|_| too_large())?;
-                sum += net;
-            }
-            // The first of the largest, should two be as large.
-            if let Some(&largest) = members
+            // A gross amount's net is the gross over one and the rate.
+            let denominator = i128::from(whole.denominator());
+            let with_tax = denominator + i128::from(whole.numerator());
+            let net_of = |gross: i128| gross.checked_mul(denominator).ok_or_else(too_large);
+            let base = Rounding::HalfAwayFromZero
+                .divide(net_of(gross)?, with_tax)
+                .ok_or_else(too_large)?;
+            // Each line's net is taken out of its own gross, and together they are the code's.
+            let exact = members
                 .iter()
-                .rev()
-                .max_by_key(|&&index| lines[index].amount.unsigned_abs())
-            {
-                let adjusted = i128::from(nets[largest]) + (base - sum);
-                nets[largest] = i64::try_from(adjusted).map_err(|_| too_large())?;
+                .map(|&index| net_of(i128::from(lines[index].amount)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let shares = add_up(&exact, with_tax, base).ok_or_else(too_large)?;
+            for (&index, share) in members.iter().zip(shares) {
+                nets[index] = share;
             }
         }
         let base: i128 = members.iter().map(|&index| i128::from(nets[index])).sum();
@@ -168,39 +169,63 @@ pub fn work_out(
     })
 }
 
-/// A gross amount's net at a rate: the gross over one and the rate, rounded half away from
-/// nought.
-fn net_of(gross: i128, rate: Rate) -> Option<i128> {
-    let den = i128::from(rate.denominator());
-    let num = i128::from(rate.numerator());
-    Rounding::HalfAwayFromZero.divide(gross.checked_mul(den)?, den.checked_add(num)?)
-}
-
-/// `total` shared out in proportion to `weights`, each share rounded half away from nought and
-/// whatever that leaves over given to the largest weight, so that the shares add up to the
-/// total. Where the weights add up to nought, the largest takes it all. `None` if the figures
-/// are too large, or there are no weights.
+/// `total` shared out in proportion to `weights`, each share within a cent of its exact part, so
+/// that the shares add up to the total. Where the weights add up to nought, the largest takes it
+/// all. `None` if the figures are too large, or there are no weights.
 pub fn share_out(total: i64, weights: &[i64]) -> Option<Vec<i64>> {
     // The first of the largest, should two be as large.
     let largest = (0..weights.len())
         .rev()
         .max_by_key(|&index| weights[index].unsigned_abs())?;
     let whole: i128 = weights.iter().copied().map(i128::from).sum();
-    let mut shares = vec![0_i64; weights.len()];
     if whole == 0 {
+        let mut shares = vec![0_i64; weights.len()];
         shares[largest] = total;
         return Some(shares);
     }
-    let mut given = 0_i128;
-    for (share, weight) in shares.iter_mut().zip(weights) {
-        let part = Rounding::HalfAwayFromZero
-            .divide(i128::from(total).checked_mul(i128::from(*weight))?, whole)?;
-        *share = i64::try_from(part).ok()?;
-        given += part;
+    let total = i128::from(total);
+    let exact = weights
+        .iter()
+        .map(|&weight| total.checked_mul(i128::from(weight) * whole.signum()))
+        .collect::<Option<Vec<_>>>()?;
+    add_up(&exact, whole.abs(), total)
+}
+
+/// Exact amounts, each a numerator over the one `denominator`, which is more than nought, as
+/// whole ones that add up to `total`, their sum rounded. Each is rounded half away from nought,
+/// and the cents by which that misses the total are taken or given one at a time, to those
+/// nearest to being rounded the other way, so that none is ever a whole cent out. Where two are
+/// as near, the larger comes first; and of amounts all alike, the earlier end up with more.
+/// `None` if the figures are too large.
+fn add_up(exact: &[i128], denominator: i128, total: i128) -> Option<Vec<i64>> {
+    let mut nearest = exact
+        .iter()
+        .map(|&numerator| Rounding::HalfAwayFromZero.divide(numerator, denominator))
+        .collect::<Option<Vec<_>>>()?;
+    let missing = total - nearest.iter().sum::<i128>();
+    if missing != 0 {
+        let step = missing.signum();
+        let mut order: Vec<usize> = (0..exact.len()).collect();
+        order.sort_by_key(|&index| {
+            // How far it was rounded away from where the missing cents would take it.
+            let owed = (exact[index] - nearest[index] * denominator) * step;
+            let taken_from = nearest[index].signum() == -step;
+            let place = if taken_from {
+                index
+            } else {
+                exact.len() - index
+            };
+            Reverse((owed, exact[index].unsigned_abs(), place))
+        });
+        let each = usize::try_from(missing.unsigned_abs()).ok()?;
+        for &index in order.iter().cycle().take(each) {
+            nearest[index] += step;
+        }
     }
-    let adjusted = i128::from(shares[largest]) + (i128::from(total) - given);
-    shares[largest] = i64::try_from(adjusted).ok()?;
-    Some(shares)
+    nearest
+        .into_iter()
+        .map(|amount| i64::try_from(amount).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -415,6 +440,46 @@ mod tests {
     }
 
     #[test]
+    fn cents_left_over_are_shared_among_the_lines_that_include_tax() {
+        // Ten things at 0.03 with 19% in it, and one at 5.00. The ten are 0.0252 net each, so
+        // 0.03; all eleven are 5.30 gross and 4.45 net (4.4538), five cents under their sum.
+        // No line gives up more than one of them, and none comes out less than nothing.
+        let codes = vec![vec![percent("19")]];
+        let mut lines = vec![
+            Line {
+                amount: 3,
+                code: Some(0),
+            };
+            10
+        ];
+        lines.push(Line {
+            amount: 500,
+            code: Some(0),
+        });
+        let figures = work_out(&lines, &codes, true).unwrap();
+        assert_eq!(figures.nets, [3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 420]);
+        assert_eq!(
+            (figures.net, figures.tax, figures.rounding, figures.total),
+            (445, 85, 0, 530)
+        );
+
+        // The same as credits.
+        for line in &mut lines {
+            line.amount = -line.amount;
+        }
+        let figures = work_out(&lines, &codes, true).unwrap();
+        assert_eq!(figures.nets, [-3, -3, -3, -3, -3, -2, -2, -2, -2, -2, -420]);
+
+        // A cent goes where it is nearest right: 0.05, 0.05 and 0.16 are 0.0420, 0.0420 and
+        // 0.1345 net, which is 0.04, 0.04 and 0.13, but together 0.22 (0.2185).
+        let lines = [5, 5, 16].map(|amount| Line {
+            amount,
+            code: Some(0),
+        });
+        assert_eq!(work_out(&lines, &codes, true).unwrap().nets, [4, 4, 14]);
+    }
+
+    #[test]
     fn a_line_under_a_code_the_document_lacks_is_refused() {
         let lines = [Line {
             amount: 100,
@@ -432,6 +497,14 @@ mod tests {
         assert_eq!(share_out(-7, &[3, 1]), Some(vec![-5, -2]));
         assert_eq!(share_out(10, &[5, -5]), Some(vec![10, 0]));
         assert_eq!(share_out(10, &[]), None);
+        // Seven cents over ten alike: none gets two of them.
+        assert_eq!(
+            share_out(7, &[1; 10]),
+            Some(vec![1, 1, 1, 1, 1, 1, 1, 0, 0, 0])
+        );
+        assert_eq!(share_out(-3, &[1; 5]), Some(vec![-1, -1, -1, 0, 0]));
+        // Nor does one with no part in it get any.
+        assert_eq!(share_out(2, &[0, 1, 1, 1]), Some(vec![0, 1, 1, 0]));
     }
 
     fn rates() -> impl Strategy<Value = Rate> {
@@ -474,6 +547,17 @@ mod tests {
             } else {
                 prop_assert_eq!(figures.rounding, 0);
                 prop_assert_eq!(&figures.nets, &lines.iter().map(|line| line.amount).collect::<Vec<_>>());
+            }
+            // Each line's net is within a cent of its own share, however many lines there are.
+            if include {
+                for (line, &net) in lines.iter().zip(&figures.nets) {
+                    let whole = line.code.map_or(Rate::ZERO, |code| {
+                        codes[code].iter().fold(Rate::ZERO, |sum, part| sum.plus(*part).unwrap())
+                    });
+                    let (num, den) = (i128::from(whole.numerator()), i128::from(whole.denominator()));
+                    let off = i128::from(net) * (den + num) - i128::from(line.amount) * den;
+                    prop_assert!(off.abs() < den + num, "{} is not {} net", line.amount, net);
+                }
             }
             // Each part's base is the sum of its code's nets, and its tax that base at its rate.
             for part in &figures.taxes {

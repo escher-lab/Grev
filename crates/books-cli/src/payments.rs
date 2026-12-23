@@ -12,6 +12,7 @@ use books_app::api::{
 };
 use books_domain::{Amount, Scale};
 
+use crate::business::{owed_accounts, owed_accounts_made};
 use crate::{Failure, open, print, render_outcome, widest};
 
 fn usage(what: impl Into<String>) -> Failure {
@@ -270,6 +271,7 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
 
     // Money on account goes to the account in the contact's own currency.
     let through = proposed.owed_account.as_ref().filter(|_| !given.on_account);
+    let before = owed_accounts(&app)?;
     let outcome = app.dispatch(Command::RecordPayment(Box::new(RecordPayment {
         contact: contact.to_owned(),
         kind,
@@ -284,9 +286,11 @@ pub(crate) fn pay(dir: &Path, json: bool, given: &PayArguments<'_>) -> Result<()
         description: given.description.unwrap_or_default().to_owned(),
         line: None,
     })))?;
+    let made = owed_accounts_made(&app, &before)?;
     print(json, &outcome, || {
         let mut text = render_outcome(&outcome);
         let _ = writeln!(text, "Through {account}.");
+        text.push_str(&made);
         if shares.is_empty() {
             text.push_str("It settles nothing yet: all of it waits on account.\n");
         }

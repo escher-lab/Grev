@@ -5,23 +5,13 @@
 //
 // Up and down move between transactions, Space ticks or unticks one, and a click does too.
 
-import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  memo,
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type MouseEvent, memo, useId, useMemo, useRef, useState } from "react";
+import { useGrowingRows } from "../../components/useGrowingRows";
 import type { AccountKind, CommodityView, ReconcileEntry } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { useT } from "../../i18n";
-import { COLUMN_NAMES, holdsMoney } from "../register/kinds";
+import { COLUMN_NAMES, holdsMoney, isLongNumber } from "../register/kinds";
 
 const COLUMNS = 6;
 
@@ -52,6 +42,10 @@ export function ReconcileTable(props: {
     return list;
   }, [props.upTo, props.after]);
   const count = items.length;
+  const longNumbers = useMemo(
+    () => [...props.upTo, ...props.after].some((entry) => isLongNumber(entry.number)),
+    [props.upTo, props.after],
+  );
   const isEntry = (index: number) => items[index]?.type === "entry";
 
   const firstEntry = items.findIndex((item) => item.type === "entry");
@@ -65,46 +59,13 @@ export function ReconcileTable(props: {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
-  const [rowHeight] = useState(rowHeightInPixels);
-  useLayoutEffect(() => {
-    setHeadHeight(headRef.current?.offsetHeight ?? 0);
-  }, []);
-
-  // The row with the cursor stays drawn, so focus never falls out of the list.
-  const pinnedKey = activeIndex ?? -1;
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      if (pinnedKey >= 0 && pinnedKey < range.count) {
-        indexes.add(pinnedKey);
-      }
-      return [...indexes].sort((a, b) => a - b);
-    },
-    [pinnedKey],
-  );
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
+  const rows = useGrowingRows<HTMLTableSectionElement>({
     count,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 8,
-    scrollMargin: headHeight,
-    scrollPaddingStart: headHeight,
-    rangeExtractor,
+    scrollRef,
+    headRef,
+    kept: [activeIndex],
   });
-
-  const focusRequest = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const wanted = focusRequest.current;
-    if (wanted === null) {
-      return;
-    }
-    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${wanted}"]`);
-    if (row) {
-      focusRequest.current = null;
-      row.focus({ preventScroll: true });
-    }
-  });
+  const { virtualizer, headHeight } = rows;
 
   /** Moves the cursor to the nearest transaction from `index` in direction `step`. */
   function focusNear(index: number, step: 1 | -1) {
@@ -116,13 +77,7 @@ export function ReconcileTable(props: {
       return;
     }
     setActive(next);
-    focusRequest.current = next;
-    virtualizer.scrollToIndex(next, { align: "auto" });
-  }
-
-  function rowsPerScreen(): number {
-    const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;
-    return Math.max(1, Math.floor(height / rowHeight) - 1);
+    rows.goTo(next);
   }
 
   function indexOf(target: EventTarget): number | null {
@@ -149,10 +104,10 @@ export function ReconcileTable(props: {
         focusNear(index - 1, -1);
         break;
       case "PageDown":
-        focusNear(index + rowsPerScreen(), 1);
+        focusNear(rows.screenfulFrom(index, 1), 1);
         break;
       case "PageUp":
-        focusNear(index - rowsPerScreen(), -1);
+        focusNear(rows.screenfulFrom(index, -1), -1);
         break;
       case "Home":
         focusNear(0, 1);
@@ -180,6 +135,7 @@ export function ReconcileTable(props: {
       return;
     }
     setActive(index);
+    rows.hold(index);
     props.onToggle(item.entry);
   }
 
@@ -225,7 +181,11 @@ export function ReconcileTable(props: {
   return (
     <div className="register-scroll reconcile-scroll" ref={scrollRef} data-scroll-root="">
       <table
-        className="table register-table reconcile-table"
+        className={
+          longNumbers
+            ? "table register-table register-numbers reconcile-table"
+            : "table register-table reconcile-table"
+        }
         // A real table keeps its rows and headings for assistive technology; the grid role
         // adds that its rows are moved between and ticked with the keyboard.
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an ARIA data grid.
@@ -313,10 +273,19 @@ const EntryRow = memo(function EntryRow(props: {
           />
         </td>
         <td>{date}</td>
-        <td>{entry.number ?? ""}</td>
         <td className="register-text">
-          {entry.description}
-          {entry.memo && <span className="muted"> · {entry.memo}</span>}
+          <div className="row-words">{entry.number ?? ""}</div>
+        </td>
+        <td className="register-text">
+          <div className="row-words">
+            {entry.description}
+            {/* The dot keeps to the words before it, should the memo start a line of its own. */}
+            {entry.memo && (
+              <span className="muted">
+                {"\u00a0·"} {entry.memo}
+              </span>
+            )}
+          </div>
         </td>
         <td className="num">{!shown.negative && shown.magnitude}</td>
         <td className={props.money ? "num neg" : "num"}>{shown.negative && shown.magnitude}</td>
@@ -324,9 +293,3 @@ const EntryRow = memo(function EntryRow(props: {
     </tbody>
   );
 });
-
-/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
-function rowHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
-}

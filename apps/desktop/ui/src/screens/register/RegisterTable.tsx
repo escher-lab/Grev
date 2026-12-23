@@ -1,13 +1,13 @@
 // The register's rows: every transaction in the account, oldest at the top, and at the
 // bottom the line for a new one, as in GnuCash. Only the rows on screen are drawn, so a
-// book of 100,000 transactions scrolls as easily as one of ten.
+// book of 100,000 transactions scrolls as easily as one of ten. What a transaction says, who it
+// is with and where its money went are shown in full, so a row takes as many lines as they need.
 //
 // The keyboard does everything. Up and down move between transactions, Enter edits one,
 // Space marks it cleared, Delete deletes it and H shows its history.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -26,6 +26,8 @@ import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { useGrowingRows } from "../../components/useGrowingRows";
+import { WithPath } from "../../components/Words";
 import type {
   AccountView,
   CommodityView,
@@ -41,7 +43,7 @@ import { tradeWord } from "../investments/TradeDrawer";
 import { ALONE, type RegisterScope, useRegisterRows } from "./data";
 import { draftFromView, emptyDraft } from "./draft";
 import { Editor, type EditorHandle, type EditorState, type FieldName, StateMark } from "./Editor";
-import { COLUMN_NAMES, holdsMoney } from "./kinds";
+import { COLUMN_NAMES, holdsMoney, isLongNumber } from "./kinds";
 
 export interface RegisterTableHandle {
   /** Brings the line for a new transaction into view and puts the cursor in it. */
@@ -128,32 +130,6 @@ export function RegisterTable(props: {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
-  const [rowHeight] = useState(rowHeightInPixels);
-
-  useLayoutEffect(() => {
-    setHeadHeight(headRef.current?.offsetHeight ?? 0);
-  }, []);
-
-  // The line being typed in, the transaction being changed and the row with the cursor
-  // stay drawn even when scrolled out of sight, so nothing typed and no focus is lost.
-  const pinned = [entryIndex, editIndex, activeIndex].filter(
-    (index): index is number => index !== null,
-  );
-  const pinnedKey = pinned.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pinnedKey stands for pinned.
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = new Set(defaultRangeExtractor(range));
-      for (const index of pinned) {
-        if (index < range.count) {
-          indexes.add(index);
-        }
-      }
-      return [...indexes].sort((a, b) => a - b);
-    },
-    [pinnedKey],
-  );
   // An editor's height is its own, and a fresh one is measured afresh.
   const entryKey = `entry-${entry.generation}`;
   const editKey = `edit-${edit?.id ?? ""}`;
@@ -162,23 +138,24 @@ export function RegisterTable(props: {
     [entryIndex, editIndex, entryKey, editKey],
   );
 
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
+  // The line being typed in, the transaction being changed and the row with the cursor
+  // stay drawn even when scrolled out of sight, so nothing typed and no focus is lost.
+  const rows = useGrowingRows<HTMLTableSectionElement>({
     count,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 8,
-    scrollMargin: headHeight,
-    scrollPaddingStart: headHeight,
+    scrollRef,
+    headRef,
+    kept: [entryIndex, editIndex, activeIndex],
     getItemKey,
-    rangeExtractor,
+    minds: (index) => index === entryIndex || index === editIndex,
   });
+  const { virtualizer, headHeight } = rows;
 
   // The latest transactions are at the bottom, so the register opens there, and opens
   // there again when the filter changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: on opening and on a new filter.
   useLayoutEffect(() => {
     if (count > 0) {
-      virtualizer.scrollToIndex(count - 1, { align: "end" });
+      rows.show(count - 1, "end");
     }
   }, [filter, headHeight]);
 
@@ -186,7 +163,7 @@ export function RegisterTable(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when a line is saved.
   useLayoutEffect(() => {
     if (entry.generation > 0 && entryIndex !== null) {
-      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+      rows.show(entryIndex);
     }
   }, [entry.generation]);
 
@@ -196,7 +173,7 @@ export function RegisterTable(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the count grows.
   useLayoutEffect(() => {
     if (trading && dataCount > counted.current && counted.current > 0) {
-      virtualizer.scrollToIndex(dataCount - 1, { align: "end" });
+      rows.show(dataCount - 1, "end");
     }
     counted.current = dataCount;
   }, [dataCount]);
@@ -210,22 +187,14 @@ export function RegisterTable(props: {
     scope,
   );
 
+  // A document's number needs a wider column than a cheque's. The column widens when the first
+  // such number comes, and stays so while this register is open.
+  const [longNumbers, setLongNumbers] = useState(false);
+  if (!longNumbers && items.some((item) => isLongNumber(rowAt(item.index)?.number))) {
+    setLongNumbers(true);
+  }
+
   // --- moving the cursor --------------------------------------------------------------
-
-  const focusRequest = useRef<number | null>(null);
-
-  // Runs after every render: once a requested row is drawn, it takes focus.
-  useLayoutEffect(() => {
-    const wanted = focusRequest.current;
-    if (wanted === null) {
-      return;
-    }
-    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${wanted}"]`);
-    if (row) {
-      focusRequest.current = null;
-      row.focus({ preventScroll: true });
-    }
-  });
 
   function focusRow(index: number) {
     const next = Math.min(Math.max(index, 0), dataCount - 1);
@@ -233,22 +202,16 @@ export function RegisterTable(props: {
       return;
     }
     setActive(next);
-    focusRequest.current = next;
-    virtualizer.scrollToIndex(next, { align: "auto" });
+    rows.goTo(next);
   }
 
   function move(index: number) {
     if (entryIndex !== null && index >= dataCount) {
-      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+      rows.show(entryIndex);
       entryRef.current?.focus("date");
       return;
     }
     focusRow(index);
-  }
-
-  function rowsPerScreen(): number {
-    const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;
-    return Math.max(1, Math.floor(height / rowHeight) - 1);
   }
 
   useImperativeHandle(props.ref, () => ({
@@ -256,7 +219,7 @@ export function RegisterTable(props: {
       if (entryIndex === null) {
         return;
       }
-      virtualizer.scrollToIndex(entryIndex, { align: "auto" });
+      rows.show(entryIndex);
       entryRef.current?.focus("date");
     },
   }));
@@ -389,10 +352,10 @@ export function RegisterTable(props: {
         move(index - 1);
         break;
       case "PageDown":
-        move(index + rowsPerScreen());
+        move(rows.screenfulFrom(index, 1));
         break;
       case "PageUp":
-        move(index - rowsPerScreen());
+        move(rows.screenfulFrom(index, -1));
         break;
       case "Home":
         move(0);
@@ -440,6 +403,7 @@ export function RegisterTable(props: {
       return;
     }
     setActive(found.index);
+    rows.hold(found.index);
     // Choosing another transaction saves the one being changed, as moving off it does
     // in GnuCash.
     void leaveEdit();
@@ -592,7 +556,9 @@ export function RegisterTable(props: {
             ? "table register-table register-trading"
             : business
               ? "table register-table register-business"
-              : "table register-table"
+              : longNumbers
+                ? "table register-table register-numbers"
+                : "table register-table"
         }
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard,
@@ -612,7 +578,7 @@ export function RegisterTable(props: {
             <col className="col-trade" />
             <col className="col-description" />
             <col className="col-status" />
-            <col className="col-figure" />
+            <col className="col-shares" />
             <col className="col-figure" />
             <col className="col-value" />
             {shownIn && <col className="col-figure" />}
@@ -793,36 +759,37 @@ const RowBody = memo(function RowBody(props: {
       <tr className="register-row" {...rowProps}>
         <td data-field="date">{formatDate(row.date, locale)}</td>
         <td data-field="number" className="register-text">
-          {row.number}
+          <div className="row-words">{row.number}</div>
         </td>
         <td data-field="description" className="register-text">
-          {row.description}
-          {row.memo && <span className="muted"> · {row.memo}</span>}
-          {row.documents > 0 && (
-            <span className="register-clip">
-              <Icon name="paperclip" size={16} />
-              <span className="sr-only">, {t("register.documents", { count: row.documents })}</span>
-            </span>
-          )}
+          <Description row={row} />
         </td>
         {props.business && (
           <td className="register-text">
             {row.contact ? (
               // The grid keeps one stop for the Tab key; the contact is chosen, and reached by
               // keyboard, in the transaction's drawer.
-              <Link to="/business/contact/$id" params={{ id: row.contact }} tabIndex={-1}>
-                {row.contactName}
-              </Link>
+              <div className="row-words">
+                <Link to="/business/contact/$id" params={{ id: row.contact }} tabIndex={-1}>
+                  {row.contactName}
+                </Link>
+              </div>
             ) : null}
           </td>
         )}
         {props.root !== null && (
           <td className="register-text">
-            {row.account ? ownName(row.account.path, props.root) : null}
+            {row.account ? (
+              <div className="row-words">
+                <WithPath text={ownName(row.account.path, props.root)} />
+              </div>
+            ) : null}
           </td>
         )}
         <td data-field="account" className="register-text">
-          <OtherSide row={row} t={t} />
+          <div className="row-words">
+            <OtherSide row={row} t={t} />
+          </div>
         </td>
         <td className="register-state">
           <StateCell state={row.state} />
@@ -893,21 +860,12 @@ const TradeRowBody = memo(function TradeRowBody(props: {
       <tr className="register-row" {...rowProps}>
         <td data-field="date">{formatDate(row.date, locale)}</td>
         <td className="register-text">
-          {row.trade ? (
-            tradeWord(t, row.trade)
-          ) : (
-            <span className="muted">{t("register.trade.typed")}</span>
-          )}
+          <div className={row.trade ? "row-words" : "row-words muted"}>
+            {row.trade ? tradeWord(t, row.trade) : t("register.trade.typed")}
+          </div>
         </td>
         <td data-field="description" className="register-text">
-          {row.description}
-          {row.memo && <span className="muted"> · {row.memo}</span>}
-          {row.documents > 0 && (
-            <span className="register-clip">
-              <Icon name="paperclip" size={16} />
-              <span className="sr-only">, {t("register.documents", { count: row.documents })}</span>
-            </span>
-          )}
+          <Description row={row} />
         </td>
         <td className="register-state">
           <StateCell state={row.state} />
@@ -936,6 +894,28 @@ const TradeRowBody = memo(function TradeRowBody(props: {
   );
 });
 
+/** What a transaction says, its memo, and a clip where documents are linked to it. */
+function Description({ row }: { row: RegisterRow }) {
+  const t = useT();
+  return (
+    <div className="row-words">
+      {row.description}
+      {/* The dot keeps to the words before it, should the memo start a line of its own. */}
+      {row.memo && (
+        <span className="muted">
+          {"\u00a0·"} {row.memo}
+        </span>
+      )}
+      {row.documents > 0 && (
+        <span className="register-clip">
+          <Icon name="paperclip" size={16} />
+          <span className="sr-only">, {t("register.documents", { count: row.documents })}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** A row's amount in the currency it is shown in too, or a word where it had no rate. */
 function Converted({ row, currency }: { row: RegisterRow; currency: CommodityView }) {
   const t = useT();
@@ -953,7 +933,7 @@ function ownName(path: string, root: string): string {
 function OtherSide({ row, t }: { row: RegisterRow; t: Translate }) {
   switch (row.other.type) {
     case "account":
-      return <>{row.other.path}</>;
+      return <WithPath text={row.other.path} />;
     case "split":
       return <span className="muted">{t("register.other.split", { count: row.other.count })}</span>;
     case "none":
@@ -985,10 +965,4 @@ function StateCell({ state }: { state: ReconcileState }) {
       <span className={cleared ? undefined : "sr-only"}>{t("register.state.cleared")}</span>
     </button>
   );
-}
-
-/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
-function rowHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
 }

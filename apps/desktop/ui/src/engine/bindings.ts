@@ -516,7 +516,12 @@ total: string | null,
  */
 worth: string | null, };
 
-export type AccountRef = { id: string, path: string, kind: AccountKind, commodity: CommodityView, };
+export type AccountRef = { 
+/**
+ * Its id. One a command is still to make has none yet: its path stands here, which names it
+ * to the engine as an id does.
+ */
+id: string, path: string, kind: AccountKind, commodity: CommodityView, };
 
 export type Totals = { assets: string, 
 /**
@@ -4062,7 +4067,11 @@ repeatIssues: boolean,
  * For a draft invoice: how many costs wait to be charged on to its customer, in its
  * currency.
  */
-costsWaiting: number, };
+costsWaiting: number, 
+/**
+ * And how many more wait in other currencies: a cost can go only on an invoice in its own.
+ */
+costsElsewhere: number, };
 
 export type PostingLine = { account: AccountRef, 
 /**
@@ -4083,6 +4092,10 @@ number: string, date: string,
  * When payment will be due; none for a credit.
  */
 dueDate: string | null, total: string, currency: CommodityView, 
+/**
+ * The account it would make for what is owed in its currency, where the book has none yet.
+ */
+makes: AccountRef | null, 
 /**
  * The transaction it would post.
  */
@@ -4360,6 +4373,11 @@ worth: string | null,
  */
 owedAccount: AccountRef | null, 
 /**
+ * That account, where the book has none in the contact's currency yet and the payment would
+ * make it.
+ */
+makes: AccountRef | null, 
+/**
  * That account's currency.
  */
 currency: CommodityView | null, 
@@ -4394,8 +4412,8 @@ discountAccount: AccountRef | null,
  */
 writeOffAccount: AccountRef | null, 
 /**
- * What stops a payment being recorded, such as no receivable account in the contact's
- * currency, or an amount too large to keep.
+ * What stops a payment being recorded, such as a business that has not said where what it
+ * is owed is kept, or an amount too large to keep.
  */
 problem: ErrorReport | null, };
 
@@ -4497,6 +4515,10 @@ contact?: string,
  */
 search: string, 
 /**
+ * Only those with money not yet set against anything.
+ */
+unallocated: boolean, 
+/**
  * The first payment to send, counting from 0 among those listed.
  */
 offset: number, 
@@ -4563,7 +4585,13 @@ account: string,
  * The tax code its tax is under, by id or code. Leave empty where its whole total is the
  * cost, as US sales tax paid on a purchase is.
  */
-taxCode: string, };
+taxCode: string, 
+/**
+ * Where the document is in another currency than the expense account: what one unit of the
+ * document's currency is worth in the account's, as decimal text. Leave out or empty for the
+ * rate the price list gives on the day.
+ */
+rate?: string, };
 
 export type InvoiceFormat = "pdf" | "factur_x" | "xrechnung";
 
@@ -6125,6 +6153,12 @@ taxCode?: string,
  */
 jurisdiction?: string, 
 /**
+ * For the journal: only sales no tax was charged on, for this reason, rather than those
+ * taxed under a code or at a rate. Each document's net is then what of it was not taxed for
+ * that reason, by tax point.
+ */
+untaxed?: UntaxedRef, 
+/**
  * For the journal: only documents for this job, by id, number or name.
  */
 job?: string, 
@@ -6156,7 +6190,11 @@ contact: ContactSummary | null, side: InvoiceSide | null, taxCode: TaxLink | nul
 /**
  * The rate asked for, a jurisdiction, as understood.
  */
-jurisdiction: TaxLink | null, job: JobLink | null, body: BusinessReportBody, };
+jurisdiction: TaxLink | null, 
+/**
+ * Why no tax was charged on the sales asked for, as understood.
+ */
+untaxed: UntaxedReason | null, job: JobLink | null, body: BusinessReportBody, };
 
 export type BusinessReportBody = { "type": "ageing" } & AgeingView | { "type": "statement" } & StatementReport | { "type": "byContact" } & ByContactReport | { "type": "salesTax" } & SalesTaxReport | { "type": "taxByCode" } & TaxByCodeReport | { "type": "jobProfit" } & JobProfitReport | { "type": "journal" } & JournalReport | { "type": "chooseContact" };
 
@@ -6277,6 +6315,8 @@ export type UntaxedRow = { reason: UntaxedReason, amount: string, documents: num
 
 export type UntaxedReason = { "type": "exemption", reason: string, } | { "type": "code", code: TaxLink, } | { "type": "noCode" };
 
+export type UntaxedRef = { "type": "exemption", reason: string, } | { "type": "code", code: string, } | { "type": "noCode" };
+
 export type TaxByCodeReport = { 
 /**
  * One for each currency, the book's own first.
@@ -6327,8 +6367,8 @@ costs: string, margin: string, };
 export type JournalReport = { 
 /**
  * Whether each document's net and tax are its part under the tax code or jurisdiction
- * asked for, by tax point, rather than its own. Its total, and what of it was settled and
- * open, are always its own.
+ * asked for, or what of it was not taxed, by tax point, rather than its own. Its total, and
+ * what of it was settled and open, are always its own.
  */
 byTax: boolean, 
 /**

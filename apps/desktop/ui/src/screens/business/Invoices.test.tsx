@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
 import { letScroll } from "../../test/scroll";
+import { columnsWithoutWidth, loadStylesheets } from "../../test/styles";
 
 async function openSales(options: Parameters<typeof fakeEngine>[0] = {}) {
   const fake = fakeEngine(options);
@@ -225,6 +226,105 @@ describe("sales", () => {
       await screen.findByRole("heading", { name: "Invoice INV-2027-0002", level: 1 }),
     ).toBeVisible();
     expect(screen.getByText("Issued INV-2027-0002.")).toBeVisible();
+  });
+
+  it("issue a draft as it was last typed, saving it on the way", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    const quantity = await screen.findByLabelText("Line 1: Quantity");
+    await user.clear(quantity);
+    await user.type(quantity, "4");
+    await user.click(screen.getByRole("button", { name: "Issue" }));
+    // Saving starts the page's editor again, and what was asked for still comes.
+    const drawer = within(await screen.findByRole("dialog", { name: "Issue this document" }));
+    expect(lastOf(dispatched, "saveInvoice")).toMatchObject({ lines: [{ quantity: "4" }] });
+    expect(await drawer.findByText("It will be INV-2027-0002.")).toBeVisible();
+
+    // Closed, it stays closed: the draft can be looked over again.
+    await user.click(drawer.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByLabelText("Line 1: Quantity")).toHaveValue("4");
+    expect(lastOf(dispatched, "issueInvoice")).toBeUndefined();
+  });
+
+  it("issue the first in another currency at a rate typed, where the price list has none", async () => {
+    const { user, dispatched } = await openSales({ draftsInEuros: true });
+    const row = await screen.findByRole("row", { name: /12\/30\/2025/ });
+    await user.click(within(row).getByRole("link", { name: "Invoice, not yet numbered" }));
+    // The draft says what it lacks, and that this need not stop it.
+    expect(
+      await screen.findByText(
+        "The price list has no rate from EUR to USD on 12/30/2025. You can type one when you issue it.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Issue" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Issue this document" }));
+    const wanted = "The price list has no rate from EUR to USD on 12/30/2025, so type one below.";
+    expect(await drawer.findByText(wanted)).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Issue" })).toBeDisabled();
+    const rate = drawer.getByLabelText("Rate");
+    expect(rate).toHaveValue("");
+    expect(rate).toHaveAccessibleDescription(
+      "What one EUR is worth in USD. Left empty, the price list’s rate on the day.",
+    );
+
+    // Nought is how many a rate begins, so it is no mistake until the field is left.
+    await user.type(rate, "0");
+    expect(rate).toBeValid();
+    await user.tab();
+    expect(rate).toBeInvalid();
+    expect(rate).toHaveAccessibleDescription("Type a rate above nought, such as 0.92.");
+    await user.clear(rate);
+    await user.type(rate, "1.1");
+    // What it will do is worked out under the field, which keeps the cursor all the while.
+    expect(await drawer.findByText(/^It will be INV-/)).toBeVisible();
+    expect(rate).toHaveFocus();
+    expect(drawer.queryByText(wanted)).toBeNull();
+    // Each figure is in the invoice's currency, and under that in its account's own.
+    const income = within(drawer.getByRole("row", { name: /^Income:Design/ }));
+    expect(income.getByText("€100.00")).toBeVisible();
+    expect(await income.findByText("$110.00")).toBeVisible();
+    const owed = within(drawer.getByRole("row", { name: /^sales:EUR/ }));
+    expect(owed.getByText("€100.00")).toBeVisible();
+    expect(
+      drawer.getByText(
+        "Nothing has been owed in EUR before, so this makes an account for it: sales:EUR.",
+      ),
+    ).toBeVisible();
+
+    await user.click(drawer.getByRole("button", { name: /^Issue INV-/ }));
+    expect(lastOf(dispatched, "issueInvoice")).toEqual({
+      type: "issueInvoice",
+      id: "doc-draft-early",
+      rate: "1.1",
+    });
+    expect(await screen.findByRole("heading", { name: /^Invoice INV-/, level: 1 })).toBeVisible();
+  });
+
+  it("issue one in another currency at the price list's rate, unless another is typed", async () => {
+    const { user, dispatched } = await openSales({ draftsInEuros: true });
+    const row = await screen.findByRole("row", { name: /01\/14\/2027/ });
+    await user.click(within(row).getByRole("link", { name: "Invoice, not yet numbered" }));
+    expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
+    expect(screen.queryByText(/The price list has no rate/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Issue" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Issue this document" }));
+    const rate = await drawer.findByLabelText("Rate");
+    expect(rate).toHaveValue("1.25");
+    const income = within(drawer.getByRole("row", { name: /^Income:Design/ }));
+    expect(income.getByText("$50.00")).toBeVisible();
+
+    await user.clear(rate);
+    await user.type(rate, "1.5");
+    expect(await income.findByText("$60.00")).toBeVisible();
+    // Emptied, it is the price list's again, and nothing is said of a rate.
+    await user.clear(rate);
+    expect(await income.findByText("$50.00")).toBeVisible();
+    await user.click(drawer.getByRole("button", { name: /^Issue INV-/ }));
+    expect(lastOf(dispatched, "issueInvoice")).toEqual({
+      type: "issueInvoice",
+      id: "doc-draft-abroad",
+    });
   });
 
   it("credit an invoice as it was: its lines, and whether its prices include tax", async () => {
@@ -532,6 +632,45 @@ describe("sales", () => {
     expect(screen.getByLabelText("Line 1: Description")).toHaveValue("");
   });
 
+  it("cancel an invoice only when told, and say so on its page alone", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel the invoice" });
+    await user.click(cancel);
+    // Its two buttons say which is which: a bare "Cancel" could be either.
+    const question = within(
+      await screen.findByRole("alertdialog", { name: "Cancel INV-2027-0001?" }),
+    );
+    expect(question.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Cancel the invoice",
+      "Keep the invoice",
+    ]);
+    await user.click(question.getByRole("button", { name: "Keep the invoice" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(lastOf(dispatched, "cancelInvoice")).toBeUndefined();
+
+    await user.click(cancel);
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Cancel the invoice",
+      }),
+    );
+    expect(lastOf(dispatched, "cancelInvoice")).toMatchObject({ id: "doc-january" });
+    const said = "Cancelled INV-2027-0001 with a credit note.";
+    expect(await screen.findByText(said)).toBeVisible();
+
+    // The credit note's page is another: what was said of the invoice does not follow to it, and
+    // is not said again on the way back.
+    await user.click(screen.getByRole("link", { name: /^CN-2027-/ }));
+    expect(await screen.findByRole("heading", { name: /^Credit note CN-2027-/ })).toBeVisible();
+    expect(screen.queryByText(said)).toBeNull();
+    await user.click(screen.getByRole("link", { name: "INV-2027-0001" }));
+    expect(
+      await screen.findByRole("heading", { name: "Invoice INV-2027-0001", level: 1 }),
+    ).toBeVisible();
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
   it("ask before Undo takes back a document marked as sent", async () => {
     const { user, dispatched } = await openSales();
     await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
@@ -551,6 +690,8 @@ describe("sales", () => {
     await user.click(question.getByRole("button", { name: "Undo it" }));
     await waitFor(() => expect(lastOf(dispatched, "undoConfirmed")).toBeDefined());
     expect(dispatched.filter((command) => command.type === "undo")).toHaveLength(0);
+    // It is no longer so, and the page no longer says it is.
+    await waitFor(() => expect(screen.queryByText("Marked INV-2027-0001 as sent.")).toBeNull());
   });
 });
 
@@ -584,6 +725,18 @@ describe("a long list of sales", () => {
     expect(within(table).getByRole("row", { name: /^INV-2025-0399/ })).toBeVisible();
     expect(region.scrollTop).toBe(0);
     expect(asked().at(-1)).toMatchObject({ search: "INV-2025-0399", offset: 0, limit: 200 });
+  });
+
+  it.each([
+    ["All", "Due"],
+    ["Quotes", "Valid until"],
+  ])("keeps the columns of %s in place as rows come into view", async (kind, date) => {
+    const { user } = await openSales({ quotesInEuros: true });
+    await user.click(await screen.findByRole("button", { name: kind }));
+    const heading = await screen.findByRole("columnheader", { name: date });
+    loadStylesheets();
+    // Names take what the others leave.
+    expect(columnsWithoutWidth(heading.closest("table"))).toEqual(["With"]);
   });
 });
 

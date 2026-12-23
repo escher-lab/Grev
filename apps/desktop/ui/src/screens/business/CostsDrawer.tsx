@@ -145,6 +145,9 @@ function CostsForm(props: {
                 </tbody>
               </table>
             </div>
+            {view.costsElsewhere > 0 && (
+              <p className="muted">{t("costs.elsewhere", { count: view.costsElsewhere })}</p>
+            )}
             <div className="field">
               <label htmlFor={markupId}>{t("costs.markup")}</label>
               <input

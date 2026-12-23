@@ -13,6 +13,7 @@ import { App } from "../../app/App";
 import type { Command, PaymentKind } from "../../engine";
 import { fakeEngine } from "../../test/fakeEngine";
 import { letScroll } from "../../test/scroll";
+import { columnsWithoutWidth, loadStylesheets } from "../../test/styles";
 
 /** Opens Business. With payments, the bakery has paid the November invoice with 50.00 over,
  * and Northmill has been paid 80.00 of its bill. With payments in euros, the bakery has also
@@ -131,6 +132,35 @@ describe("the Payments tab", () => {
     expect(mill.getByRole("link", { name: "BILL-2027-0001 (80.00)" })).toBeVisible();
   });
 
+  it("lists just the payments with money not yet set against anything", async () => {
+    const { user, queried } = await openBusiness({ payments: true });
+    await user.click(screen.getByRole("link", { name: "Payments" }));
+    expect(await screen.findByRole("row", { name: /Northmill Paper/ })).toBeVisible();
+    const showing = screen.getByLabelText("Showing");
+    expect(showing).toHaveDisplayValue("Every payment");
+    await user.selectOptions(showing, "With money not yet set against anything");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Northmill Paper/ })).toBeNull());
+    expect(screen.getByRole("row", { name: /Harbor Lane Bakery/ })).toBeVisible();
+    const asked = queried.flatMap((one) => (one.type === "payments" ? [one] : []));
+    expect(asked.at(-1)).toMatchObject({ unallocated: true, search: "", offset: 0 });
+    // The figures are of every payment, however the list is narrowed.
+    expect(within(tile("Paid this month")).getByText("$80.00")).toBeVisible();
+
+    // Every payment made to a supplier is for something.
+    await user.click(screen.getByRole("button", { name: "Suppliers and employees" }));
+    expect(await screen.findByText("No payment matches.")).toBeVisible();
+  });
+
+  it("says when every payment is set against something", async () => {
+    const { user } = await openBusiness();
+    await user.click(screen.getByRole("link", { name: "Payments" }));
+    await user.selectOptions(
+      await screen.findByLabelText("Showing"),
+      "With money not yet set against anything",
+    );
+    expect(await screen.findByText("Every payment is set against something.")).toBeVisible();
+  });
+
   it("names a payment paid back by its number, or else by its day, as it does the refund", async () => {
     const { engine, user } = await openBusiness({
       payments: true,
@@ -195,6 +225,15 @@ describe("the Payments tab", () => {
     expect(within(table).getByRole("row", { name: /^10\/27\/2025/ })).toBeVisible();
     expect(region.scrollTop).toBe(0);
     expect(asked().at(-1)).toMatchObject({ search: "5400", offset: 0, limit: 200 });
+  });
+
+  it("keeps its columns in place as rows come into view", async () => {
+    const { user } = await openBusiness({ payments: true });
+    await user.click(screen.getByRole("link", { name: "Payments" }));
+    const table = await screen.findByRole("table", { name: "Payments received and made" });
+    loadStylesheets();
+    // Names take what the others leave.
+    expect(columnsWithoutWidth(table)).toEqual(["With"]);
   });
 
   it("say so when there are none yet", async () => {
@@ -440,6 +479,37 @@ describe("recording a payment", () => {
     });
     // It is listed at once.
     expect(await screen.findByRole("link", { name: "INV-2026-0007 (100.00)" })).toBeVisible();
+  });
+
+  it("makes the account for what is owed in a contact's currency with the first payment", async () => {
+    const { user, dispatched, drawer } = await payBakery({ paysInEuros: true });
+    // It starts with what they owe, which is in dollars, and offers their usual currency too.
+    const choice = within(drawer.getByRole("group", { name: "Which to settle" }));
+    expect(choice.getByRole("button", { name: "2 items in USD" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(drawer.queryByText(/^Nothing has been owed in EUR/)).toBeNull();
+    await user.click(choice.getByRole("button", { name: "Nothing in EUR" }));
+    expect(
+      await drawer.findByText(
+        "Nothing has been owed in EUR before, so this makes an account for it: sales:EUR.",
+      ),
+    ).toBeVisible();
+
+    // 50.00 dollars are worth 40.00 euros, all of it on account.
+    const amount = drawer.getByLabelText("Amount");
+    await user.clear(amount);
+    await user.type(amount, "50");
+    await waitFor(() =>
+      expect(drawer.getByText("Left on account").closest("dl")).toHaveTextContent("€40.00"),
+    );
+    await saveDrawer(user, drawer, "Record the payment");
+    expect(lastOf(dispatched, "recordPayment")).toMatchObject({
+      amount: "50.00",
+      owedAccount: "sales:EUR",
+      shares: [],
+    });
   });
 
   it("settles what is open in the currency chosen, of those something is open in", async () => {

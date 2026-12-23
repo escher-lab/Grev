@@ -10,6 +10,7 @@ use books_import::gnucash::{
 };
 
 use business_fixture::{ratio, write_sqlite_book, xml_book};
+use jiff::tz::TimeZone;
 
 fn owner(kind: OwnerKind, guid: &str) -> Option<GcOwner> {
     Some(GcOwner {
@@ -214,7 +215,7 @@ fn a_sqlite_book_s_business_records_read_exactly_as_the_xml_copy_s() {
     write_sqlite_book(&path);
 
     let xml = xml_book();
-    let sqlite = gnucash::read(&path).unwrap();
+    let sqlite = gnucash::read(&path, &TimeZone::UTC).unwrap();
 
     let (a, b) = (&xml.business, &sqlite.business);
     assert_eq!(a.customers, b.customers);

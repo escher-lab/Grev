@@ -26,7 +26,7 @@ use crate::api::{
     ScheduledDates, SchedulesView, WeekendRule,
 };
 use crate::app::{App, Done, commands};
-use crate::business::{IssuePlan, Taken, Told, write_issue};
+use crate::business::{IssuePlan, NewOwed, Taken, Told, write_issue};
 use crate::error::AppError;
 
 /// The most dates of one schedule entered or listed at once. A daily schedule left for
@@ -259,6 +259,7 @@ impl App {
         let mut transactions = Vec::new();
         let mut invoices: Vec<(InvoiceRow, Vec<InvoiceLineRow>, Option<IssuePlan>)> = Vec::new();
         let mut taken: Vec<Taken> = Vec::new();
+        let mut planned: Vec<NewOwed> = Vec::new();
         for item in items {
             let id: ScheduleId = item.schedule.trim().parse()?;
             if let Entry::Vacant(vacant) = schedules.entry(id) {
@@ -296,11 +297,13 @@ impl App {
                         let plan = if template.repeat_issues {
                             let told = Told {
                                 taken: &taken,
+                                planned: &planned,
                                 ..Told::default()
                             };
                             match self.plan_issue_told(&draft, &lines, now, &told) {
                                 Ok(plan) => {
                                     taken.extend(Taken::of(&plan.invoice));
+                                    planned.extend(plan.new_account.clone());
                                     Some(plan)
                                 }
                                 // What the store cannot read stops everything; what the invoice

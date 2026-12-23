@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine } from "../../test/fakeEngine";
+import { expectWraps, loadStylesheets } from "../../test/styles";
 
 async function openReconcile(fake = fakeEngine()) {
   const user = userEvent.setup();
@@ -35,6 +36,44 @@ describe("reconciling an account", () => {
     expect(screen.queryByRole("row", { name: /Dinner/ })).toBeNull();
     expect(screen.getByText("Out by 54.20")).toBeVisible();
     expect(screen.getByRole("button", { name: "Finish" })).toBeDisabled();
+  });
+
+  it("shows all that a transaction says, on as many lines as that takes", async () => {
+    loadStylesheets();
+    await openReconcile();
+
+    const words = (await rowFor("Opening deposit")).querySelectorAll(".register-text");
+    expect([...words].map((cell) => cell.textContent)).toEqual([
+      "101",
+      expect.stringMatching(/^Opening deposit/),
+    ]);
+    for (const cell of words) {
+      expectWraps(cell);
+    }
+  });
+
+  it("moves a screenful with Page Down and Page Up", async () => {
+    const fake = fakeEngine();
+    for (let at = 1; at <= 40; at++) {
+      await fake.engine.dispatch({
+        type: "postTransaction",
+        date: "2026-11-15",
+        description: `Stamp ${at}`,
+        splits: [
+          { account: "Assets:Checking", quantity: "-1.00" },
+          { account: "Expenses:Groceries", quantity: "1.00" },
+        ],
+      });
+    }
+    const { user } = await openReconcile(fake);
+    await user.click(await rowFor("Opening deposit"));
+    const row = () => Number(document.activeElement?.getAttribute("aria-rowindex")) - 1;
+    // Eighteen rows of 44 pixels fit in the list's 800.
+    const first = row();
+    await user.keyboard("{PageDown}");
+    await waitFor(() => expect(row()).toBe(first + 17));
+    await user.keyboard("{PageUp}");
+    await waitFor(() => expect(row()).toBe(first));
   });
 
   it("ticks with a click or Space until it balances, then finishes", async () => {

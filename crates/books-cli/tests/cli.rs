@@ -1584,6 +1584,107 @@ fn a_rate_and_a_write_off_given_count_in_what_a_payment_settles() {
 }
 
 #[test]
+fn the_first_bill_and_payment_in_a_currency_say_which_account_they_make() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let bindery = "Rhine Bindery (made up)";
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Harbor Lane Studio (made up)",
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+    ]);
+    sandbox.ok(&[
+        "contact",
+        &book,
+        "--add",
+        bindery,
+        "--roles",
+        "customer,supplier",
+        "--currency",
+        "EUR",
+    ]);
+
+    // Entered at the rate given, since the price list has none.
+    let written = sandbox.ok(&[
+        "bill",
+        &book,
+        "--new",
+        "--from",
+        bindery,
+        "--date",
+        "2027-01-05",
+        "--line",
+        "Binding;1;250;Expenses:Other expenses",
+    ]);
+    let id = written
+        .split("Its id is ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("no id in {written}"));
+    let previewed = sandbox.ok(&["bill", &book, "--preview", id, "--rate", "1.1"]);
+    assert!(
+        previewed.ends_with(
+            "It would make the account Liabilities:Accounts payable (EUR) for what is owed in EUR.\n"
+        ),
+        "{previewed}"
+    );
+    let entered = sandbox.ok(&["bill", &book, "--enter", id, "--rate", "1.1"]);
+    assert_eq!(
+        line_for(&entered, "Made the account"),
+        "Made the account Liabilities:Accounts payable (EUR) for what is owed in EUR."
+    );
+
+    // Money from them on account, before they are sent anything.
+    let paid = |amount: &str| {
+        sandbox.ok(&[
+            "pay",
+            &book,
+            "--from",
+            bindery,
+            "--amount",
+            amount,
+            "--account",
+            "Checking",
+            "--date",
+            "2027-01-06",
+            "--rate",
+            "0.9",
+        ])
+    };
+    let first = paid("100");
+    assert_eq!(
+        line_for(&first, "Made the account"),
+        "Made the account Assets:Accounts receivable (EUR) for what is owed in EUR."
+    );
+    // The next finds it there.
+    let next = paid("50");
+    assert!(!next.contains("Made the account"), "{next}");
+    let another = sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        bindery,
+        "--date",
+        "2027-01-07",
+        "--line",
+        "Poster;1;90;Income:Other income",
+        "--rate",
+        "1.1",
+        "--issue",
+    ]);
+    assert!(another.contains("Issued `"), "{another}");
+    assert!(!another.contains("Made the account"), "{another}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
 fn an_issued_invoice_is_written_as_factur_x_and_xrechnung_says_what_it_still_needs() {
     let sandbox = Sandbox::new();
     let book = sandbox.book();
@@ -1607,7 +1708,7 @@ fn an_issued_invoice_is_written_as_factur_x_and_xrechnung_says_what_it_still_nee
         "--vat-id",
         "DE000000001",
         "--iban",
-        "DE00 0000 0000 0000 0000 00",
+        "DE36 0000 0000 0000 0000 00",
         "--language",
         "de",
         "--receivable",
@@ -1722,4 +1823,213 @@ fn an_issued_invoice_is_written_as_factur_x_and_xrechnung_says_what_it_still_nee
     );
     assert!(!std::path::Path::new(&xml).exists());
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_business_and_its_contacts_are_given_every_detail_and_keep_what_is_left_out() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+    let terms = "10th of next month";
+    sandbox.ok(&["terms", &book, "--add", terms, "--day-of-next-month", "10"]);
+    let changed = |arguments: &[&str]| {
+        let (command, rest) = arguments.split_first().unwrap();
+        sandbox.ok(&[&[*command, book.as_str()], rest].concat());
+    };
+    // What is shown, a detail to a line, without the room between its name and what it is.
+    let shown = |arguments: &[&str]| -> Vec<String> {
+        let (command, rest) = arguments.split_first().unwrap();
+        sandbox
+            .ok(&[&[*command, book.as_str()], rest].concat())
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    };
+
+    changed(&[
+        "business",
+        "--name",
+        "Atelier Nordwind (made up)",
+        "--contact",
+        "Robin Vale",
+        "--address",
+        r"Kontorweg 12\nHinterhaus",
+        "--postcode",
+        "20095",
+        "--city",
+        "Hamburg",
+        "--region",
+        "HH",
+        "--country",
+        "DE",
+        "--email",
+        "rechnung@example.com",
+        "--phone",
+        "+49 40 0000000",
+        "--website",
+        "https://example.com",
+        "--vat-id",
+        "DE000000001",
+        "--tax-number",
+        "00/000/00000",
+        "--registration",
+        "HRB 000000, Amtsgericht Hamburg",
+        "--sales-tax-permit",
+        "000-000-000",
+        "--iban",
+        "DE36 0000 0000 0000 0000 00",
+        "--bic",
+        "XXXXDEXXXXX",
+        "--payment-words",
+        r"By bank transfer.\nPlease give the invoice's number.",
+        "--terms",
+        terms,
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+        "--write-off",
+        "Expenses:Other expenses",
+    ]);
+    let mut business = vec![
+        "Atelier Nordwind (made up)",
+        "Kontorweg 12",
+        "Hinterhaus",
+        "20095 Hamburg HH DE",
+        "Contact Robin Vale",
+        "Email rechnung@example.com",
+        "Phone +49 40 0000000",
+        "Website https://example.com",
+        "VAT id DE000000001",
+        "Tax number 00/000/00000",
+        "Registration HRB 000000, Amtsgericht Hamburg",
+        "Sales tax permit 000-000-000",
+        "IBAN DE36000000000000000000",
+        "BIC XXXXDEXXXXX",
+        "Terms 10th of next month",
+        "Language en",
+        "Written off Expenses:Other expenses",
+        "How to pay By bank transfer.",
+        "Please give the invoice's number.",
+        "Receivable Assets:Accounts receivable",
+        "Payable Liabilities:Accounts payable",
+        "0 customer(s), 0 supplier(s), 0 employee(s), 0 tax code(s).",
+    ];
+    assert_eq!(shown(&["business"]), business);
+    // One detail changed, or cleared, leaves the others as they were.
+    changed(&["business", "--website", "https://studio.example.com"]);
+    business[7] = "Website https://studio.example.com";
+    changed(&["business", "--sales-tax-permit", ""]);
+    business.remove(11);
+    assert_eq!(shown(&["business"]), business);
+
+    let bakery = "Harbor Lane Bakery (made up)";
+    changed(&[
+        "contact",
+        "--add",
+        bakery,
+        "--roles",
+        "customer,supplier",
+        "--contact",
+        "Kit Moreno",
+        "--address",
+        r"4 Harbor Lane\nUnit 2",
+        "--city",
+        "Seattle",
+        "--region",
+        "WA",
+        "--postcode",
+        "98101",
+        "--country",
+        "US",
+        "--delivery-address",
+        r"Dock 9\nGate C",
+        "--delivery-postcode",
+        "98421",
+        "--delivery-city",
+        "Tacoma",
+        "--delivery-region",
+        "WA",
+        "--delivery-country",
+        "US",
+        "--email",
+        "orders@example.com",
+        "--phone",
+        "+1 206 555 0100",
+        "--vat-id",
+        "DE000000002",
+        "--tax-number",
+        "00-0000000",
+        "--registration",
+        "UBI 000 000 000",
+        "--iban",
+        "DE36 0000 0000 0000 0000 00",
+        "--bic",
+        "XXXXDEXXXXX",
+        "--terms",
+        terms,
+        "--prices-include-tax",
+        "yes",
+        "--exempt",
+        "resale",
+        "--certificate",
+        "R-0000",
+        "--exempt-until",
+        "2028-12-31",
+        "--income-account",
+        "Income:Other income",
+        "--expense-account",
+        "Expenses:Other expenses",
+        "--discount",
+        "2.5",
+        "--credit-limit",
+        "5000",
+        "--language",
+        "en",
+        "--notes",
+        r"Ring first.\nClosed on Mondays.",
+    ]);
+    let mut contact = vec![
+        bakery,
+        "Customer C-0001",
+        "Supplier S-0001",
+        "4 Harbor Lane",
+        "Unit 2",
+        "98101 Seattle WA US",
+        "Delivered to Dock 9",
+        "Gate C",
+        "98421 Tacoma WA US",
+        "Contact Kit Moreno",
+        "Email orders@example.com",
+        "Phone +1 206 555 0100",
+        "VAT id DE000000002",
+        "Tax number 00-0000000",
+        "Registration UBI 000 000 000",
+        "IBAN DE36000000000000000000",
+        "BIC XXXXDEXXXXX",
+        "Terms 10th of next month",
+        "Prices include tax",
+        "Exempt resale",
+        "Certificate R-0000",
+        "Exempt until 2028-12-31",
+        "Income Income:Other income",
+        "Expense Expenses:Other expenses",
+        "Discount 2.5",
+        "Credit limit 5000.00",
+        "Language en",
+        "Notes Ring first.",
+        "Closed on Mondays.",
+    ];
+    assert_eq!(shown(&["contact", "--show", bakery]), contact);
+    changed(&["contact", "--edit", "C-0001", "--prices-include-tax", "no"]);
+    changed(&[
+        "contact",
+        "--edit",
+        "C-0001",
+        "--delivery-address",
+        "Dock 11",
+    ]);
+    contact.remove(18);
+    contact.splice(6..8, ["Delivered to Dock 11"]);
+    assert_eq!(shown(&["contact", "--show", bakery]), contact);
 }

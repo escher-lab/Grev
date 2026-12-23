@@ -97,6 +97,9 @@ export function printedBusiness(
   if (view.jurisdiction) {
     lines.push(t("businessReport.filter.jurisdiction", { name: view.jurisdiction.name }));
   }
+  if (view.untaxed) {
+    lines.push(untaxedWords(t, view.untaxed));
+  }
   if (view.job) {
     lines.push(t("businessReport.filter.job", { name: `${view.job.number} ${view.job.name}` }));
   }
@@ -136,7 +139,7 @@ export function printedBusiness(
       break;
     case "journal":
       currencies = body.groups.map(codeOf);
-      [columns, rows] = journal(t, body, locale);
+      [columns, rows] = journal(t, body, view.untaxed !== null, locale);
       break;
     default:
       columns = textColumns(t, ["businessReport.column.contact"]);
@@ -522,6 +525,7 @@ function jobProfit(
 function journal(
   t: Translate,
   report: JournalReport,
+  untaxed: boolean,
   locale: string,
 ): [PrintedColumn[], PrintedRow[]] {
   const byTax = report.byTax;
@@ -536,8 +540,8 @@ function journal(
       t,
       byTax
         ? [
-            "businessReport.column.taxed",
-            "businessReport.column.tax",
+            untaxed ? "businessReport.column.untaxed" : "businessReport.column.taxed",
+            ...(untaxed ? [] : (["businessReport.column.tax"] as const)),
             "businessReport.column.documentTotal",
           ]
         : [
@@ -558,7 +562,7 @@ function journal(
     }
     const cells = (line: Omit<JournalTotals, "documents">) =>
       (byTax
-        ? [line.net, line.tax, line.total]
+        ? [line.net, ...(untaxed ? [] : [line.tax]), line.total]
         : [line.net, line.tax, line.total, line.settled, line.open]
       ).map((amount) => money(amount, group.currency, locale));
     for (const line of group.rows) {

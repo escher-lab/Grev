@@ -1,6 +1,7 @@
 // What the business has received and paid: payments from customers, to suppliers and
 // employees, and refunds either way. Figures first, as tiles: what came in and went out this
-// month, and what waits on account. One control strip finds payments by their words and side.
+// month, and what waits on account. One control strip finds payments by their words and side, or
+// just those with money left over.
 // Each row says what the payment settled and what is left of it, and opens again to be changed.
 
 import { useQuery } from "@tanstack/react-query";
@@ -32,6 +33,8 @@ import { SetUpCard } from "./parts";
 export interface PaymentsSearch {
   q?: string;
   side?: InvoiceSide;
+  /** Only those with money not yet set against anything. */
+  state?: "unallocated";
 }
 
 export function readPaymentsSearch(search: Record<string, unknown>): PaymentsSearch {
@@ -41,6 +44,9 @@ export function readPaymentsSearch(search: Record<string, unknown>): PaymentsSea
   }
   if (search.side === "sales" || search.side === "purchases") {
     read.side = search.side;
+  }
+  if (search.state === "unallocated") {
+    read.state = search.state;
   }
   return read;
 }
@@ -56,10 +62,11 @@ export function PaymentsScreen() {
   const query: PaymentsQuery = {
     side: search.side,
     search: search.q ?? "",
+    unallocated: search.state === "unallocated",
     offset: 0,
     limit: PAGE_SIZE,
   };
-  const key = keys.payments(search.side ?? "", "", query.search);
+  const key = keys.payments(search.side ?? "", "", query.search, query.unallocated);
   const list = useQuery({
     queryKey: key,
     // The figures, how many payments there are, and the first page of them, with what was
@@ -155,10 +162,31 @@ export function PaymentsScreen() {
                   {t("payments.side.purchases")}
                 </button>
               </fieldset>
+              <div className="field">
+                <label htmlFor="payments-state">{t("payments.state")}</label>
+                <select
+                  id="payments-state"
+                  value={search.state ?? ""}
+                  onChange={(event) =>
+                    setSearch({
+                      state: event.target.value === "unallocated" ? "unallocated" : undefined,
+                    })
+                  }
+                >
+                  <option value="">{t("payments.state.all")}</option>
+                  <option value="unallocated">{t("payments.state.unallocated")}</option>
+                </select>
+              </div>
             </div>
             {view.matchCount === 0 ? (
-              search.q || search.side ? (
-                <p>{t("payments.none")}</p>
+              search.q || search.side || search.state ? (
+                <p>
+                  {t(
+                    search.state && !search.q && !search.side
+                      ? "payments.none.unallocated"
+                      : "payments.none",
+                  )}
+                </p>
               ) : (
                 <div className="card pattern-blocks">
                   <div className="empty">
@@ -258,18 +286,26 @@ export function PaymentsTable(
   const long = props.pages !== undefined;
   const head = (
     <tr aria-rowindex={long ? 1 : undefined}>
-      <th scope="col">{t("payments.column.date")}</th>
+      <th scope="col" className="list-date">
+        {t("payments.column.date")}
+      </th>
       {!props.oneContact && <th scope="col">{t("payments.column.contact")}</th>}
-      <th scope="col">{t("payments.column.kind")}</th>
-      <th scope="col">{t("payments.column.account")}</th>
-      <th scope="col" className="num">
+      <th scope="col" className="list-kind">
+        {t("payments.column.kind")}
+      </th>
+      <th scope="col" className="list-account">
+        {t("payments.column.account")}
+      </th>
+      <th scope="col" className="list-figure num">
         {t("payments.column.amount")}
       </th>
-      <th scope="col">{t("payments.column.settled")}</th>
-      <th scope="col" className="num">
+      <th scope="col" className="list-settled">
+        {t("payments.column.settled")}
+      </th>
+      <th scope="col" className="list-figure num">
         {t("payments.column.onAccount")}
       </th>
-      <th scope="col">
+      <th scope="col" className="list-actions">
         <span className="sr-only">{t("payments.column.actions")}</span>
       </th>
     </tr>

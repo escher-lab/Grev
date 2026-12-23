@@ -7,13 +7,14 @@
 use std::path::{Path, PathBuf};
 
 use books_import::gnucash::{self, GnuCashBook, Rational};
+use jiff::tz::TimeZone;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
 pub fn xml_book() -> GnuCashBook {
-    gnucash::read(&fixtures().join("business.gnucash")).unwrap()
+    gnucash::read(&fixtures().join("business.gnucash"), &TimeZone::UTC).unwrap()
 }
 
 /// The same book as GnuCash's SQLite backend keeps it.

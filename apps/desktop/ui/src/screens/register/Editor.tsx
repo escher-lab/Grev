@@ -30,7 +30,7 @@ import { toEngineError } from "../../engine";
 import { formatAmount } from "../../format/amount";
 import { canonical, evaluateFigure, formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
-import { Combobox } from "./Combobox";
+import { Combobox, PathChoice } from "./Combobox";
 import { useDebounced } from "./data";
 import {
   type Draft,
@@ -419,7 +419,7 @@ export function Editor(props: EditorProps) {
         onType={(text) => typeAccount(split.key, text)}
         options={options(split)}
         optionKey={(option) => option.id}
-        renderOption={(option) => option.path}
+        renderOption={(option) => <PathChoice path={option.path} />}
         onChoose={(option) => chooseAccount(split.key, option)}
         onSettle={settleAccount}
         invalid={problem?.kind === "account" && problem.split === split.key ? true : undefined}

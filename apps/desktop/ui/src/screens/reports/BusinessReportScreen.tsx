@@ -45,6 +45,7 @@ import {
   keptBusiness,
   ratesWords,
   sumOf,
+  untaxedAddress,
   untaxedWords,
 } from "./business";
 import { fileName } from "./print";
@@ -278,6 +279,9 @@ function Controls(props: {
       words: t("businessReport.filter.jurisdiction", { name: view.jurisdiction.name }),
       clear: { jurisdiction: undefined },
     });
+  }
+  if (view.untaxed) {
+    filters.push({ words: untaxedWords(t, view.untaxed), clear: { untaxed: undefined } });
   }
   if (view.job) {
     filters.push({
@@ -1073,9 +1077,20 @@ function SalesTaxBody(props: {
                   </tr>
                 )}
                 {group.untaxed.map((row) => (
-                  <tr key={JSON.stringify(row.reason)} className="report-row">
+                  <tr key={untaxedAddress(row.reason)} className="report-row">
                     <th scope="row" className="report-name report-depth-1">
-                      {untaxedWords(t, row.reason)}
+                      <Link
+                        to="/reports/business/$report"
+                        params={{ report: "invoice-journal" }}
+                        search={{
+                          untaxed: untaxedAddress(row.reason),
+                          side: "sales",
+                          ...(view.from === null ? {} : { from: view.from }),
+                          to: view.to,
+                        }}
+                      >
+                        {untaxedWords(t, row.reason)}
+                      </Link>
                     </th>
                     <td className="report-cell" />
                     <td className="num">{row.documents}</td>
@@ -1333,11 +1348,14 @@ function JournalBody(props: {
   // Narrowed to one contact, the journal leaves their name out of each row: the control strip
   // says whose documents these are.
   const named = props.view.contact === null;
+  // Opened from what was not taxed, each document shows that part of it, and there is no tax.
+  const untaxed = props.view.untaxed !== null;
+  const taxed = untaxed ? "businessReport.column.untaxed" : "businessReport.column.taxed";
   const inCode = several ? t("businessReport.currency", { code: first.currency.code }) : undefined;
   const heads: MessageId[] = byTax
     ? [
-        "businessReport.column.taxed",
-        "businessReport.column.tax",
+        taxed,
+        ...(untaxed ? [] : (["businessReport.column.tax"] as const)),
         "businessReport.column.documentTotal",
       ]
     : [
@@ -1354,22 +1372,26 @@ function JournalBody(props: {
     settled: string;
     open: string;
   }) =>
-    byTax ? [row.net, row.tax, row.total] : [row.net, row.tax, row.total, row.settled, row.open];
+    byTax
+      ? [row.net, ...(untaxed ? [] : [row.tax]), row.total]
+      : [row.net, row.tax, row.total, row.settled, row.open];
   return (
     <>
       <div className="tiles tiles-fit report-tiles">
         <Tile
-          label={t(byTax ? "businessReport.column.taxed" : "businessReport.column.net")}
+          label={t(byTax ? taxed : "businessReport.column.net")}
           amount={first.total.net}
           commodity={first.currency}
           note={inCode}
         />
-        <Tile
-          label={t("businessReport.column.tax")}
-          amount={first.total.tax}
-          commodity={first.currency}
-          note={inCode}
-        />
+        {!untaxed && (
+          <Tile
+            label={t("businessReport.column.tax")}
+            amount={first.total.tax}
+            commodity={first.currency}
+            note={inCode}
+          />
+        )}
         {!byTax && (
           <Tile
             label={t("businessReport.column.open")}

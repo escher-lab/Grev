@@ -289,6 +289,11 @@ export function fakeInvoices(
     /** Another currency the bakery's job has an invoice in, and a cost waiting to be charged on,
      * beside one for no job. */
     jobsIn?: CommodityView;
+    /** Another currency the bakery has two drafts in: one dated before the price list has a rate
+     * for it, and one after. */
+    draftsIn?: CommodityView;
+    /** Another currency the bakery usually pays in, which nothing need have been owed in yet. */
+    usuallyIn?: CommodityView;
     /** Whether two documents came to less than nothing: an invoice that gives the bakery 30.00
      * back, and a bill that gives back 20.00 of Northmill's. Both are past their day. */
     belowNothing?: boolean;
@@ -576,6 +581,32 @@ export function fakeInvoices(
       sends: [],
       currency: options.lateIn,
     });
+  }
+  if (options.seeded && options.draftsIn) {
+    for (const [name, date, words, price] of [
+      ["doc-draft-early", "2025-12-30", "Shop sign", "100"],
+      ["doc-draft-abroad", "2027-01-14", "Window sign", "40"],
+    ] as const) {
+      seeds.push({
+        id: name,
+        kind: "invoice",
+        state: "draft",
+        contact: "contact-bakery",
+        date,
+        dueDate: null,
+        number: "",
+        theirNumber: "",
+        orderRef: "",
+        buyerRef: "",
+        notes: "",
+        memo: "",
+        pricesIncludeTax: false,
+        credits: null,
+        lines: [line(words, "1", price)],
+        sends: [],
+        currency: options.draftsIn,
+      });
+    }
   }
   if (options.seeded && options.belowNothing) {
     const common = {
@@ -1021,6 +1052,13 @@ export function fakeInvoices(
             currency: bill.currency ?? usd,
           })),
       );
+  /** How many costs wait for a draft invoice's customer: in its currency, or in any other. */
+  const costsCounted = (document: Document, inItsOwn: boolean) =>
+    document.kind === "invoice" && document.state === "draft"
+      ? costsFor(document.contact).filter(
+          (cost) => (cost.currency.id === (document.currency ?? usd).id) === inItsOwn,
+        ).length
+      : 0;
   /** Documents for a job: named on them, or on one of their lines. */
   const documentsOf = (job: Job) =>
     documents.filter(
@@ -1204,21 +1242,27 @@ export function fakeInvoices(
       issuedAt: document.state === "draft" ? null : `${document.date}T09:00:00Z`,
       settledBy: document.state === "draft" ? [] : settledFor(`txn-${document.id}`),
       problems:
-        document.state === "draft" && document.lines.length === 0
-          ? [failure("invoice.no_lines")]
-          : [],
+        document.state !== "draft"
+          ? []
+          : document.lines.length === 0
+            ? [failure("invoice.no_lines")]
+            : document.currency && document.date < RATES_FROM
+              ? [
+                  failure("invoice.rate", {
+                    from: document.currency.code,
+                    to: usd.code,
+                    date: document.date,
+                  }),
+                ]
+              : [],
       job: jobLink(document.job),
       quote: document.quote ? linkOf(find(document.quote)) : null,
       invoicedBy: documents.filter((one) => one.quote === document.id).map(linkOf),
       expired: expired(document),
       schedule: null,
       repeatIssues: false,
-      costsWaiting:
-        document.kind === "invoice" && document.state === "draft"
-          ? costsFor(document.contact).filter(
-              (cost) => cost.currency.id === (document.currency ?? usd).id,
-            ).length
-          : 0,
+      costsWaiting: costsCounted(document, true),
+      costsElsewhere: costsCounted(document, false),
     };
   };
 
@@ -1282,9 +1326,24 @@ export function fakeInvoices(
     }
     return [...found.values()];
   };
+  /** The account for what is owed in a currency, where nothing has been yet: it is made with
+   * the first document or payment in it, and till then its path stands for its id. */
+  const makes = (side: InvoiceSide, currency: CommodityView): AccountRef | null => {
+    if (currenciesOwed().some((one) => one.id === currency.id)) {
+      return null;
+    }
+    const account = owedAccount(side, currency);
+    return { ...account, id: account.path };
+  };
+  /** The same account, made or still to be. */
+  const owedIn = (side: InvoiceSide, currency: CommodityView) =>
+    makes(side, currency) ?? owedAccount(side, currency);
+  /** The currency a contact usually pays in. */
+  const usualOf = (contact: string) =>
+    (contact === "contact-bakery" ? options.usuallyIn : undefined) ?? usd;
   /** The currency of a receivable or payable account, by the account's id. */
-  const currencyOf = (side: InvoiceSide, id: string | undefined) =>
-    currenciesOwed().find((one) => owedAccount(side, one).id === id);
+  const currencyOf = (side: InvoiceSide, id: string | undefined, contact: string) =>
+    [usualOf(contact), ...currenciesOwed()].find((one) => owedIn(side, one).id === id);
   /** The rate a payment's money goes at, where what it settles is in another currency: the one
    * typed; with nothing said, its own, where it is being changed and has one; or the price
    * list's on the day. */
@@ -1359,6 +1418,7 @@ export function fakeInvoices(
         amount: "",
         worth: null,
         owedAccount: null,
+        makes: null,
         currency: null,
         owedAccounts: [],
         items: [],
@@ -1384,21 +1444,25 @@ export function fakeInvoices(
           a.item.date.localeCompare(b.item.date),
       );
     // One payment settles items in one account, so in one currency: the one asked for; its own,
-    // where it is being changed; an item's that was asked for; or else the book's or, with
-    // nothing open in that, another.
+    // where it is being changed; an item's that was asked for; or else the contact's usual one
+    // or, with nothing open in that, another.
     const own = editing && (editing.currency ?? usd);
     const asked = everything.find((one) => query.items.includes(one.item.transaction));
     const openIn = (currency: CommodityView) =>
       everything.filter((one) => (one.item.currency ?? usd).id === currency.id);
-    const currencies = currenciesOwed().filter(
-      (one) => one.id === usd.id || one.id === own?.id || openIn(one).length > 0,
-    );
+    const usual = usualOf(contact.id);
+    const currencies = [
+      usual,
+      ...currenciesOwed().filter(
+        (one) => one.id !== usual.id && (one.id === own?.id || openIn(one).length > 0),
+      ),
+    ];
     const owed =
-      currencyOf(side, query.owedAccount) ??
+      currencyOf(side, query.owedAccount, contact.id) ??
       own ??
       (asked && (asked.item.currency ?? usd)) ??
       currencies.find((one) => openIn(one).length > 0) ??
-      usd;
+      usual;
     const candidates = openIn(owed);
     const { account } = about;
     // What is wrong with the rate or the write-off is said beside the rest.
@@ -1533,10 +1597,11 @@ export function fakeInvoices(
       ...about,
       amount: paid === null ? "" : text(paid),
       worth: worth === null ? null : text(worth),
-      owedAccount: owedAccount(side, owed),
+      owedAccount: owedIn(side, owed),
+      makes: makes(side, owed),
       currency: owed,
       owedAccounts: currencies.map((one) => ({
-        account: owedAccount(side, one),
+        account: owedIn(side, one),
         items: openIn(one).length,
       })),
       items: draftItems,
@@ -1571,7 +1636,8 @@ export function fakeInvoices(
     }
     const side = paymentSide(command.kind);
     const toward = settlesOwed(command.kind) ? 1 : -1;
-    const owed = currencyOf(side, command.owedAccount) ?? editing?.currency ?? usd;
+    const owed =
+      currencyOf(side, command.owedAccount, contact.id) ?? editing?.currency ?? usualOf(contact.id);
     const money = moneyRef(command.account).commodity;
     const rate = rateOf(money, owed, command.date, command.rate, editing);
     const amount = at(rate, moved);
@@ -1650,6 +1716,7 @@ export function fakeInvoices(
         const haystack = `${one.contactName} ${one.number} ${one.description}`.toLowerCase();
         return words.every((word) => haystack.includes(word));
       })
+      .filter((one) => !query.unallocated || one.unallocated !== "0.00")
       .sort((a, b) => b.date.localeCompare(a.date));
     const month = TODAY.slice(0, 7);
     // Of every payment however the list is narrowed, with amounts in the book's currency alone.
@@ -2396,9 +2463,20 @@ export function fakeInvoices(
         case "invoicePreview": {
           const document = find(query.id);
           const total = text(totalOf(document));
-          const role = sideOf(document.kind) === "sales" ? "receivable" : "payable";
+          const side = sideOf(document.kind);
+          const currency = document.currency ?? usd;
+          const signed = (figure: string, credit: boolean) => (credit ? `-${figure}` : figure);
           // A quote posts nothing.
-          const owed = posts(document.kind) ? account(role) : null;
+          const owed = posts(document.kind) ? owedIn(side, currency) : null;
+          // What is in another currency than the book's goes at a rate.
+          let rate: string | null = null;
+          let problem = document.lines.length === 0 ? failure("invoice.no_lines") : null;
+          try {
+            rate = rateOf(currency, usd, document.date, query.rate || undefined, undefined);
+          } catch (thrown) {
+            problem = thrown as ErrorReport;
+          }
+          const stopped = problem !== null;
           return {
             type: "invoicePreview",
             id: document.id,
@@ -2407,20 +2485,36 @@ export function fakeInvoices(
             date: document.date,
             dueDate: posts(document.kind) ? document.date : document.dueDate,
             total,
-            currency: usd,
-            posting: owed
-              ? [
-                  {
-                    account: owed,
-                    value: role === "receivable" ? total : `-${total}`,
-                    quantity: null,
-                    memo: "",
-                  },
-                ]
-              : [],
+            currency,
+            makes: owed && !stopped ? makes(side, currency) : null,
+            posting:
+              owed && !stopped
+                ? [
+                    {
+                      account: owed,
+                      value: signed(total, side === "purchases"),
+                      quantity: null,
+                      memo: "",
+                    },
+                    {
+                      account: {
+                        id: "acc-design",
+                        path: side === "sales" ? "Income:Design" : "Expenses:Materials",
+                        kind: side === "sales" ? "income" : "expense",
+                        commodity: usd,
+                      },
+                      value: signed(total, side === "sales"),
+                      quantity:
+                        rate === null
+                          ? null
+                          : signed(text(at(rate, totalOf(document))), side === "sales"),
+                      memo: "",
+                    },
+                  ]
+                : [],
             datedBefore: null,
-            rate: null,
-            problem: document.lines.length === 0 ? failure("invoice.no_lines") : null,
+            rate,
+            problem,
           };
         }
         case "openItems":

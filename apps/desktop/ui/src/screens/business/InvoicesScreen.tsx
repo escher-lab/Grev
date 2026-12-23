@@ -492,25 +492,37 @@ export function InvoiceTable(
   const long = props.pages !== undefined;
   const head = (
     <tr aria-rowindex={long ? 1 : undefined}>
-      <th scope="col">{t("invoices.column.number")}</th>
-      <th scope="col">{t("invoices.column.date")}</th>
+      <th scope="col" className="list-number">
+        {t("invoices.column.number")}
+      </th>
+      <th scope="col" className="list-date">
+        {t("invoices.column.date")}
+      </th>
       {!props.oneContact && <th scope="col">{t("invoices.column.contact")}</th>}
-      <th scope="col">{t(props.quotes ? "invoice.validUntil" : "invoices.column.due")}</th>
-      <th scope="col" className="num">
+      <th scope="col" className="list-date">
+        {t(props.quotes ? "invoice.validUntil" : "invoices.column.due")}
+      </th>
+      <th scope="col" className="list-figure num">
         {t("invoices.column.total")}
       </th>
       {!props.quotes && (
-        <th scope="col" className="num">
+        <th scope="col" className="list-figure num">
           {t("invoices.column.open")}
         </th>
       )}
-      <th scope="col">{t("invoices.column.status")}</th>
+      <th scope="col" className="list-status">
+        {t("invoices.column.status")}
+      </th>
     </tr>
   );
   const row = (invoice: InvoiceSummary, index: number) => (
     <tr key={invoice.id} className="table-row-h" aria-rowindex={long ? index + 2 : undefined}>
       <td>
-        <Link to="/business/invoice/$id" params={{ id: invoice.id }} className="invoice-number">
+        <Link
+          to="/business/invoice/$id"
+          params={{ id: invoice.id }}
+          className={invoice.number === "" ? undefined : "invoice-number"}
+        >
           {invoice.number === ""
             ? t("invoices.unnumbered", { kind: t(KIND_WORDS[invoice.kind]) })
             : invoice.number}

@@ -1,10 +1,11 @@
 // The documents waiting to be reviewed, one line each: a thumbnail, who it is from, its date
-// and total, and where it stands in review. Only the lines on screen are drawn. The list is one
+// and total, and where it stands in review. Only the lines on screen are drawn, and a long name
+// is shown in full, so a line takes the height it needs. The list is one
 // stop for the keyboard, and the line chosen is the document under review; up and down are
 // handled by the review around it, so they work wherever the focus is.
 
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef } from "react";
+import { useGrowingRows } from "../../components/useGrowingRows";
 import type { DocumentKind, DocumentRowView, ReviewStatus } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -30,13 +31,13 @@ export function ReviewQueue(props: {
   const locale = readerLocale();
   const listId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [rowHeight] = useState(lineHeightInPixels);
-  const virtualizer = useVirtualizer({
+  const rows = useGrowingRows<HTMLDivElement>({
     count: props.count,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 6,
+    scrollRef,
+    least: 5.75,
+    kept: [props.current],
   });
+  const { virtualizer } = rows;
   const items = virtualizer.getVirtualItems();
   const rowAt = useDocumentRows(
     "waiting",
@@ -51,7 +52,7 @@ export function ReviewQueue(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when it or the queue changes.
   useEffect(() => {
     if (props.count > 0) {
-      virtualizer.scrollToIndex(props.current, { align: "auto" });
+      rows.show(props.current);
     }
   }, [props.current, props.count, props.kind, props.filter, props.review]);
 
@@ -83,6 +84,7 @@ export function ReviewQueue(props: {
               current={isCurrent(item.index)}
               locale={locale}
               t={t}
+              measureRef={virtualizer.measureElement}
               onChoose={props.onChoose}
             />
           );
@@ -101,11 +103,14 @@ const QueueLine = memo(function QueueLine(props: {
   current: boolean;
   locale: string;
   t: Translate;
+  measureRef: (element: HTMLDivElement | null) => void;
   onChoose(index: number, row: DocumentRowView): void;
 }) {
   const { row, t, locale } = props;
   const placed = {
     id: props.id,
+    ref: props.measureRef,
+    "data-index": props.index,
     "aria-selected": props.current,
     "aria-setsize": props.count,
     "aria-posinset": props.index + 1,
@@ -147,9 +152,3 @@ const QueueLine = memo(function QueueLine(props: {
     </div>
   );
 });
-
-/** The height of a line in pixels: 5.75rem, at whatever size the reader has set. */
-function lineHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 5.75);
-}

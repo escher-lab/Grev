@@ -14,7 +14,7 @@ use crate::api::{
 };
 use crate::app::{App, Done, commands};
 use crate::business::details::{address_input, address_of};
-use crate::business::{language, percent_or_zero, percent_text, tidy};
+use crate::business::{iban_from, language, percent_or_zero, percent_text, tidy};
 use crate::error::AppError;
 
 impl DocumentFormat {
@@ -449,7 +449,7 @@ impl App {
             endpoint_scheme: tidy(&input.endpoint_scheme),
             endpoint_id: tidy(&input.endpoint_id),
             buyer_reference: tidy(&input.buyer_reference),
-            iban: tidy(&input.iban).to_uppercase().replace(' ', ""),
+            iban: iban_from(&input.iban, existing.map_or("", |party| &party.iban))?,
             bic: tidy(&input.bic).to_uppercase().replace(' ', ""),
             currency,
             terms,

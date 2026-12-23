@@ -628,6 +628,13 @@ export function fakeEngine(
     /** Whether the bakery's job also has an invoice in euros, and a cost in euros waiting to be
      * charged on, beside one for no job. */
     jobsInEuros?: boolean;
+    /** Whether the bakery also has two drafts in euros: one dated before the price list has a rate
+     * for them, and one after. */
+    draftsInEuros?: boolean;
+    /** Whether the bakery usually pays in euros. */
+    paysInEuros?: boolean;
+    /** Whether the supplier's e-invoice waiting for review is in euros. */
+    einvoiceInEuros?: boolean;
     /** Whether an invoice gives the bakery 30.00 back, and a bill gives back 20.00 of Northmill's:
      * two documents that came to less than nothing. */
     belowNothing?: boolean;
@@ -666,7 +673,10 @@ export function fakeEngine(
   );
   const schedules = fakeSchedules(refOf, USD);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
-  const documents = fakeDocuments(USD, { einvoice: options.einvoiceWaiting === true });
+  const documents = fakeDocuments(USD, {
+    einvoice: options.einvoiceWaiting === true,
+    einvoiceIn: options.einvoiceInEuros ? EUR : undefined,
+  });
   const invest = fakeInvest(USD, EUR);
   const business = fakeBusiness(USD, {
     setUp: options.business !== false,
@@ -679,6 +689,8 @@ export function fakeEngine(
     quotesIn: options.quotesInEuros ? EUR : undefined,
     paymentsIn: options.paymentsInEuros ? EUR : undefined,
     jobsIn: options.jobsInEuros ? EUR : undefined,
+    draftsIn: options.draftsInEuros ? EUR : undefined,
+    usuallyIn: options.paysInEuros ? EUR : undefined,
     belowNothing: options.belowNothing,
     writesOff: options.writesOff,
     refundCharged: options.refundCharged,
@@ -816,12 +828,12 @@ export function fakeEngine(
     };
   };
 
-  const announceChange = () => {
+  const announceChange = (kind: BookChanged["changeSet"]["kind"] = "do") => {
     const change: BookChanged = {
       changeSet: {
         id: "change",
         seq: 1,
-        kind: "do",
+        kind,
         command: "transaction.post",
         detail: "",
         at: "2026-11-16T10:00:00Z",
@@ -940,6 +952,8 @@ export function fakeEngine(
             throw report("undo.sent", "it has gone out", { detail: undo.undo.detail });
           }
           undo = { undo: null, redo: SHOP };
+          // Every window is told, this one too.
+          announceChange("undo");
           return done({ type: "undone", ...SHOP });
         case "undoConfirmed": {
           const undone = undo.undo ?? SHOP;
@@ -950,10 +964,12 @@ export function fakeEngine(
             businessReports.undoSend();
           }
           undo = { undo: SHOP, redo: undone };
+          announceChange("undo");
           return done({ type: "undone", ...undone });
         }
         case "redo":
           undo = { undo: SHOP, redo: null };
+          announceChange("redo");
           return done({ type: "redone", ...SHOP });
         case "postTransaction": {
           posted += 1;

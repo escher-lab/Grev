@@ -26,7 +26,7 @@ use books_app::api::{
     ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
     SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
     SendReminder, SetYearStart, StatementFile, StatementLetterQuery, StatementReading, TargetId,
-    TaxLineInput, VerifyView,
+    TaxLineInput, UntaxedRef, VerifyView,
 };
 use books_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -485,6 +485,11 @@ enum Commands {
         /// with their part taxed by it.
         #[arg(long, conflicts_with = "tax_code")]
         jurisdiction: Option<String>,
+        /// For the invoice journal: only sales no tax was charged on, for this reason:
+        /// exempt:resale for customers exempt for resale, code:EXEMPT for lines under a tax code
+        /// that charges nothing, or none for lines under no tax code.
+        #[arg(long, conflicts_with_all = ["tax_code", "jurisdiction"], value_parser = business_reports::untaxed_asked)]
+        not_taxed: Option<UntaxedRef>,
         /// For the invoice journal: only documents for this job, by name, number or id.
         #[arg(long)]
         job: Option<String>,
@@ -839,46 +844,8 @@ enum Commands {
     /// numbering series are made too.
     Business {
         dir: PathBuf,
-        #[arg(long)]
-        name: Option<String>,
-        /// The person to ask about invoices, whom XRechnung names.
-        #[arg(long)]
-        contact: Option<String>,
-        /// The street lines; a new line between them as \n.
-        #[arg(long)]
-        address: Option<String>,
-        #[arg(long)]
-        postcode: Option<String>,
-        #[arg(long)]
-        city: Option<String>,
-        #[arg(long)]
-        region: Option<String>,
-        /// An ISO 3166 country code, such as US or DE.
-        #[arg(long)]
-        country: Option<String>,
-        #[arg(long)]
-        email: Option<String>,
-        #[arg(long)]
-        phone: Option<String>,
-        #[arg(long)]
-        vat_id: Option<String>,
-        #[arg(long)]
-        tax_number: Option<String>,
-        #[arg(long)]
-        iban: Option<String>,
-        /// The language invoices are written in: en or de.
-        #[arg(long)]
-        language: Option<String>,
-        /// The account what customers owe is kept in, by path; made where it is not there yet.
-        #[arg(long)]
-        receivable: Option<String>,
-        /// The account what is owed to suppliers is kept in, by path; made where it is not
-        /// there yet.
-        #[arg(long)]
-        payable: Option<String>,
-        /// A picture to set at the head of invoices: a PNG, JPEG, GIF or WebP file.
-        #[arg(long)]
-        logo: Option<PathBuf>,
+        #[command(flatten)]
+        given: Box<business::BusinessArguments>,
     },
     /// List contacts: customers, suppliers and employees.
     Contacts {
@@ -897,79 +864,8 @@ enum Commands {
     #[command(group(clap::ArgGroup::new("which").required(true).args(["add", "edit", "show", "delete"])))]
     Contact {
         dir: PathBuf,
-        /// Add a contact with this name.
-        #[arg(long)]
-        add: Option<String>,
-        /// Change the contact with this name or number.
-        #[arg(long)]
-        edit: Option<String>,
-        /// Show the contact with this name or number.
-        #[arg(long)]
-        show: Option<String>,
-        /// Delete the contact with this name or number.
-        #[arg(long)]
-        delete: Option<String>,
-        #[arg(long)]
-        name: Option<String>,
-        /// What the contact is, separated by commas: customer, supplier, employee. A new
-        /// contact is a customer unless this says otherwise.
-        #[arg(long)]
-        roles: Option<String>,
-        /// Their number in their first role. Left out, a new contact takes the next in the
-        /// role's series.
-        #[arg(long)]
-        number: Option<String>,
-        #[arg(long)]
-        email: Option<String>,
-        #[arg(long)]
-        phone: Option<String>,
-        #[arg(long)]
-        address: Option<String>,
-        #[arg(long)]
-        postcode: Option<String>,
-        #[arg(long)]
-        city: Option<String>,
-        #[arg(long)]
-        region: Option<String>,
-        #[arg(long)]
-        country: Option<String>,
-        #[arg(long)]
-        vat_id: Option<String>,
-        /// The currency their documents are in, such as EUR.
-        #[arg(long)]
-        currency: Option<String>,
-        /// Their terms, by name.
-        #[arg(long)]
-        terms: Option<String>,
-        /// The tax code their lines take, such as EXEMPT.
-        #[arg(long)]
-        tax_code: Option<String>,
-        /// Why a customer is exempt from sales tax, such as resale.
-        #[arg(long)]
-        exempt: Option<String>,
-        /// The exemption certificate's number.
-        #[arg(long)]
-        certificate: Option<String>,
-        /// The language their documents are written in: en or de.
-        #[arg(long)]
-        language: Option<String>,
-        /// What their documents are sent as: pdf, factur-x or xrechnung.
-        #[arg(long)]
-        format: Option<String>,
-        /// The reference they ask for on every invoice, such as a German public body's
-        /// Leitweg-ID.
-        #[arg(long)]
-        reference: Option<String>,
-        /// Where their e-invoices go, as a scheme and an id: 0204:991-12345-67 for a
-        /// Leitweg-ID, EM:invoices@example.com for an email address. Empty clears it.
-        #[arg(long)]
-        endpoint: Option<String>,
-        /// For an employee: the company card account their card payments are charged to.
-        #[arg(long)]
-        card_account: Option<String>,
-        /// Whether they are still active: yes or no.
-        #[arg(long, value_parser = invest::yes)]
-        active: Option<bool>,
+        #[command(flatten)]
+        given: Box<business::ContactArguments>,
     },
     /// List terms of payment, or add, change or delete some.
     Terms {
@@ -2780,6 +2676,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             sort,
             tax_code,
             jurisdiction,
+            not_taxed,
             job,
             today,
             time,
@@ -2804,6 +2701,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     side: side.map(Into::into),
                     tax_code: tax_code.clone(),
                     jurisdiction: jurisdiction.clone(),
+                    untaxed: not_taxed.clone(),
                     job: job.clone(),
                     today: today.clone(),
                 };
@@ -3144,112 +3042,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 role: role.as_deref(),
             },
         )?,
-        Commands::Business {
-            dir,
-            name,
-            contact,
-            address,
-            postcode,
-            city,
-            region,
-            country,
-            email,
-            phone,
-            vat_id,
-            tax_number,
-            iban,
-            language,
-            receivable,
-            payable,
-            logo,
-        } => business::business(
-            dir,
-            json,
-            &business::BusinessArguments {
-                name: name.as_deref(),
-                contact: contact.as_deref(),
-                address: address.as_deref(),
-                postcode: postcode.as_deref(),
-                city: city.as_deref(),
-                region: region.as_deref(),
-                country: country.as_deref(),
-                email: email.as_deref(),
-                phone: phone.as_deref(),
-                vat_id: vat_id.as_deref(),
-                tax_number: tax_number.as_deref(),
-                iban: iban.as_deref(),
-                language: language.as_deref(),
-                receivable: receivable.as_deref(),
-                payable: payable.as_deref(),
-                logo: logo.as_deref(),
-            },
-        )?,
+        Commands::Business { dir, given } => business::business(dir, json, given)?,
         Commands::Contacts {
             dir,
             role,
             search,
             inactive,
         } => business::contacts(dir, json, role.as_deref(), search.as_deref(), *inactive)?,
-        Commands::Contact {
-            dir,
-            add,
-            edit,
-            show,
-            delete,
-            name,
-            roles,
-            number,
-            email,
-            phone,
-            address,
-            postcode,
-            city,
-            region,
-            country,
-            vat_id,
-            currency,
-            terms,
-            tax_code,
-            exempt,
-            certificate,
-            language,
-            format,
-            reference,
-            endpoint,
-            card_account,
-            active,
-        } => business::contact(
-            dir,
-            json,
-            &business::ContactArguments {
-                add: add.as_deref(),
-                edit: edit.as_deref(),
-                show: show.as_deref(),
-                delete: delete.as_deref(),
-                name: name.as_deref(),
-                roles: roles.as_deref(),
-                number: number.as_deref(),
-                email: email.as_deref(),
-                phone: phone.as_deref(),
-                address: address.as_deref(),
-                postcode: postcode.as_deref(),
-                city: city.as_deref(),
-                region: region.as_deref(),
-                country: country.as_deref(),
-                vat_id: vat_id.as_deref(),
-                currency: currency.as_deref(),
-                terms: terms.as_deref(),
-                tax_code: tax_code.as_deref(),
-                exempt: exempt.as_deref(),
-                certificate: certificate.as_deref(),
-                language: language.as_deref(),
-                format: format.as_deref(),
-                reference: reference.as_deref(),
-                endpoint: endpoint.as_deref(),
-                card_account: card_account.as_deref(),
-                active: *active,
-            },
-        )?,
+        Commands::Contact { dir, given } => business::contact(dir, json, given)?,
         Commands::Terms {
             dir,
             add,

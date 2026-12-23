@@ -169,6 +169,30 @@ describe("business reports", () => {
     ).toBeVisible();
   });
 
+  it("open the sales that were not taxed, by why", async () => {
+    const { user } = await openBusinessReport("Sales tax by jurisdiction");
+    await user.click(await screen.findByRole("link", { name: "Exempt: resale" }));
+    expect(await screen.findByRole("heading", { name: "Invoice journal", level: 1 })).toBeVisible();
+    expect(await screen.findByText("Exempt: resale")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Documents" })).toHaveDisplayValue("Sales only");
+    const journal = screen.getByRole("table", { name: "The documents over the dates" });
+    // The part of each document that was not taxed, beside its total. There is no tax to show.
+    expect(
+      within(journal)
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent),
+    ).toEqual(["Tax point", "Number", "What", "Contact", "Not taxed", "Document total"]);
+    expect(within(journal).getByRole("row", { name: /^1 document/ })).toHaveTextContent("80.00");
+    expect(
+      screen.getByText(
+        "Not taxed is the part of each document that no tax was charged on for this reason, dated by its tax point.",
+      ),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Remove the choice: Exempt: resale" }));
+    await waitFor(() => expect(screen.queryByText("Exempt: resale")).toBeNull());
+  });
+
   it("open what a tax code taxed, and set out each job's margin", async () => {
     // Asked for no dates, job profit is said to run up to today, so today is held at one day.
     // Only Date is faked: the waiting and user-event keep their real timers.

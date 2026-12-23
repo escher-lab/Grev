@@ -16,6 +16,7 @@ import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { RateField } from "../../components/RateField";
 import type {
   AccountRef,
   CommodityView,
@@ -31,15 +32,16 @@ import type {
 import { readerLocale } from "../../format/amount";
 import {
   canonical,
+  entryText,
   evaluateFigure,
   formatDate,
-  numberMarks,
+  rateFrom,
   toMinor,
   tooLarge,
 } from "../../format/entry";
 import { type MessageId, useT } from "../../i18n";
 import { itemName, itemNameAlone } from "./openItems";
-import { DrawerHead, ProblemNote, SideDrawer } from "./parts";
+import { DrawerHead, NewAccountNote, ProblemNote, SideDrawer } from "./parts";
 
 /** How the drawer opens: as much as is known of the payment to be recorded or changed. */
 export interface PaymentStart {
@@ -86,26 +88,6 @@ export function kindsFor(contact: ContactSummary | undefined): PaymentKind[] {
 /** Whether the money comes in: a customer's payment, or a supplier's refund. */
 function comesIn(kind: PaymentKind): boolean {
   return kind === "received" || kind === "refund_from_them";
-}
-
-/** Canonical decimal text as a person types it: the reader's decimal mark, no grouping. */
-function entryText(amount: string, locale: string): string {
-  return amount.replace(".", numberMarks(locale).decimal);
-}
-
-/** A rate as decimal text, without the noughts a fixed number of places leaves at its end. */
-function trimmed(decimal: string): string {
-  return decimal.includes(".") ? decimal.replace(/0+$/, "").replace(/\.$/, "") : decimal;
-}
-
-/** A rate as typed, as decimal text: empty where the field is, and null where it is no rate,
- * which is more than nought. */
-function rateFrom(text: string, locale: string): string | null {
-  if (text.trim() === "") {
-    return "";
-  }
-  const read = evaluateFigure(text, 10, locale);
-  return read === null || !/^[\d.]*[1-9][\d.]*$/.test(read) ? null : trimmed(read);
 }
 
 /** An amount that can be left out, as typed: empty where the field is, and null where it cannot
@@ -158,7 +140,6 @@ function PaymentForm(props: {
     account: useId(),
     amount: useId(),
     writeOff: useId(),
-    rate: useId(),
     number: useId(),
     description: useId(),
   };
@@ -193,7 +174,6 @@ function PaymentForm(props: {
   // The rate and what is written off are kept as the amount is: as typed, and as last read.
   const [rateText, setRateText] = useState<string | null>(null);
   const [rate, setRate] = useState<string | null>(null);
-  const [rateLeft, setRateLeft] = useState(false);
   const [writeOffText, setWriteOffText] = useState<string | null>(null);
   const [writeOff, setWriteOff] = useState<string | null>(null);
   const [number, setNumber] = useState<string | null>(null);
@@ -295,7 +275,6 @@ function PaymentForm(props: {
   /** Reads a rate typed, and proposes again for what the money is worth at it. */
   function typeRate(text: string) {
     setRateText(text);
-    setRateLeft(false);
     const read = rateFrom(text, locale);
     if (read !== null) {
       setRate(read);
@@ -369,8 +348,6 @@ function PaymentForm(props: {
   const writeOffInvalid = writeOffRead === null || belowNought || writeOffTooLarge;
   const writeOffMinor = writeOffInvalid ? null : toMinor(writeOffRead || "0", scale);
   const rateUnread = rateText !== null && rateFrom(rateText, locale) === null;
-  // Many a rate begins with nought, so one is only said to be wrong once its field is left.
-  const rateInvalid = rateUnread && rateLeft;
   // What the money is worth in the currency of what it settles, as the engine works it out.
   const worthMinor =
     amountInvalid || draftQuery.isError || !draft?.worth ? null : toMinor(draft.worth, scale);
@@ -536,7 +513,7 @@ function PaymentForm(props: {
 
         {draft && (
           <>
-            <div className="form-row">
+            <div className={fromLine ? "form-row" : "form-row payment-money"}>
               <div className="field">
                 <label htmlFor={ids.date}>{t("paymentDrawer.date")}</label>
                 <input
@@ -625,30 +602,14 @@ function PaymentForm(props: {
               )}
               {/* Under the choice, which stays put while the rate comes and goes with it. */}
               {otherCurrency && moneyCurrency && owed && (
-                <div className="field">
-                  <label htmlFor={ids.rate}>{t("paymentDrawer.rate")}</label>
-                  <input
-                    id={ids.rate}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-invalid={rateInvalid || undefined}
-                    aria-describedby={`${ids.rate}-hint`}
-                    value={rateText ?? (draft.rate ? entryText(draft.rate, locale) : "")}
-                    onChange={(event) => typeRate(event.target.value)}
-                    onBlur={() => setRateLeft(true)}
-                  />
-                  <span
-                    id={`${ids.rate}-hint`}
-                    className={rateInvalid ? "field-error" : "field-hint"}
-                  >
-                    {rateInvalid
-                      ? t("paymentDrawer.rate.invalid")
-                      : t("paymentDrawer.rate.hint", { from: moneyCurrency.code, to: owed.code })}
-                  </span>
-                </div>
+                <RateField
+                  from={moneyCurrency.code}
+                  to={owed.code}
+                  value={rateText ?? (draft.rate ? entryText(draft.rate, locale) : "")}
+                  onChange={typeRate}
+                />
               )}
+              {draft.makes && <NewAccountNote account={draft.makes} />}
               <ProblemNote problem={draftQuery.error ?? (belowNought ? null : draft.problem)} />
               {items.length === 0 ? (
                 draft.owedAccount && (

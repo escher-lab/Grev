@@ -160,6 +160,10 @@ export function fakeBusiness(
     paymentsIn?: CommodityView;
     /** Another currency the bakery's job has an invoice and a cost in. */
     jobsIn?: CommodityView;
+    /** Another currency the bakery has two drafts in, one before there is a rate for it. */
+    draftsIn?: CommodityView;
+    /** Another currency the bakery usually pays in. */
+    usuallyIn?: CommodityView;
     /** Whether two documents came to less than nothing: an invoice and a bill. */
     belowNothing?: boolean;
     /** Whether the business has said where differences are written off. */
@@ -485,6 +489,8 @@ export function fakeBusiness(
       quotesIn: options.quotesIn,
       paymentsIn: options.paymentsIn,
       jobsIn: options.jobsIn,
+      draftsIn: options.draftsIn,
+      usuallyIn: options.usuallyIn,
       belowNothing: options.belowNothing,
       writesOff: options.writesOff,
       refundCharged: options.refundCharged,

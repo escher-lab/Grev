@@ -15,6 +15,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { remInPixels } from "./useGrowingRows";
 import { useNewListFromTop } from "./useNewListFromTop";
 
 /** How many items a page of a long list holds. */
@@ -60,7 +61,7 @@ export function RowsInView<Item>(
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
   const [headHeight, setHeadHeight] = useState(0);
-  const [rowHeight] = useState(rowHeightInPixels);
+  const [rowHeight] = useState(() => remInPixels(2.75));
   useLayoutEffect(() => {
     setHeadHeight(headRef.current?.offsetHeight ?? 0);
   }, []);
@@ -207,10 +208,4 @@ function Spacer(props: { height: number; columns: number }) {
       </tr>
     </tbody>
   );
-}
-
-/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
-function rowHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
 }

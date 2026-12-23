@@ -3,14 +3,15 @@
 // focusing one lights its box on the page. Below come the transactions it may be, the likeliest
 // first, a new one to enter between two accounts, and, for a supplier's invoice once the
 // business is set up, a bill to enter for it: an e-invoice's lines as they are, each with the tax
-// code of its rate, or else one line under the tax code chosen. Nothing is entered or linked
-// until the person says so.
+// code of its rate, or else one line under the tax code chosen, and at a rate where its cost goes
+// to an account in another currency. Nothing is entered or linked until the person says so.
 
 import { useQuery } from "@tanstack/react-query";
 import { type MutableRefObject, useEffect, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { RateField } from "../../components/RateField";
 import type {
   AccountView,
   BillLineView,
@@ -25,10 +26,10 @@ import type {
   ReviewField,
 } from "../../engine";
 import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
-import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
+import { evaluateFigure, formatDate, numberMarks, rateFrom } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
 import { useBusiness } from "../business/BusinessHead";
-import { Combobox } from "../register/Combobox";
+import { Combobox, PathChoice } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { KINDS } from "./data";
 import { FIELD_LABELS, KIND_NAMES, ReviewMark, readingReason } from "./words";
@@ -115,6 +116,9 @@ interface Form {
   incoming: boolean;
   /** A bill's tax code, by its code; empty for none. */
   taxCode: string;
+  /** What a bill's currency is worth in that of its cost's account, as typed; empty for the
+   * price list's rate. */
+  rate: string;
 }
 
 function fieldValue(review: DocumentReviewView, name: FieldName): string {
@@ -141,6 +145,7 @@ function initial(review: DocumentReviewView, locale: string): Form {
     other: { text: draft?.other?.path ?? "", id: draft?.other?.id ?? null },
     incoming: draft?.incoming ?? review.kind === "credit_note",
     taxCode: "",
+    rate: "",
   };
 }
 
@@ -243,6 +248,10 @@ export function ReviewProposal(props: {
     Number(magnitude) !== 0 &&
     accountsChosen;
   const canFile = currencyChosen && !amountsInvalid;
+  // A bill is in the document's currency, and its cost is kept in the account's own.
+  const costIn = props.accounts.find((account) => account.id === form.other.id)?.commodity;
+  const turned = billing && currency && costIn && costIn.id !== currency.id;
+  const rate = turned ? rateFrom(form.rate, locale) : "";
   const canBill =
     billing &&
     currencyChosen &&
@@ -250,6 +259,7 @@ export function ReviewProposal(props: {
     magnitude !== null &&
     Number(magnitude) !== 0 &&
     form.other.id !== null &&
+    rate !== null &&
     form.supplier.trim() !== "";
 
   function confirm() {
@@ -260,7 +270,13 @@ export function ReviewProposal(props: {
       if (canBill && form.other.id) {
         props.onConfirm(
           fields,
-          { type: "bill", supplier: "", account: form.other.id, taxCode: form.taxCode },
+          {
+            type: "bill",
+            supplier: "",
+            account: form.other.id,
+            taxCode: form.taxCode,
+            ...(rate && { rate }),
+          },
           "bill",
         );
       }
@@ -452,6 +468,14 @@ export function ReviewProposal(props: {
               accounts={props.accounts}
               onPick={(other) => change({ other })}
             />
+            {turned && (
+              <RateField
+                from={currency.code}
+                to={costIn.code}
+                value={form.rate}
+                onChange={(text) => change({ rate: text })}
+              />
+            )}
             {review.billLines.length > 0 ? (
               <BillLines
                 lines={review.billLines}
@@ -671,7 +695,7 @@ function AccountField(props: {
         }}
         options={matchAccounts(usable, props.picked.text)}
         optionKey={(account) => account.id}
-        renderOption={(account) => account.path}
+        renderOption={(account) => <PathChoice path={account.path} />}
         onChoose={(account) => props.onPick({ text: account.path, id: account.id })}
         inputRef={(element) => {
           if (element) {

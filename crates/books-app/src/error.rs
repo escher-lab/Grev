@@ -366,6 +366,8 @@ pub enum AppError {
     TaxPackSalesAccount,
     #[error("documents can be written in English (en) or German (de), not `{language}`")]
     BusinessLanguage { language: String },
+    #[error("`{iban}` is not a valid IBAN: its check digits do not fit the rest of it")]
+    IbanInvalid { iban: String },
     #[error("a contact needs a name")]
     ContactNameRequired,
     #[error("a contact must be a customer, a supplier or an employee")]
@@ -449,7 +451,7 @@ pub enum AppError {
         /// `customer`, `supplier` or `employee`.
         role: &'static str,
     },
-    #[error("there is no {role} account in {currency} for this document to post to")]
+    #[error("the business has no {role} account in {currency} yet: name one in its details")]
     InvoiceAccount {
         /// `receivable` or `payable`.
         role: &'static str,
@@ -969,6 +971,7 @@ impl ErrorCode for AppError {
             AppError::BusinessAccountCurrency { .. } => "business.account_currency",
             AppError::BusinessAccountInUse { .. } => "business.account_in_use",
             AppError::TaxPackSalesAccount => "tax.pack_sales_account",
+            AppError::IbanInvalid { .. } => "iban.invalid",
             AppError::ContactNameRequired => "contact.name_required",
             AppError::ContactRoleRequired => "contact.role_required",
             AppError::ContactNumberTaken { .. } => "contact.number_taken",
@@ -1215,6 +1218,7 @@ impl AppError {
             AppError::ContactNumberTaken { role, number } => {
                 vec![("role", (*role).to_owned()), ("number", number.clone())]
             }
+            AppError::IbanInvalid { iban } => vec![("iban", iban.clone())],
             AppError::ContactInUse { name, uses } | AppError::TermsInUse { name, uses } => {
                 vec![("name", name.clone()), ("uses", uses.to_string())]
             }

@@ -7,7 +7,7 @@
 // Page Up and Page Down turn it.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
@@ -59,7 +59,7 @@ export function ReviewWorkspace(props: {
   doc: string | undefined;
   setSearch(change: ReviewSearchChange, replace?: boolean): void;
   adding: boolean;
-  announcement: string;
+  announcement: ReactNode;
   announce(text: string): void;
   onAdd(): void;
   onDelete(ids: string[]): void;

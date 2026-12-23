@@ -14,6 +14,7 @@ import type { AccountView, RegisterView } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { useAnnouncement } from "../inbox/InboxFrame";
 import { TradeDrawer, type TradeTarget } from "../investments/TradeDrawer";
 import { fileName } from "../reports/print";
 import { reportTitle } from "../reports/ReportsScreen";
@@ -48,27 +49,7 @@ export function RegisterScreen() {
   const tableRef = useRef<RegisterTableHandle>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [trade, setTrade] = useState<TradeTarget | null>(null);
-  const [announcement, setAnnouncement] = useState("");
-
-  // What was just done is said once, and shown for a little while.
-  useEffect(() => {
-    if (announcement === "") {
-      return;
-    }
-    const timer = setTimeout(() => setAnnouncement(""), 10_000);
-    return () => clearTimeout(timer);
-  }, [announcement]);
-
-  // An undo or a redo, from here or anywhere, makes that note out of date.
-  useEffect(
-    () =>
-      engine.onChanged((change) => {
-        if (change.changeSet.kind !== "do") {
-          setAnnouncement("");
-        }
-      }),
-    [engine],
-  );
+  const [announcement, announce] = useAnnouncement(accountId);
 
   function setQuery(query: string) {
     void navigate({
@@ -170,7 +151,7 @@ export function RegisterScreen() {
                         name: fileName(view.account.name, null, day),
                       };
                     }}
-                    onSaved={setAnnouncement}
+                    onSaved={announce}
                   />
                   {!view.account.placeholder && !sub && (
                     <Link
@@ -284,7 +265,7 @@ export function RegisterScreen() {
                 filter={data.filter}
                 scope={scope}
                 accounts={accounts.data?.accounts ?? []}
-                onAnnounce={setAnnouncement}
+                onAnnounce={announce}
                 onShowTransaction={setShown}
                 onOpenTrade={(id) => setTrade({ account: view.account, editing: id })}
               />
@@ -298,7 +279,7 @@ export function RegisterScreen() {
         target={trade}
         accounts={accounts.data?.accounts ?? []}
         onClose={() => setTrade(null)}
-        onDone={setAnnouncement}
+        onDone={announce}
       />
     </>
   );

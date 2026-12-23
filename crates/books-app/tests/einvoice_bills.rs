@@ -10,15 +10,16 @@ use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
     AddDocuments, AddressInput, BillDraft, BusinessDetailsInput, Command, CommandResult,
     ConfirmAction, ConfirmDocument, ConfirmedFields, ContactInput, DocumentFile, DocumentFormat,
-    DocumentOrigin, DocumentReviewQuery, DocumentReviewView, FieldName, InstallTaxPack,
-    InvoicePage, InvoiceRef,
+    DocumentOrigin, DocumentReviewQuery, DocumentReviewView, EditContact, FieldName,
+    InstallTaxPack, InvoicePage, InvoiceRef,
 };
-use books_app::{App, Environment, Identity, NewBook};
+use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_docs::helper::{ReadFiles, Refusal, Request};
 use books_docs::invoice::{
     Endpoint, Invoice, InvoiceLine, InvoiceSyntax, Party, Payment, TaxBreakdown,
 };
 use books_docs::reading::Reading;
+use books_domain::ErrorCode;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -160,7 +161,7 @@ fn supplier_invoice(seller: &str, vat_id: &str, journal_rate: &str) -> Invoice {
             },
         ],
         payment: Payment {
-            iban: some("DE00000000000000000099"),
+            iban: some("DE00 0000 0000 0000 0000 99"),
             means: some("58"),
             ..Payment::default()
         },
@@ -213,6 +214,11 @@ fn value(view: &DocumentReviewView, name: FieldName) -> Option<String> {
 
 /// Enters the document as a bill as review shows it, and gives the bill.
 fn enter(app: &mut App, id: &str) -> InvoicePage {
+    enter_at(app, id, None).unwrap()
+}
+
+/// The same, at a rate typed for a document in another currency than the book's.
+fn enter_at(app: &mut App, id: &str, rate: Option<&str>) -> Result<InvoicePage, AppError> {
     let view = review(app, id);
     let result = app
         .dispatch(Command::ConfirmDocument(ConfirmDocument {
@@ -231,9 +237,9 @@ fn enter(app: &mut App, id: &str) -> InvoicePage {
                 supplier: String::new(),
                 account: "Expenses:Utilities".into(),
                 tax_code: String::new(),
+                rate: rate.map(Into::into),
             }),
-        }))
-        .unwrap()
+        }))?
         .result;
     let CommandResult::DocumentConfirmed(confirmed) = result else {
         panic!("expected the document confirmed, got {result:?}");
@@ -244,7 +250,6 @@ fn enter(app: &mut App, id: &str) -> InvoicePage {
     app.invoice_view(&InvoiceRef {
         id: entered.held.unwrap().invoice,
     })
-    .unwrap()
 }
 
 fn contact(name: &str, vat_id: &str) -> ContactInput {
@@ -395,6 +400,54 @@ fn an_e_invoice_that_gives_back_more_than_it_charges_is_a_bill_line_by_line() {
 }
 
 #[test]
+fn an_e_invoice_in_another_currency_is_entered_at_the_rate_typed() {
+    let mut app = atelier();
+    // A supplier who bills in dollars, the first thing in them that the book holds.
+    let mut supplier = contact("Papier Nord (erfunden)", "DE000000002");
+    supplier.currency = "USD".into();
+    app.dispatch(Command::CreateContact(supplier)).unwrap();
+    let mut invoice = supplier_invoice("Papier Nord GmbH (erfunden)", "DE000000002", "7");
+    invoice.currency = some("USD");
+    let id = add(&mut app, &invoice);
+
+    // Nothing says what a dollar is worth, so nothing is entered.
+    let before = app.content_digest().unwrap();
+    let refused = enter_at(&mut app, &id, None).unwrap_err();
+    assert_eq!(refused.code(), "invoice.rate");
+    assert_eq!(app.content_digest().unwrap(), before);
+
+    // At the rate typed, it is owed in dollars, in an account made for that, and its cost and
+    // the tax to reclaim are in euros.
+    let bill = enter_at(&mut app, &id, Some("0.90")).unwrap();
+    assert_eq!(bill.lines.len(), 3);
+    assert_eq!(
+        (bill.currency.code.as_str(), bill.total.as_str()),
+        ("USD", "119.94")
+    );
+    let posted = app.transaction_view(&bill.transaction.unwrap()).unwrap();
+    let splits: Vec<(&str, &str, &str)> = posted
+        .splits
+        .iter()
+        .map(|split| {
+            (
+                split.account_path.as_str(),
+                split.value.as_str(),
+                split.quantity.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        splits,
+        [
+            ("Liabilities:Accounts payable (USD)", "-119.94", "-119.94"),
+            ("Expenses:Utilities", "102.00", "91.80"),
+            ("Assets:Input VAT", "17.94", "16.15"),
+        ]
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
 fn a_supplier_not_known_is_made_from_what_the_e_invoice_says_of_them() {
     let mut app = atelier();
     let id = add(
@@ -410,6 +463,24 @@ fn a_supplier_not_known_is_made_from_what_the_e_invoice_says_of_them() {
     assert_eq!(made.contact.iban, "DE00000000000000000099");
     assert_eq!(made.contact.email, "rechnung@papier.example");
     assert_eq!(made.contact.endpoint_scheme, "EM");
+
+    // The IBAN is kept as the e-invoice gave it, though its check digits do not fit, and it is
+    // no reason to refuse another change to them. Another that does not fit is refused.
+    let mut contact = made.contact;
+    contact.phone = "+49 431 0000000".into();
+    let change = |contact: &ContactInput| {
+        Command::EditContact(EditContact {
+            id: bill.contact.id.clone(),
+            contact: contact.clone(),
+        })
+    };
+    app.dispatch(change(&contact)).unwrap();
+    contact.iban = "DE00000000000000000098".into();
+    let refused = app.dispatch(change(&contact)).unwrap_err();
+    assert_eq!(refused.code(), "iban.invalid");
+    let kept = app.contact_view(&bill.contact.id).unwrap().contact;
+    assert_eq!(kept.iban, "DE00000000000000000099");
+    assert_eq!(kept.phone, "+49 431 0000000");
 }
 
 #[test]

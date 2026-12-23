@@ -22,6 +22,7 @@ use books_app::api::{
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 const BAKERY: &str = "Harbor Lane Bakery (made up)";
@@ -43,6 +44,10 @@ impl Environment for TestEnvironment {
 
     fn new_uuid(&self) -> Uuid {
         Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::UTC
     }
 }
 
@@ -508,6 +513,7 @@ fn kind_of(app: &App, paid: &str) -> PaymentKind {
         side: None,
         contact: None,
         search: String::new(),
+        unallocated: false,
         offset: 0,
         limit: None,
     };
@@ -793,6 +799,7 @@ fn what_is_not_shared_out_waits_on_account_until_set_against_the_next_invoice() 
             side: None,
             contact: None,
             search: String::new(),
+            unallocated: false,
             offset: 0,
             limit: None,
         })
@@ -1230,7 +1237,8 @@ fn money_in_another_currency_settles_at_the_rate_on_its_day() {
     assert_eq!(page(&app, &second).open, "380.00");
     assert!(app.verify_view().unwrap().healthy);
 
-    // A contact who pays in euros needs a receivable account in euros first.
+    // With a contact who pays in euros, the first payment makes an account for what is owed in
+    // them.
     let mut euro = contact("Rhine Bindery (made up)", true, false, false);
     euro.currency = "EUR".into();
     dispatch(&mut app, Command::CreateContact(euro)).unwrap();
@@ -1239,12 +1247,13 @@ fn money_in_another_currency_settles_at_the_rate_on_its_day() {
         account: Some("Assets:Checking".into()),
         ..received_draft("2027-01-10", None)
     };
-    let problem = app.payment_draft(&theirs).unwrap().problem;
+    let offer = app.payment_draft(&theirs).unwrap();
+    assert_eq!(offer.problem, None);
     assert_eq!(
-        problem.map(|problem| problem.code).as_deref(),
-        Some("invoice.account")
+        offer.makes.map(|account| account.path).as_deref(),
+        Some("Assets:Accounts receivable (EUR)")
     );
-    // What they owe in dollars can be paid without one.
+    // What they owe in dollars can be paid without it.
     let mut dollars = draft(
         InvoiceKind::Invoice,
         "Rhine Bindery (made up)",
@@ -1259,7 +1268,19 @@ fn money_in_another_currency_settles_at_the_rate_on_its_day() {
         (offer.currency.unwrap().code.as_str(), offer.amount.as_str()),
         ("USD", "75.00")
     );
-    assert_eq!(offer.owed_accounts.len(), 1);
+    assert_eq!(offer.makes, None);
+    let through: Vec<(&str, u32)> = offer
+        .owed_accounts
+        .iter()
+        .map(|one| (one.account.path.as_str(), one.items))
+        .collect();
+    assert_eq!(
+        through,
+        [
+            ("Assets:Accounts receivable (EUR)", 0),
+            ("Assets:Accounts receivable", 1)
+        ]
+    );
 }
 
 #[test]
@@ -2826,6 +2847,7 @@ fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
             side: Some(InvoiceSide::Purchases),
             contact: None,
             search: String::new(),
+            unallocated: false,
             offset: 0,
             limit: None,
         })
@@ -2845,6 +2867,7 @@ fn bills_are_paid_employees_paid_back_and_refunds_settle_credits() {
             side: None,
             contact: None,
             search: "robin".into(),
+            unallocated: false,
             offset: 0,
             limit: None,
         })
@@ -2884,6 +2907,7 @@ fn the_payments_figures_are_of_every_payment_however_its_list_is_narrowed() {
                 side,
                 contact: contact.map(Into::into),
                 search: search.into(),
+                unallocated: false,
                 offset: 0,
                 limit: None,
             })
@@ -2938,6 +2962,79 @@ fn the_payments_figures_are_of_every_payment_however_its_list_is_narrowed() {
 }
 
 #[test]
+fn the_payments_with_money_left_over_are_listed_alone_as_the_overview_counts_them() {
+    let mut app = studio();
+    let (_, first) = invoice_for(&mut app, BAKERY, "2027-01-05", "100");
+    let (_, second) = invoice_for(&mut app, FLORIST, "2027-01-06", "60");
+    // The bakery pays 40.00 more than it owes, the florist just what it does, and the studio pays
+    // a supplier for nothing yet.
+    for (contact, kind, date, amount, shares) in [
+        (
+            BAKERY,
+            PaymentKind::Received,
+            "2027-01-08",
+            "140",
+            vec![(first.as_str(), "100")],
+        ),
+        (
+            FLORIST,
+            PaymentKind::Received,
+            "2027-01-09",
+            "60",
+            vec![(second.as_str(), "60")],
+        ),
+        (PAPER, PaymentKind::Paid, "2027-01-10", "25", Vec::new()),
+    ] {
+        pay(&mut app, payment(contact, kind, date, amount, &shares));
+    }
+    let shown = |unallocated: bool, side: Option<InvoiceSide>, search: &str| {
+        let view = app
+            .payments_view(&PaymentsQuery {
+                side,
+                contact: None,
+                search: search.into(),
+                unallocated,
+                offset: 0,
+                limit: None,
+            })
+            .unwrap();
+        let left: Vec<String> = view
+            .payments
+            .iter()
+            .map(|paid| format!("{} {}", paid.contact_name, paid.unallocated))
+            .collect();
+        (left, view.match_count, view.tiles)
+    };
+    let (every, count, tiles) = shown(false, None, "");
+    assert_eq!((every.len(), count), (3, 3));
+    let (left, count, narrowed) = shown(true, None, "");
+    assert_eq!(
+        left,
+        [format!("{PAPER} 25.00"), format!("{BAKERY} 40.00")],
+        "newest first"
+    );
+    assert_eq!(count, 2);
+    // The figures are of every payment, as they are under a side or words.
+    assert_eq!(narrowed, tiles);
+    let overview = app
+        .overview_view(&OverviewQuery {
+            today: Some("2027-01-15".into()),
+        })
+        .unwrap();
+    assert_eq!(overview.attention.unallocated_payments, count);
+
+    // It narrows what a side or words keep.
+    for (side, search, found) in [
+        (Some(InvoiceSide::Sales), "", 1),
+        (Some(InvoiceSide::Purchases), "", 1),
+        (None, "florist", 0),
+        (Some(InvoiceSide::Sales), "bakery", 1),
+    ] {
+        assert_eq!(shown(true, side, search).1, found, "{side:?}, {search:?}");
+    }
+}
+
+#[test]
 fn the_payments_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whole_list() {
     let mut app = studio();
     // Five payments over five days: three received, from the bakery and the florist, two paid.
@@ -2955,6 +3052,7 @@ fn the_payments_list_is_sent_a_window_at_a_time_and_every_window_counts_the_whol
             side,
             contact: None,
             search: search.into(),
+            unallocated: false,
             offset,
             limit,
         })

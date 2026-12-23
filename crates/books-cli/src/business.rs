@@ -1,20 +1,20 @@
 //! The business's details, contacts, terms, tax codes and rates, and series, at a terminal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use books_app::App;
 use books_app::api::{
-    BusinessDetailsInput, BusinessView, Command, ContactInput, ContactRef, ContactRole,
-    ContactView, ContactsQuery, ContactsView, DocumentFile, DocumentFormat, EditContact,
-    InstallTaxPack, SaveSeries, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesInput, SeriesKind,
-    SeriesListView, TaxCodeInput, TaxCodesQuery, TaxCodesView, TaxPacksView, TaxRateChange,
-    TaxRateFileInput, TaxRateInput, TaxRatePreview, TaxRateValueInput, TaxRef, TermsInput,
-    TermsKindView, TermsListView, TermsRef,
+    AddressInput, BusinessView, Command, ContactInput, ContactRef, ContactRole, ContactView,
+    ContactsQuery, ContactsView, DocumentFile, DocumentFormat, EditContact, InstallTaxPack,
+    SaveSeries, SaveTaxCode, SaveTaxRate, SaveTerms, SeriesInput, SeriesKind, SeriesListView,
+    TaxCodeInput, TaxCodesQuery, TaxCodesView, TaxPacksView, TaxRateChange, TaxRateFileInput,
+    TaxRateInput, TaxRatePreview, TaxRateValueInput, TaxRef, TermsInput, TermsKindView,
+    TermsListView, TermsRef,
 };
 
 use crate::{Failure, open, print, render_outcome, widest};
@@ -25,79 +25,132 @@ fn usage(what: impl Into<String>) -> Failure {
 }
 
 /// What `books business` was given; anything left out keeps what the business has.
-#[derive(Default)]
-pub(crate) struct BusinessArguments<'a> {
-    pub name: Option<&'a str>,
-    pub contact: Option<&'a str>,
-    pub address: Option<&'a str>,
-    pub postcode: Option<&'a str>,
-    pub city: Option<&'a str>,
-    pub region: Option<&'a str>,
-    pub country: Option<&'a str>,
-    pub email: Option<&'a str>,
-    pub phone: Option<&'a str>,
-    pub vat_id: Option<&'a str>,
-    pub tax_number: Option<&'a str>,
-    pub iban: Option<&'a str>,
-    pub language: Option<&'a str>,
-    pub receivable: Option<&'a str>,
-    pub payable: Option<&'a str>,
-    pub logo: Option<&'a Path>,
+#[derive(clap::Args, Default, PartialEq, Eq)]
+pub(crate) struct BusinessArguments {
+    #[arg(long)]
+    name: Option<String>,
+    /// The person to ask about invoices, whom XRechnung names.
+    #[arg(long)]
+    contact: Option<String>,
+    /// The street lines; a new line between them as \n.
+    #[arg(long)]
+    address: Option<String>,
+    #[arg(long)]
+    postcode: Option<String>,
+    #[arg(long)]
+    city: Option<String>,
+    #[arg(long)]
+    region: Option<String>,
+    /// An ISO 3166 country code, such as US or DE.
+    #[arg(long)]
+    country: Option<String>,
+    #[arg(long)]
+    email: Option<String>,
+    #[arg(long)]
+    phone: Option<String>,
+    #[arg(long)]
+    website: Option<String>,
+    #[arg(long)]
+    vat_id: Option<String>,
+    #[arg(long)]
+    tax_number: Option<String>,
+    /// The company's registration, such as its entry in a commercial register.
+    #[arg(long)]
+    registration: Option<String>,
+    #[arg(long)]
+    sales_tax_permit: Option<String>,
+    /// Whether the business charges no VAT under Germany's small-business exemption: yes or no.
+    #[arg(long, value_parser = crate::invest::yes)]
+    small_business: Option<bool>,
+    #[arg(long)]
+    iban: Option<String>,
+    #[arg(long)]
+    bic: Option<String>,
+    /// How to pay, in words, for customers who do not pay by IBAN.
+    #[arg(long)]
+    payment_words: Option<String>,
+    /// The terms contacts have unless they have their own, by name. Empty for none.
+    #[arg(long)]
+    terms: Option<String>,
+    /// The language invoices are written in: en or de.
+    #[arg(long)]
+    language: Option<String>,
+    /// The account what customers owe is kept in, by path; made where it is not there yet.
+    #[arg(long)]
+    receivable: Option<String>,
+    /// The account what is owed to suppliers is kept in, by path; made where it is not
+    /// there yet.
+    #[arg(long)]
+    payable: Option<String>,
+    /// The expense account for discounts customers take for paying early, by path. Empty for
+    /// none.
+    #[arg(long)]
+    discount_allowed: Option<String>,
+    /// The income account for discounts taken from suppliers for paying early, by path. Empty
+    /// for none.
+    #[arg(long)]
+    discount_received: Option<String>,
+    /// The income or expense account for small differences written off, by path. Empty for none.
+    #[arg(long)]
+    write_off: Option<String>,
+    /// A picture to set at the head of invoices: a PNG, JPEG, GIF or WebP file.
+    #[arg(long)]
+    logo: Option<PathBuf>,
 }
 
-impl BusinessArguments<'_> {
-    fn any(&self) -> bool {
-        [
-            self.name,
-            self.contact,
-            self.address,
-            self.postcode,
-            self.city,
-            self.region,
-            self.country,
-            self.email,
-            self.phone,
-            self.vat_id,
-            self.tax_number,
-            self.iban,
-            self.language,
-            self.receivable,
-            self.payable,
-        ]
-        .iter()
-        .any(Option::is_some)
-            || self.logo.is_some()
+/// Puts what was given in place of what is there; what was left out stays as it is.
+fn set(field: &mut String, given: Option<&String>) {
+    if let Some(given) = given {
+        given.clone_into(field);
     }
 }
 
-pub(crate) fn business(
-    dir: &Path,
-    json: bool,
-    given: &BusinessArguments<'_>,
-) -> Result<(), Failure> {
+/// The same for text of several lines, a new line between them written as `\n`.
+fn set_lines(field: &mut String, given: Option<&String>) {
+    if let Some(given) = given {
+        *field = given.replace("\\n", "\n");
+    }
+}
+
+pub(crate) fn business(dir: &Path, json: bool, given: &BusinessArguments) -> Result<(), Failure> {
     let mut app = open(dir)?;
-    if given.any() {
-        let current = app.business_view()?.details;
-        let set = |value: Option<&str>, kept: &str| value.unwrap_or(kept).to_owned();
-        let mut details = BusinessDetailsInput {
-            name: set(given.name, &current.name),
-            contact: set(given.contact, &current.contact),
-            email: set(given.email, &current.email),
-            phone: set(given.phone, &current.phone),
-            vat_id: set(given.vat_id, &current.vat_id),
-            tax_number: set(given.tax_number, &current.tax_number),
-            iban: set(given.iban, &current.iban),
-            language: set(given.language, &current.language),
-            receivable: given.receivable.unwrap_or_default().to_owned(),
-            payable: given.payable.unwrap_or_default().to_owned(),
-            ..current.clone()
-        };
-        details.address.lines = set(given.address, &current.address.lines);
-        details.address.postcode = set(given.postcode, &current.address.postcode);
-        details.address.city = set(given.city, &current.address.city);
-        details.address.region = set(given.region, &current.address.region);
-        details.address.country = set(given.country, &current.address.country);
-        if let Some(path) = given.logo {
+    if *given != BusinessArguments::default() {
+        let mut details = app.business_view()?.details;
+        for (field, given) in [
+            (&mut details.name, &given.name),
+            (&mut details.contact, &given.contact),
+            (&mut details.address.postcode, &given.postcode),
+            (&mut details.address.city, &given.city),
+            (&mut details.address.region, &given.region),
+            (&mut details.address.country, &given.country),
+            (&mut details.email, &given.email),
+            (&mut details.phone, &given.phone),
+            (&mut details.website, &given.website),
+            (&mut details.vat_id, &given.vat_id),
+            (&mut details.tax_number, &given.tax_number),
+            (&mut details.registration, &given.registration),
+            (&mut details.sales_tax_permit, &given.sales_tax_permit),
+            (&mut details.iban, &given.iban),
+            (&mut details.bic, &given.bic),
+            (&mut details.language, &given.language),
+            (&mut details.discount_allowed, &given.discount_allowed),
+            (&mut details.discount_received, &given.discount_received),
+            (&mut details.write_off, &given.write_off),
+        ] {
+            set(field, given.as_ref());
+        }
+        set_lines(&mut details.address.lines, given.address.as_ref());
+        set_lines(&mut details.payment_words, given.payment_words.as_ref());
+        // Left empty, these stay as they are.
+        details.receivable = given.receivable.clone().unwrap_or_default();
+        details.payable = given.payable.clone().unwrap_or_default();
+        if let Some(small_business) = given.small_business {
+            details.small_business = small_business;
+        }
+        if let Some(terms) = &given.terms {
+            details.terms = find_terms(&app, terms)?;
+        }
+        if let Some(path) = &given.logo {
             let bytes =
                 fs::read(path).map_err(Failure::io(format!("reading {}", path.display())))?;
             details.logo_file = Some(DocumentFile {
@@ -113,11 +166,62 @@ pub(crate) fn business(
         return Ok(());
     }
     let view = app.business_view()?;
-    print(json, &view, || render_business(&view));
+    let listed = app.terms_view()?;
+    let terms = listed
+        .terms
+        .iter()
+        .find(|terms| terms.id == view.details.terms)
+        .map_or("", |terms| &terms.terms.name);
+    print(json, &view, || render_business(&view, terms));
     Ok(())
 }
 
-fn render_business(view: &BusinessView) -> String {
+/// The accounts that hold what is owed, by id, before something is posted: the first in a
+/// currency makes one more.
+pub(crate) fn owed_accounts(app: &App) -> Result<HashSet<String>, Failure> {
+    let view = app.business_view()?;
+    let accounts = view.receivable.into_iter().chain(view.payable);
+    Ok(accounts.map(|account| account.id).collect())
+}
+
+/// What is said of the accounts for what is owed that were made since: nothing, as a rule.
+pub(crate) fn owed_accounts_made(app: &App, before: &HashSet<String>) -> Result<String, Failure> {
+    let view = app.business_view()?;
+    let mut said = String::new();
+    for account in view.receivable.iter().chain(&view.payable) {
+        if !before.contains(&account.id) {
+            let _ = writeln!(
+                said,
+                "Made the account {} for what is owed in {}.",
+                account.path, account.commodity.code
+            );
+        }
+    }
+    Ok(said)
+}
+
+/// An address as it is written: its street lines, then the place.
+fn address_words(address: &AddressInput) -> Vec<String> {
+    let place = [
+        address.postcode.as_str(),
+        address.city.as_str(),
+        address.region.as_str(),
+        address.country.as_str(),
+    ]
+    .iter()
+    .filter(|part| !part.is_empty())
+    .copied()
+    .collect::<Vec<_>>()
+    .join(" ");
+    let mut words: Vec<String> = address.lines.lines().map(str::to_owned).collect();
+    if !place.is_empty() {
+        words.push(place);
+    }
+    words
+}
+
+/// The business's details, with the name of the terms its contacts have.
+fn render_business(view: &BusinessView, terms: &str) -> String {
     if !view.set_up {
         return "The business is not set up yet: give it a name with `books business --name`.\n"
             .to_owned();
@@ -125,35 +229,35 @@ fn render_business(view: &BusinessView) -> String {
     let details = &view.details;
     let mut out = String::new();
     let _ = writeln!(out, "{}", details.name);
-    for line in details.address.lines.lines() {
+    for line in address_words(&details.address) {
         let _ = writeln!(out, "{line}");
     }
-    let place = [
-        details.address.postcode.as_str(),
-        details.address.city.as_str(),
-        details.address.region.as_str(),
-        details.address.country.as_str(),
-    ]
-    .iter()
-    .filter(|part| !part.is_empty())
-    .copied()
-    .collect::<Vec<_>>()
-    .join(" ");
-    if !place.is_empty() {
-        let _ = writeln!(out, "{place}");
-    }
+    let small_business = if details.small_business { "yes" } else { "" };
     for (label, value) in [
-        ("Contact", &details.contact),
+        ("Contact", details.contact.as_str()),
         ("Email", &details.email),
         ("Phone", &details.phone),
+        ("Website", &details.website),
         ("VAT id", &details.vat_id),
         ("Tax number", &details.tax_number),
+        ("Registration", &details.registration),
+        ("Sales tax permit", &details.sales_tax_permit),
+        ("Small business", small_business),
         ("IBAN", &details.iban),
+        ("BIC", &details.bic),
+        ("Terms", terms),
         ("Language", &details.language),
+        ("Discounts allowed", &details.discount_allowed),
+        ("Discounts received", &details.discount_received),
+        ("Written off", &details.write_off),
     ] {
         if !value.is_empty() {
-            let _ = writeln!(out, "{label:<12}{value}");
+            let _ = writeln!(out, "{label:<20}{value}");
         }
+    }
+    for (index, line) in details.payment_words.lines().enumerate() {
+        let label = if index == 0 { "How to pay" } else { "" };
+        let _ = writeln!(out, "{label:<20}{line}");
     }
     let paths = |accounts: &[books_app::api::AccountRef]| {
         accounts
@@ -162,8 +266,8 @@ fn render_business(view: &BusinessView) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let _ = writeln!(out, "{:<12}{}", "Receivable", paths(&view.receivable));
-    let _ = writeln!(out, "{:<12}{}", "Payable", paths(&view.payable));
+    let _ = writeln!(out, "{:<20}{}", "Receivable", paths(&view.receivable));
+    let _ = writeln!(out, "{:<20}{}", "Payable", paths(&view.payable));
     let _ = writeln!(
         out,
         "{} customer(s), {} supplier(s), {} employee(s), {} tax code(s).",
@@ -247,35 +351,128 @@ fn render_contacts(view: &ContactsView) -> String {
     out
 }
 
-/// What `books contact` was given.
-#[derive(Default)]
-pub(crate) struct ContactArguments<'a> {
-    pub add: Option<&'a str>,
-    pub edit: Option<&'a str>,
-    pub show: Option<&'a str>,
-    pub delete: Option<&'a str>,
-    pub name: Option<&'a str>,
-    pub roles: Option<&'a str>,
-    pub number: Option<&'a str>,
-    pub email: Option<&'a str>,
-    pub phone: Option<&'a str>,
-    pub address: Option<&'a str>,
-    pub postcode: Option<&'a str>,
-    pub city: Option<&'a str>,
-    pub region: Option<&'a str>,
-    pub country: Option<&'a str>,
-    pub vat_id: Option<&'a str>,
-    pub currency: Option<&'a str>,
-    pub terms: Option<&'a str>,
-    pub tax_code: Option<&'a str>,
-    pub exempt: Option<&'a str>,
-    pub certificate: Option<&'a str>,
-    pub language: Option<&'a str>,
-    pub format: Option<&'a str>,
-    pub card_account: Option<&'a str>,
-    pub reference: Option<&'a str>,
-    pub endpoint: Option<&'a str>,
-    pub active: Option<bool>,
+/// What `books contact` was given; anything left out keeps what the contact has.
+#[derive(clap::Args)]
+pub(crate) struct ContactArguments {
+    /// Add a contact with this name.
+    #[arg(long)]
+    add: Option<String>,
+    /// Change the contact with this name or number.
+    #[arg(long)]
+    edit: Option<String>,
+    /// Show the contact with this name or number.
+    #[arg(long)]
+    show: Option<String>,
+    /// Delete the contact with this name or number.
+    #[arg(long)]
+    delete: Option<String>,
+    #[arg(long)]
+    name: Option<String>,
+    /// What the contact is, separated by commas: customer, supplier, employee. A new
+    /// contact is a customer unless this says otherwise.
+    #[arg(long)]
+    roles: Option<String>,
+    /// Their number in their first role. Left out, a new contact takes the next in the
+    /// role's series.
+    #[arg(long)]
+    number: Option<String>,
+    /// The person to ask for there.
+    #[arg(long)]
+    contact: Option<String>,
+    #[arg(long)]
+    email: Option<String>,
+    #[arg(long)]
+    phone: Option<String>,
+    /// The street lines; a new line between them as \n.
+    #[arg(long)]
+    address: Option<String>,
+    #[arg(long)]
+    postcode: Option<String>,
+    #[arg(long)]
+    city: Option<String>,
+    #[arg(long)]
+    region: Option<String>,
+    /// An ISO 3166 country code, such as US or DE.
+    #[arg(long)]
+    country: Option<String>,
+    /// Where goods go, where that is somewhere else: its street lines, as above.
+    #[arg(long)]
+    delivery_address: Option<String>,
+    #[arg(long)]
+    delivery_postcode: Option<String>,
+    #[arg(long)]
+    delivery_city: Option<String>,
+    #[arg(long)]
+    delivery_region: Option<String>,
+    #[arg(long)]
+    delivery_country: Option<String>,
+    #[arg(long)]
+    vat_id: Option<String>,
+    #[arg(long)]
+    tax_number: Option<String>,
+    /// Their registration, such as an entry in a commercial register.
+    #[arg(long)]
+    registration: Option<String>,
+    #[arg(long)]
+    iban: Option<String>,
+    #[arg(long)]
+    bic: Option<String>,
+    /// The currency their documents are in, such as EUR.
+    #[arg(long)]
+    currency: Option<String>,
+    /// Their terms, by name.
+    #[arg(long)]
+    terms: Option<String>,
+    /// The tax code their lines take, such as EXEMPT.
+    #[arg(long)]
+    tax_code: Option<String>,
+    /// Whether the prices on their documents include tax: yes or no.
+    #[arg(long, value_parser = crate::invest::yes)]
+    prices_include_tax: Option<bool>,
+    /// Why a customer is exempt from sales tax, such as resale.
+    #[arg(long)]
+    exempt: Option<String>,
+    /// The exemption certificate's number.
+    #[arg(long)]
+    certificate: Option<String>,
+    /// The last day the exemption holds, as YYYY-MM-DD.
+    #[arg(long)]
+    exempt_until: Option<String>,
+    /// The account their lines are posted to when they buy, by path.
+    #[arg(long)]
+    income_account: Option<String>,
+    /// The account their lines are posted to when they sell, by path.
+    #[arg(long)]
+    expense_account: Option<String>,
+    /// A discount on every line, as a percentage such as 2.5.
+    #[arg(long)]
+    discount: Option<String>,
+    /// The most they may owe, in their currency.
+    #[arg(long)]
+    credit_limit: Option<String>,
+    /// The language their documents are written in: en or de.
+    #[arg(long)]
+    language: Option<String>,
+    /// What their documents are sent as: pdf, factur-x or xrechnung.
+    #[arg(long)]
+    format: Option<String>,
+    /// The reference they ask for on every invoice, such as a German public body's
+    /// Leitweg-ID.
+    #[arg(long)]
+    reference: Option<String>,
+    /// Where their e-invoices go, as a scheme and an id: 0204:991-12345-67 for a
+    /// Leitweg-ID, EM:invoices@example.com for an email address. Empty clears it.
+    #[arg(long)]
+    endpoint: Option<String>,
+    /// For an employee: the company card account their card payments are charged to.
+    #[arg(long)]
+    card_account: Option<String>,
+    /// Anything worth keeping about them; a new line as \n.
+    #[arg(long)]
+    notes: Option<String>,
+    /// Whether they are still active: yes or no.
+    #[arg(long, value_parser = crate::invest::yes)]
+    active: Option<bool>,
 }
 
 /// A contact by its id, its name or any of its numbers.
@@ -356,21 +553,21 @@ fn format_of(text: &str) -> Result<DocumentFormat, Failure> {
     }
 }
 
-pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments<'_>) -> Result<(), Failure> {
+pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments) -> Result<(), Failure> {
     let mut app = open(dir)?;
-    if let Some(reference) = given.show {
+    if let Some(reference) = &given.show {
         let id = find_contact(&app, reference)?;
         let view = app.contact_view(&id)?;
         print(json, &view, || render_contact(&view));
         return Ok(());
     }
-    if let Some(reference) = given.delete {
+    if let Some(reference) = &given.delete {
         let id = find_contact(&app, reference)?;
         let outcome = app.dispatch(Command::DeleteContact(ContactRef { id }))?;
         print(json, &outcome, || render_outcome(&outcome));
         return Ok(());
     }
-    let (id, mut input) = match (given.add, given.edit) {
+    let (id, mut input) = match (&given.add, &given.edit) {
         (Some(name), _) => (
             None,
             ContactInput {
@@ -387,10 +584,7 @@ pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments<'_>) -> R
             return Err(usage("say --add, --edit, --show or --delete".to_owned()));
         }
     };
-    if let Some(name) = given.name {
-        input.name = name.to_owned();
-    }
-    if let Some(roles) = given.roles {
+    if let Some(roles) = &given.roles {
         input.customer = false;
         input.supplier = false;
         input.employee = false;
@@ -404,43 +598,62 @@ pub(crate) fn contact(dir: &Path, json: bool, given: &ContactArguments<'_>) -> R
     } else if id.is_none() {
         input.customer = true;
     }
-    if let Some(number) = given.number {
+    if let Some(number) = &given.number {
         if input.customer {
-            input.customer_number = number.to_owned();
+            input.customer_number.clone_from(number);
         } else if input.supplier {
-            input.supplier_number = number.to_owned();
+            input.supplier_number.clone_from(number);
         } else {
-            input.employee_number = number.to_owned();
+            input.employee_number.clone_from(number);
         }
     }
-    let set = |field: &mut String, value: Option<&str>| {
-        if let Some(value) = value {
-            *field = value.to_owned();
-        }
-    };
-    set(&mut input.email, given.email);
-    set(&mut input.phone, given.phone);
-    set(&mut input.address.lines, given.address);
-    set(&mut input.address.postcode, given.postcode);
-    set(&mut input.address.city, given.city);
-    set(&mut input.address.region, given.region);
-    set(&mut input.address.country, given.country);
-    set(&mut input.vat_id, given.vat_id);
-    set(&mut input.currency, given.currency);
-    set(&mut input.tax_code, given.tax_code);
-    set(&mut input.exempt_reason, given.exempt);
-    set(&mut input.exempt_certificate, given.certificate);
-    set(&mut input.language, given.language);
-    set(&mut input.card_account, given.card_account);
-    set(&mut input.buyer_reference, given.reference);
-    if let Some(endpoint) = given.endpoint {
+    for (field, given) in [
+        (&mut input.name, &given.name),
+        (&mut input.contact, &given.contact),
+        (&mut input.email, &given.email),
+        (&mut input.phone, &given.phone),
+        (&mut input.address.postcode, &given.postcode),
+        (&mut input.address.city, &given.city),
+        (&mut input.address.region, &given.region),
+        (&mut input.address.country, &given.country),
+        (&mut input.delivery.postcode, &given.delivery_postcode),
+        (&mut input.delivery.city, &given.delivery_city),
+        (&mut input.delivery.region, &given.delivery_region),
+        (&mut input.delivery.country, &given.delivery_country),
+        (&mut input.vat_id, &given.vat_id),
+        (&mut input.tax_number, &given.tax_number),
+        (&mut input.registration, &given.registration),
+        (&mut input.iban, &given.iban),
+        (&mut input.bic, &given.bic),
+        (&mut input.currency, &given.currency),
+        (&mut input.tax_code, &given.tax_code),
+        (&mut input.exempt_reason, &given.exempt),
+        (&mut input.exempt_certificate, &given.certificate),
+        (&mut input.exempt_until, &given.exempt_until),
+        (&mut input.income_account, &given.income_account),
+        (&mut input.expense_account, &given.expense_account),
+        (&mut input.discount, &given.discount),
+        (&mut input.credit_limit, &given.credit_limit),
+        (&mut input.language, &given.language),
+        (&mut input.card_account, &given.card_account),
+        (&mut input.buyer_reference, &given.reference),
+    ] {
+        set(field, given.as_ref());
+    }
+    set_lines(&mut input.address.lines, given.address.as_ref());
+    set_lines(&mut input.delivery.lines, given.delivery_address.as_ref());
+    set_lines(&mut input.notes, given.notes.as_ref());
+    if let Some(endpoint) = &given.endpoint {
         (input.endpoint_scheme, input.endpoint_id) = endpoint_of(endpoint)?;
     }
-    if let Some(terms) = given.terms {
+    if let Some(terms) = &given.terms {
         input.terms = find_terms(&app, terms)?;
     }
-    if let Some(format) = given.format {
+    if let Some(format) = &given.format {
         input.document_format = format_of(format)?;
+    }
+    if let Some(include) = given.prices_include_tax {
+        input.prices_include_tax = include;
     }
     if let Some(active) = given.active {
         input.active = active;
@@ -504,30 +717,31 @@ fn render_contact(view: &ContactView) -> String {
         ("Employee", &contact.employee_number),
     ] {
         if !value.is_empty() {
-            let _ = writeln!(out, "{label:<14}{value}");
+            let _ = writeln!(out, "{label:<16}{value}");
         }
     }
-    for line in contact.address.lines.lines() {
-        let _ = writeln!(out, "{:<14}{line}", "");
+    for line in address_words(&contact.address) {
+        let _ = writeln!(out, "{:<16}{line}", "");
     }
-    let place = [
-        contact.address.postcode.as_str(),
-        contact.address.city.as_str(),
-        contact.address.region.as_str(),
-        contact.address.country.as_str(),
-    ]
-    .iter()
-    .filter(|part| !part.is_empty())
-    .copied()
-    .collect::<Vec<_>>()
-    .join(" ");
-    if !place.is_empty() {
-        let _ = writeln!(out, "{:<14}{place}", "");
+    for (index, line) in address_words(&contact.delivery).iter().enumerate() {
+        let label = if index == 0 { "Delivered to" } else { "" };
+        let _ = writeln!(out, "{label:<16}{line}");
     }
+    let path = |account: &Option<books_app::api::AccountRef>| {
+        account
+            .as_ref()
+            .map(|account| account.path.clone())
+            .unwrap_or_default()
+    };
     for (label, value) in [
+        ("Contact", contact.contact.clone()),
         ("Email", contact.email.clone()),
         ("Phone", contact.phone.clone()),
         ("VAT id", contact.vat_id.clone()),
+        ("Tax number", contact.tax_number.clone()),
+        ("Registration", contact.registration.clone()),
+        ("IBAN", contact.iban.clone()),
+        ("BIC", contact.bic.clone()),
         (
             "Currency",
             view.currency
@@ -549,7 +763,20 @@ fn render_contact(view: &ContactView) -> String {
                 .map(|code| code.code.clone())
                 .unwrap_or_default(),
         ),
+        (
+            "Prices",
+            if contact.prices_include_tax {
+                "include tax".to_owned()
+            } else {
+                String::new()
+            },
+        ),
         ("Exempt", contact.exempt_reason.clone()),
+        ("Certificate", contact.exempt_certificate.clone()),
+        ("Exempt until", contact.exempt_until.clone()),
+        ("Income", path(&view.income_account)),
+        ("Expense", path(&view.expense_account)),
+        ("Company card", path(&view.card_account)),
         ("Discount", contact.discount.clone()),
         ("Credit limit", contact.credit_limit.clone()),
         ("Language", contact.language.clone()),
@@ -572,8 +799,12 @@ fn render_contact(view: &ContactView) -> String {
         ),
     ] {
         if !value.is_empty() {
-            let _ = writeln!(out, "{label:<14}{value}");
+            let _ = writeln!(out, "{label:<16}{value}");
         }
+    }
+    for (index, line) in contact.notes.lines().enumerate() {
+        let label = if index == 0 { "Notes" } else { "" };
+        let _ = writeln!(out, "{label:<16}{line}");
     }
     if !contact.active {
         out.push_str("No longer active.\n");

@@ -1586,6 +1586,8 @@ pub struct StatementPreview {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRef {
+    /// Its id. One a command is still to make has none yet: its path stands here, which names it
+    /// to the engine as an id does.
     pub id: String,
     pub path: String,
     pub kind: AccountKind,
@@ -6189,6 +6191,12 @@ pub struct BillDraft {
     /// cost, as US sales tax paid on a purchase is.
     #[serde(default)]
     pub tax_code: String,
+    /// Where the document is in another currency than the expense account: what one unit of the
+    /// document's currency is worth in the account's, as decimal text. Leave out or empty for the
+    /// rate the price list gives on the day.
+    #[serde(default)]
+    #[ts(optional)]
+    pub rate: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -8187,6 +8195,8 @@ pub struct InvoicePage {
     /// For a draft invoice: how many costs wait to be charged on to its customer, in its
     /// currency.
     pub costs_waiting: u32,
+    /// And how many more wait in other currencies: a cost can go only on an invoice in its own.
+    pub costs_elsewhere: u32,
 }
 
 /// One part of the transaction issuing a document would post.
@@ -8214,6 +8224,8 @@ pub struct IssuePreview {
     pub due_date: Option<String>,
     pub total: String,
     pub currency: CommodityView,
+    /// The account it would make for what is owed in its currency, where the book has none yet.
+    pub makes: Option<AccountRef>,
     /// The transaction it would post.
     pub posting: Vec<PostingLine>,
     /// The latest document of its series and year, where that one is dated after this one:
@@ -9014,6 +9026,9 @@ pub struct PaymentDraftView {
     pub worth: Option<String>,
     /// The receivable or payable account it would go through.
     pub owed_account: Option<AccountRef>,
+    /// That account, where the book has none in the contact's currency yet and the payment would
+    /// make it.
+    pub makes: Option<AccountRef>,
     /// That account's currency.
     pub currency: Option<CommodityView>,
     /// The accounts it could go through, that one among them: the one in the contact's currency
@@ -9037,8 +9052,8 @@ pub struct PaymentDraftView {
     /// Where a difference typed would be written off: the account a payment being changed wrote
     /// one off to, or else where the business keeps them, where it has said.
     pub write_off_account: Option<AccountRef>,
-    /// What stops a payment being recorded, such as no receivable account in the contact's
-    /// currency, or an amount too large to keep.
+    /// What stops a payment being recorded, such as a business that has not said where what it
+    /// is owed is kept, or an amount too large to keep.
     pub problem: Option<ErrorReport>,
 }
 
@@ -9149,8 +9164,8 @@ pub struct ContactPageView {
     pub payments: Vec<PaymentSummary>,
 }
 
-/// Which payments to list, and which of them to send. A side or words narrow the list alone, and
-/// not the figures it leads with; a contact narrows both.
+/// Which payments to list, and which of them to send. A side, words or what is left over narrow
+/// the list alone, and not the figures it leads with; a contact narrows both.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentsQuery {
@@ -9165,6 +9180,9 @@ pub struct PaymentsQuery {
     /// Words to find in the contact's name, the number or the description.
     #[serde(default)]
     pub search: String,
+    /// Only those with money not yet set against anything.
+    #[serde(default)]
+    pub unallocated: bool,
     /// The first payment to send, counting from 0 among those listed.
     #[serde(default)]
     pub offset: u32,
@@ -9373,6 +9391,12 @@ pub struct BusinessReportQuery {
     #[serde(default)]
     #[ts(optional)]
     pub jurisdiction: Option<String>,
+    /// For the journal: only sales no tax was charged on, for this reason, rather than those
+    /// taxed under a code or at a rate. Each document's net is then what of it was not taxed for
+    /// that reason, by tax point.
+    #[serde(default)]
+    #[ts(optional)]
+    pub untaxed: Option<UntaxedRef>,
     /// For the journal: only documents for this job, by id, number or name.
     #[serde(default)]
     #[ts(optional)]
@@ -9414,6 +9438,8 @@ pub struct BusinessReportView {
     pub tax_code: Option<TaxLink>,
     /// The rate asked for, a jurisdiction, as understood.
     pub jurisdiction: Option<TaxLink>,
+    /// Why no tax was charged on the sales asked for, as understood.
+    pub untaxed: Option<UntaxedReason>,
     pub job: Option<JobLink>,
     pub body: BusinessReportBody,
 }
@@ -9576,6 +9602,18 @@ pub enum UntaxedReason {
     NoCode,
 }
 
+/// Why no tax was charged on the sales to list.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum UntaxedRef {
+    /// The customer is exempt, for this reason as their contact gives it.
+    Exemption { reason: String },
+    /// The line's tax code, by id or code, charges nothing.
+    Code { code: String },
+    /// The line has no tax code.
+    NoCode,
+}
+
 /// Sales and purchases under each tax code.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -9639,8 +9677,8 @@ pub struct JobProfitRow {
 #[serde(rename_all = "camelCase")]
 pub struct JournalReport {
     /// Whether each document's net and tax are its part under the tax code or jurisdiction
-    /// asked for, by tax point, rather than its own. Its total, and what of it was settled and
-    /// open, are always its own.
+    /// asked for, or what of it was not taxed, by tax point, rather than its own. Its total, and
+    /// what of it was settled and open, are always its own.
     pub by_tax: bool,
     /// One for each currency, the book's own first.
     pub groups: Vec<JournalGroup>,

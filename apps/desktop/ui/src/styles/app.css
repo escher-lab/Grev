@@ -287,6 +287,13 @@ a.account-name:hover {
   margin: 0;
 }
 
+/* Each part of a drawer is as tall as what it holds, and the drawer scrolls. A table's region
+ * scrolls sideways by itself, so it would otherwise give up its height, all of it in a low
+ * window, before the drawer scrolled at all. */
+.drawer > .body {
+  grid-auto-rows: max-content;
+}
+
 /* A drawer that holds a table needs more room than a form does. */
 .drawer.drawer-wide {
   width: 42rem;
@@ -354,6 +361,10 @@ a.account-name:hover {
   font-size: var(--text-sm);
   color: var(--muted);
 }
+/* What it said a while ago: gone for everyone, but for the room it took. */
+.note-gone {
+  visibility: hidden;
+}
 
 /* Positioned, so the words kept for screen readers in its cells, such as "minus 100.00",
  * stay within the region as it scrolls sideways, rather than widen the window. It takes the
@@ -374,13 +385,13 @@ a.account-name:hover {
 .register-table {
   table-layout: fixed;
   /* Below this the words have no room left; the region scrolls sideways instead. */
-  min-inline-size: 48rem;
+  min-inline-size: 56rem;
   border-collapse: separate;
   border-spacing: 0;
 }
 /* Widths that hold their contents at the 16px base: a date, a cheque number, the word
- * Reconciled with its mark, figures into the hundreds of thousands, and a balance into
- * the millions in brackets. Description and account share the rest. */
+ * Reconciled with its mark, figures into the tens of millions, and a balance into the
+ * hundreds of millions in brackets. Description and account share the rest. */
 .register-table .col-date {
   inline-size: 6.75rem;
 }
@@ -391,30 +402,38 @@ a.account-name:hover {
   inline-size: 7rem;
 }
 .register-table .col-figure {
-  inline-size: 6.75rem;
+  inline-size: 7.5rem;
 }
 .register-table .col-balance {
   inline-size: 8.5rem;
 }
-/* An account holding a security: the kind of trade in words, and a value with its
- * currency's code. */
+/* An account holding a security: the kind of trade in words, shares in as much room as the
+ * shares held have, and a value with its currency's code. */
 .register-table .col-trade {
   inline-size: 11rem;
+}
+.register-table .col-shares {
+  inline-size: 8.5rem;
 }
 .register-table .col-value {
   inline-size: 10rem;
 }
 /* Its figures take more room, so the description keeps at least 13rem of its own. */
 .register-table.register-trading {
-  min-inline-size: 70rem;
+  min-inline-size: 72.5rem;
 }
-/* An account for what is owed adds who each row is with, and what is still open on it. Its
- * numbers are documents' numbers, such as INV-2027-0012, so their column holds one whole, and
- * description, contact and account keep about 8rem each before the region scrolls sideways. */
+/* An account for what is owed adds who each row is with, and what is still open on it.
+ * Description, contact and account keep about 8rem each before the region scrolls sideways. */
 .register-table.register-business {
-  min-inline-size: 74rem;
+  min-inline-size: 77rem;
 }
-.register-table.register-business .col-number {
+/* Its numbers are documents' numbers, such as INV-2027-0012, so their column holds one whole, as
+ * it does in any register that has one. */
+.register-table.register-numbers {
+  min-inline-size: 60.5rem;
+}
+.register-table.register-business .col-number,
+.register-table.register-numbers .col-number {
   inline-size: 8.5rem;
 }
 
@@ -451,14 +470,23 @@ a.account-name:hover {
   border: 0;
 }
 
-/* A row is 2.75rem from edge to edge, its hairline included. */
+/* A row is 2.75rem from edge to edge, its hairline included, or as tall as its words need.
+ * Nothing in it is cut short: what is too long for its column takes another line. */
 .register-row > td {
   box-sizing: border-box;
   block-size: 2.75rem;
   padding-block: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+/* What a row says in words. A number or a file's name keeps to one line, unless it is longer than
+ * a line of its own. */
+.row-words {
+  min-inline-size: 0;
+  padding-block: var(--space-2);
+}
+.row-words .number-whole {
+  display: inline-block;
+  max-inline-size: 100%;
 }
 
 .register-empty {
@@ -621,7 +649,7 @@ input.cell-input {
   align-items: center;
   min-block-size: var(--target-min);
   padding: var(--space-1) var(--space-3);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .combobox-list > [role="option"][aria-selected="true"] {
@@ -642,17 +670,25 @@ input.cell-input {
 .account-list .account-link {
   padding-inline-start: calc(var(--space-5) + var(--depth, 0) * var(--space-4));
 }
+/* An account's name is shown in full. It takes another line rather than break a word, and what it
+ * holds goes beneath where the two do not fit side by side. */
+.account-list .nav-item {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: var(--space-2);
+}
 .account-link-name {
+  flex: 1 1 auto;
+  inline-size: min-content;
   min-inline-size: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 .account-list .account-link[data-depth="0"] .account-link-name {
   font-weight: var(--weight-strong);
 }
 .account-list .num {
   flex: none;
+  margin-inline-start: auto;
   font-size: var(--text-sm);
 }
 
@@ -815,7 +851,7 @@ fieldset.segmented {
   container-type: inline-size;
 }
 .inbox-table {
-  min-inline-size: 56rem;
+  min-inline-size: 57.5rem;
 }
 .inbox-table .col-select {
   inline-size: 3rem;
@@ -835,20 +871,6 @@ fieldset.segmented {
   inline-size: 8.25rem;
 }
 
-/* What the bank says, where a line would go, and why, in full: the words wrap, and the row
- * grows with them. A number or a file's name keeps to one line, unless it is longer than a
- * line of its own. */
-.inbox-words {
-  padding-block: var(--space-2);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.inbox-words .number-whole,
-.inbox-reason {
-  display: inline-block;
-  max-inline-size: 100%;
-}
-
 /* The select box fills its cell, so the whole cell takes the click, however tall the row. */
 .inbox-check {
   display: flex;
@@ -864,12 +886,9 @@ fieldset.segmented {
   accent-color: var(--accent);
 }
 
-/* A click on the account chooses another. While choosing, its list may reach past the row. */
+/* A click on the account chooses another. */
 .inbox-account[data-action] {
   cursor: pointer;
-}
-.inbox-row > td.inbox-account:focus-within {
-  overflow: visible;
 }
 
 /* How sure the inbox is, then why: beside each other where there is room, centred on the line. */
@@ -878,6 +897,8 @@ fieldset.segmented {
   vertical-align: middle;
 }
 .inbox-reason {
+  display: inline-block;
+  max-inline-size: 100%;
   font-size: var(--text-sm);
 }
 
@@ -1080,13 +1101,19 @@ fieldset.segmented {
   margin: 0;
 }
 
-/* The transactions take the height they need, so the reconciliations below stay in view;
- * a long list scrolls within its own region, which never shrinks below a few rows. */
+/* The transactions take the height they need, so the reconciliations below follow close on a
+ * short list. A long one scrolls within its own region, which takes what the window has left
+ * and is never less than several rows, however many reconciliations there are. */
 .reconcile-scroll {
-  flex: 0 1 auto;
-  min-block-size: 9rem;
+  flex: none;
+  min-block-size: 0;
+  max-block-size: max(22rem, 100dvh - 32rem);
 }
 
+/* A reconciliation has fewer columns, so it fits in less. */
+.register-table.reconcile-table {
+  min-inline-size: 48rem;
+}
 .reconcile-table .col-tick {
   inline-size: 3rem;
 }
@@ -1328,7 +1355,7 @@ input[type="month"] {
 /* The documents fill the window as the register does: their figures and filter stay where
  * they are, and the rows scroll beneath them. */
 .documents-table {
-  min-inline-size: 60rem;
+  min-inline-size: 61rem;
 }
 .documents-table .col-select {
   inline-size: 3rem;
@@ -1346,26 +1373,13 @@ input[type="month"] {
   inline-size: 6.5rem;
 }
 
-/* A document's mark or thumbnail, its title, who it is from and how far reading has got, on
-   one line. A long title and its sender give way, the sender first, so that how far reading
-   has got is always seen whole. */
+/* A document's mark or thumbnail, its title and who it is from, and how far reading has got. A
+   long title takes as many lines as it needs beside them. */
 .document-cell {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-inline-size: 0;
-}
-.document-name,
-.document-from {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.document-name {
-  flex: 0 1 auto;
-}
-.document-from {
-  flex: 0 100 auto;
 }
 /* A quiet mark beside a document's name: it says what the line is, not how it stands. Once
    the document has been read, its thumbnail takes the mark's place, no taller than the row. */
@@ -1638,7 +1652,8 @@ input[type="month"] {
   position: absolute;
   inset-inline: 0;
   inset-block-start: 0;
-  block-size: 5.75rem;
+  box-sizing: border-box;
+  min-block-size: 5.75rem;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1662,9 +1677,7 @@ input[type="month"] {
   min-inline-size: 0;
 }
 .review-line-text > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .review-line-name {
   font-weight: var(--weight-strong);
@@ -3192,6 +3205,36 @@ a.ranked-row:hover .ranked-name {
   border-collapse: separate;
   border-spacing: 0;
 }
+/* Sized by the rows drawn, its columns would move as long names came into view and went. So each
+ * has the room its contents need at the 16px base, names take the rest, and one holding something
+ * wider, such as a long number, grows for it. */
+.rows-in-view .list-number {
+  inline-size: 9rem;
+}
+.rows-in-view .list-date {
+  inline-size: 6.875rem;
+}
+.rows-in-view .list-figure,
+.rows-in-view .list-status {
+  inline-size: 8rem;
+}
+/* A payment has more to say, so in a window of the usual width each column has just what it
+ * mostly holds: "Received", an account's path, a document's number with its amount, a button. */
+.rows-in-view .list-kind {
+  inline-size: 5.625rem;
+}
+.rows-in-view .list-account {
+  inline-size: 22%;
+}
+.rows-in-view .list-settled {
+  inline-size: 17.25%;
+}
+.rows-in-view .payments-table .list-figure {
+  inline-size: 6.125rem;
+}
+.rows-in-view .list-actions {
+  inline-size: 8.875rem;
+}
 
 /* The Sales, Purchases and Payments tabs hold every document or payment there is. Their figures
  * and controls stay where they are, and the rows scroll beneath them, as the register's do, with
@@ -3442,6 +3485,11 @@ a.ranked-row:hover .ranked-name {
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);
 }
+/* A posting's figure in its account's own currency, under the document's. */
+.posting-own {
+  display: block;
+  color: var(--muted);
+}
 
 /* --- payments and open items --------------------------------------------------------- */
 
@@ -3451,6 +3499,13 @@ a.ranked-row:hover .ranked-name {
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: var(--space-4);
   align-items: start;
+}
+/* A payment's day and amount are short, so the account it moves through takes the room they
+ * leave, and the end of its path, which tells it from the others, shows. */
+@media (min-width: 48rem) {
+  .payment-money {
+    grid-template-columns: 11rem minmax(0, 1fr) 13rem;
+  }
 }
 
 /* A figure typed that cannot be read is marked by its edge as well as by words. */

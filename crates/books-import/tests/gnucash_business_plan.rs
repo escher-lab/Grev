@@ -9,6 +9,7 @@ use books_domain::{AccountId, Date, PartyId, Rate, TransactionId};
 use books_import::gnucash::{self, GcLot, GcTaxLine, GcTaxTable, GnuCashBook, Rational};
 use books_import::{ContactRole, ImportPlan, PlannedContact, PlannedDocument, PlannedLine, plan};
 use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use business_fixture::{ratio, write_sqlite_book, xml_book};
@@ -623,7 +624,7 @@ fn a_sqlite_book_plans_the_same_business() {
     write_sqlite_book(&path);
     let (xml, sqlite) = (
         planned(&xml_book()),
-        planned(&gnucash::read(&path).unwrap()),
+        planned(&gnucash::read(&path, &TimeZone::UTC).unwrap()),
     );
     assert_eq!(xml.business.documents, sqlite.business.documents);
     assert_eq!(xml.business.allocations, sqlite.business.allocations);

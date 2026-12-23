@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { fakeEngine, SCANS_FOLDER } from "../../test/fakeEngine";
 import { letScroll } from "../../test/scroll";
+import { expectWraps, loadStylesheets } from "../../test/styles";
 
 /** Opens Documents, with as many scans added to those the book has. */
 async function openDocuments(options: Parameters<typeof fakeEngine>[0] = {}, scans = 0) {
@@ -69,6 +70,23 @@ describe("documents", () => {
     expect(await screen.findByText("Filed “Corner Grocer”")).toBeVisible();
     await waitFor(() => expect(screen.queryByRole("option", { name: /Corner Grocer/ })).toBeNull());
     expect(await screen.findByRole("heading", { name: "photo.jpg", level: 2 })).toBeVisible();
+  });
+
+  it("shows a document's name in full, in the review and among all of them", async () => {
+    loadStylesheets();
+    const { user } = await openDocuments();
+    // In a window as narrow as the test's, the list to review is there but out of sight.
+    const supplier = await waitFor(() => {
+      const line = document.querySelector(".review-line-name");
+      expect(line).toHaveTextContent("Corner Grocer");
+      return line;
+    });
+    expectWraps(supplier);
+
+    await user.click(screen.getByRole("link", { name: "All documents" }));
+    const name = (await rowFor("Electricity, October")).querySelector(".row-words");
+    expect(name).toHaveTextContent(/^Electricity, October/);
+    expectWraps(name);
   });
 
   it("keeps files chosen, and says what came of them", async () => {
@@ -189,6 +207,18 @@ describe("a long list of documents", () => {
     expect(screen.getByLabelText("Filter documents")).toHaveFocus();
   });
 
+  it("moves a screenful with Page Down and Page Up", async () => {
+    const { user } = await openAllDocuments(60);
+    await user.click(await rowFor("scan-60.pdf"));
+    const row = () => Number(document.activeElement?.getAttribute("aria-rowindex")) - 1;
+    // Eighteen rows of 44 pixels fit in the list's 800.
+    const first = row();
+    await user.keyboard("{PageDown}");
+    await waitFor(() => expect(row()).toBe(first + 17));
+    await user.keyboard("{PageUp}");
+    await waitFor(() => expect(row()).toBe(first));
+  });
+
   it("keeps the keyboard in it when going back makes it another", async () => {
     const { user } = await openAllDocuments(60);
     const table = await screen.findByRole("grid", { name: "Documents" });
@@ -289,6 +319,46 @@ describe("reviewing documents", () => {
       ),
     );
     expect(await screen.findByText("Entered “Papier Nord (made up)” as a bill")).toBeVisible();
+  });
+
+  it("enters a bill in another currency than its cost's account, at a rate typed", async () => {
+    const { user, dispatched } = await openDocuments({
+      einvoiceWaiting: true,
+      einvoiceInEuros: true,
+    });
+    await user.click(await lineFor("Papier Nord"));
+    const proposal = await screen.findByRole("form", { name: "Papier Nord (made up)" });
+    // A rate is only for a bill, whose cost is kept in dollars.
+    expect(within(proposal).queryByLabelText("Rate")).toBeNull();
+    await user.click(
+      within(proposal).getByRole("radio", { name: "Enter it as a supplier’s bill" }),
+    );
+    const rate = within(proposal).getByLabelText("Rate");
+    expect(rate).toHaveAccessibleDescription(
+      "What one EUR is worth in USD. Left empty, the price list’s rate on the day.",
+    );
+    const enter = within(proposal).getByRole("button", { name: "Enter the bill" });
+    expect(enter).toBeEnabled();
+    await user.type(rate, "-1");
+    expect(enter).toBeDisabled();
+    await user.clear(rate);
+    await user.type(rate, "1.1");
+    await user.click(enter);
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({
+          type: "confirmDocument",
+          id: "d-einvoice",
+          action: {
+            type: "bill",
+            supplier: "",
+            account: "Expenses:Groceries",
+            taxCode: "",
+            rate: "1.1",
+          },
+        }),
+      ),
+    );
   });
 
   it("enters a new transaction between the accounts it learned", async () => {

@@ -1,11 +1,11 @@
 // The documents, one row each: the date on it, a thumbnail once it has been read, what it is
 // called and from whom, its kind, its total, what it is linked to, and where it stands. Only
-// the rows on screen are drawn.
+// the rows on screen are drawn. A long title is shown in full, so a row takes as many lines as it
+// needs.
 //
 // The keyboard does everything. Up and down move between documents, Enter opens one, Space
 // selects it, F files it, R sends it back to be reviewed and Delete deletes it.
 
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../components/Icon";
+import { useGrowingRows } from "../../components/useGrowingRows";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type { DocumentKind, DocumentRowView, DocumentState } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
@@ -55,20 +56,13 @@ export function DocumentsTable(
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
-  const [rowHeight] = useState(rowHeightInPixels);
-  useLayoutEffect(() => {
-    setHeadHeight(headRef.current?.offsetHeight ?? 0);
-  }, []);
-
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
+  const rows = useGrowingRows<HTMLTableSectionElement>({
     count,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 8,
-    scrollMargin: headHeight,
-    scrollPaddingStart: headHeight,
+    scrollRef,
+    headRef,
+    kept: [activeIndex],
   });
+  const { virtualizer, headHeight } = rows;
   const items = virtualizer.getVirtualItems();
   const rowAt = useDocumentRows(
     props.state,
@@ -78,27 +72,13 @@ export function DocumentsTable(
     count,
   );
 
-  const focusRequest = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const wanted = focusRequest.current;
-    if (wanted === null) {
-      return;
-    }
-    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${wanted}"]`);
-    if (row) {
-      focusRequest.current = null;
-      row.focus({ preventScroll: true });
-    }
-  });
-
   function focusRow(index: number) {
     if (count === 0) {
       return;
     }
     const next = Math.min(Math.max(index, 0), count - 1);
     setActive(next);
-    focusRequest.current = next;
-    virtualizer.scrollToIndex(next, { align: "auto" });
+    rows.goTo(next);
   }
 
   // When the row with the cursor is taken away (filed, deleted), focus goes to the row that
@@ -115,18 +95,14 @@ export function DocumentsTable(
   // Another search, kind or state is another list: the cursor starts again on its first row, and
   // the focus follows it if it was in the list.
   useNewListFromTop([props.state, props.kind, props.filter], () => {
-    if (focusRequest.current !== null || scrollRef.current?.contains(document.activeElement)) {
+    if (rows.isGoing() || scrollRef.current?.contains(document.activeElement)) {
       focusRow(0);
     } else {
       setActive(null);
+      rows.hold(null);
       virtualizer.scrollToOffset(0);
     }
   });
-
-  function rowsPerScreen(): number {
-    const height = (scrollRef.current?.clientHeight ?? 0) - headHeight;
-    return Math.max(1, Math.floor(height / rowHeight) - 1);
-  }
 
   function rowFromEvent(target: EventTarget): { index: number; row?: DocumentRowView } | null {
     if (!(target instanceof Element)) {
@@ -157,10 +133,10 @@ export function DocumentsTable(
         focusRow(index - 1);
         break;
       case "PageDown":
-        focusRow(index + rowsPerScreen());
+        focusRow(rows.screenfulFrom(index, 1));
         break;
       case "PageUp":
-        focusRow(index - rowsPerScreen());
+        focusRow(rows.screenfulFrom(index, -1));
         break;
       case "Home":
         focusRow(0);
@@ -209,6 +185,7 @@ export function DocumentsTable(
       return;
     }
     setActive(found.index);
+    rows.hold(found.index);
     const action =
       event.target instanceof Element
         ? event.target.closest<HTMLElement>("[data-action]")?.dataset.action
@@ -375,15 +352,17 @@ const DocumentLine = memo(function DocumentLine(props: {
           {!row.issuedOn && <span className="sr-only"> {t("documents.dateAdded")}</span>}
         </td>
         <td className="register-text">
-          <span className="document-cell">
+          <div className="document-cell">
             <Thumbnail row={row} />
-            <span className="document-name">{row.title}</span>
-            <span className="muted document-from">
-              {" · "}
-              {row.supplier || fileKind(t, row.mediaType)}
-            </span>
+            <div className="row-words">
+              {row.title}
+              {/* The dot keeps to the title, should who it is from start a line of its own. */}
+              <span className="muted">
+                {"\u00a0·"} {row.supplier || fileKind(t, row.mediaType)}
+              </span>
+            </div>
             <ReadingMark status={row.reading} t={t} />
-          </span>
+          </div>
         </td>
         <td>{t(KIND_NAMES[row.kind])}</td>
         <td className="num">
@@ -416,9 +395,3 @@ const DocumentLine = memo(function DocumentLine(props: {
     </tbody>
   );
 });
-
-/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
-function rowHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
-}

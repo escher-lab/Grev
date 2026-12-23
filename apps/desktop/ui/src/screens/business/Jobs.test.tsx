@@ -184,6 +184,25 @@ describe("costs charged on", () => {
     expect(screen.queryByRole("button", { name: "Back to a draft" })).toBeNull();
   });
 
+  it("say how many costs wait in other currencies, which the invoice cannot take", async () => {
+    const { user } = await openBusiness({ jobs: true, jobsInEuros: true });
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    const said =
+      "2 costs waiting to be charged on are in other currencies. Each can go only on an invoice in its own currency.";
+    expect(await screen.findByText(said)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add the cost to charge on (1)" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Costs to charge on" }));
+    expect(await drawer.findAllByRole("checkbox")).toHaveLength(1);
+    expect(drawer.getByText(said)).toBeVisible();
+  });
+
+  it("say nothing of other currencies when no cost is in one", async () => {
+    const { user } = await openBusiness();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    await screen.findByRole("button", { name: "Add the cost to charge on (1)" });
+    expect(screen.queryByText(/in (an)?other currenc/)).toBeNull();
+  });
+
   it("keep a cost when the markup cannot be read", async () => {
     const { user, dispatched } = await openBusiness();
     await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
@@ -273,8 +292,15 @@ describe("quotes", () => {
     await user.click(screen.getByRole("button", { name: "Make an invoice" }));
     expect(lastOf(dispatched, "quoteToInvoice")).toMatchObject({ id: "doc-quote" });
     expect(await screen.findByRole("heading", { name: "Draft invoice", level: 1 })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Q-2027-0001" })).toBeVisible();
     expect(screen.getByLabelText("Line 1: Description")).toHaveValue("Shop sign");
+    // The draft it opens is what was made, so it says so, and its quote's page does not.
+    const said = "Made a draft invoice from Q-2027-0001.";
+    expect(screen.getByText(said)).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Q-2027-0001" }));
+    expect(
+      await screen.findByRole("heading", { name: "Quote Q-2027-0001", level: 1 }),
+    ).toBeVisible();
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("decline a quote, which then cannot be accepted", async () => {
@@ -316,5 +342,13 @@ describe("repeating invoices", () => {
     expect(screen.getByRole("link", { name: "Back to schedules" })).toBeVisible();
     // A template is dated by its schedule, so it has no dates of its own to type.
     expect(screen.queryByLabelText("Date")).toBeNull();
+
+    // Changing how it repeats saves what was typed in its lines first, and then goes ahead.
+    const quantity = screen.getByLabelText("Line 1: Quantity");
+    await user.clear(quantity);
+    await user.type(quantity, "7");
+    await user.click(screen.getByRole("button", { name: "Change how it repeats" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(lastOf(dispatched, "saveInvoice")).toMatchObject({ lines: [{ quantity: "7" }] });
   });
 });

@@ -580,6 +580,7 @@ pub fn typescript_bindings() -> String {
         api::JurisdictionRow,
         api::UntaxedRow,
         api::UntaxedReason,
+        api::UntaxedRef,
         api::TaxByCodeReport,
         api::TaxByCodeGroup,
         api::TaxByCodeRow,

@@ -2,8 +2,9 @@
 //
 // As with the statements, everything a report shows by is kept in its address, so it can be
 // reloaded, returned to with Back, saved by name, and opened from another report's row: an
-// ageing row opens the contact's statement, a customer's sales open the journal of them, and
-// a tax code's or a jurisdiction's figures open the journal of what they taxed.
+// ageing row opens the contact's statement, a customer's sales open the journal of them, a tax
+// code's or a jurisdiction's figures open the journal of what they taxed, and what was not
+// taxed the journal of it, by why.
 
 import type {
   BusinessReportKind,
@@ -13,6 +14,7 @@ import type {
   DatePreset,
   InvoiceSide,
   UntaxedReason,
+  UntaxedRef,
 } from "../../engine";
 import { formatDate } from "../../format/entry";
 import type { MessageId, Translate } from "../../i18n";
@@ -69,9 +71,34 @@ export interface BusinessSearch {
   /** For the journal: only what was taxed under a code, or at a rate, or for a job. By id. */
   taxCode?: string;
   jurisdiction?: string;
+  /** For the journal: only what was not taxed, by why, as `untaxedAddress` writes it. */
+  untaxed?: string;
   job?: string;
   /** The saved report shown, by id. */
   saved?: string;
+}
+
+/** Why no tax was charged on what the journal lists, as its address has it. */
+export function untaxedAddress(reason: UntaxedReason | UntaxedRef): string {
+  switch (reason.type) {
+    case "exemption":
+      return `exempt:${reason.reason}`;
+    case "code":
+      return `code:${typeof reason.code === "string" ? reason.code : reason.code.id}`;
+    default:
+      return "none";
+  }
+}
+
+function untaxedOf(address: string | undefined): UntaxedRef | undefined {
+  if (address === "none") {
+    return { type: "noCode" };
+  }
+  const [, kind, what] = /^(exempt|code):(.+)$/.exec(address ?? "") ?? [];
+  if (what === undefined) {
+    return undefined;
+  }
+  return kind === "code" ? { type: "code", code: what } : { type: "exemption", reason: what };
 }
 
 const isDate = (value: unknown): value is string =>
@@ -87,6 +114,7 @@ export function readBusinessSearch(search: Record<string, unknown>): BusinessSea
   const contact = text(search.contact);
   const taxCode = text(search.taxCode);
   const jurisdiction = text(search.jurisdiction);
+  const untaxed = text(search.untaxed);
   const job = text(search.job);
   const saved = text(search.saved);
   return {
@@ -99,6 +127,7 @@ export function readBusinessSearch(search: Record<string, unknown>): BusinessSea
     ...(side ? { side } : {}),
     ...(taxCode ? { taxCode } : {}),
     ...(jurisdiction ? { jurisdiction } : {}),
+    ...(untaxed && untaxedOf(untaxed) ? { untaxed } : {}),
     ...(job ? { job } : {}),
     ...(saved ? { saved } : {}),
   };
@@ -111,6 +140,7 @@ export function businessQueryOf(
   day: string,
 ): BusinessReportQuery {
   const sort: BusinessSort = search.sort ?? "name";
+  const untaxed = untaxedOf(search.untaxed);
   return {
     report,
     ...(search.preset ? { preset: search.preset } : {}),
@@ -122,6 +152,7 @@ export function businessQueryOf(
     ...(search.side ? { side: search.side } : {}),
     ...(search.taxCode ? { taxCode: search.taxCode } : {}),
     ...(search.jurisdiction ? { jurisdiction: search.jurisdiction } : {}),
+    ...(untaxed ? { untaxed } : {}),
     ...(search.job ? { job: search.job } : {}),
     today: day,
   };
@@ -145,6 +176,7 @@ export function businessSearchOf(query: BusinessReportQuery): BusinessSearch {
     ...(query.side ? { side: query.side } : {}),
     ...(query.taxCode ? { taxCode: query.taxCode } : {}),
     ...(query.jurisdiction ? { jurisdiction: query.jurisdiction } : {}),
+    ...(query.untaxed ? { untaxed: untaxedAddress(query.untaxed) } : {}),
     ...(query.job ? { job: query.job } : {}),
   };
 }
@@ -245,7 +277,9 @@ export function businessNotes(t: Translate, view: BusinessReportView, locale: st
       if (body.groups.length === 0) {
         break;
       }
-      if (body.byTax && view.taxCode) {
+      if (body.byTax && view.untaxed) {
+        notes.push(t("businessReport.note.untaxed"));
+      } else if (body.byTax && view.taxCode) {
         notes.push(t("businessReport.note.byTaxCode", { code: view.taxCode.code }));
       } else if (body.byTax && view.jurisdiction) {
         notes.push(t("businessReport.note.byJurisdiction", { name: view.jurisdiction.name }));

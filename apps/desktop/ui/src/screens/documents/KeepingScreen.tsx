@@ -7,7 +7,7 @@
 
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
@@ -49,7 +49,7 @@ const LOWER_NAMES = {
 } as const satisfies Record<DocumentKind, string>;
 
 export function KeepingWorkspace(props: {
-  announcement: string;
+  announcement: ReactNode;
   announce: (text: string) => void;
   /** Asks to delete documents; the screen asks the person first. */
   onDelete: (ids: string[]) => void;

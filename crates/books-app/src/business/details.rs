@@ -2,17 +2,19 @@
 
 use std::cmp::Reverse;
 
-use books_domain::{AccountId, AccountKind, Commodity, DocumentId, PartyId, SeriesId, TermsId};
+use books_domain::{
+    Account, AccountId, AccountKind, Commodity, DocumentId, PartyId, SeriesId, TermsId,
+};
 use books_store::{
     AccountRow, Address, BusinessRow, DocumentKind as StoredKind, DocumentOrigin, DocumentRow,
-    DocumentState, SeriesRow,
+    DocumentState, SeriesRow, StoreError, Writer,
 };
 
 use crate::accounts::AccountIndex;
 use crate::api::{AddressInput, BusinessDetailsInput, BusinessView, CommandResult};
 use crate::app::{App, Done, commands};
 use crate::business::print::picture_extension;
-use crate::business::{LANGUAGES, NewAccounts, language, tidy};
+use crate::business::{LANGUAGES, NewAccounts, iban_from, language, tidy};
 use crate::documents::accept;
 use crate::error::AppError;
 
@@ -39,6 +41,24 @@ pub(crate) fn address_input(address: &Address) -> AddressInput {
         city: address.city.clone(),
         region: address.region.clone(),
         country: address.country.clone(),
+    }
+}
+
+/// An account for what is owed in a currency, made with the first document or payment that needs
+/// one.
+#[derive(Clone, Debug)]
+pub(crate) struct NewOwed {
+    pub(crate) account: Account,
+    role: &'static str,
+}
+
+impl NewOwed {
+    /// Writes it, the last of its parent's children. It is given its part before anything is
+    /// posted to it, so that what is posted counts as owed.
+    pub(crate) fn write(&self, writer: &Writer<'_>) -> Result<(), StoreError> {
+        let position = writer.read().next_account_position(self.account.parent)?;
+        writer.insert_account(&self.account, position)?;
+        writer.set_account_role(self.account.id, self.role)
     }
 }
 
@@ -241,7 +261,10 @@ impl App {
             registration: tidy(&input.registration),
             sales_tax_permit: tidy(&input.sales_tax_permit),
             small_business: input.small_business,
-            iban: tidy(&input.iban).to_uppercase().replace(' ', ""),
+            iban: iban_from(
+                &input.iban,
+                existing.as_ref().map_or("", |business| &business.iban),
+            )?,
             bic: tidy(&input.bic).to_uppercase().replace(' ', ""),
             payment_words: tidy(&input.payment_words),
             logo,
@@ -300,7 +323,7 @@ impl App {
             for one in &series {
                 writer.insert_series(one)?;
             }
-            Ok::<_, books_store::StoreError>(())
+            Ok::<_, StoreError>(())
         })?;
         if let Some(logo) = &new_logo {
             self.queue_unread(std::slice::from_ref(logo));
@@ -349,6 +372,62 @@ impl App {
                 role,
                 currency: currency.code.clone(),
             })
+    }
+
+    /// The account something new with a contact goes to, as [`App::owed_account`] finds it, and
+    /// the account to make for that where the book has none in the currency yet: beside the one
+    /// in the book's own currency and named after it, such as `Accounts receivable (EUR)`. The
+    /// chart then holds it as planned. `planned` are those already to be made in the same change
+    /// set, which are not made twice.
+    pub(crate) fn owed_account_or_new(
+        &self,
+        index: &mut AccountIndex,
+        role: &'static str,
+        currency: &Commodity,
+        party: Option<PartyId>,
+        planned: &[NewOwed],
+    ) -> Result<(AccountId, Option<NewOwed>), AppError> {
+        match self.owed_account(index, role, currency, party) {
+            Err(AppError::InvoiceAccount { .. }) => {}
+            found => return Ok((found?, None)),
+        }
+        if let Some(already) = planned
+            .iter()
+            .find(|new| new.role == role && new.account.commodity == currency.id)
+        {
+            index.plan(already.account.clone())?;
+            return Ok((already.account.id, None));
+        }
+        // Without one in the book's own currency either, the business has still to name it.
+        let base = index.commodity(self.book()?.base_currency)?.clone();
+        let own = self.owed_account(index, role, &base, None)?;
+        let own = index
+            .get(own)
+            .expect("an account found in the chart")
+            .account
+            .clone();
+        let named = format!("{} ({})", own.name, currency.code);
+        let mut name = named.clone();
+        let mut next = 2;
+        while index.has_child_named(own.parent, &name) {
+            name = format!("{named} {next}");
+            next += 1;
+        }
+        let new = NewOwed {
+            account: Account {
+                id: AccountId::from_uuid(self.environment.new_uuid()),
+                name,
+                code: None,
+                commodity: currency.id,
+                hidden: false,
+                description: String::new(),
+                notes: String::new(),
+                ..own
+            },
+            role,
+        };
+        index.plan(new.account.clone())?;
+        Ok((new.account.id, Some(new)))
     }
 
     /// The business's details, and what it has set up.

@@ -35,7 +35,7 @@ use crate::api::{
     InvoiceKind, InvoiceSide, JobProfitReport, JobProfitRow, JournalGroup, JournalReport,
     JournalRow, JournalTotals, JurisdictionRow, SalesTaxGroup, SalesTaxReport, ScheduleDay,
     StatementAccount, StatementLine, StatementReport, TaxByCodeGroup, TaxByCodeReport,
-    TaxByCodeRow, TaxLink, UntaxedReason, UntaxedRow,
+    TaxByCodeRow, TaxLink, UntaxedReason, UntaxedRef, UntaxedRow,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -163,6 +163,9 @@ fn untaxed_reason(party: Option<&PartyRow>, on: Date, code: Option<&TaxCodeRow>)
     }
 }
 
+type CodesById = HashMap<TaxCodeId, TaxCodeRow>;
+type PartiesById = HashMap<PartyId, PartyRow>;
+
 /// What a business report reads of the documents in its dates, taken by `dated`.
 struct Counted {
     documents: Vec<InvoiceRow>,
@@ -228,6 +231,39 @@ impl Counted {
         }
         shares
     }
+
+    /// What of each sale no tax was charged on, and why, for each code that charged nothing.
+    fn untaxed_sales(
+        &self,
+        codes: &CodesById,
+        parties: &PartiesById,
+    ) -> Result<Vec<(&InvoiceRow, Untaxed, i64)>, AppError> {
+        let mut sales: HashMap<InvoiceId, &InvoiceRow> = HashMap::new();
+        for document in &self.documents {
+            if kind_of(document)?.side() == InvoiceSide::Sales {
+                sales.insert(document.id, document);
+            }
+        }
+        let taxed = self.taxed_codes();
+        Ok(self
+            .amounts
+            .iter()
+            .filter(|amount| {
+                !amount
+                    .code
+                    .is_some_and(|code| taxed.contains_key(&(amount.invoice, code)))
+            })
+            .filter_map(|amount| {
+                let document = *sales.get(&amount.invoice)?;
+                let reason = untaxed_reason(
+                    parties.get(&document.party),
+                    tax_point(document),
+                    amount.code.and_then(|code| codes.get(&code)),
+                );
+                Some((document, reason, amount.amount))
+            })
+            .collect())
+    }
 }
 
 impl App {
@@ -254,6 +290,11 @@ impl App {
         let jurisdiction = given(&query.jurisdiction)
             .map(|reference| self.stored_tax_rate(reference))
             .transpose()?;
+        let untaxed = query
+            .untaxed
+            .as_ref()
+            .map(|asked| self.untaxed_asked(asked))
+            .transpose()?;
         let job = given(&query.job)
             .map(|reference| self.find_job(reference))
             .transpose()?;
@@ -271,6 +312,7 @@ impl App {
             side: query.side,
             tax_code: tax_code.as_ref().map(code_link),
             jurisdiction: jurisdiction.as_ref().map(rate_link),
+            untaxed: untaxed.as_ref().map(|(_, shown)| shown.clone()),
             job: job.as_ref().map(job_link),
             body: BusinessReportBody::ChooseContact,
         };
@@ -370,6 +412,7 @@ impl App {
                         job: job.as_ref(),
                         code: tax_code.as_ref().map(|code| code.id),
                         rate: jurisdiction.as_ref().map(|rate| rate.id),
+                        untaxed: untaxed.as_ref().map(|(reason, _)| reason),
                     },
                     range,
                     &index,
@@ -379,6 +422,40 @@ impl App {
         };
         view.body = body;
         Ok(view)
+    }
+
+    /// Why no tax was charged on the sales asked for: as they are added up, and as shown.
+    fn untaxed_asked(&self, asked: &UntaxedRef) -> Result<(Untaxed, UntaxedReason), AppError> {
+        Ok(match asked {
+            UntaxedRef::Exemption { reason } => {
+                let reason = reason.trim().to_owned();
+                (
+                    Untaxed::Exemption(reason.clone()),
+                    UntaxedReason::Exemption { reason },
+                )
+            }
+            UntaxedRef::Code { code } => {
+                let code = self.stored_tax_code(code)?;
+                (
+                    Untaxed::Code(code.code.to_lowercase(), code.id),
+                    UntaxedReason::Code {
+                        code: code_link(&code),
+                    },
+                )
+            }
+            UntaxedRef::NoCode => (Untaxed::NoCode, UntaxedReason::NoCode),
+        })
+    }
+
+    /// The book's tax codes and contacts by id, as what was not taxed is explained from them.
+    fn codes_and_parties(&self) -> Result<(CodesById, PartiesById), AppError> {
+        let read = self.store.read();
+        let codes = read.tax_codes()?;
+        let parties = read.parties()?;
+        Ok((
+            codes.into_iter().map(|code| (code.id, code)).collect(),
+            parties.into_iter().map(|party| (party.id, party)).collect(),
+        ))
     }
 
     /// What a business report reads of the documents dated in `range`, taken by `dated`.
@@ -662,16 +739,7 @@ impl App {
             .into_iter()
             .map(|rate| (rate.id, rate))
             .collect();
-        let codes: HashMap<TaxCodeId, TaxCodeRow> = read
-            .tax_codes()?
-            .into_iter()
-            .map(|code| (code.id, code))
-            .collect();
-        let parties: HashMap<PartyId, PartyRow> = read
-            .parties()?
-            .into_iter()
-            .map(|party| (party.id, party))
-            .collect();
+        let (codes, parties) = self.codes_and_parties()?;
 
         let mut jurisdictions: HashMap<(CommodityId, TaxRateId), Jurisdiction> = HashMap::new();
         for (invoice, tax) in &counted.taxes {
@@ -696,24 +764,10 @@ impl App {
             }
         }
         let mut free: HashMap<(CommodityId, Untaxed), Free> = HashMap::new();
-        for amount in &counted.amounts {
-            let Some((document, sign)) = documents.get(&amount.invoice) else {
-                continue;
-            };
-            if amount
-                .code
-                .is_some_and(|code| taxed.contains_key(&(amount.invoice, code)))
-            {
-                continue;
-            }
-            let reason = untaxed_reason(
-                parties.get(&document.party),
-                tax_point(document),
-                amount.code.and_then(|code| codes.get(&code)),
-            );
+        for (document, reason, amount) in counted.untaxed_sales(&codes, &parties)? {
             let sum = free.entry((document.currency, reason)).or_default();
-            sum.amount += sign * i128::from(amount.amount);
-            sum.documents.insert(amount.invoice);
+            sum.amount += sign_of(kind_of(document)?) * i128::from(amount);
+            sum.documents.insert(document.id);
         }
 
         let held = jurisdictions
@@ -1025,7 +1079,7 @@ impl App {
             settled: i128,
             open: i128,
         }
-        let by_tax = filters.code.is_some() || filters.rate.is_some();
+        let by_tax = filters.code.is_some() || filters.rate.is_some() || filters.untaxed.is_some();
         let dated = if by_tax {
             DatedBy::TaxPoint
         } else {
@@ -1034,7 +1088,19 @@ impl App {
         let read = self.store.read();
         let (documents, shares) = if by_tax {
             let counted = self.counted(range, dated)?;
-            let shares = counted.shares(filters.code, filters.rate);
+            let shares = match filters.untaxed {
+                None => counted.shares(filters.code, filters.rate),
+                Some(asked) => {
+                    let (codes, parties) = self.codes_and_parties()?;
+                    let mut shares: HashMap<InvoiceId, Share> = HashMap::new();
+                    for (document, reason, amount) in counted.untaxed_sales(&codes, &parties)? {
+                        if reason == *asked {
+                            shares.entry(document.id).or_default().net += amount;
+                        }
+                    }
+                    shares
+                }
+            };
             (counted.documents, Some(shares))
         } else {
             (
@@ -1136,14 +1202,15 @@ impl App {
     }
 }
 
-/// What the journal lists: documents of one side, with one contact, for one job, or taxed under
-/// one code or at one rate.
+/// What the journal lists: documents of one side, with one contact, for one job, taxed under
+/// one code or at one rate, or not taxed for one reason.
 struct Filters<'a> {
     side: Option<InvoiceSide>,
     contact: Option<PartyId>,
     job: Option<&'a JobRow>,
     code: Option<TaxCodeId>,
     rate: Option<TaxRateId>,
+    untaxed: Option<&'a Untaxed>,
 }
 
 /// The side a contact's statement shows unless asked: what they owe, where they are a customer,

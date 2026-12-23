@@ -21,6 +21,7 @@ use books_store::{
     TaxRateValueRow,
 };
 
+use super::compact_iban;
 use super::contacts::plain_contact;
 use super::invoices::has_role;
 use super::issue::{Told, write_issue};
@@ -162,6 +163,7 @@ impl App {
         };
         let told = Told {
             party: made.then_some(&party),
+            rate: draft.rate.as_deref(),
             ..Told::default()
         };
         let plan = self.plan_issue_told(&bill, &lines, now, &told)?;
@@ -456,7 +458,7 @@ impl App {
                     .clone_into(&mut party.endpoint_scheme);
                 endpoint.id.trim().clone_into(&mut party.endpoint_id);
             }
-            party.iban = text(&invoice.payment.iban);
+            party.iban = compact_iban(&text(&invoice.payment.iban));
             party.bic = text(&invoice.payment.bic);
         }
         Ok(party)

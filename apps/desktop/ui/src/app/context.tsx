@@ -103,9 +103,10 @@ export const keys = {
   job: (id: string) => ["book", "job", id] as const,
   /** Costs waiting to be charged on: one customer's, in one currency. */
   costs: (contact: string, currency: string) => ["book", "costs", contact, currency] as const,
-  /** Payments of one side or both, one contact's or everyone's, holding some words. */
-  payments: (side: string, contact: string, search: string) =>
-    ["book", "payments", side, contact, search] as const,
+  /** Payments of one side or both, one contact's or everyone's, holding some words, every one or
+   * only those with money left over. */
+  payments: (side: string, contact: string, search: string, unallocated: boolean) =>
+    ["book", "payments", side, contact, search, unallocated] as const,
   /** Every security, with what holds it and its latest price. */
   securities: ["book", "securities"],
   /** Every security and currency besides the book's own, with its latest price. */

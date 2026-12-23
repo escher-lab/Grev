@@ -52,15 +52,19 @@ import { RepeatDrawer } from "./RepeatDrawer";
 
 const route = getRouteApi("/business/invoice/$id");
 
+/** What a draft's page goes on to: the cursor in one of its lines, a drawer opened, or what went
+ * wrong with its file said. Saving a draft starts its editor again, so the page keeps this until
+ * the editor that is there takes it up. */
+type Onward = { line: number } | { drawer: "issue" | "repeat" } | { problem: unknown };
+
 export function InvoiceScreen() {
   const { id } = route.useParams();
   const engine = useEngine();
   const t = useT();
   const page = useQuery({ queryKey: keys.invoice(id), queryFn: () => engine.invoice(id) });
-  const [announcement, announce] = useAnnouncement();
-  // Where to put the cursor once a saved draft comes back: the line after the one saved.
-  const [focusLine, setFocusLine] = useState<number | null>(null);
-  const focused = useCallback(() => setFocusLine(null), []);
+  const [announcement, announce] = useAnnouncement(id);
+  const [onward, setOnward] = useState<Onward | null>(null);
+  const takenUp = useCallback(() => setOnward(null), []);
   const view = page.data;
   const sales = view ? issuedKind(view.kind) : true;
   const pageRef = useRef<HTMLDivElement>(null);
@@ -103,12 +107,10 @@ export function InvoiceScreen() {
           <DraftDocument
             key={versionOf(view)}
             view={view}
-            focusLine={focusLine}
-            onSaved={(text, next) => {
-              setFocusLine(next);
-              announce(text);
-            }}
-            onFocused={focused}
+            onward={onward}
+            onOnward={setOnward}
+            onTakenUp={takenUp}
+            onSaved={announce}
           />
         ) : (
           <IssuedDocument view={view} onDone={announce} />
@@ -290,10 +292,12 @@ function daysOf(from: string, to: string): "none" | "day" | "both" | "from" | "t
 
 function DraftDocument(props: {
   view: InvoicePage;
-  focusLine: number | null;
-  onSaved: (text: string, nextLine: number | null) => void;
-  /** The cursor is on the line asked for. */
-  onFocused: () => void;
+  onward: Onward | null;
+  /** Has the page go on to something once the draft is back. */
+  onOnward: (next: Onward) => void;
+  /** What the page was to go on to has been taken up. */
+  onTakenUp: () => void;
+  onSaved: (text: string) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -369,22 +373,29 @@ function DraftDocument(props: {
   const [addingCosts, setAddingCosts] = useState(false);
   const firstCells = useRef<(HTMLInputElement | null)[]>([]);
 
-  // The cursor goes where the person was going: the line after the one they saved, and a new
-  // line after the last. The saved draft may come back as a new editor first, so this waits
-  // for the line to be drawn, then says it is done, so that a later reload leaves the cursor.
-  const wanted = props.focusLine;
-  const { onFocused } = props;
+  // The saved draft may have come back as a new editor, which goes on where the last one was
+  // going. The cursor goes to the line after the one saved, and to a new line after the last, so
+  // this waits for that line to be drawn. Then it says it is done, so that a later reload leaves
+  // the cursor where it is and opens nothing again.
+  const { onward, onTakenUp } = props;
   useEffect(() => {
-    if (wanted === null) {
+    if (onward === null) {
       return;
     }
-    if (wanted >= lines.length) {
-      setLines((current) => (wanted >= current.length ? [...current, { ...BLANK_LINE }] : current));
-      return;
+    if ("line" in onward) {
+      const wanted = onward.line;
+      if (wanted >= lines.length) {
+        setLines((now) => (wanted >= now.length ? [...now, { ...BLANK_LINE }] : now));
+        return;
+      }
+      firstCells.current[wanted]?.focus();
+    } else if ("drawer" in onward) {
+      (onward.drawer === "issue" ? setIssuing : setRepeating)(true);
+    } else {
+      setProblem(onward.problem);
     }
-    firstCells.current[wanted]?.focus();
-    onFocused();
-  }, [wanted, lines.length, onFocused]);
+    onTakenUp();
+  }, [onward, lines.length, onTakenUp]);
 
   const accountKinds: AccountKind[] = sales ? ["income"] : ["expense", "asset"];
   const offered = (accounts.data?.accounts ?? []).filter(
@@ -476,14 +487,17 @@ function DraftDocument(props: {
     return result;
   }
 
-  /** Saves the draft; `next` is the line to put the cursor on once it is back. */
-  async function save(next: number | null): Promise<boolean> {
+  /** Saves the draft, and goes on to `next` once it is back. */
+  async function save(next?: Onward): Promise<boolean> {
     const stopped = await send([]);
     if (stopped !== null) {
       setProblem(stopped);
       return false;
     }
-    props.onSaved(t(template ? "template.saved" : "invoice.saved"), next);
+    props.onSaved(t(template ? "template.saved" : "invoice.saved"));
+    if (next) {
+      props.onOnward(next);
+    }
     return true;
   }
 
@@ -491,7 +505,7 @@ function DraftDocument(props: {
   async function addCosts(costs: CostToCharge[]): Promise<unknown> {
     const stopped = await send(costs);
     if (stopped === null) {
-      props.onSaved(t("costs.added", { count: costs.length }), null);
+      props.onSaved(t("costs.added", { count: costs.length }));
     }
     return stopped;
   }
@@ -539,19 +553,13 @@ function DraftDocument(props: {
     }
   }
 
-  async function startIssue() {
-    if (dirty && !(await save(null))) {
-      return;
+  /** Opens a drawer about the draft as it is typed, so its changes are saved first. */
+  function open(drawer: "issue" | "repeat") {
+    if (dirty) {
+      void save({ drawer });
+    } else {
+      props.onOnward({ drawer });
     }
-    setIssuing(true);
-  }
-
-  /** Changing how a template repeats keeps its lines as typed, so they are saved first. */
-  async function startRepeat() {
-    if (dirty && !(await save(null))) {
-      return;
-    }
-    setRepeating(true);
   }
 
   async function remove() {
@@ -573,7 +581,7 @@ function DraftDocument(props: {
       return;
     }
     event.preventDefault();
-    void save(index + 1);
+    void save({ line: index + 1 });
   };
 
   const scale = view.currency.scale;
@@ -586,6 +594,7 @@ function DraftDocument(props: {
   const title = view.number
     ? t("invoice.draftNumbered", { title: draftTitle, number: view.number })
     : draftTitle;
+  const lack = view.problems[0];
   return (
     <>
       <div className="page-head">
@@ -623,9 +632,9 @@ function DraftDocument(props: {
             <InvoiceFileMenu
               view={view}
               name={t("invoiceFile.draftName", { title, name: view.contact.name })}
-              prepare={async () => !dirty || (await save(null))}
-              onSaved={(text) => props.onSaved(text, null)}
-              onProblem={setProblem}
+              prepare={async () => !dirty || (await save())}
+              onSaved={props.onSaved}
+              onProblem={(problem) => props.onOnward({ problem })}
             />
           )}
           {template ? (
@@ -633,7 +642,7 @@ function DraftDocument(props: {
               type="button"
               className="btn btn-primary"
               disabled={busy}
-              onClick={() => void startRepeat()}
+              onClick={() => open("repeat")}
             >
               <Icon name="repeat" />
               {t("template.change")}
@@ -643,7 +652,7 @@ function DraftDocument(props: {
               type="button"
               className="btn btn-primary"
               disabled={busy}
-              onClick={() => void startIssue()}
+              onClick={() => open("issue")}
             >
               <Icon name="check" />
               {t(sales ? "invoice.issue" : "invoice.enter")}
@@ -656,13 +665,27 @@ function DraftDocument(props: {
         <TemplateFacts schedule={view.schedule} issues={view.repeatIssues} />
       )}
 
-      {view.problems.length > 0 && !dirty && (
+      {lack && !dirty && (
         <div className="banner banner-warning" role="status">
           <Icon name="warning" />
           <span>
-            {t(sales ? "invoice.problems" : "invoice.problems.enter", {
-              problem: describeError(t, view.problems[0]),
-            })}
+            {/* A rate can be typed as it is issued, so its lack stops nothing but a template. */}
+            {lack.code === "invoice.rate" && lack.details.from === view.currency.code
+              ? t(
+                  template
+                    ? "invoice.problems.rate.template"
+                    : sales
+                      ? "invoice.problems.rate"
+                      : "invoice.problems.rate.enter",
+                  {
+                    from: lack.details.from,
+                    to: lack.details.to ?? "",
+                    date: formatDate(lack.details.date ?? view.date, locale),
+                  },
+                )
+              : t(sales ? "invoice.problems" : "invoice.problems.enter", {
+                  problem: describeError(t, lack),
+                })}
           </span>
         </div>
       )}
@@ -671,7 +694,7 @@ function DraftDocument(props: {
         className="invoice-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void save(null);
+          void save();
         }}
       >
         <div className="invoice-fields">
@@ -1125,6 +1148,9 @@ function DraftDocument(props: {
               </button>
             )}
           </div>
+          {view.costsElsewhere > 0 && (
+            <p className="muted">{t("costs.elsewhere", { count: view.costsElsewhere })}</p>
+          )}
         </section>
 
         <Totals view={view} stale={dirty} scale={scale} />
@@ -1186,7 +1212,7 @@ function DraftDocument(props: {
         id={issuing ? view.id : null}
         sales={sales}
         onClose={() => setIssuing(false)}
-        onDone={(text) => props.onSaved(text, null)}
+        onDone={props.onSaved}
       />
       <ConfirmDialog
         isOpen={deleting}
@@ -1205,7 +1231,7 @@ function DraftDocument(props: {
       <RepeatDrawer
         view={repeating ? view : null}
         onClose={() => setRepeating(false)}
-        onDone={(text) => props.onSaved(text, null)}
+        onDone={props.onSaved}
       />
     </>
   );
@@ -1491,7 +1517,11 @@ function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
   );
 }
 
-function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => void }) {
+function IssuedDocument(props: {
+  view: InvoicePage;
+  /** Says what was done, of this document unless it names the one it opens next. */
+  onDone: (text: string, of?: string) => void;
+}) {
   const engine = useEngine();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -1573,7 +1603,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
       const outcome = await engine.dispatch({ type: "quoteToInvoice", id: view.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
       if (outcome.result.type === "quoteConverted") {
-        props.onDone(t("quote.invoice.done", { number: view.number }));
+        props.onDone(t("quote.invoice.done", { number: view.number }), outcome.result.id);
         await navigate({ to: "/business/invoice/$id", params: { id: outcome.result.id } });
       }
     } catch (error) {
@@ -1949,7 +1979,7 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         view={repeating ? view : null}
         onClose={() => setRepeating(false)}
         onDone={(text, template) => {
-          props.onDone(text);
+          props.onDone(text, template);
           void navigate({ to: "/business/invoice/$id", params: { id: template } });
         }}
       />
@@ -1997,7 +2027,8 @@ function IssuedDocument(props: { view: InvoicePage; onDone: (text: string) => vo
         title={t("invoice.cancel.title", { number: view.number })}
         body={t("invoice.cancel.body")}
         confirmLabel={t("invoice.cancel")}
-        cancelLabel={t("business.cancel")}
+        // "Cancel" beside "Cancel the invoice" would not say which is the way out.
+        cancelLabel={t("invoice.cancel.keep")}
         onConfirm={() =>
           void act(
             { type: "cancelInvoice", id: view.id },

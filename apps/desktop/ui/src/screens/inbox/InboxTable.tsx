@@ -8,17 +8,10 @@
 // it and I shows it in full.
 
 import {
-  defaultRangeExtractor,
-  measureElement,
-  type Range,
-  useVirtualizer,
-} from "@tanstack/react-virtual";
-import {
   type KeyboardEvent,
   type MouseEvent,
   memo,
   type ReactNode,
-  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -26,12 +19,13 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../components/Icon";
+import { useGrowingRows } from "../../components/useGrowingRows";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type { AccountView, InboxRow, InboxShow } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { type Translate, useT } from "../../i18n";
-import { Combobox } from "../register/Combobox";
+import { Combobox, PathChoice } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { useInboxRows } from "./data";
 import { Destination, LevelStatus, reasonFor } from "./proposal";
@@ -73,41 +67,13 @@ export function InboxTable(
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
-  const [rowHeight] = useState(rowHeightInPixels);
-  useLayoutEffect(() => {
-    setHeadHeight(headRef.current?.offsetHeight ?? 0);
-  }, []);
-
-  // A screenful more is drawn on each side, so that Page Up and Page Down know how tall the rows
-  // they pass are. The row with the cursor, and the one whose account is being chosen, stay drawn.
-  const pinned = [activeIndex, choosing?.index ?? null].filter(
-    (index): index is number => index !== null,
-  );
-  const pinnedKey = pinned.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pinnedKey stands for pinned.
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const overscan = Math.ceil((scrollRef.current?.clientHeight ?? 0) / rowHeight);
-      const indexes = new Set(defaultRangeExtractor({ ...range, overscan }));
-      for (const index of pinned) {
-        if (index < range.count) {
-          indexes.add(index);
-        }
-      }
-      return [...indexes].sort((a, b) => a - b);
-    },
-    [pinnedKey, rowHeight],
-  );
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableSectionElement>({
+  const rows = useGrowingRows<HTMLTableSectionElement>({
     count,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    measureElement: exactHeight,
-    scrollMargin: headHeight,
-    scrollPaddingStart: headHeight,
-    rangeExtractor,
+    scrollRef,
+    headRef,
+    kept: [activeIndex, choosing?.index ?? null],
   });
+  const { virtualizer, headHeight } = rows;
   const items = virtualizer.getVirtualItems();
   const rowAt = useInboxRows(
     props.account,
@@ -124,27 +90,13 @@ export function InboxTable(
 
   // --- moving the cursor --------------------------------------------------------------
 
-  const focusRequest = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const wanted = focusRequest.current;
-    if (wanted === null) {
-      return;
-    }
-    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${wanted}"]`);
-    if (row) {
-      focusRequest.current = null;
-      row.focus({ preventScroll: true });
-    }
-  });
-
   function focusRow(index: number) {
     if (count === 0) {
       return;
     }
     const next = Math.min(Math.max(index, 0), count - 1);
     setActive(next);
-    focusRequest.current = next;
-    virtualizer.scrollToIndex(next, { align: "auto" });
+    rows.goTo(next);
   }
 
   // When the row with the cursor is taken away (the last line, entered or put aside), focus
@@ -161,48 +113,14 @@ export function InboxTable(
   // Another search, account or view is another list: the cursor starts again on its first row,
   // and the focus follows it if it was in the list.
   useNewListFromTop([props.account, props.show, props.filter], () => {
-    if (focusRequest.current !== null || scrollRef.current?.contains(document.activeElement)) {
+    if (rows.isGoing() || scrollRef.current?.contains(document.activeElement)) {
       focusRow(0);
     } else {
       setActive(null);
+      rows.hold(null);
       virtualizer.scrollToOffset(0);
     }
   });
-
-  // The row with the cursor stays whole in sight when its words take more room: as a line is
-  // entered and the next takes its place, as an account is chosen, or as a far row arrives.
-  const cursorHeight =
-    activeIndex === null ? undefined : virtualizer.measurementsCache[activeIndex]?.size;
-  const drawnCursor = useRef({ index: activeIndex, height: cursorHeight });
-  useLayoutEffect(() => {
-    const before = drawnCursor.current;
-    drawnCursor.current = { index: activeIndex, height: cursorHeight };
-    if (
-      rowHadFocus.current &&
-      activeIndex !== null &&
-      activeIndex === before.index &&
-      cursorHeight !== before.height
-    ) {
-      virtualizer.scrollToIndex(activeIndex, { align: "auto" });
-    }
-  }, [activeIndex, cursorHeight, virtualizer]);
-
-  /** The furthest row that fits on screen with another, down or up from it. Their heights
-   * differ as their words do. */
-  function screenfulFrom(index: number, step: 1 | -1): number {
-    const room = (scrollRef.current?.clientHeight ?? 0) - headHeight;
-    const rows = virtualizer.measurementsCache;
-    const fits = (other: number) => {
-      const first = rows[Math.min(index, other)];
-      const last = rows[Math.max(index, other)];
-      return first !== undefined && last !== undefined && last.end - first.start <= room;
-    };
-    let furthest = index + step;
-    while (fits(furthest + step)) {
-      furthest += step;
-    }
-    return furthest;
-  }
 
   function startChoosing(index: number, row: InboxRow) {
     if (dismissedView) {
@@ -255,10 +173,10 @@ export function InboxTable(
         focusRow(index - 1);
         break;
       case "PageDown":
-        focusRow(screenfulFrom(index, 1));
+        focusRow(rows.screenfulFrom(index, 1));
         break;
       case "PageUp":
-        focusRow(screenfulFrom(index, -1));
+        focusRow(rows.screenfulFrom(index, -1));
         break;
       case "Home":
         focusRow(0);
@@ -318,6 +236,7 @@ export function InboxTable(
         : undefined;
     const row = found.row;
     setActive(found.index);
+    rows.hold(found.index);
     if (!row) {
       return;
     }
@@ -492,7 +411,7 @@ function AccountChooser(props: {
         onType={props.onType}
         options={matchAccounts(props.accounts, props.text)}
         optionKey={(account) => account.id}
-        renderOption={(account) => account.path}
+        renderOption={(account) => <PathChoice path={account.path} />}
         onChoose={(account) => {
           chose.current = true;
           props.onChoose(account);
@@ -567,7 +486,7 @@ const LineRow = memo(function LineRow(props: {
         </td>
         <td>{formatDate(row.date, locale)}</td>
         <td className="register-text">
-          <div className="inbox-words">
+          <div className="row-words">
             {row.description}
             {/* The dot keeps to the words before it, should the memo start a line of its own. */}
             {row.memo && row.memo !== row.description && (
@@ -582,7 +501,7 @@ const LineRow = memo(function LineRow(props: {
           data-action={props.dismissedView ? undefined : "choose"}
         >
           {props.chooser ?? (
-            <div className={nothing ? "inbox-words muted" : "inbox-words"}>
+            <div className={nothing ? "row-words muted" : "row-words"}>
               {nothing && props.dismissedView ? (
                 t("inbox.aside.nothing")
               ) : (
@@ -592,7 +511,7 @@ const LineRow = memo(function LineRow(props: {
           )}
         </td>
         <td className="register-text">
-          <div className="inbox-words">
+          <div className="row-words">
             <ProposalCell row={row} t={t} />
           </div>
         </td>
@@ -625,18 +544,4 @@ function ProposalCell({ row, t }: { row: InboxRow; t: Translate }) {
       <span className="muted inbox-reason">{reasonFor(t, row.proposal)}</span>
     </>
   );
-}
-
-/**
- * A row's height, with the fraction of a pixel that wrapped words give it. Were it rounded, as
- * the list does by itself, the fractions would add up over many rows, and a row scrolled to would
- * stop a little out of sight.
- */
-const exactHeight: typeof measureElement = (element, entry, instance) =>
-  entry?.borderBoxSize[0]?.blockSize ?? measureElement(element, entry, instance);
-
-/** The height of a row in pixels: 2.75rem, at whatever size the reader has set. */
-function rowHeightInPixels(): number {
-  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Math.round((Number.isFinite(root) && root > 0 ? root : 16) * 2.75);
 }

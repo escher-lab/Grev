@@ -1041,7 +1041,9 @@ impl App {
                 unallocated.add(payment.unallocated, in_base);
             }
             // Counted; now, whether it is one of those asked for.
-            if query.side.is_some_and(|side| side != payment.kind.side()) {
+            if query.side.is_some_and(|side| side != payment.kind.side())
+                || (query.unallocated && payment.unallocated == 0)
+            {
                 continue;
             }
             if !words.is_empty() {

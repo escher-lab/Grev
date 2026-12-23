@@ -28,6 +28,7 @@ use books_store::{
 };
 use jiff::Timestamp;
 
+use super::details::NewOwed;
 use super::invoices::{money, summary_of};
 use super::open_items::{OpenBook, Viewing, item_view, payment_kind};
 use super::terms::terms_of;
@@ -94,6 +95,9 @@ impl PaymentKind {
 /// Everything recording a payment will write, worked out before anything is.
 pub(crate) struct PaymentPlan {
     pub(crate) party: PartyRow,
+    /// The account for what is owed that it makes, where the book has none in the contact's
+    /// currency yet.
+    pub(crate) new_account: Option<NewOwed>,
     pub(crate) transaction: Transaction,
     pub(crate) allocations: Vec<AllocationRow>,
     /// The statement line the payment is, where it came from the inbox.
@@ -108,6 +112,9 @@ pub(crate) fn write_payment(
     plan: &PaymentPlan,
     entered_at: Timestamp,
 ) -> Result<(), StoreError> {
+    if let Some(account) = &plan.new_account {
+        account.write(writer)?;
+    }
     writer.insert_transaction_with(&plan.transaction, entered_at, plan.party.id)?;
     if let Some(line) = plan.line {
         writer.settle_line(line, LineState::Entered, Some(plan.transaction.id))?;
@@ -435,6 +442,7 @@ fn is_money_account(index: &AccountIndex, book: &OpenBook, account: AccountId) -
         AccountKind::Asset | AccountKind::Liability
     ) && !row.account.placeholder
         && !book.is_owed(account)
+        && !index.is_planned(account)
         && index
             .commodity(row.account.commodity)
             .is_ok_and(|commodity| commodity.kind == CommodityKind::Currency)
@@ -450,7 +458,9 @@ fn named_owed_account(
     payment: Option<TransactionId>,
     item: Option<TransactionId>,
 ) -> Result<Option<AccountId>, AppError> {
-    let fits = |account: AccountId| book.side_of(account) == Some(kind.side());
+    let fits = |account: AccountId| {
+        book.side_of(account) == Some(kind.side()) || index.is_planned(account)
+    };
     if let Some(text) = given.map(str::trim).filter(|text| !text.is_empty()) {
         let account = index.resolve(text)?.account.id;
         if !fits(account) {
@@ -581,6 +591,9 @@ impl App {
         let plan = self.plan_payment(&payment, Some(&existing))?;
         let new = self.change(commands::PAYMENT_EDIT, &plan.party.name);
         let committed = self.store.write(&new, |writer| {
+            if let Some(account) = &plan.new_account {
+                account.write(writer)?;
+            }
             writer.release_allocations_of(id)?;
             writer.update_transaction(&plan.transaction)?;
             writer.set_transaction_party(id, Some(plan.party.id))?;
@@ -616,10 +629,43 @@ impl App {
         }
         let date = parse_date(&request.date)?;
         let read = self.store.read();
-        let index = AccountIndex::load(read)?;
+        let mut index = AccountIndex::load(read)?;
         let book = self.open_book()?;
         let freed = existing.map(|transaction| transaction.id);
         let open = book.open_for(freed);
+
+        // The receivable or payable account, whose currency is the transaction's.
+        let first_item = request
+            .shares
+            .first()
+            .map(|share| share.item.trim().parse::<TransactionId>())
+            .transpose()?;
+        let (owed_account, new_account) = match named_owed_account(
+            &index,
+            &book,
+            kind,
+            request.owed_account.as_deref(),
+            freed,
+            first_item,
+        ) {
+            Ok(Some(account)) => (account, None),
+            Ok(None) => self.usual_owed_account(&mut index, &party, kind)?,
+            // One still to be made is named by its path, as a draft gives it.
+            Err(AppError::AccountNotFound { reference }) => {
+                let (usual, new) = self.usual_owed_account(&mut index, &party, kind)?;
+                let meant = index
+                    .resolve(&reference)
+                    .is_ok_and(|row| row.account.id == usual);
+                if !meant {
+                    return Err(AppError::AccountNotFound { reference });
+                }
+                (usual, new)
+            }
+            Err(error) => return Err(error),
+        };
+        let owed_currency = index.commodity_of(owed_account)?.clone();
+        let scale = owed_currency.scale;
+
         let recorded = match existing {
             Some(existing) => Recorded::read(&index, &book, existing)?,
             None => None,
@@ -639,26 +685,6 @@ impl App {
         if paid <= 0 {
             return Err(AppError::PaymentAmount { why: "positive" });
         }
-
-        // The receivable or payable account, whose currency is the transaction's.
-        let first_item = request
-            .shares
-            .first()
-            .map(|share| share.item.trim().parse::<TransactionId>())
-            .transpose()?;
-        let owed_account = match named_owed_account(
-            &index,
-            &book,
-            kind,
-            request.owed_account.as_deref(),
-            freed,
-            first_item,
-        )? {
-            Some(account) => account,
-            None => self.usual_owed_account(&index, &party, kind)?,
-        };
-        let owed_currency = index.commodity_of(owed_account)?.clone();
-        let scale = owed_currency.scale;
 
         // What the money is worth in that currency.
         let exchange = self.exchange(
@@ -898,6 +924,7 @@ impl App {
             .collect();
         Ok(PaymentPlan {
             party,
+            new_account,
             transaction,
             allocations,
             line,
@@ -905,15 +932,17 @@ impl App {
     }
 
     /// The receivable or payable account the contact's documents go to, in their currency: the
-    /// one a payment goes through where nothing says which.
+    /// one a payment goes through where nothing says which, and the account to make for that
+    /// where the book has none yet.
     fn usual_owed_account(
         &self,
-        index: &AccountIndex,
+        index: &mut AccountIndex,
         party: &PartyRow,
         kind: PaymentKind,
-    ) -> Result<AccountId, AppError> {
-        let currency = index.commodity(party.currency.unwrap_or(self.book()?.base_currency))?;
-        self.owed_account(index, kind.account_role(), currency, Some(party.id))
+    ) -> Result<(AccountId, Option<NewOwed>), AppError> {
+        let currency = party.currency.unwrap_or(self.book()?.base_currency);
+        let currency = index.commodity(currency)?.clone();
+        self.owed_account_or_new(index, kind.account_role(), &currency, Some(party.id), &[])
     }
 
     /// How a payment's money is counted in the owed account's currency: at the rate typed; or,
@@ -1308,8 +1337,14 @@ impl App {
     /// and the rest of it stands.
     pub fn payment_draft(&self, query: &PaymentDraftQuery) -> Result<PaymentDraftView, AppError> {
         let party = self.find_party(&query.contact)?;
+        let kind = query.kind;
+        let sign = kind.owed_sign();
         let read = self.store.read();
-        let index = AccountIndex::load(read)?;
+        let mut index = AccountIndex::load(read)?;
+        // First, since the chart then holds it where it is still to be made.
+        let usual = self
+            .usual_owed_account(&mut index, &party, kind)
+            .map(|(account, _)| account);
         let book = self.open_book()?;
         let today = self.local_today();
         let existing = match query.transaction.as_deref().map(str::trim) {
@@ -1321,8 +1356,6 @@ impl App {
             Some(existing) => Recorded::read(&index, &book, existing)?,
             None => None,
         };
-        let kind = query.kind;
-        let sign = kind.owed_sign();
         let line = match query.line.as_deref().map(str::trim) {
             Some(text) if !text.is_empty() => {
                 let id: StatementLineId = text.parse()?;
@@ -1391,6 +1424,7 @@ impl App {
             amount: String::new(),
             worth: None,
             owed_account: None,
+            makes: None,
             currency: None,
             owed_accounts: Vec::new(),
             items: Vec::new(),
@@ -1455,7 +1489,6 @@ impl App {
             freed,
             asked,
         )?;
-        let usual = self.usual_owed_account(&index, &party, kind);
         let mut through: Vec<AccountId> = usual.iter().copied().collect();
         for (row, _) in index.in_order() {
             let account = row.account.id;
@@ -1489,6 +1522,7 @@ impl App {
         let owed_currency = index.commodity_of(owed_account)?.clone();
         let scale = owed_currency.scale;
         view.owed_account = Some(index.account_ref(owed_account)?);
+        view.makes = (view.owed_account.clone()).filter(|_| index.is_planned(owed_account));
         view.currency = Some(CommodityView::from(&owed_currency));
         let money_currency = match proposed_money {
             Some(account) => index.commodity_of(account)?.clone(),

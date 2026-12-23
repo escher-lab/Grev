@@ -591,8 +591,8 @@ struct Prices {
 }
 
 /// EN 16931 has no price below nought, so a line at one has its quantity turned below nought
-/// instead. No price is typed below nought, but the cents that prices including tax leave over
-/// can take the net of something that costs next to nothing there.
+/// instead. No price is typed below nought. But an invoice issued when all the cents that prices
+/// including tax leave over went to one line can have one whose net they took there.
 fn line_prices(
     quantity: Exact,
     price: Exact,
@@ -820,7 +820,7 @@ mod tests {
             ["-2", "45", "50", "5"]
         );
         assert_eq!(said("1", "-119", "0", -10_000, true), ["-1", "100", "", ""]);
-        // So is one whose net the cents left over took below nought, either way round.
+        // So is one whose net the cents left over once took below nought, either way round.
         assert_eq!(said("1", "0.03", "0", -2, true), ["-1", "0.02", "", ""]);
         assert_eq!(said("-1", "0.03", "0", 2, true), ["1", "0.02", "", ""]);
         // None of something still has its price.

@@ -15,6 +15,7 @@ use books_app::api::{
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -31,6 +32,10 @@ impl Environment for TestEnvironment {
 
     fn new_uuid(&self) -> Uuid {
         Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::UTC
     }
 }
 
@@ -309,6 +314,53 @@ fn a_contact_needs_a_name_and_a_role_and_goes_when_nothing_names_it() {
     assert!(app.contact_view(&id).is_err());
     undo(&mut app);
     assert_eq!(app.content_digest().unwrap(), before);
+}
+
+#[test]
+fn an_iban_with_a_slip_in_it_is_refused() {
+    let mut app = book();
+    // Typed as it is printed, and in small letters.
+    let id = created(
+        dispatch(
+            &mut app,
+            Command::CreateContact(ContactInput {
+                iban: " de36 0000 0000 0000 0000 00 ".into(),
+                ..contact("Northmill Paper (made up)")
+            }),
+        )
+        .unwrap(),
+    );
+    let iban = |app: &App| app.contact_view(&id).unwrap().contact.iban;
+    assert_eq!(iban(&app), "DE36000000000000000000");
+
+    // Two of its digits the wrong way round.
+    let slip = "DE63 0000 0000 0000 0000 00";
+    let change = |iban: &str| {
+        Command::EditContact(EditContact {
+            id: id.clone(),
+            contact: ContactInput {
+                iban: iban.into(),
+                ..contact("Northmill Paper (made up)")
+            },
+        })
+    };
+    let refused = dispatch(&mut app, change(slip)).unwrap_err();
+    assert_eq!(refused.code(), "iban.invalid");
+    assert_eq!(refused.report().details["iban"], slip);
+    let refused = dispatch(
+        &mut app,
+        Command::SetBusinessDetails(BusinessDetailsInput {
+            iban: slip.into(),
+            ..details("Studio (made up)")
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code(), "iban.invalid");
+    assert_eq!(iban(&app), "DE36000000000000000000");
+
+    // None need be given.
+    dispatch(&mut app, change(" ")).unwrap();
+    assert_eq!(iban(&app), "");
 }
 
 #[test]

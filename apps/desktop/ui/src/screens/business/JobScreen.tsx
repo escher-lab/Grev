@@ -47,7 +47,7 @@ export function JobScreen() {
   const t = useT();
   const locale = readerLocale();
   const page = useQuery({ queryKey: keys.job(id), queryFn: () => engine.job(id) });
-  const [announcement, announce] = useAnnouncement();
+  const [announcement, announce] = useAnnouncement(id);
   const [editing, setEditing] = useState<JobDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const view = page.data;

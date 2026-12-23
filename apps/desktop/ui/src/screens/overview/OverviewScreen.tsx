@@ -305,7 +305,7 @@ function Attention(props: { t: Translate; view: OverviewView }) {
     items.push(
       <li key="unallocated">
         <Icon name="payment" />
-        <Link to="/business/payments">
+        <Link to="/business/payments" search={{ state: "unallocated" }}>
           {t("overview.attention.unallocated", { count: attention.unallocatedPayments })}
         </Link>
       </li>,

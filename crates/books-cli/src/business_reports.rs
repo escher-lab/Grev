@@ -18,7 +18,7 @@ use books_app::api::{
     BusinessReportView, ByContactReport, Command, CommandResult, InvoiceSide, JobLink,
     JobProfitReport, JournalReport, Paper, PrintedCell, PrintedColumn, PrintedReport, PrintedRow,
     PrintedRowStyle, RemindersQuery, RemindersView, ReportFileQuery, SalesTaxReport, SendReminder,
-    StatementLetterQuery, StatementReport, TaxByCodeReport, TaxLink, UntaxedReason,
+    StatementLetterQuery, StatementReport, TaxByCodeReport, TaxLink, UntaxedReason, UntaxedRef,
 };
 use serde::Serialize;
 
@@ -114,6 +114,23 @@ fn job_words(job: &JobLink) -> String {
 
 /// Why nothing was charged, as a row of the sales tax report says it. The US pack's reasons
 /// are given their names; a reason typed is given as typed.
+/// Why no tax was charged on the sales to list, as it is typed.
+pub(crate) fn untaxed_asked(text: &str) -> Result<UntaxedRef, String> {
+    let text = text.trim();
+    let given = |what: &str| (!what.trim().is_empty()).then(|| what.trim().to_owned());
+    if text.eq_ignore_ascii_case("none") {
+        return Ok(UntaxedRef::NoCode);
+    }
+    let asked = match text.split_once(':') {
+        Some(("exempt", reason)) => given(reason).map(|reason| UntaxedRef::Exemption { reason }),
+        Some(("code", code)) => given(code).map(|code| UntaxedRef::Code { code }),
+        _ => None,
+    };
+    asked.ok_or_else(|| {
+        "say exempt: and a reason, code: and a tax code, or none, such as exempt:resale".to_owned()
+    })
+}
+
 fn untaxed_words(reason: &UntaxedReason) -> String {
     match reason {
         UntaxedReason::Exemption { reason } => {
@@ -198,6 +215,9 @@ pub(crate) fn printed(view: &BusinessReportView, paper: Paper, made_on: &str) ->
     }
     if let Some(rate) = &view.jurisdiction {
         lines.push(format!("Taxed by {}", link_words(rate)));
+    }
+    if let Some(reason) = &view.untaxed {
+        lines.push(untaxed_words(reason));
     }
     if let Some(job) = &view.job {
         lines.push(format!("For the job {}", job_words(job)));
@@ -669,17 +689,20 @@ fn journal(
     lines: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) -> (Vec<PrintedColumn>, Vec<PrintedRow>) {
-    // Drilled into from a tax report, each document shows what was taxed and its tax, which
-    // add up to the row it came from, beside its own total; what was settled is beside the
-    // point.
+    // Drilled into from a tax report, each document shows what was taxed and its tax, or what
+    // was not, which add up to the row it came from, beside its own total; what was settled is
+    // beside the point.
     let by_tax = report.by_tax;
+    let untaxed = view.untaxed.is_some();
     let mut columns = texts(&[
         if by_tax { "Tax point" } else { "Date" },
         "Number",
         "What",
         "Contact",
     ]);
-    if by_tax {
+    if untaxed {
+        columns.extend(figures(&["Not taxed", "Document total"]));
+    } else if by_tax {
         columns.extend(figures(&["Taxed", "Tax", "Document total"]));
     } else {
         columns.extend(figures(&["Net", "Tax", "Total", "Settled", "Open"]));
@@ -707,9 +730,11 @@ fn journal(
                 text(crate::invoices::kind_words(line.invoice.kind)),
                 text(&line.contact.name),
                 amount(&line.net),
-                amount(&line.tax),
-                amount(&line.total),
             ];
+            if !untaxed {
+                cells.push(amount(&line.tax));
+            }
+            cells.push(amount(&line.total));
             if !by_tax {
                 cells.push(amount(&line.settled));
                 cells.push(amount(&line.open));
@@ -728,16 +753,24 @@ fn journal(
             text(""),
             text(&documents),
             amount(&total.net),
-            amount(&total.tax),
-            amount(&total.total),
         ];
+        if !untaxed {
+            cells.push(amount(&total.tax));
+        }
+        cells.push(amount(&total.total));
         if !by_tax {
             cells.push(amount(&total.settled));
             cells.push(amount(&total.open));
         }
         rows.push(row(PrintedRowStyle::Total, 0, cells));
     }
-    if by_tax {
+    if untaxed {
+        notes.push(
+            "Not taxed is the part of each document that no tax was charged on for this reason, \
+             dated by its tax point."
+                .to_owned(),
+        );
+    } else if by_tax {
         let what = view
             .tax_code
             .as_ref()

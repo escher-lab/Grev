@@ -764,8 +764,8 @@ pub(crate) fn gcd(mut a: u128, mut b: u128) -> u128 {
     a.max(1)
 }
 
-/// Reads a GnuCash file, whichever way it was saved.
-pub fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
+/// Reads a GnuCash file, whichever way it was saved. `zone` is the time zone where the person is.
+pub fn read(path: &Path, zone: &TimeZone) -> Result<GnuCashBook, ImportError> {
     let io = |source| ImportError::Io {
         path: path.to_owned(),
         source,
@@ -777,7 +777,7 @@ pub fn read(path: &Path) -> Result<GnuCashBook, ImportError> {
 
     if magic.starts_with(b"SQLite format 3\0") {
         drop(file);
-        return sqlite::read(path);
+        return sqlite::read(path, zone);
     }
     let file = File::open(path).map_err(io)?;
     if magic.starts_with(&[0x1f, 0x8b]) {
@@ -868,14 +868,14 @@ pub(crate) fn stored_time(text: &str) -> Option<Timestamp> {
 ///
 /// Since 2.6 GnuCash posts transactions at 10:59 UTC, a time chosen so that the date is
 /// the same in nearly every time zone; that date is used as it is. Older entries hold the
-/// local midnight of whoever entered them, so they are shown in this computer's time zone,
-/// as GnuCash itself would show them.
-pub(crate) fn posting_date(moment: Timestamp) -> Date {
+/// local midnight of whoever entered them, so they are shown in the time zone where the person
+/// is, as GnuCash itself would show them.
+pub(crate) fn posting_date(moment: Timestamp, zone: &TimeZone) -> Date {
     let utc = moment.to_zoned_datetime(TimeZone::UTC);
     if (utc.hour(), utc.minute(), utc.second()) == (10, 59, 0) {
         utc.date()
     } else {
-        moment.to_zoned_datetime(TimeZone::system()).date()
+        moment.to_zoned_datetime(zone.clone()).date()
     }
 }
 
@@ -1004,7 +1004,24 @@ mod tests {
     #[test]
     fn a_neutral_posting_time_keeps_its_date_in_any_time_zone() {
         let moment = stored_time("2026-11-16 10:59:00").unwrap();
-        assert_eq!(posting_date(moment), Date::constant(2026, 11, 16));
+        for zone in ["Pacific/Honolulu", "UTC", "Pacific/Kiritimati"] {
+            let zone = TimeZone::get(zone).unwrap();
+            assert_eq!(posting_date(moment, &zone), Date::constant(2026, 11, 16));
+        }
+    }
+
+    #[test]
+    fn an_older_posting_time_is_midnight_where_the_person_is() {
+        for (midnight, zone) in [
+            ("2009-03-02 05:00:00", "America/New_York"),
+            ("2009-03-01 23:00:00", "Europe/Berlin"),
+        ] {
+            let zone = TimeZone::get(zone).unwrap();
+            assert_eq!(
+                posting_date(stored_time(midnight).unwrap(), &zone),
+                Date::constant(2009, 3, 2)
+            );
+        }
     }
 
     #[test]

@@ -32,7 +32,7 @@ export function ContactScreen() {
     queryKey: keys.contacts("", "", false),
     queryFn: () => engine.contacts({ search: "", inactive: false }),
   });
-  const [announcement, announce] = useAnnouncement();
+  const [announcement, announce] = useAnnouncement(id);
   const [paying, setPaying] = useState<PaymentStart | null>(null);
   const [crediting, setCrediting] = useState(false);
   const [editing, setEditing] = useState<ContactDraft | null>(null);

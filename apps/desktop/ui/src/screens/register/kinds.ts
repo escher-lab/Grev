@@ -24,3 +24,8 @@ export const COLUMN_NAMES: Record<AccountKind, { debit: MessageId; credit: Messa
 export function holdsMoney(kind: AccountKind): boolean {
   return kind === "asset" || kind === "liability";
 }
+
+/** Whether a number is longer than a cheque's, as a document's is: INV-2027-0012. */
+export function isLongNumber(number: string | null | undefined): boolean {
+  return (number?.length ?? 0) > (/^\d+$/.test(number ?? "") ? 5 : 4);
+}

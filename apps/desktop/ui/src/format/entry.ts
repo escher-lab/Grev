@@ -153,6 +153,26 @@ export function evaluateFigure(text: string, scale: number, locale: string): str
   return canonical(scaled < 0n ? -rounded : rounded, scale);
 }
 
+/** Canonical decimal text as a person types it: the reader's decimal mark, no grouping. */
+export function entryText(amount: string, locale: string): string {
+  return amount.replace(".", numberMarks(locale).decimal);
+}
+
+/** A rate as decimal text, without the noughts a fixed number of places leaves at its end. */
+function trimmed(decimal: string): string {
+  return decimal.includes(".") ? decimal.replace(/0+$/, "").replace(/\.$/, "") : decimal;
+}
+
+/** A rate as typed, as decimal text: empty where the field is, and null where it is no rate,
+ * which is more than nought. */
+export function rateFrom(text: string, locale: string): string | null {
+  if (text.trim() === "") {
+    return "";
+  }
+  const read = evaluateFigure(text, 10, locale);
+  return read === null || !/^[\d.]*[1-9][\d.]*$/.test(read) ? null : trimmed(read);
+}
+
 // ---------------------------------------------------------------------------------------
 // Dates
 // ---------------------------------------------------------------------------------------

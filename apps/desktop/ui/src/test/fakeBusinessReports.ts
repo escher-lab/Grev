@@ -188,7 +188,10 @@ export function fakeBusinessReports(
       const open = (Number(total) - Number(settled)).toFixed(2);
       return { invoice, contact, taxPoint: invoice.date, net, tax, total, settled, open };
     };
-    const byTax = query.taxCode !== undefined || query.jurisdiction !== undefined;
+    const byTax =
+      query.taxCode !== undefined ||
+      query.jurisdiction !== undefined ||
+      query.untaxed !== undefined;
     let rows = [
       row(first, bakery, "328.64", "21.36", "100.00"),
       row(cafes, cafe, "80.00", "0.00", "0.00"),
@@ -201,7 +204,14 @@ export function fakeBusinessReports(
     if (query.side !== undefined) {
       rows = rows.filter((one) => (one.invoice.kind === "bill") === (query.side === "purchases"));
     }
-    if (byTax) {
+    if (query.untaxed !== undefined) {
+      // Only the cafe is exempt, and it buys for resale.
+      const { untaxed } = query;
+      rows = rows.filter(
+        (one) =>
+          one.contact.id === cafe.id && untaxed.type === "exemption" && untaxed.reason === "resale",
+      );
+    } else if (byTax) {
       rows = rows.filter((one) => Number(one.tax) > 0);
     }
     const add = (pick: (one: JournalRow) => string) =>
@@ -422,6 +432,7 @@ export function fakeBusinessReports(
       taxCode: query.taxCode === sea.id ? sea : null,
       jurisdiction:
         query.jurisdiction === state.id ? state : query.jurisdiction === city.id ? city : null,
+      untaxed: query.untaxed?.type === "code" ? null : (query.untaxed ?? null),
       job: query.job === job.id ? job : null,
       body: body(query, to),
     };

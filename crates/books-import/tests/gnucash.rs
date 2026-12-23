@@ -8,6 +8,7 @@ use books_domain::{AccountKind, Date, ErrorCode, PriceSource, ReconcileState};
 use books_import::gnucash::{self, Format, Rational};
 use books_import::{ImportError, ImportPlan, plan};
 use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 fn fixture() -> PathBuf {
@@ -19,7 +20,7 @@ fn now() -> ZonedDateTime {
 }
 
 fn planned(path: &Path) -> ImportPlan {
-    let book = gnucash::read(path).unwrap();
+    let book = gnucash::read(path, &TimeZone::UTC).unwrap();
     let mut next = 0_u128;
     let mut new_id = || {
         next += 1;
@@ -78,7 +79,7 @@ fn note(plan: &ImportPlan, code: &str) -> u64 {
 
 #[test]
 fn an_xml_book_is_read_whole_except_for_templates() {
-    let book = gnucash::read(&fixture()).unwrap();
+    let book = gnucash::read(&fixture(), &TimeZone::UTC).unwrap();
 
     assert_eq!(book.format, Format::Xml);
     assert_eq!(book.commodities.len(), 3);
@@ -192,8 +193,8 @@ fn a_compressed_book_reads_exactly_like_the_plain_one() {
         .unwrap();
     encoder.finish().unwrap();
 
-    let plain = gnucash::read(&fixture()).unwrap();
-    let packed = gnucash::read(&compressed).unwrap();
+    let plain = gnucash::read(&fixture(), &TimeZone::UTC).unwrap();
+    let packed = gnucash::read(&compressed, &TimeZone::UTC).unwrap();
 
     assert_eq!(packed.format, Format::CompressedXml);
     assert_eq!(packed.accounts, plain.accounts);
@@ -475,7 +476,7 @@ fn a_sqlite_book_is_read_without_its_template_tree_and_without_being_changed() {
     sqlite_book(&path);
     let before = std::fs::read(&path).unwrap();
 
-    let book = gnucash::read(&path).unwrap();
+    let book = gnucash::read(&path, &TimeZone::UTC).unwrap();
 
     assert_eq!(book.format, Format::Sqlite);
     let names: Vec<&str> = book
@@ -529,7 +530,7 @@ fn written(dir: &Path, name: &str, contents: &[u8]) -> PathBuf {
 }
 
 fn refusal(path: &Path) -> &'static str {
-    gnucash::read(path).unwrap_err().code()
+    gnucash::read(path, &TimeZone::UTC).unwrap_err().code()
 }
 
 #[test]
@@ -555,7 +556,7 @@ fn files_that_are_not_gnucash_books_are_refused_with_a_reason() {
         b"<?xml version=\"1.0\"?><gnc><version>1</version></gnc>",
     );
     assert!(matches!(
-        gnucash::read(&first),
+        gnucash::read(&first, &TimeZone::UTC),
         Err(ImportError::FirstFormat)
     ));
 
@@ -589,7 +590,7 @@ fn scheduled_transactions_come_across_where_books_can_repeat_them() {
     use books_domain::recurrence::End;
     use books_domain::{MonthDay, Repeat, Weekend};
 
-    let book = gnucash::read(&scheduled_fixture()).unwrap();
+    let book = gnucash::read(&scheduled_fixture(), &TimeZone::UTC).unwrap();
     assert_eq!((book.schedules.len(), book.templates.len()), (6, 5));
 
     let plan = planned(&scheduled_fixture());
@@ -749,7 +750,7 @@ fn budgeted_fixture() -> PathBuf {
 fn budgets_come_across_where_books_can_plan_by_their_periods() {
     use books_domain::{AccountId, BudgetId, BudgetPeriod};
 
-    let book = gnucash::read(&budgeted_fixture()).unwrap();
+    let book = gnucash::read(&budgeted_fixture(), &TimeZone::UTC).unwrap();
     assert_eq!(book.budgets.len(), 5);
     assert_eq!(book.features, ["Use natural signs in budget amounts"]);
 
@@ -861,7 +862,7 @@ fn a_sqlite_book_s_budgets_come_across_with_older_signs_turned() {
     .unwrap();
     drop(conn);
 
-    let book = gnucash::read(&path).unwrap();
+    let book = gnucash::read(&path, &TimeZone::UTC).unwrap();
     assert!(book.features.is_empty());
     let plan = planned(&path);
     assert_eq!(plan.budgets.len(), 1);
@@ -1091,7 +1092,7 @@ fn settings(plan: &ImportPlan) -> Vec<(Uuid, Option<&'static str>, &'static str)
 
 #[test]
 fn an_xml_book_s_lots_and_the_links_between_sales_and_gains_are_read() {
-    let book = gnucash::read(&investing_fixture()).unwrap();
+    let book = gnucash::read(&investing_fixture(), &TimeZone::UTC).unwrap();
 
     let lots: Vec<(&str, &str, bool)> = book
         .lots
@@ -1275,7 +1276,7 @@ fn a_sqlite_book_s_lots_and_gains_come_across_as_an_xml_book_s_do() {
     .unwrap();
     drop(conn);
 
-    let book = gnucash::read(&path).unwrap();
+    let book = gnucash::read(&path, &TimeZone::UTC).unwrap();
     assert_eq!(book.lots.len(), 1);
     assert!(book.lots[0].titled);
     assert_eq!(book.lots[0].account, "a1000000000000000000000000000004");

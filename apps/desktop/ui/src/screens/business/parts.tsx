@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useId, useRef } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
-import type { AccountKind } from "../../engine";
+import type { AccountKind, AccountRef } from "../../engine";
 import { evaluateFigure } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 
@@ -87,6 +87,18 @@ export function ProblemNote(props: { problem: unknown }) {
       <Icon name="error" />
       <span>{describeError(t, problem)}</span>
     </div>
+  );
+}
+
+/** The account that will be made for what is owed in a currency the book has none for yet. */
+export function NewAccountNote(props: { account: AccountRef }) {
+  const t = useT();
+  const { account } = props;
+  return (
+    <p className="banner" role="note">
+      <Icon name="plus" />
+      <span>{t("owed.makes", { currency: account.commodity.code, account: account.path })}</span>
+    </p>
   );
 }
 

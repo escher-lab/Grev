@@ -18,6 +18,7 @@ use books_app::api::{
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+use crate::business::{owed_accounts, owed_accounts_made};
 use crate::{Failure, day_in, open, print, render_outcome, widest};
 
 fn usage(what: impl Into<String>) -> Failure {
@@ -295,8 +296,9 @@ pub(crate) fn document(
         let mut said = render_outcome(&outcome);
         let mut last = outcome;
         if given.post.is_some() {
-            last = posted(&mut app, sales, &made, given.rate)?;
-            said.push_str(&render_outcome(&last));
+            let (outcome, done) = posted(&mut app, sales, &made, given.rate)?;
+            last = outcome;
+            said.push_str(&done);
         }
         if let Some(repeating) = &given.repeat {
             last = repeat(&mut app, &made, repeating)?;
@@ -332,27 +334,30 @@ fn post(
     reference: &str,
     rate: Option<&str>,
 ) -> Result<(), Failure> {
-    let outcome = posted(app, sales, reference, rate)?;
-    print(json, &outcome, || render_outcome(&outcome));
+    let (outcome, said) = posted(app, sales, reference, rate)?;
+    print(json, &outcome, || said);
     Ok(())
 }
 
-/// Issues or enters a draft.
+/// Issues or enters a draft, and says what that did, with any account it made on the way.
 fn posted(
     app: &mut App,
     sales: bool,
     reference: &str,
     rate: Option<&str>,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, String), Failure> {
+    let before = owed_accounts(app)?;
     let request = IssueInvoice {
         id: reference.to_owned(),
         rate: rate.map(str::to_owned),
     };
-    Ok(app.dispatch(if sales {
+    let outcome = app.dispatch(if sales {
         Command::IssueInvoice(request)
     } else {
         Command::PostBill(request)
-    })?)
+    })?;
+    let said = render_outcome(&outcome) + &owed_accounts_made(app, &before)?;
+    Ok((outcome, said))
 }
 
 /// Makes an invoice repeat, or changes how a repeating invoice repeats. A monthly one falls on
@@ -879,6 +884,13 @@ fn render_preview(preview: &IssuePreview) -> String {
     );
     for line in &preview.posting {
         let _ = writeln!(out, "  {:<width$}  {:>12}", line.account.path, line.value);
+    }
+    if let Some(account) = &preview.makes {
+        let _ = writeln!(
+            out,
+            "It would make the account {} for what is owed in {}.",
+            account.path, account.commodity.code
+        );
     }
     out
 }

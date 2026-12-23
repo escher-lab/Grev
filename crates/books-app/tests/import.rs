@@ -9,6 +9,7 @@ use books_app::api::{
 use books_app::{App, Environment, Identity};
 use books_domain::ErrorCode;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -24,6 +25,24 @@ impl Environment for TestEnvironment {
 
     fn new_uuid(&self) -> Uuid {
         Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+}
+
+/// The same, for somebody in Berlin.
+#[derive(Default)]
+struct InBerlin(TestEnvironment);
+
+impl Environment for InBerlin {
+    fn now(&self) -> Timestamp {
+        self.0.now()
+    }
+
+    fn new_uuid(&self) -> Uuid {
+        self.0.new_uuid()
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::get("Europe/Berlin").unwrap()
     }
 }
 
@@ -60,6 +79,60 @@ fn checking_rows(app: &App) -> books_app::api::RegisterView {
         ..Default::default()
     })
     .unwrap()
+}
+
+#[test]
+fn an_older_entry_has_the_day_it_was_where_the_person_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("older.gnucash");
+    // Before 2.6, GnuCash kept a day as its midnight: here 2 March 2009 in Berlin.
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            r#"
+            CREATE TABLE books (guid, root_account_guid, root_template_guid);
+            CREATE TABLE commodities (guid, namespace, mnemonic, fullname, cusip, fraction,
+                                      quote_flag);
+            CREATE TABLE accounts (guid, name, account_type, commodity_guid, parent_guid, code,
+                                   description, hidden, placeholder);
+            CREATE TABLE transactions (guid, currency_guid, num, post_date, enter_date,
+                                       description);
+            CREATE TABLE splits (guid, tx_guid, account_guid, memo, action, reconcile_state,
+                                 value_num, value_denom, quantity_num, quantity_denom, lot_guid);
+            CREATE TABLE slots (id INTEGER PRIMARY KEY, obj_guid, name, slot_type, int64_val,
+                                string_val, timespec_val, guid_val, numeric_val_num,
+                                numeric_val_denom, gdate_val);
+            INSERT INTO books VALUES ('b1000000000000000000000000000000',
+                                      'a1000000000000000000000000000000', NULL);
+            INSERT INTO commodities VALUES ('c1000000000000000000000000000001', 'CURRENCY', 'EUR',
+                                            'Euro', '978', 100, 0);
+            INSERT INTO accounts VALUES
+              ('a1000000000000000000000000000000', 'Root Account', 'ROOT', NULL, NULL, '', '', 0, 0),
+              ('a1000000000000000000000000000001', 'Assets', 'ASSET',
+               'c1000000000000000000000000000001', 'a1000000000000000000000000000000', '', '', 0, 0),
+              ('a1000000000000000000000000000002', 'Checking', 'BANK',
+               'c1000000000000000000000000000001', 'a1000000000000000000000000000001', '', '', 0, 0),
+              ('a1000000000000000000000000000003', 'Rent', 'EXPENSE',
+               'c1000000000000000000000000000001', 'a1000000000000000000000000000000', '', '', 0, 0);
+            INSERT INTO transactions VALUES
+              ('e1000000000000000000000000000001', 'c1000000000000000000000000000001', '',
+               '2009-03-01 23:00:00', '2009-03-02 09:00:00', 'March rent');
+            INSERT INTO splits VALUES
+              ('f1000000000000000000000000000001', 'e1000000000000000000000000000001',
+               'a1000000000000000000000000000003', '', '', 'n', 95000, 100, 95000, 100, NULL),
+              ('f1000000000000000000000000000002', 'e1000000000000000000000000000001',
+               'a1000000000000000000000000000002', '', '', 'n', -95000, 100, -95000, 100, NULL);
+            "#,
+        )
+        .unwrap();
+    let (app, _report) = App::import_gnucash_with(
+        &dir.path().join("book"),
+        &file,
+        identity(),
+        Box::<InBerlin>::default(),
+    )
+    .unwrap();
+    assert_eq!(checking_rows(&app).rows[0].date, "2009-03-02");
 }
 
 #[test]

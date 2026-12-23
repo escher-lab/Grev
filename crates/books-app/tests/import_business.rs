@@ -19,6 +19,7 @@ use books_app::api::{
 use books_app::{App, AppError, Environment, Identity, Picture, PrintFailure, PrintReports};
 use books_domain::ErrorCode;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -40,6 +41,10 @@ impl Environment for TestEnvironment {
 
     fn new_uuid(&self) -> Uuid {
         Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::UTC
     }
 }
 
@@ -423,6 +428,7 @@ fn payments_in_other_currencies_are_counted_beside_the_amount_that_leaves_them_o
             side: None,
             contact: None,
             search: String::new(),
+            unallocated: false,
             offset: 0,
             limit: None,
         };
@@ -566,6 +572,7 @@ fn every_amount_says_how_many_in_other_currencies_it_leaves_out() {
             side: None,
             contact: None,
             search: String::new(),
+            unallocated: false,
             offset: 0,
             limit: None,
         };
@@ -824,6 +831,7 @@ fn every_payment_opens_and_saves_as_it_was() {
         side: None,
         contact: None,
         search: String::new(),
+        unallocated: false,
         offset: 0,
         limit: None,
     };

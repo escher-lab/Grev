@@ -134,7 +134,7 @@ fn details() -> BusinessDetailsInput {
         phone: "+49 30 0000000".into(),
         vat_id: "DE000000000".into(),
         tax_number: "12/345/67890".into(),
-        iban: "DE00 0000 0000 0000 0000 00".into(),
+        iban: "DE36 0000 0000 0000 0000 00".into(),
         bic: "TESTDEFFXXX".into(),
         language: "de".into(),
         receivable: "Assets:Accounts receivable".into(),
@@ -452,7 +452,7 @@ fn an_xrechnung_says_what_the_invoice_kept_and_reads_back_whole() {
     assert_eq!(invoice.payment.means.as_deref(), Some("58"));
     assert_eq!(
         invoice.payment.iban.as_deref(),
-        Some("DE00000000000000000000")
+        Some("DE36000000000000000000")
     );
     assert_eq!(invoice.payment.reference.as_deref(), Some(number.as_str()));
     let terms = invoice.payment.terms.unwrap();
@@ -877,7 +877,7 @@ fn an_invoice_below_nothing_says_how_much_the_seller_owes() {
 fn what_tiny_prices_leave_over_puts_no_price_below_nothing() {
     let mut app = atelier();
     // Ten copies at three cents each, tax included, a line apiece. Each is worth 0.03 without
-    // its tax and all of them 0.25, and the five cents too many come off the first.
+    // its tax and all of them 0.25, and the five cents too many come off five of them.
     let mut request = draft(CITY, vec![line("Kopie", "1", "0.03", "", "DE19"); 10]);
     request.prices_include_tax = Some(true);
     let id = save(&mut app, request);
@@ -889,7 +889,6 @@ fn what_tiny_prices_leave_over_puts_no_price_below_nothing() {
             .map(|figure| figure.as_deref().unwrap_or_default()),
         ["0.25", "0.05", "0.30"]
     );
-    // The standard has no price below nothing, so it is how many that goes below it.
     let lines: Vec<_> = invoice
         .lines
         .iter()
@@ -898,8 +897,8 @@ fn what_tiny_prices_leave_over_puts_no_price_below_nothing() {
                 .map(|figure| figure.as_deref().unwrap_or_default())
         })
         .collect();
-    assert_eq!(lines[0], ["-1", "0.02", "-0.02"]);
-    assert_eq!(lines[1..], [["1", "0.03", "0.03"]; 9]);
+    assert_eq!(lines[..5], [["1", "0.03", "0.03"]; 5]);
+    assert_eq!(lines[5..], [["1", "0.02", "0.02"]; 5]);
 }
 
 #[test]

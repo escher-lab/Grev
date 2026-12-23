@@ -107,7 +107,9 @@ transaction, oldest first, with a running balance and a line at the bottom for t
   address.
 - **Reconciled transactions** can still be changed or deleted, after a question.
 
-Only the rows on screen are drawn, and the engine sends them a page at a time.
+Only the rows on screen are drawn, and the engine sends them a page at a time. A long
+description, contact or account takes as many lines as it needs, there and in the inbox, a
+reconciliation and the lists of documents: none is cut short.
 
 ## Statements and the inbox
 
@@ -686,8 +688,9 @@ or more than one at once, each role with its own number, the next in its series 
 typed. A contact keeps its address and where goods go, its tax ids, the address e-invoices reach
 it at and the reference it asks for, its currency, terms, language and the format its documents
 are sent in, the tax code its lines take, and, for a customer exempt from US sales tax, why and
-its certificate. A contact nothing names can be deleted; any other can be made inactive. The
-Contacts tab finds contacts by their words and role, and keeps both in its address.
+its certificate. An IBAN, a contact's or the business's own, is tested by its check digits, so
+that a slip in one is refused. A contact nothing names can be deleted; any other can be made
+inactive. The Contacts tab finds contacts by their words and role, and keeps both in its address.
 
 **Tax codes and rates.** A rate is what one authority charges, such as Washington's state sales
 tax, Seattle's, or Germany's standard VAT rate, with the values it has had from date to date,
@@ -735,8 +738,8 @@ code, with Enter for the next line. A line's amount is its quantity times its pr
 discount, rounded to the cent once, half away from nought. Tax is worked out for each tax code and
 each rate it adds up, on the sum of the lines it covers, and rounded once, as the European standard
 for e-invoices sets out, so that an e-invoice will say exactly what the paper says. Prices can
-include tax; then each code's tax is taken out of its lines, and a cent left over is the document's
-rounding.
+include tax; then each code's tax is taken out of its lines, none of them a whole cent out for the
+sake of adding up, and a cent left over is the document's rounding.
 
 Issuing gives a draft the next number in its series and year, and posts one transaction: the
 total the customer owes, each account's share, and each rate's tax. The drawer says beforehand
@@ -746,7 +749,9 @@ register shows the transaction read only, with a link to its document, though it
 cleared, matched to a statement and reconciled. Numbers are given only on issue, so drafts leave
 no gaps, and undoing an issue gives its number back. An invoice in another of the book's
 currencies posts to a receivable account in that currency, at the price list's rate on its date or
-one typed.
+one typed. The first invoice, bill or payment in a currency makes the account for it in the same
+step, beside the book's own and named after it, such as `Accounts receivable (EUR)`: the drawer says
+so beforehand, and undoing it takes the account away again.
 
 "Credit" writes a draft credit note with the invoice's lines, to change, and "Cancel" issues one
 for all of it and marks the invoice cancelled. Either is set against the invoice when issued, and
@@ -842,8 +847,9 @@ it, under tiles for what came in and went out this month and what waits to be se
 The tiles count every payment, however the list is narrowed. Their amounts are in the book's
 currency, each saying how many payments in other currencies it leaves out, and the last says how
 many payments in other currencies wait too; in the list, a figure in another currency has its code
-beside it. A refund says which payment it pays back: by its number, or by its day where it has
-none, as the inbox and the command line do. "Record a payment", there, on a contact's page or on a
+beside it. The list can show just the payments that are not all set against something. A refund says
+which payment it pays back: by its number, or by its day where it has none, as the inbox and the
+command line do. "Record a payment", there, on a contact's page or on a
 document's page, opens a drawer that proposes what the money settles: the document it was opened
 from first, for a part payment too; then, or where it was opened from none, one the money matches
 exactly, or else the oldest due, as far as the money goes. One payment settles items in one
@@ -905,9 +911,10 @@ their jobs. It then waits as a cost to charge on, and a draft invoice to that cu
 same currency, offers "Add costs to charge on": each cost chosen becomes a line at what it cost,
 or with a markup, posted to the business's account for costs charged on, or else the customer's
 income account, or else the account the cost itself was posted to, and taxed as the customer
-is. What was given back to the supplier comes off the invoice in the same way, as a quantity below
-nothing. The line names the cost it charges, so no cost is charged twice: deleting the draft, or
-taking the line off it, frees the cost again, and a bill whose cost an invoice charges on cannot
+is. The draft says how many more wait in other currencies, as each can go only on an invoice in
+its own. What was given back to the supplier comes off the invoice in the same way, as a quantity
+below nothing. The line names the cost it charges, so no cost is charged twice: deleting the draft,
+or taking the line off it, frees the cost again, and a bill whose cost an invoice charges on cannot
 be taken back to a draft.
 
 **Quotes.** A quote is written as an invoice is, with the last day it holds, and numbered from a
@@ -961,13 +968,14 @@ choices kept in its address, saved by name, and saved as a PDF, an Excel workboo
   the journal of their documents.
 - **Sales tax by jurisdiction:** for each rate, a state's, a county's or a city's, what was taxed
   at it and its tax, from the documents issued, by the date of supply; sales with no tax are
-  listed apart, by why: the customer's exemption, the code's own reason, or no code.
+  listed apart, by why: the customer's exemption, the code's own reason, or no code. Each opens the
+  journal of its documents, those with no tax too.
 - **Tax by code:** sales and purchases under each code, net and tax, and what of the purchases'
   tax is reclaimed: what any return is filled in from, VAT's included.
 - **Job profit:** each job's income, its costs and the margin, open or closed.
 - **The invoice journal:** every document over dates, with its number, date, contact, net, tax,
-  total, what was settled and what is still open. A rate, a code, a contact or a job narrows it,
-  each shown as a choice that can be taken away, and a document opens its page.
+  total, what was settled and what is still open. A rate, a code, a reason for no tax, a contact or
+  a job narrows it, each shown as a choice that can be taken away, and a document opens its page.
 
 **Reminders.** "Send reminders", on receivables ageing, lists each customer with something
 overdue: what, by how many days, when they were last reminded, and which reminder is due next, a
@@ -980,8 +988,8 @@ still open on it, and `contact:"Harbor Lane"` in its filter keeps one contact's 
 transaction can say who it is with, in its details, and its history names who it was with. The
 Overview gains "Owed to you" and "You owe", each saying what of it is overdue and how many
 documents in other currencies it leaves out. It points to overdue invoices, bills due within seven
-days or overdue, and the drafts on each of the Sales and Purchases tabs, each opening a list of
-just those, and to payments not yet set against anything.
+days or overdue, the drafts on each of the Sales and Purchases tabs, and payments not yet all set
+against something, each opening a list of just those.
 
 `verify` checks that each issued document's figures add up and agree with its transaction, that
 no number is missing from a series, and that every pairing is of one contact's debit and credit in
@@ -1009,9 +1017,14 @@ server with `tools/perf/measure-engine.mjs`, and the rest in the desktop app wit
 `tools/perf/measure-register.mjs`. A filter's first answer takes up to 9 ms, and the same filter
 again about 1 ms; a save waits on the disk, so the odd one takes longer. Measured again at
 milestone 6's end, the engine's answers are as they were: the first page 0.44 s, a page 2 to 3 ms,
-a save 7 ms and catching up 12 ms, a filter 2 to 9 ms and autocomplete 1 to 2 ms. The first time a
-milestone 5 book is opened, its upgrade to schema 19 takes 0.45 s, and schema 20 adds 0.1 s. Not
-yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to be shown.
+a save 7 ms and catching up 12 ms, a filter 2 to 9 ms and autocomplete 1 to 2 ms. The register was
+timed again too once its rows could grow to fit long words, beside the build before that: on this
+book, and on a copy with one in five of its latest 6,000 rows several lines tall, it still scrolls
+at 60 frames a second, slowest frame 17.6 ms, and a jump is filled in 14 to 35 ms.
+
+The first time a milestone 5 book is opened, its upgrade to schema 19 takes 0.45 s, and schema 20
+adds 0.1 s. Not yet measured on macOS or Linux (WebKitGTK), where the scrolling target still has to
+be shown.
 
 Such a book takes 225 MB on disk, about 2.25 KB a transaction, and `books sample` writes
 it in about 6 s. More than half of it is the change history. To see where the bytes go,
@@ -1648,6 +1661,7 @@ cargo run -p books-cli -- report ./my-book receivables-ageing --on 2027-03-31 --
 cargo run -p books-cli -- report ./my-book contact-statement --contact "Harbor Lane Bakery" --period this-year
 cargo run -p books-cli -- report ./my-book sales-tax-by-jurisdiction --period last-quarter --format pdf --out sales-tax.pdf
 cargo run -p books-cli -- report ./my-book invoice-journal --tax-code SEA --period this-year
+cargo run -p books-cli -- report ./my-book invoice-journal --not-taxed exempt:resale --period this-year
 cargo run -p books-cli -- statement-letter ./my-book --contact "Harbor Lane Bakery" --period this-year --out statement.pdf
 cargo run -p books-cli -- reminders ./my-book
 cargo run -p books-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out reminder.pdf
@@ -1655,13 +1669,18 @@ cargo run -p books-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out 
 
 `contact` takes `--add` a name, or `--edit`, `--show` or `--delete` a contact by its name or any
 of its numbers, with `--roles` (customer, supplier, employee, separated by commas), `--number`,
-the address and contact details, `--currency`, `--terms` by name, `--tax-code`, `--exempt` and
-`--certificate` for a customer exempt from sales tax, `--language`, `--format` (pdf, factur-x
-or xrechnung), `--reference` for the reference they ask for on every invoice, such as a
-Leitweg-ID, `--endpoint` for where their e-invoices go, as a scheme and an id
-(`0204:991-12345-67` for a Leitweg-ID, `EM:invoices@example.com` for an email address), and
-`--card-account` for an employee's company card. `business --contact` names the person to ask
-about invoices, whom XRechnung names. `tax-pack` with no pack lists
+the address and contact details, `--delivery-address` and the rest of where goods go where that is
+elsewhere, their tax ids and bank, `--currency`, `--terms` by name, `--tax-code`,
+`--prices-include-tax`, `--exempt`, `--certificate` and `--exempt-until` for a customer exempt from
+sales tax, `--income-account` and `--expense-account` for what their lines post to, `--discount`,
+`--credit-limit`, `--language`, `--format` (pdf, factur-x or xrechnung), `--reference` for the
+reference they ask for on every invoice, such as a Leitweg-ID, `--endpoint` for where their
+e-invoices go, as a scheme and an id (`0204:991-12345-67` for a Leitweg-ID,
+`EM:invoices@example.com` for an email address), `--card-account` for an employee's company card,
+`--notes`, and `--active no` for one no longer dealt with. `business` sets the business's own
+details in the same way, with the accounts discounts and write-offs go to; `--contact` there names
+the person to ask about invoices, whom XRechnung names. In either, a detail given as nothing is
+taken away, and `\n` in an address starts a new line. `tax-pack` with no pack lists
 what each holds; `--states` names what to install from it. `import-tax-rates` takes `--from` for a
 file that does not say when its rates take effect, `--only` to bring in some codes, and
 `--sales-account` for the new rates' tax.
@@ -1725,7 +1744,8 @@ day, `--by-date` to count days since issued, and `--sort` name, total or oldest;
 `contact-statement` of a `--contact`, with `--side` sales or purchases where they are both a
 customer and a supplier; `sales-by-customer`, `purchases-by-supplier`,
 `sales-tax-by-jurisdiction`, `tax-by-code`, `job-profit` and `invoice-journal` over dates, the
-journal narrowed by `--contact`, `--side`, `--tax-code`, `--jurisdiction` (a rate's code) or
+journal narrowed by `--contact`, `--side`, `--tax-code`, `--jurisdiction` (a rate's code),
+`--not-taxed` (sales no tax was charged on, and why: `exempt:resale`, `code:EXEMPT` or `none`) or
 `--job`. Each takes `--format` and `--out` for a file, as the statements do. `statement-letter`
 sets a contact's statement as a letter in their language at `--out`, and records nothing.
 `reminders` lists each customer with something overdue `--on` a day, the reminder due next, and

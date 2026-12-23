@@ -1,16 +1,14 @@
 // The inbox as a person meets it, with a stand-in for the engine: its waiting lines, the
 // import drawer, the statements and the rules.
 
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
-import app from "../../styles/app.css?raw";
-import base from "../../styles/base.css?raw";
-import tokens from "../../styles/tokens.css?raw";
 import { fakeEngine } from "../../test/fakeEngine";
 import { CSV_LAYOUT } from "../../test/fakeInbox";
-import { letScroll } from "../../test/scroll";
+import { letRowsGrow, letScroll } from "../../test/scroll";
+import { expectWraps, loadStylesheets } from "../../test/styles";
 
 /** Opens the inbox with its four lines, and as many more as it takes to have this many. */
 async function openInbox(count = 4) {
@@ -34,32 +32,6 @@ const rowFor = (payee: string) => screen.findByRole("row", { name: new RegExp(pa
 
 /** Where a line's money would go, as its row says it. */
 const goesTo = (row: HTMLElement) => within(row).getAllByRole("cell")[3];
-
-/** Lays the app's own stylesheets on the page, which the other tests do without, for a test
- * that asks what a cell cuts off. They are taken away when the test ends. */
-function loadStylesheets() {
-  const sheet = document.createElement("style");
-  sheet.textContent = [tokens, base, app].join("\n");
-  document.head.append(sheet);
-  onTestFinished(() => sheet.remove());
-}
-
-/** Fails unless every one of a cell's words may wrap, rather than being kept to one line. */
-function expectWraps(cell: HTMLElement | undefined) {
-  if (!cell) {
-    throw new Error("There is no such cell.");
-  }
-  // The elements that hold words themselves, rather than inside another.
-  const holders = [cell, ...cell.querySelectorAll("*")].filter((element) =>
-    [...element.childNodes].some(
-      (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
-    ),
-  );
-  expect(holders).not.toHaveLength(0);
-  for (const words of holders) {
-    expect(getComputedStyle(words).whiteSpace).toBe("normal");
-  }
-}
 
 async function openImport(user: ReturnType<typeof userEvent.setup>, fileName: string) {
   await user.click(screen.getByRole("button", { name: "Import a statement" }));
@@ -167,41 +139,17 @@ describe("the inbox", () => {
   });
 
   it("brings the line with the cursor whole into sight when its words take more room", async () => {
-    // The test browser has nothing that tells of a new height, nor anything to scroll.
-    const told = new Map<Element, ResizeObserverCallback>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        #callback: ResizeObserverCallback;
-        constructor(callback: ResizeObserverCallback) {
-          this.#callback = callback;
-        }
-        observe(element: Element) {
-          told.set(element, this.#callback);
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
+    const grow = letRowsGrow();
     const { user } = await openInbox(32);
     await user.click(await rowFor("WEEKLY SHOP"));
     const list = document.querySelector("[data-scroll-root]") as HTMLElement;
-    Object.assign(list, {
-      scrollTo: ({ top = 0 }: ScrollToOptions) => {
-        list.scrollTop = top;
-      },
-    });
+    letScroll(list);
     Object.defineProperty(list, "scrollHeight", { value: 32 * 44 });
     // The last that fits in the list's 800 pixels, 8 short of their end.
     await user.keyboard("{PageDown}");
     const line = document.activeElement?.closest("tbody") as HTMLElement;
     expect(line.dataset.index).toBe("17");
 
-    const grow = (element: Element, height: number) =>
-      act(() => {
-        const entry = { target: element, borderBoxSize: [{ blockSize: height, inlineSize: 0 }] };
-        told.get(element)?.([entry as unknown as ResizeObserverEntry], {} as ResizeObserver);
-      });
     grow(line, 52);
     expect(list.scrollTop).toBe(0);
     grow(line, 116);

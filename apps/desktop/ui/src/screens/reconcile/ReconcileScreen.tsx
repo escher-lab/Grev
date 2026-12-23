@@ -5,7 +5,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useBlocker } from "@tanstack/react-router";
-import { useCallback, useId, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useId, useMemo, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
@@ -48,7 +48,7 @@ export function ReconcileScreen() {
     queryFn: () => engine.reconcile({ account: accountId, ...(statement ? { statement } : {}) }),
   });
   // Kept here, so that what was done is still said once the form starts afresh.
-  const [announcement, announce] = useAnnouncement();
+  const [announcement, announce] = useAnnouncement(accountId);
   const view = reconcile.data;
 
   return (
@@ -84,7 +84,7 @@ function formKey(view: ReconcileView): string {
 
 function ReconcileForm(props: {
   view: ReconcileView;
-  announcement: string;
+  announcement: ReactNode;
   onAnnounce: (text: string) => void;
 }) {
   const { view } = props;

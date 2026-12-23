@@ -536,6 +536,7 @@ fn a_suppliers_invoice_is_entered_as_a_bill_that_keeps_it() {
                 supplier: String::new(),
                 account: "Expenses:Utilities".into(),
                 tax_code: String::new(),
+                rate: None,
             }),
         }),
     );
@@ -651,6 +652,7 @@ fn a_document_below_nothing_is_a_bill_the_supplier_owes_and_a_credit_only_a_cred
                     supplier: String::new(),
                     account: "Expenses:Utilities".into(),
                     tax_code: String::new(),
+                    rate: None,
                 }),
             }))
             .unwrap();

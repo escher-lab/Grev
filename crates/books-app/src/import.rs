@@ -36,7 +36,7 @@ impl App {
         identity: Identity,
         environment: Box<dyn Environment>,
     ) -> Result<(App, ImportReport), AppError> {
-        let book = books_import::gnucash::read(file)?;
+        let book = books_import::gnucash::read(file, &environment.time_zone())?;
         let name = file
             .file_stem()
             .map(|stem| stem.to_string_lossy().trim().to_owned())

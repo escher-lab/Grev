@@ -8,16 +8,19 @@
 //! [`Pattern::read`] reads one back. Given a contact's items in a receivable or payable account
 //! and the allocations that pair them, [`open_amounts`] says what is still open on each on any
 //! day, [`share_payment`] shares a payment out among them, [`Aged`] says how long what is owed has
-//! been waiting, and [`early_discount`] what paying early takes off.
+//! been waiting, and [`early_discount`] what paying early takes off. [`iban_is_sound`] shows a slip
+//! in an IBAN.
 
 mod exact;
 mod figures;
+mod iban;
 mod open;
 mod pattern;
 mod terms;
 
 pub use exact::{Exact, ExactError};
 pub use figures::{Figures, FiguresError, Line, TaxPart, line_amount, share_out, work_out};
+pub use iban::{check_digits, iban_is_sound};
 pub use open::{
     AGE_BUCKETS, AgeBasis, Aged, Candidate, EarlyDiscount, Item, ItemKey, Owed, Pairing, bucket,
     days_from, early_discount, open_amounts, share_payment,

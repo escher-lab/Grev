@@ -20,6 +20,7 @@ use books_store::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::details::NewOwed;
 use super::einvoice::profile_of;
 use super::invoices::{Worked, has_role, kind_of, money, state_of};
 use crate::accounts::AccountIndex;
@@ -36,6 +37,8 @@ use crate::error::AppError;
 pub(crate) struct IssuePlan {
     /// The document as it will be once issued.
     pub(crate) invoice: InvoiceRow,
+    /// The account for what is owed that it makes, where the book has none in its currency yet.
+    pub(crate) new_account: Option<NewOwed>,
     pub(crate) transaction: Transaction,
     pub(crate) taxes: Vec<InvoiceTaxRow>,
     pub(crate) snapshot: InvoiceSnapshotRow,
@@ -58,6 +61,8 @@ pub(crate) struct Told<'a> {
     pub(crate) party: Option<&'a PartyRow>,
     /// The numbers other documents take in the same change set.
     pub(crate) taken: &'a [Taken],
+    /// The accounts for what is owed other documents make in the same change set.
+    pub(crate) planned: &'a [NewOwed],
     /// The invoice it credits the whole of, to be taxed as that was.
     pub(crate) whole_of: Option<&'a InvoiceRow>,
 }
@@ -280,6 +285,9 @@ pub(crate) fn write_issue(
     plan: &IssuePlan,
     entered_at: Timestamp,
 ) -> Result<(), StoreError> {
+    if let Some(account) = &plan.new_account {
+        account.write(writer)?;
+    }
     writer.insert_transaction_with(&plan.transaction, entered_at, plan.invoice.party)?;
     if let (Some(document), Some(link)) = (plan.invoice.document, plan.link) {
         writer.link_document(link, document, plan.transaction.id)?;
@@ -441,7 +449,7 @@ impl App {
         }
         let (business, party) = self.issue_basics(invoice, lines, told.party)?;
         let read = self.store.read();
-        let index = AccountIndex::load(read)?;
+        let mut index = AccountIndex::load(read)?;
         let currency = index.commodity(invoice.currency)?.clone();
         for (place, line) in lines.iter().enumerate() {
             if line.account.is_none() {
@@ -476,9 +484,15 @@ impl App {
             None => None,
         };
         let role = kind.account_role();
-        let owed = match credited.as_ref().and_then(|credited| credited.account) {
-            Some(account) => account,
-            None => self.owed_account(&index, role, &currency, Some(invoice.party))?,
+        let (owed, new_account) = match credited.as_ref().and_then(|credited| credited.account) {
+            Some(account) => (account, None),
+            None => self.owed_account_or_new(
+                &mut index,
+                role,
+                &currency,
+                Some(invoice.party),
+                told.planned,
+            )?,
         };
 
         // For a contact who takes e-invoices, everything their format needs, before a number
@@ -813,6 +827,7 @@ impl App {
             .map(|_| books_domain::DocumentLinkId::from_uuid(self.environment.new_uuid()));
         Ok(IssuePlan {
             invoice: issued,
+            new_account,
             transaction,
             taxes,
             snapshot,
@@ -1183,7 +1198,7 @@ impl App {
         let invoice = self.find_invoice(&request.id)?;
         let kind = kind_of(&invoice)?;
         let read = self.store.read();
-        let index = AccountIndex::load(read)?;
+        let mut index = AccountIndex::load(read)?;
         let currency = index.commodity(invoice.currency)?.clone();
         let lines = read.invoice_lines(invoice.id)?;
         let now = self.environment.now();
@@ -1198,6 +1213,7 @@ impl App {
                 .map(|due| due.to_string()),
             total: money(invoice.total, currency.scale),
             currency: CommodityView::from(&currency),
+            makes: None,
             posting: Vec::new(),
             dated_before: None,
             rate: None,
@@ -1224,6 +1240,13 @@ impl App {
         let plan = match self.plan_issue(&invoice, &lines, request.rate.as_deref(), now) {
             Ok(plan) => plan,
             Err(error) => return Ok(blank(Some(error.report()))),
+        };
+        let makes = match &plan.new_account {
+            Some(new) => {
+                index.plan(new.account.clone())?;
+                Some(index.account_ref(new.account.id)?)
+            }
+            None => None,
         };
         let mut posting = Vec::with_capacity(plan.transaction.splits.len());
         for split in &plan.transaction.splits {
@@ -1260,6 +1283,7 @@ impl App {
                 .map(|due| due.to_string()),
             total: money(plan.invoice.total, currency.scale),
             currency: CommodityView::from(&currency),
+            makes,
             posting,
             dated_before,
             rate: plan.rate.map(|price| price.to_decimal(0, 10)),

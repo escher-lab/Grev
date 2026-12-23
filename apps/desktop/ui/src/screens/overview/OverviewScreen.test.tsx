@@ -200,6 +200,12 @@ describe("the Overview", () => {
     await user.click(
       attention.getByRole("link", { name: "1 payment has money not yet set against anything" }),
     );
-    expect(await screen.findByRole("table", { name: "Payments received and made" })).toBeVisible();
+    // Just that one, though a supplier has been paid too.
+    const table = within(await screen.findByRole("table", { name: "Payments received and made" }));
+    expect(table.getByRole("row", { name: /Harbor Lane Bakery/ })).toBeVisible();
+    expect(table.queryByRole("row", { name: /Northmill Paper/ })).toBeNull();
+    expect(screen.getByLabelText("Showing")).toHaveDisplayValue(
+      "With money not yet set against anything",
+    );
   });
 });

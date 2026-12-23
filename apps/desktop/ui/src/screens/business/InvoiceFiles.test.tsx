@@ -172,6 +172,27 @@ describe("a document saved as a file", () => {
     expect(lastOf(dispatched, "saveInvoiceFile")).toBeUndefined();
   });
 
+  it("says why a draft's file could not be made, though the draft was saved on the way", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    const fileWait = new Promise<void>((_, reject) => {
+      refuse = reject;
+    });
+    const { user, dispatched, savedInvoices } = await openBusiness({ fileWait });
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    const quantity = await screen.findByLabelText("Line 1: Quantity");
+    await user.clear(quantity);
+    await user.type(quantity, "4");
+    await user.click(screen.getByRole("button", { name: "Save as" }));
+    await user.click(await screen.findByRole("menuitem", { name: "PDF document" }));
+    expect(await screen.findByText("Saved the draft.")).toBeVisible();
+    expect(lastOf(dispatched, "saveInvoice")).toMatchObject({ lines: [{ quantity: "4" }] });
+
+    refuse({ code: "print.template", message: "", details: { detail: "line 3: no such word" } });
+    const why = "The template could not set the document: line 3: no such word";
+    expect(await screen.findByText(why)).toBeVisible();
+    expect(savedInvoices).toEqual([]);
+  });
+
   it("is not offered for a supplier's bill, which is their paper", async () => {
     const { user } = await openBusiness();
     await user.click(screen.getByRole("link", { name: "Purchases" }));

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use books_domain::{AccountFacts, AccountId, Amount, AmountError, Commodity, CommodityId};
+use books_domain::{Account, AccountFacts, AccountId, Amount, AmountError, Commodity, CommodityId};
 use books_store::{AccountRow, Queries, StoreError};
 
 use crate::api::{AccountRef, AccountView, AccountsView, CommodityView, Totals};
@@ -20,6 +20,8 @@ pub(crate) struct AccountIndex {
     /// Each account's full path, such as `Assets:Checking`, in step with `rows`.
     paths: Vec<String>,
     commodities: HashMap<CommodityId, Commodity>,
+    /// Accounts the command being worked out will make, which the book does not hold yet.
+    planned: Vec<AccountId>,
 }
 
 impl AccountIndex {
@@ -37,7 +39,7 @@ impl AccountIndex {
     /// no book.
     #[cfg(test)]
     pub(crate) fn for_tests(accounts: &[(&str, Commodity)]) -> Self {
-        use books_domain::{Account, AccountKind};
+        use books_domain::AccountKind;
         let rows = accounts
             .iter()
             .enumerate()
@@ -106,7 +108,30 @@ impl AccountIndex {
             children,
             paths,
             commodities,
+            planned: Vec::new(),
         })
+    }
+
+    /// Adds an account that is to be made, the last of its parent's children, so that what is
+    /// to be posted to it can be worked out before it is written.
+    pub(crate) fn plan(&mut self, account: Account) -> Result<(), AppError> {
+        let id = account.id;
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.push(AccountRow {
+            account,
+            position: i64::MAX,
+            balance: Amount::ZERO,
+        });
+        let mut planned = std::mem::take(&mut self.planned);
+        planned.push(id);
+        *self = Self::of(rows, std::mem::take(&mut self.commodities))?;
+        self.planned = planned;
+        Ok(())
+    }
+
+    /// Whether an account is one still to be made.
+    pub(crate) fn is_planned(&self, id: AccountId) -> bool {
+        self.planned.contains(&id)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -167,14 +192,19 @@ impl AccountIndex {
     }
 
     /// An account as the interface shows it beside something else: its path, kind and
-    /// commodity.
+    /// commodity. One still to be made has no id anyone could use yet, and is named by its path.
     pub(crate) fn account_ref(&self, id: AccountId) -> Result<AccountRef, AppError> {
         let row = self
             .get(id)
             .ok_or_else(|| corrupt(format!("account {id} is missing")))?;
+        let path = self.path_of(id).unwrap_or_default().to_owned();
         Ok(AccountRef {
-            id: id.to_string(),
-            path: self.path_of(id).unwrap_or_default().to_owned(),
+            id: if self.is_planned(id) {
+                path.clone()
+            } else {
+                id.to_string()
+            },
+            path,
             kind: row.account.kind.into(),
             commodity: CommodityView::from(self.commodity(row.account.commodity)?),
         })

@@ -39,7 +39,7 @@ export function SecurityScreen() {
     queryKey: keys.securityPage(security, day),
     queryFn: () => engine.securityPage({ security }),
   });
-  const [announcement, announce] = useAnnouncement();
+  const [announcement, announce] = useAnnouncement(security);
   const [editing, setEditing] = useState<SecurityDraft | null>(null);
   const [settings, setSettings] = useState(false);
   const view = page.data;

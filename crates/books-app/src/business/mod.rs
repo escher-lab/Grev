@@ -34,6 +34,7 @@ use crate::error::AppError;
 
 pub(crate) use bills::ToldFigures;
 pub(crate) use contacts::plain_contact;
+pub(crate) use details::NewOwed;
 pub(crate) use imported::{FROM_GNUCASH, series_rows, write_documents, write_records};
 pub(crate) use invoices::{InvoiceList, link_of, summary_of};
 pub(crate) use issue::{IssuePlan, QuotePlan, Taken, Told, write_issue};
@@ -45,6 +46,22 @@ pub(crate) use series::DEFAULT_SERIES;
 /// Text as typed, its ends tidied.
 pub(crate) fn tidy(text: &str) -> String {
     text.trim().to_owned()
+}
+
+/// An IBAN as it is kept: in capitals, and without the spaces it is printed with.
+pub(crate) fn compact_iban(text: &str) -> String {
+    text.to_uppercase().split_whitespace().collect()
+}
+
+/// An IBAN as typed. One whose check digits do not fit is refused, unless it is the one already
+/// `kept`: what a supplier's own e-invoice gave is no reason to refuse another change to them.
+pub(crate) fn iban_from(typed: &str, kept: &str) -> Result<String, AppError> {
+    let iban = compact_iban(typed);
+    if iban.is_empty() || iban == kept || books_business::iban_is_sound(&iban) {
+        Ok(iban)
+    } else {
+        Err(AppError::IbanInvalid { iban: tidy(typed) })
+    }
 }
 
 /// A percentage as typed, such as `2.5`, as a rate; nothing typed is nought.

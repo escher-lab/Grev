@@ -1,14 +1,30 @@
 // The register as a person meets it, with a stand-in for the engine.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "../../app/App";
 import { addDays, formatDate, today } from "../../format/entry";
 import { fakeEngine } from "../../test/fakeEngine";
+import { letListsScroll, letRowsGrow } from "../../test/scroll";
+import { expectWraps, loadStylesheets } from "../../test/styles";
 
-async function openRegister() {
+/** Opens the checking account with its three transactions, and as many more, each a stamp or
+ * numbered as `number` says. */
+async function openRegister(more = 0, number?: string) {
   const fake = fakeEngine();
+  for (let at = 1; at <= more; at++) {
+    await fake.engine.dispatch({
+      type: "postTransaction",
+      date: "2026-11-20",
+      description: `Stamp ${at}`,
+      ...(number ? { number } : {}),
+      splits: [
+        { account: "Assets:Checking", quantity: "-1.00" },
+        { account: "Expenses:Groceries", quantity: "1.00" },
+      ],
+    });
+  }
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await user.click(await screen.findByRole("link", { name: "Accounts" }));
@@ -283,6 +299,78 @@ describe("the register", () => {
     // Past the last transaction is the line for the next one.
     await user.keyboard("{ArrowDown}");
     expect(within(await newLine()).getByRole("textbox", { name: "Date" })).toHaveFocus();
+  });
+
+  it("shows all that a transaction says, on as many lines as that takes", async () => {
+    loadStylesheets();
+    await openRegister();
+
+    const row = await rowFor("Opening deposit");
+    const words = [...row.querySelectorAll(".register-text")].filter((cell) => cell.textContent);
+    expect(words.map((cell) => cell.textContent)).toEqual([
+      "101",
+      expect.stringMatching(/^Opening deposit/),
+      "Assets:Cash",
+    ]);
+    for (const cell of words) {
+      expectWraps(cell);
+    }
+    // So are the accounts in the list beside it, and those to choose from.
+    const accounts = document.querySelectorAll(".account-link-name");
+    expect(accounts).not.toHaveLength(0);
+    for (const name of accounts) {
+      expectWraps(name);
+    }
+    const line = await newLine();
+    await userEvent.type(within(line).getByRole("combobox", { name: "Account" }), "groc");
+    expectWraps(await screen.findByRole("option", { name: "Expenses:Groceries" }));
+  });
+
+  it("gives documents' numbers a column that holds one whole", async () => {
+    await openRegister(1, "INV-2026-0012");
+    expect(await rowFor("INV-2026-0012")).toBeVisible();
+    expect(screen.getByRole("grid")).toHaveClass("register-numbers");
+  });
+
+  it("opens at its latest transaction, and stays there as words make rows taller", async () => {
+    const grow = letRowsGrow();
+    // Sixty-three transactions, and the line for the next.
+    let height = 64 * 44;
+    letListsScroll(() => height);
+    await openRegister(60);
+    const list = screen.getByRole("grid").parentElement as HTMLElement;
+    const latest = await rowFor("Stamp 60");
+    await waitFor(() => expect(list.scrollTop).toBe(64 * 44 - 800));
+    // Long after it came to rest there, too.
+    await act(() => new Promise<void>((done) => setTimeout(done, 120)));
+
+    height += 66;
+    grow(latest.closest("tbody") as HTMLElement, 110);
+    await waitFor(() => expect(list.scrollTop).toBe(64 * 44 + 66 - 800));
+  });
+
+  it("moves a screenful with Page Down and Page Up, however tall its rows", async () => {
+    // The list is 800 pixels tall. From the 28th transaction on, each is 200.
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
+    onTestFinished(() => height.mockRestore());
+    height.mockImplementation(function (this: HTMLElement) {
+      const index = this.dataset.index;
+      return index === undefined ? 0 : Number(index) < 27 ? 44 : 200;
+    });
+    const { user } = await openRegister(29);
+    await user.click(await rowFor("Opening deposit"));
+    const row = () => Number(document.activeElement?.getAttribute("aria-rowindex")) - 1;
+    expect(row()).toBe(1);
+    // Eighteen short ones fit, then ten with one tall one, then four tall ones.
+    for (const stop of [18, 28, 31]) {
+      await user.keyboard("{PageDown}");
+      await waitFor(() => expect(row()).toBe(stop));
+    }
+    // Four tall ones, then one with thirteen short ones above it.
+    for (const stop of [28, 15, 1]) {
+      await user.keyboard("{PageUp}");
+      await waitFor(() => expect(row()).toBe(stop));
+    }
   });
 
   it("keeps who a transaction is with, chosen in its details", async () => {

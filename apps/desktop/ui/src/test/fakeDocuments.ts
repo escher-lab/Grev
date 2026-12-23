@@ -233,6 +233,8 @@ export function fakeDocuments(
   options: {
     /** Whether a supplier's e-invoice also waits for review. */
     einvoice?: boolean;
+    /** The currency that e-invoice is in, where that is not the book's. */
+    einvoiceIn?: CommodityView;
   } = {},
 ) {
   let documents = options.einvoice ? [...seed(), supplierEinvoice()] : seed();
@@ -347,7 +349,7 @@ export function fakeDocuments(
         },
         { name: "tax", value: null, source: "missing", confidence: 0, place: null },
       ],
-      currency,
+      currency: (document.billLines && options.einvoiceIn) ?? currency,
       candidates:
         document.review === "matches"
           ? [

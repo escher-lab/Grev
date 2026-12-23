@@ -3,6 +3,7 @@
 // list and the choice in focus, and the keyboard does everything.
 
 import { type KeyboardEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { WithPath } from "../../components/Words";
 
 /** Room the list needs below its field before it opens upward instead: its own most. */
 const LIST_ROOM = 288;
@@ -161,6 +162,15 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
           ))}
       </div>
     </div>
+  );
+}
+
+/** An account offered as a choice: its path, on as many lines as it needs. */
+export function PathChoice({ path }: { path: string }) {
+  return (
+    <span>
+      <WithPath text={path} />
+    </span>
   );
 }
 

@@ -3196,6 +3196,7 @@ export const english = {
   "businessReport.column.costs": "Costs",
   "businessReport.column.taxPoint": "Tax point",
   "businessReport.column.taxed": "Taxed",
+  "businessReport.column.untaxed": "Not taxed",
   "businessReport.column.documentTotal": "Document total",
   "businessReport.column.settled": "Settled",
   "businessReport.column.open": "Open",
@@ -3259,6 +3260,8 @@ export const english = {
     "Taxed and tax are each document’s part under {code}, dated by its tax point.",
   "businessReport.note.byJurisdiction":
     "Taxed and tax are each document’s part taxed by {name}, dated by its tax point.",
+  "businessReport.note.untaxed":
+    "Not taxed is the part of each document that no tax was charged on for this reason, dated by its tax point.",
   "businessReport.note.settled":
     "Settled and open count the payments and credits dated up to {date}. Credits count against the rest.",
   "businessReport.note.credit": "Credits of {amount} wait to be set against something.",
@@ -3366,6 +3369,8 @@ export const english = {
   "error.business.account_in_use":
     "{account} already holds {role, select, receivable {what customers owe} other {what is owed to suppliers}}, so another account cannot take its place. It can be renamed instead.",
   "error.business.language": "Documents can be written in English or German, not “{language}”.",
+  "error.iban.invalid":
+    "“{iban}” is not a valid IBAN: its check digits do not fit the rest of it. Look for a slip in it.",
   "error.contact.name_required": "A contact needs a name.",
   "error.contact.role_required":
     "Say whether the contact is a customer, a supplier or an employee.",
@@ -3418,7 +3423,7 @@ export const english = {
   "error.invoice.contact":
     "{name} is not a {role, select, customer {customer} supplier {supplier} other {employee}}, so this document cannot be with them.",
   "error.invoice.account":
-    "There is no {role, select, receivable {account for what customers owe} other {account for what is owed to suppliers}} in {currency} for it to post to.",
+    "There is no account for what {role, select, receivable {customers owe} other {suppliers are owed}} yet. Name one in the business’s details.",
   "error.invoice.line":
     "Line {line}: {why, select, price {it needs a price, nought or more} quantity {its quantity cannot be read} discount {its discount must be between nought and a hundred percent} account {it needs an account to post to} account_kind {its account cannot be a placeholder} tax_side {its tax code is not offered on this side} period {its period of service must end after it starts} card {it was paid by company card, and the employee has no card account} charge {only a line of a bill or an expense voucher can be charged on, and only to a customer} cost {the cost it charges on is not waiting for this customer, or it is charged twice} other {a figure is too large}}.",
   "error.invoice.kind": "That cannot be done with this kind of document.",
@@ -3633,6 +3638,12 @@ export const english = {
   "invoice.enter": "Enter",
   "invoice.problems": "It cannot be issued yet. {problem}",
   "invoice.problems.enter": "It cannot be entered yet. {problem}",
+  "invoice.problems.rate":
+    "The price list has no rate from {from} to {to} on {date}. You can type one when you issue it.",
+  "invoice.problems.rate.enter":
+    "The price list has no rate from {from} to {to} on {date}. You can type one when you enter it.",
+  "invoice.problems.rate.template":
+    "The price list has no rate from {from} to {to} on {date}. Until it has one, each invoice this makes waits as a draft.",
   "invoice.date": "Date",
   "invoice.supplyDate": "Date of supply",
   "invoice.supplyDate.hint": "The tax point, where it is not the document’s own date.",
@@ -3695,6 +3706,7 @@ export const english = {
   "invoice.cancel.title": "Cancel {number}?",
   "invoice.cancel.body":
     "A credit note for all of it is issued and set against it. Undo takes both back.",
+  "invoice.cancel.keep": "Keep the invoice",
   "invoice.cancel.done": "Cancelled {number} with a credit note.",
   "invoice.reopen": "Back to a draft",
   "invoice.reopen.title": "Take {number} back to a draft?",
@@ -3783,6 +3795,8 @@ export const english = {
   "costs.markup.hint": "Left empty, each is charged on at what it cost.",
   "costs.markup.invalid": "Write the markup as a percentage, such as 10.",
   "costs.none": "No costs are waiting to be charged on to {name}.",
+  "costs.elsewhere":
+    "{count, plural, one {# cost waiting to be charged on is in another currency. It can go only on an invoice in that currency.} other {# costs waiting to be charged on are in other currencies. Each can go only on an invoice in its own currency.}}",
   "costs.working": "Finding the costs",
   "costs.go": "{count, plural, =0 {Add costs} one {Add # cost} other {Add # costs}}",
   "costs.added":
@@ -3832,7 +3846,7 @@ export const english = {
   "issue.cannot": "It cannot be issued: {problem}",
   "issue.number": "It will be {number}.",
   "issue.number.enter": "It will be entered as {number}.",
-  "issue.rate": "Rate",
+  "issue.needsRate": "The price list has no rate from {from} to {to} on {date}, so type one below.",
   "issue.datedBefore":
     "{number} is dated {date}, after this one: the numbers will run out of date order.",
   "issue.posting": "What it posts",
@@ -3911,6 +3925,9 @@ export const english = {
   "payments.side.all": "All",
   "payments.side.sales": "Customers",
   "payments.side.purchases": "Suppliers and employees",
+  "payments.state": "Showing",
+  "payments.state.all": "Every payment",
+  "payments.state.unallocated": "With money not yet set against anything",
   "payments.record": "Record a payment",
   "payments.column.date": "Date",
   "payments.column.contact": "With",
@@ -3925,6 +3942,7 @@ export const english = {
   "payments.change": "Change",
   "payments.change.label": "Change the payment with {name} of {date}, for {amount}",
   "payments.none": "No payment matches.",
+  "payments.none.unallocated": "Every payment is set against something.",
   "payments.empty.title": "No payments yet",
   "payments.empty.body":
     "Record money a customer pays you, or that you pay a supplier or pay back to an employee. Each is set against what it settles, and what is left waits on account.",
@@ -3981,10 +3999,11 @@ export const english = {
   "paymentDrawer.writeOff.kept":
     "It stays where it was kept. To write off another amount, first choose where write-offs are kept, in the business’s details.",
   "paymentDrawer.writeOff.belowNought": "What is written off cannot be below nought.",
-  "paymentDrawer.rate": "Rate",
-  "paymentDrawer.rate.hint":
-    "What one {from} is worth in {to}. Left empty, the price list’s rate on the day.",
-  "paymentDrawer.rate.invalid": "Type a rate above nought, such as 0.92.",
+  "rate.label": "Rate",
+  "rate.hint": "What one {from} is worth in {to}. Left empty, the price list’s rate on the day.",
+  "rate.invalid": "Type a rate above nought, such as 0.92.",
+  "owed.makes":
+    "Nothing has been owed in {currency} before, so this makes an account for it: {account}.",
   "paymentDrawer.number": "Number",
   "paymentDrawer.number.hint": "A cheque number or the bank’s reference.",
   "paymentDrawer.description": "Description",

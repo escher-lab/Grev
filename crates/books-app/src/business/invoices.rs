@@ -1797,14 +1797,17 @@ impl App {
             },
             None => None,
         };
-        let costs_waiting = if kind == InvoiceKind::Invoice && state == InvoiceState::Draft {
-            read.costs_to_charge(Some(invoice.party))?
-                .iter()
-                .filter(|cost| cost.bill.currency == invoice.currency)
-                .count()
-        } else {
-            0
-        };
+        let (costs_waiting, costs_elsewhere) =
+            if kind == InvoiceKind::Invoice && state == InvoiceState::Draft {
+                let costs = read.costs_to_charge(Some(invoice.party))?;
+                let in_its_own = costs
+                    .iter()
+                    .filter(|cost| cost.bill.currency == invoice.currency)
+                    .count();
+                (in_its_own, costs.len() - in_its_own)
+            } else {
+                (0, 0)
+            };
         let settled_by = match (invoice.txn, invoice.account) {
             (Some(txn), Some(account)) if state != InvoiceState::Draft => {
                 let book = self.open_book()?;
@@ -1895,6 +1898,7 @@ impl App {
             schedule,
             repeat_issues: invoice.repeat_issues,
             costs_waiting: u32::try_from(costs_waiting).unwrap_or(u32::MAX),
+            costs_elsewhere: u32::try_from(costs_elsewhere).unwrap_or(u32::MAX),
         })
     }
 }

@@ -33,7 +33,7 @@ export function PriceHistoryScreen() {
     queryFn: () => engine.priceHistory({ commodity, ...(currency ? { currency } : {}) }),
   });
   const list = useQuery({ queryKey: keys.priceList, queryFn: () => engine.priceList() });
-  const [announcement, announce] = useAnnouncement();
+  const [announcement, announce] = useAnnouncement(commodity);
   const [editing, setEditing] = useState<PriceDraft | null>(null);
   const [deleting, setDeleting] = useState<PriceView | null>(null);
   const view = history.data;

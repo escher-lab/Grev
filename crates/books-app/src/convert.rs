@@ -68,12 +68,9 @@ impl Rates {
             .iter()
             .map(|currency| currency.id)
             .collect();
-        // A book kept in one currency has nothing to convert.
-        let series = if index
-            .in_order()
-            .iter()
-            .all(|(row, _)| row.account.commodity == into.id)
-        {
+        // A book kept in one currency has nothing to convert. One no account holds yet still
+        // counts: an invoice can be the first thing in it.
+        let series = if currencies.len() < 2 {
             HashMap::new()
         } else {
             read.prices_among(&currencies, to)?.into_iter().collect()

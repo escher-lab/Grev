@@ -2,7 +2,8 @@
 // and the tabs between the waiting lines, the statements and the rules.
 
 import { Link, useRouterState } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { readerLocale } from "../../format/amount";
 import { useT } from "../../i18n";
@@ -57,20 +58,46 @@ export function InboxHead(props: { onImport: () => void; actions?: ReactNode }) 
   );
 }
 
+const NOTHING_SAID = { text: "", page: "", old: false };
+
 /**
- * A sentence for the status line after something is done, cleared after a while so an old
- * one is not taken for news.
+ * A sentence for the status line after something is done. Its words go after a while, so an old
+ * one is not taken for news, but keep their room, so that nothing beneath them moves just as
+ * someone is about to press it. It goes at once, room and all, when any action is undone or
+ * redone, since it may no longer be so, and when the page moves on to something else.
+ *
+ * A page that shows one thing of many, such as one document, says which with `page`. What it
+ * says is about that one, unless it is said of another, about to be opened in its place.
  */
-export function useAnnouncement(): [string, (text: string) => void] {
-  const [announcement, setAnnouncement] = useState("");
+export function useAnnouncement(page = ""): [ReactNode, (text: string, of?: string) => void] {
+  const engine = useEngine();
+  const [said, setSaid] = useState(NOTHING_SAID);
   useEffect(() => {
-    if (announcement === "") {
+    if (said.text === "" || said.old) {
       return;
     }
-    const timer = setTimeout(() => setAnnouncement(""), 10_000);
+    const timer = setTimeout(() => setSaid({ ...said, old: true }), 10_000);
     return () => clearTimeout(timer);
-  }, [announcement]);
-  return [announcement, setAnnouncement];
+  }, [said]);
+  useEffect(
+    () =>
+      engine.onChanged((change) => {
+        if (change.changeSet.kind !== "do") {
+          setSaid(NOTHING_SAID);
+        }
+      }),
+    [engine],
+  );
+  // Coming back to what it was about does not say it again.
+  useEffect(() => {
+    setSaid((current) => (current.page === page ? current : NOTHING_SAID));
+  }, [page]);
+  const announce = useCallback(
+    (text: string, of = page) => setSaid({ text, page: of, old: false }),
+    [page],
+  );
+  const words = said.old ? <span className="note-gone">{said.text}</span> : said.text;
+  return [said.page === page ? words : "", announce];
 }
 
 /** A tile holding a count rather than an amount. */
