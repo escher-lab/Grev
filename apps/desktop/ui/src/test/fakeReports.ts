@@ -541,7 +541,8 @@ export function fakeReports(
       bookBalance: "2265.80",
       difference: "0.00",
       changed: false,
-      finishedAt: "2026-11-02T09:30:00Z",
+      // The evening of the 2nd in New York, where the tests are.
+      finishedAt: "2026-11-03T01:30:00Z",
       finishedBy: "owner",
       statementFile: "october.ofx",
       document: null,

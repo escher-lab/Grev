@@ -3,6 +3,7 @@ import {
   addDays,
   canonical,
   dateLayout,
+  dayOf,
   evaluateFigure,
   formatDate,
   parseDate,
@@ -100,5 +101,14 @@ describe("dates", () => {
   it("steps by days across months and years", () => {
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+  });
+
+  it("gives the day a moment was where the reader is", () => {
+    // Tests are in New York: five hours behind UTC in winter, and four in summer.
+    expect(dayOf("2026-12-23T00:08:53.6526314Z")).toBe("2026-12-22");
+    expect(dayOf("2026-12-23T04:59:59Z")).toBe("2026-12-22");
+    expect(dayOf("2026-12-23T05:00:00Z")).toBe("2026-12-23");
+    expect(dayOf("2026-07-01T03:59:59Z")).toBe("2026-06-30");
+    expect(dayOf("2027-01-01T01:00:00Z")).toBe("2026-12-31");
   });
 });

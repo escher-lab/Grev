@@ -67,6 +67,8 @@ describe("reconciliation and tax", () => {
       screen.getByRole("region", { name: "Not yet on the statement on 10/31/2026" }),
     );
     expect(outstanding.getByRole("row", { name: /Corner shop/ })).toHaveTextContent("Not yet");
+    // The day it was finished is the reader's own, though it was the 3rd already in UTC.
+    expect(screen.getByText("Finished by owner on 11/02/2026")).toBeVisible();
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Statement" }), "09/30/2026");
     expect(await screen.findByText("Assets:Checking · statement of 09/30/2026")).toBeVisible();
@@ -86,6 +88,7 @@ describe("reconciliation and tax", () => {
     expect(saved[0]?.name).toBe("Reconciliation of Assets Checking 2026-10-31");
     expect(report?.rows.find((row) => row.style === "check")?.cells[2]?.text).toBe("Agree");
     expect(report?.rows.some((row) => row.cells[1]?.text === "Corner shop")).toBe(true);
+    expect(report?.notes).toContain("Finished by owner on 11/02/2026");
   });
 
   it("counts the sales tax accounts a person chooses", async () => {

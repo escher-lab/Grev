@@ -25,6 +25,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Wherever they run, tests are in New York, where an evening is already tomorrow in UTC: a
+    // day cut from a time the book keeps, which is in UTC, shows as the wrong one.
+    env: { TZ: "America/New_York" },
     setupFiles: ["./src/test/setup.ts"],
     // Tests do without the stylesheets, but for one that asks to read a sheet as text.
     css: { include: [/\.css\?raw$/] },

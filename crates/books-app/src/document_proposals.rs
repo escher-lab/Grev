@@ -24,7 +24,6 @@ use books_domain::{
 };
 use books_store::{DocumentKind as Kind, DocumentRow, DocumentState as Stored, StoreError};
 use jiff::ToSpan;
-use jiff::tz::TimeZone;
 
 use crate::accounts::AccountIndex;
 use crate::actions::{parse_date, validate};
@@ -334,7 +333,7 @@ impl App {
     pub(crate) fn local_today(&self) -> Date {
         self.environment
             .now()
-            .to_zoned_datetime(TimeZone::system())
+            .to_zoned_datetime(self.environment.time_zone())
             .date()
     }
 
@@ -363,9 +362,7 @@ impl App {
             let mut cache = self.review.borrow_mut();
             if cache.key.as_ref() != Some(&key) {
                 let waiting: Vec<DocumentRow> = self
-                    .store
-                    .read()
-                    .documents()?
+                    .documents_newest_first()?
                     .into_iter()
                     .filter(|row| row.state == Stored::Waiting)
                     .collect();

@@ -12,6 +12,9 @@ use books_app::api::{
     ReconciliationReport, ReconciliationReportView, ReportColumn, ReportLayout, ReportMeasure,
     ReportRow, ReportRowKind, ReportView,
 };
+use jiff::ZonedDateTime;
+
+use crate::day_in;
 
 /// A statement as a file shows it, made on the day given.
 pub(crate) fn statement(view: &ReportView, paper: Paper, made_on: &str) -> PrintedReport {
@@ -670,15 +673,16 @@ pub(crate) fn reconciliation_summary(
     lines
 }
 
-/// A reconciliation as a file shows it, made on the day given; `None` where nothing has been
-/// reconciled.
+/// A reconciliation as a file shows it, made now, where the reader is; `None` where nothing has
+/// been reconciled.
 pub(crate) fn reconciliation(
     view: &ReconciliationReportView,
     paper: Paper,
-    made_on: &str,
+    now: &ZonedDateTime,
 ) -> Option<PrintedReport> {
     let account = view.account.as_ref()?;
     let report = view.report.as_ref()?;
+    let made_on = now.date();
     let places = account.commodity.scale;
     let columns = vec![
         PrintedColumn {
@@ -787,7 +791,7 @@ pub(crate) fn reconciliation(
         movements(account.kind).0.to_lowercase(),
         movements(account.kind).1.to_lowercase(),
         report.finished_by,
-        report.finished_at.get(..10).unwrap_or(&report.finished_at)
+        day_in(&report.finished_at, now.time_zone())
     ));
     Some(PrintedReport {
         title: format!("Reconciliation of {}", account.path),
@@ -819,6 +823,52 @@ mod tests {
             "2026-04-06 to 2027-04-05"
         );
         assert_eq!(range_label("2026-11-21", "2026-11-21"), "2026-11-21");
+    }
+
+    #[test]
+    fn a_reconciliation_says_the_day_it_was_finished_where_the_reader_is() {
+        let account = serde_json::json!({
+            "id": "checking",
+            "path": "Assets:Checking",
+            "kind": "asset",
+            "commodity": {
+                "id": "usd", "kind": "currency", "code": "USD", "name": "US dollar", "scale": 2,
+            },
+        });
+        // Finished at half past eight in the evening on 22 December in New York.
+        let view = serde_json::from_value(serde_json::json!({
+            "accounts": [account],
+            "account": account,
+            "reconciliations": [],
+            "report": {
+                "id": "november",
+                "statementDate": "2026-11-30",
+                "opening": "0.00",
+                "closing": "0.00",
+                "added": "0.00",
+                "takenOff": "0.00",
+                "covered": [],
+                "outstanding": [],
+                "outstandingAdded": "0.00",
+                "outstandingTakenOff": "0.00",
+                "bookedLater": "0.00",
+                "bookBalance": "0.00",
+                "difference": "0.00",
+                "changed": false,
+                "finishedAt": "2026-12-23T01:30:00.1234567Z",
+                "finishedBy": "owner",
+                "statementFile": null,
+                "document": null,
+            },
+        }))
+        .unwrap();
+        let now = "2026-12-22T21:00:00-05:00[America/New_York]"
+            .parse()
+            .unwrap();
+        let printed = reconciliation(&view, Paper::A4, &now).unwrap();
+        let last = printed.notes.last().unwrap();
+        assert!(last.ends_with("Finished by owner on 2026-12-22."), "{last}");
+        assert!(printed.footer.starts_with("Made by Books on 2026-12-22 "));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use books_domain::{
     JobId, PartyId, Rate, Scale, SeriesId, TaxCodeId, TaxCodePartId, TaxRateId, TaxRateValueId,
     TermsId, Transaction, TransactionId,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 
 use self::figures::Fraction;
 use self::tax::TableBecame;
@@ -275,7 +275,7 @@ struct Ledger<'a> {
     roles: Vec<(AccountId, &'static str)>,
     /// The book's currency.
     base: usize,
-    now: Timestamp,
+    now: &'a ZonedDateTime,
 }
 
 impl Ledger<'_> {
@@ -339,7 +339,7 @@ impl Planner<'_> {
         book_name: &str,
         base: usize,
         transactions: &[(Transaction, Timestamp)],
-        now: Timestamp,
+        now: &ZonedDateTime,
     ) -> PlannedBusiness {
         let source = &book.business;
         self.notes.count("import.orders", source.orders);
@@ -355,7 +355,7 @@ impl Planner<'_> {
         };
         let mut became = Became::default();
         let terms = self.plan_terms(source, &mut became);
-        let taxes = self.plan_taxes(book, first_day(book, now), &mut became);
+        let taxes = self.plan_taxes(book, first_day(book, now.date()), &mut became);
         let contacts = self.plan_contacts(source, base, &mut became);
         let jobs = self.plan_jobs(source, &mut became);
         let documents = self.plan_documents(&ledger, &taxes, &became);
@@ -806,8 +806,8 @@ fn option<'a>(source: &'a GcBusiness, name: &str) -> &'a str {
     source.options.get(name).map_or("", |value| value.trim())
 }
 
-/// The first day of the first year anything in the book is dated.
-fn first_day(book: &GnuCashBook, now: Timestamp) -> Date {
+/// The first day of the first year anything in the book is dated, or else of this year.
+fn first_day(book: &GnuCashBook, today: Date) -> Date {
     let invoices = book
         .business
         .invoices
@@ -819,7 +819,7 @@ fn first_day(book: &GnuCashBook, now: Timestamp) -> Date {
         .chain(invoices)
         .flatten()
         .min()
-        .unwrap_or_else(|| now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date())
+        .unwrap_or(today)
         .first_of_year()
 }
 

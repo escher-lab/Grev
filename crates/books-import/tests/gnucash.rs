@@ -7,15 +7,15 @@ use std::path::{Path, PathBuf};
 use books_domain::{AccountKind, Date, ErrorCode, PriceSource, ReconcileState};
 use books_import::gnucash::{self, Format, Rational};
 use books_import::{ImportError, ImportPlan, plan};
-use jiff::Timestamp;
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/household.gnucash")
 }
 
-fn now() -> Timestamp {
-    "2026-11-17T12:00:00Z".parse().unwrap()
+fn now() -> ZonedDateTime {
+    "2026-11-17T12:00:00+00:00[UTC]".parse().unwrap()
 }
 
 fn planned(path: &Path) -> ImportPlan {
@@ -25,7 +25,7 @@ fn planned(path: &Path) -> ImportPlan {
         next += 1;
         Uuid::from_u128(0xFFFF_0000_0000 + next)
     };
-    plan(&book, "household", now(), &mut new_id).unwrap()
+    plan(&book, "household", &now(), &mut new_id).unwrap()
 }
 
 fn guid(text: &str) -> Uuid {

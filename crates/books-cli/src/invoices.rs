@@ -15,9 +15,10 @@ use books_app::api::{
     MarkSent, Outcome, RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile, ScheduleEntryKind,
     SetTemplate, TemplateFile, TemplateKind, TemplateQuery, TemplateView, WeekendRule,
 };
+use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::{Failure, open, print, render_outcome, widest};
+use crate::{Failure, day_in, open, print, render_outcome, widest};
 
 fn usage(what: impl Into<String>) -> Failure {
     Failure::Usage(what.into())
@@ -840,7 +841,8 @@ fn render_page(page: &InvoicePage) -> String {
             (_, "") => "marked as sent".to_owned(),
             (_, note) => format!("marked as sent: {note}"),
         };
-        let _ = write!(out, "Sent {}, {how}", sent.at);
+        let day = day_in(&sent.at, &TimeZone::system());
+        let _ = write!(out, "Sent {day}, {how}");
         match &sent.copy {
             Some(copy) => {
                 let _ = writeln!(out, "; the copy sent is kept as {}.", copy.title);
@@ -1014,7 +1016,8 @@ fn render_template(view: &TemplateView) -> String {
     match &view.own {
         Some(own) => format!(
             "Documents are set with the book's own template, {}, kept since {}.\n",
-            own.file_name, own.added_at
+            own.file_name,
+            day_in(&own.added_at, &TimeZone::system())
         ),
         None => "Documents are set with the template Books comes with.\n".to_owned(),
     }

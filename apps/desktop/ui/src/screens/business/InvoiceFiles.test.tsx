@@ -66,7 +66,7 @@ describe("a document saved as a file", () => {
     });
 
     // The page says when it went out, and how, and leads to the copy kept.
-    expect(await screen.findByText(/Saved as a PDF document on/)).toBeVisible();
+    expect(await screen.findByText(/Saved as a PDF document on 01\/15\/2027/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Open the copy kept" })).toBeVisible();
 
     // Undo asks first, since the file has gone out, and goes ahead only when told.
@@ -279,7 +279,9 @@ describe("the business's paper", () => {
       template: { fileName: "studio-invoice.typ", content: '#set page(paper: "a4")\n' },
     });
     expect(
-      await inside.findByText(/set with this book’s own template, studio-invoice\.typ, brought in/),
+      await inside.findByText(
+        /set with this book’s own template, studio-invoice\.typ, brought in on 01\/15\/2027\./,
+      ),
     ).toBeVisible();
 
     // The book's own is saved under its own name, and the built-in one taken back.

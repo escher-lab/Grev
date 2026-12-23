@@ -34,11 +34,11 @@ const MOST_PAST: usize = 500;
 /// The longest keeping period, in years.
 const LONGEST: u32 = 100;
 
-/// The day a document's keeping period counts from: the date on it, or else the day it was
-/// added.
-pub(crate) fn dated(row: &DocumentRow) -> Date {
+/// The day a document goes by, in lists and for its keeping period: the date on it, or else the
+/// day it was added in `zone`, where the person is.
+pub(crate) fn dated(row: &DocumentRow, zone: &TimeZone) -> Date {
     row.issued_on
-        .unwrap_or_else(|| TimeZone::UTC.to_datetime(row.added_at).date())
+        .unwrap_or_else(|| zone.to_datetime(row.added_at).date())
 }
 
 /// The first day a document dated `dated` may be deleted under `rule`.
@@ -59,6 +59,7 @@ pub(crate) fn may_go_on(dated: Date, rule: &RetentionRule) -> Date {
 /// The keeping periods set, by kind.
 pub(crate) struct Periods {
     rules: HashMap<StoredKind, RetentionRule>,
+    zone: TimeZone,
 }
 
 impl Periods {
@@ -71,6 +72,7 @@ impl Periods {
                 .into_iter()
                 .map(|rule| (rule.kind, rule))
                 .collect(),
+            zone: app.environment.time_zone(),
         })
     }
 
@@ -82,7 +84,7 @@ impl Periods {
         }
         self.rules
             .get(&row.kind)
-            .map(|rule| may_go_on(dated(row), rule))
+            .map(|rule| may_go_on(dated(row, &self.zone), rule))
     }
 
     /// The first day a document may go, while its period still holds it on `today`.
@@ -388,7 +390,7 @@ impl App {
                 title: display_title(row),
                 kind: row.kind.into(),
                 state: row.state.into(),
-                dated: dated(row).to_string(),
+                dated: dated(row, &periods.zone).to_string(),
                 may_go_on: end.to_string(),
             })
             .collect();

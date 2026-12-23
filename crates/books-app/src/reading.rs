@@ -249,7 +249,7 @@ impl App {
         let cache = Cache::open(&self.cache_place).map_err(AppError::cache)?;
         let queue = ReadingQueue::start(reader, self.store.originals().clone(), cache, told);
         self.reading = Some(queue);
-        let documents = self.store.read().documents()?;
+        let documents = self.documents_newest_first()?;
         self.queue_unread(&documents);
         Ok(())
     }

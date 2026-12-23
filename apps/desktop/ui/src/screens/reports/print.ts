@@ -17,7 +17,7 @@ import type {
   ReportView,
 } from "../../engine";
 import { formatAmount } from "../../format/amount";
-import { convertedOf, formatDate } from "../../format/entry";
+import { convertedOf, dayOf, formatDate } from "../../format/entry";
 import type { Translate } from "../../i18n";
 import { columnHead, datesOf, rangeLabel, rowName } from "./data";
 import { counts, dimensionWords, keyWords } from "./explore";
@@ -433,7 +433,7 @@ export function printedReconciliation(
   notes.push(
     t("reconciliation.finished", {
       who: report.finishedBy,
-      when: formatDate(report.finishedAt.slice(0, 10), locale),
+      when: formatDate(dayOf(report.finishedAt), locale),
     }),
   );
   return {

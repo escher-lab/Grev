@@ -3,16 +3,22 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
 /// A throwaway folder for one test: a place for a book, and a place for the settings the
 /// command would otherwise keep in the real user's profile.
 struct Sandbox {
     dir: tempfile::TempDir,
+    /// The time zone its commands are run in, where that is not this computer's.
+    zone: Option<&'static str>,
 }
 
 impl Sandbox {
     fn new() -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
+            zone: None,
         }
     }
 
@@ -26,11 +32,14 @@ impl Sandbox {
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_books"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_books"));
+        command
             .args(arguments)
-            .env("BOOKS_CONFIG_DIR", self.dir.path().join("settings"))
-            .output()
-            .unwrap()
+            .env("BOOKS_CONFIG_DIR", self.dir.path().join("settings"));
+        if let Some(zone) = self.zone {
+            command.env("TZ", zone);
+        }
+        command.output().unwrap()
     }
 
     /// Runs a command that is expected to succeed and returns what it printed.
@@ -125,6 +134,86 @@ fn a_book_can_be_created_posted_to_and_read_back() {
 
     let info = sandbox.ok(&["info", &book]);
     assert!(line_for(&info, "Transactions").ends_with('1'), "{info}");
+}
+
+/// A time zone where it is another day now than in UTC, and will be the same day for an hour at
+/// least, with that day.
+fn another_day() -> (&'static str, String) {
+    let utc = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
+    // Twelve hours behind, where it is still yesterday, or fourteen ahead, where it is tomorrow.
+    let zone = if utc.hour() < 11 {
+        "Etc/GMT+12"
+    } else {
+        "Etc/GMT-14"
+    };
+    let there = utc.with_time_zone(TimeZone::get(zone).unwrap());
+    (zone, there.date().to_string())
+}
+
+#[test]
+fn what_was_done_has_the_day_it_was_where_the_person_is() {
+    let (zone, today) = another_day();
+    let sandbox = Sandbox {
+        zone: Some(zone),
+        ..Sandbox::new()
+    };
+    let book = sandbox.book();
+    sandbox.ok(&["new", &book, "--name", "Studio"]);
+
+    // A document with no date of its own goes by the day it was added.
+    let paper = sandbox.path("paper.pdf");
+    std::fs::write(&paper, "%PDF-1.4\n% A made-up paper\n").unwrap();
+    sandbox.ok(&["add-document", &book, &paper]);
+    let listed = sandbox.ok(&["documents", &book]);
+    assert!(line_for(&listed, &today).contains("paper.pdf"), "{listed}");
+
+    // The book's own template, by the day it was brought in.
+    let template = sandbox.path("invoice.typ");
+    sandbox.ok(&["template", &book, "--save-built-in", &template]);
+    sandbox.ok(&["template", &book, "--use", &template]);
+    let said = sandbox.ok(&["template", &book]);
+    assert!(said.contains(&format!("kept since {today}.")), "{said}");
+
+    // An invoice, by the day it went out.
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Studio (made up)",
+        "--country",
+        "US",
+        "--receivable",
+        "Assets:Accounts receivable",
+        "--payable",
+        "Liabilities:Accounts payable",
+    ]);
+    let bakery = "Harbor Lane Bakery (made up)";
+    sandbox.ok(&["contact", &book, "--add", bakery]);
+    sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        bakery,
+        "--date",
+        "2026-11-02",
+        "--line",
+        "Logo;1;400;Income:Other income",
+        "--issue",
+    ]);
+    sandbox.ok(&[
+        "invoice",
+        &book,
+        "--mark-sent",
+        "INV-2026-0001",
+        "--note",
+        "by post",
+    ]);
+    let shown = sandbox.ok(&["invoice", &book, "--show", "INV-2026-0001"]);
+    assert!(
+        shown.contains(&format!("Sent {today}, marked as sent: by post.")),
+        "{shown}"
+    );
 }
 
 #[test]

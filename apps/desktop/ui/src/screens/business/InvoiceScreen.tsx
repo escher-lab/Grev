@@ -38,7 +38,7 @@ import type {
 } from "../../engine";
 import { toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
-import { evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
+import { dayOf, evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { describeRepeat } from "../schedules/draft";
@@ -2035,7 +2035,7 @@ const FORMAT_WORDS: Record<string, MessageId> = {
 function SentFact(props: { sent: InvoiceSentView }) {
   const t = useT();
   const { sent } = props;
-  const date = formatDate(sent.at.slice(0, 10), readerLocale());
+  const date = formatDate(dayOf(sent.at), readerLocale());
   const format = FORMAT_WORDS[sent.format];
   return (
     <>

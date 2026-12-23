@@ -56,6 +56,8 @@ const FILES: Record<InvoiceFormat, { extension: string; mediaType: string }> = {
 const TODAY = "2027-01-15";
 /** A week on: what falls due by then is due soon. */
 const WEEK_ON = "2027-01-22";
+/** That day's evening in New York, where the tests are: already the 16th in UTC, as times are kept. */
+const TONIGHT = "2027-01-16T01:30:00Z";
 
 interface Line extends InvoiceLineInput {
   id: string;
@@ -2070,7 +2072,7 @@ export function fakeInvoices(
             throw failure("invoice.not_issued");
           }
           document.sends.push({
-            at: `${TODAY}T10:00:00Z`,
+            at: TONIGHT,
             how: "marked",
             format: "",
             note: command.note,
@@ -2102,7 +2104,7 @@ export function fakeInvoices(
             mediaType: file.mediaType,
           };
           document.sends.push({
-            at: `${TODAY}T11:00:00Z`,
+            at: TONIGHT,
             how: "saved",
             format: command.format,
             note: "",
@@ -2137,7 +2139,7 @@ export function fakeInvoices(
           if (content.includes("#broken")) {
             throw failure("print.template", { detail: "line 3: unknown variable: broken" });
           }
-          template = { fileName: given.fileName, addedAt: `${TODAY}T12:00:00Z`, content };
+          template = { fileName: given.fileName, addedAt: TONIGHT, content };
           action = { command: "template.set", detail: given.fileName, asks: false };
           return { type: "templateSet", kind: command.kind, fileName: given.fileName };
         }

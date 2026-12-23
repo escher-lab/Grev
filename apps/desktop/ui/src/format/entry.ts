@@ -253,10 +253,18 @@ export function addDays(isoDate: string, days: number): string {
   return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
+/**
+ * The day a moment was, by this computer's own calendar. The book keeps moments in UTC, where
+ * an evening in New York is already the next day, so a day is never cut from their text.
+ */
+export function dayOf(moment: string | Date): string {
+  const at = new Date(moment);
+  return `${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
 /** Today, by this computer's own calendar. */
 export function today(): string {
-  const now = new Date();
-  return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return dayOf(new Date());
 }
 
 /**

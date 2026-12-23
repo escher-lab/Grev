@@ -18,7 +18,7 @@ import type {
   ReconciliationReportView,
 } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
-import { formatDate, today } from "../../format/entry";
+import { dayOf, formatDate, today } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
 import { fileName, printedReconciliation } from "./print";
 import { agrees, type ReconciliationSearch, summaryLines } from "./reconciliation";
@@ -308,7 +308,7 @@ function Report(props: {
           <Icon name="question" size={18} />
           {t("reconciliation.finished", {
             who: report.finishedBy,
-            when: formatDate(report.finishedAt.slice(0, 10), locale),
+            when: formatDate(dayOf(report.finishedAt), locale),
           })}
         </li>
       </ul>

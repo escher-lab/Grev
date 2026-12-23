@@ -8,19 +8,25 @@ mod business_fixture;
 use books_domain::{AccountId, Date, PartyId, Rate, TransactionId};
 use books_import::gnucash::{self, GcLot, GcTaxLine, GcTaxTable, GnuCashBook, Rational};
 use books_import::{ContactRole, ImportPlan, PlannedContact, PlannedDocument, PlannedLine, plan};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use business_fixture::{ratio, write_sqlite_book, xml_book};
 
 /// What a book becomes, with fresh ids that are the same each time.
 fn planned(book: &GnuCashBook) -> ImportPlan {
+    planned_at(book, "2026-12-14T12:00:00+00:00[UTC]")
+}
+
+/// What it becomes when it is brought across at a moment somewhere.
+fn planned_at(book: &GnuCashBook, now: &str) -> ImportPlan {
     let mut next = 0_u128;
     let mut new_id = || {
         next += 1;
         Uuid::from_u128(0xFFFF_0000_0000 + next)
     };
-    let now = "2026-12-14T12:00:00Z".parse().unwrap();
-    plan(book, "studio", now, &mut new_id).unwrap()
+    let now: ZonedDateTime = now.parse().unwrap();
+    plan(book, "studio", &now, &mut new_id).unwrap()
 }
 
 /// A record's guid in the fixture: `61` and `2` are customer 61…02.
@@ -491,6 +497,34 @@ fn what_was_not_posted_is_a_draft_worked_out_afresh() {
         (written(posters), posters.amount),
         (text("50", "2.1", "0"), 10_500)
     );
+}
+
+#[test]
+fn what_has_no_date_takes_the_day_it_is_where_the_person_is() {
+    // Eight in the evening on 31 December, when it is 2027 in UTC.
+    let evening = "2026-12-31T20:00:00-05:00[America/New_York]";
+    let mut book = xml_book();
+    for invoice in &mut book.business.invoices {
+        if invoice.posted.is_none() {
+            invoice.opened = None;
+        }
+    }
+    let plan = planned_at(&book, evening);
+    let draft = document(&plan, "invoice", "");
+    assert_eq!(draft.date, Date::constant(2026, 12, 31));
+
+    // With nothing in the book dated, its tax rates count from the start of this year.
+    book.transactions.clear();
+    book.business.invoices.clear();
+    let plan = planned_at(&book, evening);
+    let mut counted_from = plan
+        .business
+        .rates
+        .iter()
+        .flat_map(|rate| &rate.values)
+        .map(|(_, from, _)| *from);
+    assert!(counted_from.clone().next().is_some());
+    assert!(counted_from.all(|from| from == Date::constant(2026, 1, 1)));
 }
 
 #[test]

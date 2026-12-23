@@ -5,6 +5,7 @@
 //! content offered twice is caught by that hash. Deleting a document removes its record and
 //! its links, and leaves the original, so that undo and redo always find it.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
@@ -35,6 +36,7 @@ use crate::document_proposals::Glance;
 use crate::error::AppError;
 use crate::filter::{Candidate, DocumentFacts, Filter, Language};
 use crate::history::{image, text};
+use crate::keeping::dated;
 
 /// The largest file kept as a document. The same as for a statement.
 pub(crate) const LARGEST_DOCUMENT: usize = 32 * 1024 * 1024;
@@ -491,9 +493,10 @@ impl App {
         let index = AccountIndex::load(self.store.read())?;
         let base = index.commodity(book.base_currency)?;
         let read = self.store.read();
-        let all = read.documents()?;
+        let all = self.documents_newest_first()?;
         let links = read.document_link_counts()?;
         let counts = read.document_counts()?;
+        let zone = self.environment.time_zone();
 
         let filter = Filter::parse_in(Language::Documents, query.filter.trim(), base.scale);
         let found = self.found_in_text(&filter)?;
@@ -527,6 +530,7 @@ impl App {
                                 &found,
                                 |id| scales.get(&id).copied(),
                                 base.scale,
+                                &zone,
                             );
                             filter.matches(&facts.as_candidate())
                         })
@@ -671,8 +675,8 @@ impl App {
             .flatten()
             .as_ref()
             .map(summary);
-        let supersedes = read
-            .documents()?
+        let supersedes = self
+            .documents_newest_first()?
             .iter()
             .filter(|other| other.superseded_by == Some(row.id))
             .map(summary)
@@ -795,6 +799,15 @@ impl App {
     // -----------------------------------------------------------------------------------
     // Shared
     // -----------------------------------------------------------------------------------
+
+    /// Every document, newest first: by the date on it, or the day it was added where it has
+    /// none, and those of one day by when they were added.
+    pub(crate) fn documents_newest_first(&self) -> Result<Vec<DocumentRow>, AppError> {
+        let zone = self.environment.time_zone();
+        let mut rows = self.store.read().documents()?;
+        rows.sort_by_cached_key(|row| Reverse((dated(row, &zone), row.added_at, row.id)));
+        Ok(rows)
+    }
 
     pub(crate) fn document_row(&self, id: &str) -> Result<DocumentRow, AppError> {
         let parsed: DocumentId = id.trim().parse()?;
@@ -938,6 +951,7 @@ impl Facts {
         found: &[(usize, HashSet<String>)],
         scale_of: impl Fn(CommodityId) -> Option<Scale>,
         base: Scale,
+        zone: &TimeZone,
     ) -> Facts {
         let supplier = match glance {
             Some(glance) if row.supplier.is_empty() => glance.supplier.clone().unwrap_or_default(),
@@ -970,7 +984,7 @@ impl Facts {
             date: row
                 .issued_on
                 .or_else(|| glance.and_then(|glance| glance.issued_on))
-                .unwrap_or_else(|| TimeZone::UTC.to_datetime(row.added_at).date()),
+                .unwrap_or_else(|| dated(row, zone)),
             links: links.get(&row.id).copied().unwrap_or_default(),
             found: found
                 .iter()

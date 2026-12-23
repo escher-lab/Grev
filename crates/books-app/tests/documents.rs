@@ -5,15 +5,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use books_app::api::{
-    AddDocuments, AddedDocuments, Command, CommandResult, DocumentChange, DocumentFile,
-    DocumentIds, DocumentKind, DocumentLink, DocumentLinkView, DocumentOrigin, DocumentQuery,
-    DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EditDocument,
+    AddDocuments, AddedDocuments, Command, CommandResult, CountedFrom, DocumentChange,
+    DocumentFile, DocumentIds, DocumentKind, DocumentLink, DocumentLinkView, DocumentOrigin,
+    DocumentQuery, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EditDocument,
     FinishReconciliation, ImportStatement, NewSplit, PostTransaction, ReconcileQuery,
-    RegisterQuery, StatementFile, StatementReading, TargetId, TransactionChange,
+    RegisterQuery, SetRetention, StatementFile, StatementReading, TargetId, TransactionChange,
 };
 use books_app::{App, AppError, Environment, Identity, NewBook};
 use books_domain::ErrorCode;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -32,7 +33,32 @@ impl Environment for TestEnvironment {
     }
 }
 
+/// New York on the evening of 31 December 2026, from eight o'clock, when it is 2027 in UTC.
+#[derive(Default)]
+struct NewYearsEve {
+    ticks: AtomicU64,
+}
+
+impl Environment for NewYearsEve {
+    fn now(&self) -> Timestamp {
+        let tick = self.ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        Timestamp::from_second(1_798_765_200 + tick as i64).unwrap()
+    }
+
+    fn new_uuid(&self) -> Uuid {
+        Uuid::from_u128(u128::from(self.ticks.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::get("America/New_York").unwrap()
+    }
+}
+
 fn book() -> App {
+    book_in(Box::<TestEnvironment>::default())
+}
+
+fn book_in(environment: Box<dyn Environment>) -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
@@ -42,7 +68,7 @@ fn book() -> App {
         device_id: "device-a".into(),
         actor: "tester".into(),
     };
-    App::in_memory(&new, identity, Box::<TestEnvironment>::default()).unwrap()
+    App::in_memory(&new, identity, environment).unwrap()
 }
 
 const RECEIPT: &[u8] = b"%PDF-1.4\n% A made-up receipt from the Corner Grocer\n";
@@ -438,6 +464,65 @@ fn the_documents_list_is_filtered_by_words_state_and_kind() {
     );
     let view = documents(&app, filtered("grocer amount>lots"));
     assert_eq!(view.ignored, ["amount>lots"]);
+}
+
+#[test]
+fn a_document_with_no_date_goes_by_the_day_it_was_added_where_the_person_is() {
+    let mut app = book_in(Box::<NewYearsEve>::default());
+    let mut keep = |name: &str, issued_on: Option<&str>| {
+        let content = format!("%PDF-1.4\n% {name}, made up\n");
+        let added = add(&mut app, vec![file(name, content.as_bytes())], None);
+        let id = added.added[0].clone();
+        if let Some(date) = issued_on {
+            app.dispatch(Command::EditDocument(EditDocument {
+                id: id.clone(),
+                kind: DocumentKind::Other,
+                title: String::new(),
+                issued_on: Some(date.into()),
+                due_on: None,
+                supplier: String::new(),
+                number: None,
+                currency: None,
+                total: None,
+                tax: None,
+                notes: String::new(),
+            }))
+            .unwrap();
+        }
+        id
+    };
+    let undated = keep("undated.pdf", None);
+    keep("today.pdf", Some("2026-12-31"));
+    keep("tomorrow.pdf", Some("2027-01-01"));
+
+    let titles = |filter: &str| -> Vec<String> {
+        let query = DocumentsQuery {
+            filter: filter.into(),
+            ..all()
+        };
+        let rows = documents(&app, query).rows;
+        rows.into_iter().map(|row| row.title).collect()
+    };
+    // The one with no date is today's too: listed after the other, as it was added first, and
+    // found among December's rather than January's.
+    assert_eq!(titles(""), ["tomorrow.pdf", "today.pdf", "undated.pdf"]);
+    assert_eq!(titles("to:2026-12"), ["today.pdf", "undated.pdf"]);
+    assert_eq!(titles("from:2027-01"), ["tomorrow.pdf"]);
+
+    // Kept for a year from the end of 2026, not of 2027.
+    app.dispatch(Command::SetRetention(SetRetention {
+        kind: DocumentKind::Other,
+        years: Some(1),
+        counted_from: CountedFrom::YearEnd,
+    }))
+    .unwrap();
+    app.dispatch(Command::FileDocuments(DocumentIds {
+        ids: vec![undated.clone()],
+    }))
+    .unwrap();
+    let kept = app.document_view(&undated).unwrap();
+    assert_eq!(kept.kept_until.as_deref(), Some("2028-01-01"));
+    assert_eq!(app.keeping_view().unwrap().today, "2026-12-31");
 }
 
 fn import(app: &mut App, name: &str, content: &str) -> books_app::api::ImportedStatement {

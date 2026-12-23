@@ -24,7 +24,7 @@ use books_domain::{
     PriceId, PriceSource, ReconcileState, Recurrence, Repeat, Scale, ScheduleId, ScheduleSplitId,
     Split, SplitId, Transaction, TransactionId, Weekend,
 };
-use jiff::{Timestamp, ToSpan};
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
 pub use self::business::{
@@ -200,11 +200,12 @@ pub struct ImportNote {
 }
 
 /// Plans an import. `new_id` mints ids for the records GnuCash gives none, and replaces
-/// any GnuCash id that cannot be used; `now` stands in for an entry time the file lacks.
+/// any GnuCash id that cannot be used; `now`, where the person is, stands in for an entry time
+/// or a date the file lacks.
 pub fn plan(
     book: &GnuCashBook,
     book_name: &str,
-    now: Timestamp,
+    now: &ZonedDateTime,
     new_id: &mut dyn FnMut() -> Uuid,
 ) -> Result<ImportPlan, ImportError> {
     let mut planner = Planner {
@@ -228,7 +229,7 @@ pub fn plan(
     let prices = planner.plan_prices(book);
     let base = planner.base_currency(book)?;
     planner.plan_accounts(book, base);
-    let (transactions, balances, splits) = planner.plan_transactions(book, now)?;
+    let (transactions, balances, splits) = planner.plan_transactions(book, now.timestamp())?;
     let schedules = planner.plan_schedules(book);
     let budgets = planner.plan_budgets(book);
     let investing = planner.plan_investing(book);

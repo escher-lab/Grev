@@ -393,7 +393,7 @@ impl Planner<'_> {
                 .as_ref()
                 .map(|posting| posting.date)
                 .or(source.opened)
-                .unwrap_or_else(|| work.ledger.now.to_zoned_datetime(TimeZone::UTC).date()),
+                .unwrap_or_else(|| work.ledger.now.date()),
             currency: self.commodities[currency].id,
             prices_include_tax: false,
             terms: source
@@ -414,7 +414,7 @@ impl Planner<'_> {
                 .opened
                 .and_then(middle_of)
                 .or(posting.as_ref().map(|posting| posting.entered))
-                .unwrap_or(work.ledger.now),
+                .unwrap_or_else(|| work.ledger.now.timestamp()),
             posting: None,
             lines: Vec::with_capacity(paper.entries.len()),
             taxes: Vec::new(),

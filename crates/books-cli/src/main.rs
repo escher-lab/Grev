@@ -34,6 +34,8 @@ use books_app::{
 };
 use books_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 
 mod business;
@@ -3881,11 +3883,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let view = app.reconciliation_report(&query)?;
             let seconds = started.elapsed().as_secs_f64();
             if let (Some(format), Some(out)) = (format, out) {
-                let Some(printed) = printed::reconciliation(
-                    &view,
-                    (*paper).into(),
-                    &jiff::ZonedDateTime::now().date().to_string(),
-                ) else {
+                let Some(printed) =
+                    printed::reconciliation(&view, (*paper).into(), &jiff::ZonedDateTime::now())
+                else {
                     return Err(Failure::usage("that account has not been reconciled"));
                 };
                 app.set_printer(std::sync::Arc::new(books_print::Printer::new()));
@@ -4961,8 +4961,12 @@ fn render_documents(view: &DocumentsView) -> String {
             view.review.matches, view.review.check, view.review.ready, view.review.needs_details
         );
     }
+    let zone = TimeZone::system();
     for row in &view.rows {
-        let date = row.issued_on.as_deref().unwrap_or(&row.added_at[..10]);
+        let date = row
+            .issued_on
+            .clone()
+            .unwrap_or_else(|| day_in(&row.added_at, &zone));
         let total = match (&row.total, &row.currency) {
             (Some(total), Some(currency)) => format!("{total} {currency}"),
             _ => String::new(),
@@ -5622,6 +5626,15 @@ fn widest<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {
         .map(|text| text.chars().count())
         .max()
         .unwrap_or(0)
+}
+
+/// The day an RFC 3339 timestamp is in `zone`. The engine writes them in UTC, where it may be
+/// another day already than where the reader is.
+fn day_in(timestamp: &str, zone: &TimeZone) -> String {
+    timestamp.parse::<Timestamp>().map_or_else(
+        |_| timestamp.to_owned(),
+        |at| zone.to_datetime(at).date().to_string(),
+    )
 }
 
 /// An RFC 3339 timestamp cut to the second, for a terminal.

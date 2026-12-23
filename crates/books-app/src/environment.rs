@@ -6,14 +6,20 @@ use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Where the engine gets the time and new ids. Everything below this layer is handed
-/// both, which keeps it reproducible; a test can supply an environment of its own.
+/// Where the engine gets the time, the time zone and new ids. Everything below this layer is
+/// handed them, which keeps it reproducible; a test can supply an environment of its own.
 pub trait Environment: Send {
     fn now(&self) -> Timestamp;
     fn new_uuid(&self) -> Uuid;
+
+    /// The time zone where the person is. Times are kept in UTC; this says what day each was.
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::system()
+    }
 }
 
 /// The real clock, and version 7 UUIDs: time-ordered, and safe for two devices to mint

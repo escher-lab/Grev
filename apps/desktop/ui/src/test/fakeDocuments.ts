@@ -28,6 +28,7 @@ import type {
   ReviewCounts,
   ReviewStatus,
 } from "../engine";
+import { dayOf } from "../format/entry";
 
 /** A picture small enough to write here: one pixel, as a PNG. */
 const PIXEL =
@@ -136,7 +137,8 @@ function seed(): FakeDocument[] {
       supplier: "",
       total: null,
       notes: "",
-      addedAt: "2026-11-16T09:00:00Z",
+      // The evening of the 16th in New York, where the tests are.
+      addedAt: "2026-11-17T01:30:00Z",
       transactions: [],
       reading: "failed",
       code: "document.unreadable",
@@ -272,7 +274,7 @@ export function fakeDocuments(
     if (document.state === "waiting" || !rule) {
       return null;
     }
-    const dated = document.issuedOn ?? document.addedAt.slice(0, 10);
+    const dated = document.issuedOn ?? dayOf(document.addedAt);
     return mayGoOn(dated, rule.years, rule.countedFrom);
   };
 
@@ -776,7 +778,7 @@ export function fakeDocuments(
                     title: titleOf(document),
                     kind: document.kind,
                     state: document.state,
-                    dated: document.issuedOn ?? document.addedAt.slice(0, 10),
+                    dated: document.issuedOn ?? dayOf(document.addedAt),
                     mayGoOn: end,
                   },
                 ]

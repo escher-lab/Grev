@@ -446,12 +446,11 @@ impl Queries<'_> {
             .transpose()
     }
 
-    /// Every document, newest first: by the date on it, or when it was added where it has
-    /// none.
+    /// Every document, the last one added first. Which day one was added on depends on where
+    /// the person is, so putting them in order by day is left to the engine.
     pub fn documents(&self) -> Result<Vec<DocumentRow>, StoreError> {
         let mut statement = self.conn.prepare_cached(&format!(
-            "SELECT {DOCUMENT_COLUMNS} FROM document
-              ORDER BY COALESCE(issued_on, substr(added_at, 1, 10)) DESC, added_at DESC, id DESC"
+            "SELECT {DOCUMENT_COLUMNS} FROM document ORDER BY added_at DESC, id DESC"
         ))?;
         let mut rows = statement.query([])?;
         let mut documents = Vec::new();

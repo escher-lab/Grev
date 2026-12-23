@@ -151,6 +151,10 @@ describe("documents", () => {
     expect(within(invoice).getByText("1 link")).toBeVisible();
     expect(within(invoice).getByText("Filed")).toBeVisible();
     expect(await rowFor("corner-grocer.pdf")).toBeVisible();
+    // One with no date of its own goes by the day it was added, which is the reader's own.
+    const photo = await rowFor("photo.jpg");
+    expect(within(photo).getByText("11/16/2026")).toBeVisible();
+    expect(within(photo).getByText("(when it was added)")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Kind of document"), "Invoice");
     await waitFor(() => expect(screen.queryByRole("row", { name: /corner-grocer/ })).toBeNull());

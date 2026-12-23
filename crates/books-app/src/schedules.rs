@@ -15,7 +15,6 @@ use books_domain::{
 };
 use books_store::{InvoiceLineRow, InvoiceRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow};
 use jiff::ToSpan;
-use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::accounts::AccountIndex;
@@ -537,11 +536,7 @@ impl App {
     pub(crate) fn today(&self, day: &ScheduleDay) -> Result<Date, AppError> {
         match day.today.as_deref().map(str::trim) {
             Some(text) if !text.is_empty() => parse_date(text),
-            _ => Ok(self
-                .environment
-                .now()
-                .to_zoned_datetime(TimeZone::system())
-                .date()),
+            _ => Ok(self.local_today()),
         }
     }
 }

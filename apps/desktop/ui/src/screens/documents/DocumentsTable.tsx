@@ -20,7 +20,7 @@ import { Icon } from "../../components/Icon";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
 import type { DocumentKind, DocumentRowView, DocumentState } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
-import { formatDate } from "../../format/entry";
+import { dayOf, formatDate } from "../../format/entry";
 import { useT } from "../../i18n";
 import { useDocumentRows } from "./data";
 import { Thumbnail } from "./Reading";
@@ -355,7 +355,7 @@ const DocumentLine = memo(function DocumentLine(props: {
       </tbody>
     );
   }
-  const date = row.issuedOn ?? row.addedAt.slice(0, 10);
+  const date = row.issuedOn ?? dayOf(row.addedAt);
   return (
     <tbody ref={props.measureRef} data-index={index}>
       <tr className="register-row documents-row" {...rowProps}>

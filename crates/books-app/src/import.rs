@@ -43,8 +43,9 @@ impl App {
             .filter(|stem| !stem.is_empty())
             .unwrap_or_else(|| "Imported book".to_owned());
         let plan = {
+            let now = environment.now().to_zoned_datetime(environment.time_zone());
             let mut new_id = || environment.new_uuid();
-            books_import::plan(&book, &name, environment.now(), &mut new_id)?
+            books_import::plan(&book, &name, &now, &mut new_id)?
         };
 
         let mut app = App::assemble(Store::create(dir)?, identity, environment);

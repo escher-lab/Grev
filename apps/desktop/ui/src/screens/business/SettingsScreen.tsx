@@ -10,7 +10,7 @@ import { Icon } from "../../components/Icon";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { BusinessView, SeriesView, TermsView } from "../../engine";
 import { readerLocale } from "../../format/amount";
-import { formatDate } from "../../format/entry";
+import { dayOf, formatDate } from "../../format/entry";
 import { type MessageId, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { addressLines } from "./AddressFields";
@@ -396,7 +396,7 @@ function TemplateSection(props: { onDone: (text: string) => void }) {
           {own
             ? t("businessSettings.template.own", {
                 name: own.fileName,
-                date: formatDate(own.addedAt.slice(0, 10), locale),
+                date: formatDate(dayOf(own.addedAt), locale),
               })
             : t("businessSettings.template.builtIn")}
         </p>
