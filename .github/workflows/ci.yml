@@ -59,10 +59,26 @@ jobs:
       # placed beside the built programs. The tests then insist on them.
       - name: Native files
         run: node tools/native/fetch.mjs
+      # Where there is no Grev yet, a test that fails is a warning. The red cross that GitHub shows
+      # beside a commit has to mean that Windows is broken.
       - name: Tests
-        run: cargo test --workspace
+        id: tests
+        continue-on-error: ${{ runner.os != 'Windows' }}
+        shell: bash
+        run: cargo test --workspace --no-fail-fast 2>&1 | tee tests.log
         env:
           GREV_REQUIRE_NATIVE: "1"
+          # The next step reads what this one says.
+          CARGO_TERM_COLOR: never
+      # GitHub shows its logs only to people who have signed in. This note is there for everyone.
+      - name: Name what failed
+        if: ${{ !cancelled() && steps.tests.outcome == 'failure' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          failed=$(grep -a -E -A 6 '^(---- |error)' tests.log | head -80 || true)
+          failed=${failed//\%/%25}; failed=${failed//$'\r'/}; failed=${failed//$'\n'/%0A}
+          echo "::${{ runner.os == 'Windows' && 'error' || 'warning' }} title=What failed on ${{ runner.os }}::$failed"
 
   interface:
     name: Interface
