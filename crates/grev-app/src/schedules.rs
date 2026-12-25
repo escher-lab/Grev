@@ -10,7 +10,7 @@ use std::collections::hash_map::Entry;
 
 use grev_domain::recurrence::End;
 use grev_domain::{
-    Amount, CommodityId, Date, MonthDay, ReconcileState, Recurrence, Repeat, ScheduleId,
+    AccountId, Amount, CommodityId, Date, MonthDay, ReconcileState, Recurrence, Repeat, ScheduleId,
     ScheduleSplitId, Split, SplitId, Transaction, TransactionId, Weekend,
 };
 use grev_store::{InvoiceLineRow, InvoiceRow, ScheduleEntry, ScheduleRow, ScheduleSplitRow};
@@ -427,7 +427,9 @@ impl App {
                 })
                 .collect(),
         };
-        validate(&transaction, index, &currency)?;
+        // One brought in from GnuCash may name a hidden account, and goes on as it was.
+        let kept: Vec<AccountId> = schedule.splits.iter().map(|split| split.account).collect();
+        validate(&transaction, index, &currency, &kept)?;
         Ok(transaction)
     }
 
@@ -524,7 +526,12 @@ impl App {
                 })
                 .collect(),
         };
-        validate(&sample, &index, &commodity)?;
+        // A closed account it has already may stay, unless the schedule is being switched on.
+        let kept: Vec<AccountId> = existing
+            .filter(|old| old.enabled || !row.enabled)
+            .map(|old| old.splits.iter().map(|split| split.account).collect())
+            .unwrap_or_default();
+        validate(&sample, &index, &commodity, &kept)?;
         Ok(row)
     }
 

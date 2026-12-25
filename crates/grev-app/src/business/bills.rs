@@ -66,7 +66,7 @@ impl App {
             "" => None,
             text => Some(self.stored_tax_code(text)?.id),
         };
-        let account = index.resolve(&draft.account)?.account.id;
+        let account = index.resolve_open(&draft.account, &[])?.account.id;
         let kind = if row.kind == DocumentKind::CreditNote {
             InvoiceKind::SupplierCredit
         } else {

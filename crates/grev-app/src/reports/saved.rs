@@ -150,6 +150,22 @@ impl App {
         Ok(entries)
     }
 
+    /// Every saved report this version can open, by name, with what it shows.
+    pub(crate) fn saved_definitions(
+        &self,
+    ) -> Result<Vec<(SavedReportId, String, SavedDefinition)>, AppError> {
+        Ok(self
+            .store
+            .read()
+            .saved_reports()?
+            .into_iter()
+            .filter_map(|row| {
+                let definition = read(&row).ok()?;
+                Some((row.id, row.name, definition))
+            })
+            .collect())
+    }
+
     /// A saved report and what it shows.
     pub fn saved_report_view(&self, request: &SavedReportRef) -> Result<SavedReportView, AppError> {
         let row = self.stored_report(&request.id)?;

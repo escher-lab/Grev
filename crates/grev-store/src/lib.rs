@@ -13,6 +13,7 @@
 //! 3. **It is reversible.** Because the before and after of every row are kept, any
 //!    change set can be undone, and the undo is itself a change set.
 
+mod accounts;
 mod budgets;
 mod business;
 mod changes;
@@ -38,6 +39,7 @@ mod templates;
 mod trades;
 mod verify;
 
+pub use accounts::AccountUse;
 pub use budgets::{BudgetAmountRow, BudgetLineRow, BudgetRow};
 pub use business::{
     Address, BusinessRow, PartyRow, SeriesRow, TaxCodeRow, TaxRateRow, TaxRateValueRow, TermsRow,

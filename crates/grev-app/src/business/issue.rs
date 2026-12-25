@@ -765,7 +765,7 @@ impl App {
             notes: String::new(),
             splits,
         };
-        validate(&transaction, &index, &currency)?;
+        validate(&transaction, &index, &currency, &[])?;
 
         // A credit is allocated against what it credits, and takes from what is open on it: never
         // more than all of that, nor the other way. What is open on a document that came to less

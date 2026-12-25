@@ -11,6 +11,7 @@ import type { AccountRef, AccountView, BudgetSummary, CommodityView } from "../.
 import { formatAmount, readerLocale } from "../../format/amount";
 import { evaluateFigure } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { periodLabel } from "./periods";
 
 /** What the drawer is opened on. */
@@ -154,7 +155,7 @@ function PlanForm(props: {
 
   const unit = budget.period;
   const income = account?.kind === "income";
-  const choices = props.accounts.filter((candidate) => !candidate.hidden);
+  const choices = offeredAccounts(props.accounts, { groups: true });
 
   return (
     <>

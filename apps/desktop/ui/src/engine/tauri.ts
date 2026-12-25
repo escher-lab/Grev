@@ -26,6 +26,7 @@ export function tauriTransport(): Transport {
     canChooseBook: true,
     session: () => call("session"),
     currencies: () => call("currencies"),
+    charts: () => call("charts"),
     openBook: () => call("open_book"),
     createBook: (request) => call("create_book", { request }),
     importBook: () => call("import_book"),

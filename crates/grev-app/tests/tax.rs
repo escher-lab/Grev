@@ -61,7 +61,7 @@ fn shop() -> App {
     let new = NewBook {
         name: "Shop".into(),
         currency: "GBP".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -80,6 +80,7 @@ fn shop() -> App {
             commodity: None,
             code: None,
             placeholder: false,
+            ..Default::default()
         }))
         .unwrap();
     }

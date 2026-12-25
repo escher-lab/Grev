@@ -7,7 +7,7 @@ use grev_domain::{
 };
 use grev_store::StoreError;
 
-use crate::api::{ErrorReport, OpenItemKind};
+use crate::api::{AccountUse, ErrorReport, OpenItemKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -48,6 +48,8 @@ pub enum AppError {
     UnknownCurrency { code: String },
     #[error("this folder holds a database with no book in it")]
     MissingBook,
+    #[error("`{chart}` is not a chart of accounts this version has")]
+    UnknownChart { chart: String },
 
     #[error("`{reference}` does not name an account")]
     AccountNotFound { reference: String },
@@ -60,6 +62,36 @@ pub enum AppError {
     AccountNameTaken { name: String },
     #[error("a top-level account must say what kind it is")]
     AccountKindRequired,
+    #[error("`{account}` is closed, so nothing new can go into it until it is reopened")]
+    AccountClosed { account: String },
+    #[error("`{account}` cannot go into itself, nor into an account inside it")]
+    AccountLoop { account: String },
+    #[error("accounts can be at most {most} deep")]
+    AccountTooDeep { most: usize },
+    #[error("`{account}` is in use, so its type and its currency stay as they are")]
+    AccountFixed { account: String },
+    #[error("{}", account_in_use_words(account, uses, why))]
+    AccountInUse {
+        account: String,
+        /// Each kind of use with how many.
+        uses: Vec<(AccountUse, u64)>,
+        /// What they are in the way of: `delete`, `close`, or `group`, to only group others.
+        why: &'static str,
+    },
+    #[error("`{account}` still holds {balance} {commodity}, so it cannot be closed yet")]
+    AccountNotEmpty {
+        account: String,
+        /// As a person reads it: what is held, or what is owed.
+        balance: String,
+        commodity: String,
+    },
+    #[error("{}", account_opening_words(account, why))]
+    AccountOpening {
+        account: String,
+        /// `group`, `kind` or `security`: what about the account keeps it from opening with a
+        /// balance.
+        why: &'static str,
+    },
 
     #[error("`{code}` is not a commodity in this book")]
     CommodityNotFound { code: String },
@@ -631,6 +663,72 @@ pub enum AppError {
     },
 }
 
+/// What uses an account, in words, for the English message: "38 transactions and 2 rules".
+/// What keeps one from being closed is what is still to come, such as a line that waits.
+fn use_words(uses: &[(AccountUse, u64)], closing: bool) -> String {
+    let mut told: Vec<String> = uses
+        .iter()
+        .map(|(used, count)| {
+            let (one, many) = match used {
+                AccountUse::Transactions => ("transaction", "transactions"),
+                AccountUse::Accounts if closing => {
+                    ("open account inside it", "open accounts inside it")
+                }
+                AccountUse::Accounts => ("account inside it", "accounts inside it"),
+                AccountUse::Statements => ("bank statement", "bank statements"),
+                AccountUse::Lines if closing => {
+                    ("line waiting in the inbox", "lines waiting in the inbox")
+                }
+                AccountUse::Lines => ("statement line", "statement lines"),
+                AccountUse::Reconciliations => ("reconciliation", "reconciliations"),
+                AccountUse::Rules => ("rule", "rules"),
+                AccountUse::Schedules => ("schedule", "schedules"),
+                AccountUse::Budgets => ("budget", "budgets"),
+                AccountUse::Documents if closing => ("draft", "drafts"),
+                AccountUse::Documents => ("invoice or bill", "invoices or bills"),
+                AccountUse::Contacts => ("contact", "contacts"),
+                AccountUse::TaxRates => ("tax rate", "tax rates"),
+                AccountUse::Business => return "the business".to_owned(),
+                AccountUse::Reports => ("saved report", "saved reports"),
+            };
+            format!("{count} {}", if *count == 1 { one } else { many })
+        })
+        .collect();
+    let last = told.pop().unwrap_or_default();
+    if told.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", told.join(", "))
+    }
+}
+
+/// What is in the way of deleting an account, closing it or having it only group others, for the
+/// English message.
+fn account_in_use_words(account: &str, uses: &[(AccountUse, u64)], why: &str) -> String {
+    let told = use_words(uses, why == "close");
+    match why {
+        "close" => format!("`{account}` cannot be closed yet, as it is still used by {told}"),
+        "group" => format!("`{account}` cannot only group others, as it is used by {told}"),
+        _ => format!(
+            "`{account}` cannot be deleted, as it is used by {told}; it can be closed instead"
+        ),
+    }
+}
+
+/// Why an account has no opening balance, for the English message.
+fn account_opening_words(account: &str, why: &str) -> String {
+    match why {
+        "group" => format!("`{account}` only groups others, so it cannot open with a balance"),
+        "security" => format!(
+            "`{account}` holds a security, so what it opens with is entered as a trade, with what \
+             the shares cost"
+        ),
+        _ => {
+            format!("`{account}` keeps what is earned or spent, so it does not open with a balance")
+        }
+    }
+}
+
 /// The invoice that charges a cost on, for the English message.
 fn charged_words(number: &str, draft: bool) -> String {
     if draft {
@@ -795,10 +893,22 @@ impl ErrorCode for AppError {
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
+            AppError::UnknownChart { .. } => "book.unknown_chart",
             AppError::AccountNotFound { .. } => "account.not_found",
             AppError::AccountAmbiguous { .. } => "account.ambiguous",
             AppError::AccountNameTaken { .. } => "account.name_taken",
             AppError::AccountKindRequired => "account.kind_required",
+            AppError::AccountClosed { .. } => "account.closed",
+            AppError::AccountLoop { .. } => "account.loop",
+            AppError::AccountTooDeep { .. } => "account.too_deep",
+            AppError::AccountFixed { .. } => "account.fixed",
+            AppError::AccountInUse { why, .. } => match *why {
+                "close" => "account.in_use_closing",
+                "group" => "account.in_use_group",
+                _ => "account.in_use",
+            },
+            AppError::AccountNotEmpty { .. } => "account.not_empty",
+            AppError::AccountOpening { .. } => "account.opening",
             AppError::CommodityNotFound { .. } => "commodity.not_found",
             AppError::CommodityAmbiguous { .. } => "commodity.ambiguous",
             AppError::InvalidDate { .. } => "transaction.invalid_date",
@@ -1035,6 +1145,32 @@ impl AppError {
                 ]
             }
             AppError::AccountNameTaken { name } => vec![("name", name.clone())],
+            AppError::UnknownChart { chart } => vec![("chart", chart.clone())],
+            AppError::AccountClosed { account }
+            | AppError::AccountLoop { account }
+            | AppError::AccountFixed { account } => vec![("account", account.clone())],
+            AppError::AccountTooDeep { most } => vec![("most", most.to_string())],
+            // Each kind of use by its code, with how many, for the interface to count in words.
+            AppError::AccountInUse { account, uses, .. } => {
+                std::iter::once(("account", account.clone()))
+                    .chain(
+                        uses.iter()
+                            .map(|(used, count)| (used.code(), count.to_string())),
+                    )
+                    .collect()
+            }
+            AppError::AccountNotEmpty {
+                account,
+                balance,
+                commodity,
+            } => vec![
+                ("account", account.clone()),
+                ("balance", balance.clone()),
+                ("commodity", commodity.clone()),
+            ],
+            AppError::AccountOpening { account, why } => {
+                vec![("account", account.clone()), ("why", (*why).to_owned())]
+            }
             AppError::InvalidDate { text } => vec![("text", text.clone())],
             AppError::Unbalanced {
                 side,

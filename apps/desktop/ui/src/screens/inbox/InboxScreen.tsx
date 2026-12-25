@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
+import { focusIfLost } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import type { AccountView, Command, InboxRow, InboxShow, Outcome } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
@@ -476,27 +477,16 @@ function Empty(props: {
 
 /**
  * Where focus goes once a payment drawer opened from a line closes. It came from the line in
- * full, which is gone by then, so focus would be left nowhere: it goes back to the list's
- * current row instead, which the list moves on once the line is entered, or to the page's
- * heading when no line is left. It waits for the next frame, so that a place the drawer could
- * give back itself is kept.
+ * full, which is gone by then, so it goes back to the list's current row instead, which the list
+ * moves on once the line is entered, or to the page's heading when no line is left.
  */
 function backToTheList() {
-  const go = () => {
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (!lost) {
-      return;
-    }
+  focusIfLost(() => {
     const row = document.querySelector<HTMLElement>('.inbox-page [role="grid"] tr[tabindex="0"]');
-    if (row) {
-      row.focus();
-      return;
-    }
     const heading = document.querySelector<HTMLElement>(".inbox-page h1");
-    if (heading) {
+    if (!row && heading) {
       heading.tabIndex = -1;
-      heading.focus();
     }
-  };
-  requestAnimationFrame(() => setTimeout(go, 0));
+    return row ?? heading;
+  });
 }

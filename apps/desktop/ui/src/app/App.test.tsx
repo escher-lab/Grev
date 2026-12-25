@@ -113,6 +113,57 @@ describe("an open book", () => {
     await user.click(screen.getByRole("button", { name: "Show the accounts in Assets" }));
     expect(rowFor("Checking")).toBeVisible();
   });
+
+  it("leaves closed accounts out, says how many there are, and shows them when asked", async () => {
+    const { user } = await openAccounts({ closed: true });
+    const count = () => screen.getByRole("heading", { level: 1 }).nextElementSibling;
+
+    expect(await waitFor(() => rowFor("Checking"))).toBeVisible();
+    expect(screen.queryByText("Old savings")).not.toBeInTheDocument();
+    expect(count()).toHaveTextContent("6 accounts");
+    // Money was spent through one of them, so the groups come to more than what is shown.
+    expect(
+      screen.getByText(/^2 closed accounts are not shown\. What went through them/),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("checkbox", { name: "Show closed accounts (2)" }));
+    expect(within(await waitFor(() => rowFor("Old savings"))).getByText("Closed")).toBeVisible();
+    expect(within(rowFor("Cinema")).getByText("36.00")).toBeVisible();
+    expect(within(rowFor("Checking")).queryByText("Closed")).not.toBeInTheDocument();
+    expect(count()).toHaveTextContent("8 accounts");
+    expect(screen.queryByText(/not shown/)).not.toBeInTheDocument();
+    expect(window.location.hash).toContain("closed=1");
+
+    // Of one kind, only those of that kind are counted.
+    await user.click(screen.getByRole("button", { name: /^Expenses/ }));
+    expect(await screen.findByRole("checkbox", { name: "Show closed accounts (1)" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: /^Liabilities/ }));
+    await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+  });
+
+  it("says when a search finds only closed accounts, and shows them", async () => {
+    const { user } = await openAccounts({ closed: true });
+
+    await user.type(await screen.findByRole("searchbox", { name: "Search accounts" }), "cinema");
+    expect(await screen.findByRole("heading", { name: "No accounts match" })).toBeVisible();
+    expect(screen.getByText("A closed account matches.")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Show closed accounts (2)" }));
+    expect(await waitFor(() => rowFor("Cinema"))).toBeVisible();
+  });
+
+  it("offers to add an account where there are none of a kind", async () => {
+    const { user } = await openAccounts();
+
+    await user.click(await screen.findByRole("button", { name: /^Equity/ }));
+    const none = await screen.findByRole("heading", { name: "No accounts yet" });
+    const card = within(none.parentElement as HTMLElement);
+    expect(card.getByText("There are none of this kind.")).toBeVisible();
+
+    await user.click(card.getByRole("button", { name: "Add account" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Add an account" }));
+    expect(await drawer.findByRole("combobox", { name: "Type" })).toHaveDisplayValue("Equity");
+  });
 });
 
 describe("undo and redo", () => {
@@ -170,7 +221,7 @@ describe("with no book open", () => {
     expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   });
 
-  it("starts a new book from a name, a currency and a choice of chart", async () => {
+  it("starts a new book from a name, a currency and the accounts to begin with", async () => {
     const { user, created } = await openApp({ open: false });
 
     await user.click(await screen.findByRole("button", { name: "Start a new book" }));
@@ -178,17 +229,33 @@ describe("with no book open", () => {
 
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Workshop");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Currency" }), "GBP");
-    await user.click(
-      within(dialog).getByRole("checkbox", { name: "Start with a household chart of accounts" }),
-    );
+    // A household's, unless another is chosen; what each has can be seen first.
+    expect(within(dialog).getByRole("radio", { name: /^For a household/ })).toBeChecked();
+    expect(await within(dialog).findByText("See the 2 accounts for a household")).toBeVisible();
+    await user.click(within(dialog).getByRole("radio", { name: /^For a small business/ }));
+    await user.click(await within(dialog).findByText("See the 2 accounts for a small business"));
+    expect(within(dialog).getByText("Accounts receivable")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Choose a folder and create" }));
 
     await waitFor(() =>
-      expect(created).toEqual([{ name: "Workshop", currency: "GBP", starterAccounts: false }]),
+      expect(created).toEqual([{ name: "Workshop", currency: "GBP", chart: "business" }]),
     );
     expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Accounts" }));
     expect(await screen.findByText("Workshop, kept in USD")).toBeVisible();
+  });
+
+  it("starts a new book with no accounts where none are wanted", async () => {
+    const { user, created } = await openApp({ open: false });
+
+    await user.click(await screen.findByRole("button", { name: "Start a new book" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Start a new book" }));
+    await user.type(dialog.getByRole("textbox", { name: "Name" }), "Workshop");
+    await user.click(dialog.getByRole("radio", { name: /^No accounts yet/ }));
+    expect(dialog.queryByText(/^See the/)).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Choose a folder and create" }));
+
+    await waitFor(() => expect(created).toEqual([{ name: "Workshop", currency: "USD" }]));
   });
 
   it("says which version it is and under which licence, with the licence in full", async () => {

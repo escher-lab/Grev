@@ -39,6 +39,7 @@ fn account(app: &mut App, name: &str, parent: &str, commodity: Option<&str>, pla
         commodity: commodity.map(Into::into),
         code: None,
         placeholder,
+        ..Default::default()
     }))
     .unwrap();
 }
@@ -62,7 +63,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),

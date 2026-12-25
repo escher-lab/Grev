@@ -23,7 +23,6 @@ import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type {
-  AccountKind,
   CommodityView,
   CostToCharge,
   InvoiceKind,
@@ -40,6 +39,7 @@ import { toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { dayOf, evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { describeRepeat } from "../schedules/draft";
 import { CostsDrawer } from "./CostsDrawer";
@@ -397,10 +397,9 @@ function DraftDocument(props: {
     onTakenUp();
   }, [onward, lines.length, onTakenUp]);
 
-  const accountKinds: AccountKind[] = sales ? ["income"] : ["expense", "asset"];
-  const offered = (accounts.data?.accounts ?? []).filter(
-    (account) => accountKinds.includes(account.kind) && !account.placeholder,
-  );
+  const offered = offeredAccounts(accounts.data?.accounts ?? [], {
+    kinds: sales ? ["income"] : ["expense", "asset"],
+  });
   const offeredCodes = (codes.data?.codes ?? []).filter(
     (code) => code.code.active && !code.fixed && (sales ? code.code.sales : code.code.purchases),
   );

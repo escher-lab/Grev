@@ -151,20 +151,69 @@ button.nav-item {
   min-inline-size: 18rem;
 }
 
+/* The heading stays in view as one piece, at the very top of the page, over its padding, so no
+ * row shows above it. Separate borders keep its lines whole, and with it. */
+.accounts-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.accounts-table thead {
+  position: sticky;
+  top: calc(-1 * var(--space-6));
+  z-index: 1;
+}
+.accounts-table th {
+  position: static;
+}
+/* Brought into view clear of that heading, as the keyboard goes back up the list. */
+.accounts-table tbody :is(a, button) {
+  scroll-margin-block-start: var(--space-12);
+}
+
 /* Rows are exactly the design system's row height. The padding that would otherwise set
  * it is dropped, and the fold control fills the row instead. */
 .accounts-table td {
   block-size: 2.75rem;
   padding-block: 0;
 }
-.accounts-table th:last-child,
-.accounts-table td:last-child {
-  inline-size: 16rem;
-  padding-inline-end: var(--space-4);
+.accounts-table th.num,
+.accounts-table td.num {
+  inline-size: 14rem;
+}
+/* As wide as its button, which is pressed anywhere in the height of the row. */
+.accounts-table .account-action {
+  inline-size: 1px;
+  padding-inline-end: var(--space-1);
+  white-space: nowrap;
+}
+.account-action .btn {
+  min-block-size: var(--target-min);
 }
 
 .accounts-table td.account-cell {
   padding-inline-start: calc(var(--depth, 0) * var(--space-6));
+}
+/* Where there is little room, as with large text, the space between things gives way before the
+ * rows have to scroll sideways. */
+@media (max-width: 60rem) {
+  .accounts-table th,
+  .accounts-table td {
+    padding-inline: var(--space-2);
+  }
+  .accounts-table td.account-cell {
+    padding-inline-start: calc(var(--depth, 0) * var(--space-4));
+  }
+  /* The names take whatever width the figures leave. */
+  .accounts-table th.num,
+  .accounts-table td.num {
+    inline-size: 1px;
+  }
+  .accounts-table td.num {
+    white-space: nowrap;
+  }
+  .accounts-table td.num > .muted {
+    white-space: normal;
+  }
 }
 
 .account-cell-inner {
@@ -189,6 +238,21 @@ a.account-name:hover {
 .account-code {
   margin-inline-start: var(--space-2);
   font-size: var(--text-sm);
+}
+
+/* A closed account is marked beside its name, by an icon and the word. */
+.account-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.accounts-away {
+  margin: var(--space-3) 0 0;
+  color: var(--muted);
 }
 
 /* Folds and unfolds a group. A full-size hit area, though the mark itself is small. */
@@ -268,6 +332,14 @@ a.account-name:hover {
   inline-size: 100%;
 }
 
+/* What to do about an empty list, one or two things side by side. */
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
 /* A tick box and its sentence, with a full-size hit area. */
 .check {
   display: flex;
@@ -284,6 +356,82 @@ a.account-name:hover {
 }
 
 .drawer .field-hint {
+  margin: 0;
+}
+/* Under a tick box, in line with its sentence. */
+.drawer .check-hint {
+  margin-inline-start: calc(1.25rem + var(--space-3));
+}
+
+/* A part of a drawer that few people need, folded away under a line that says what is in it. */
+.drawer-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--target-min);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+}
+.drawer-more-mark {
+  display: inline-grid;
+  color: var(--muted);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.drawer-more[open] > summary > .drawer-more-mark {
+  transform: rotate(90deg);
+}
+.drawer-more-body {
+  display: grid;
+  gap: var(--space-4);
+  padding-block-start: var(--space-2);
+}
+
+/* What a new book begins with: a few choices, each with a line about it, under a name like a
+ * field's. */
+.beginnings {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.beginnings legend {
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+.beginning {
+  align-items: flex-start;
+  padding-block: var(--space-2);
+}
+.beginning .field-hint {
+  display: block;
+}
+.chart-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chart-list li {
+  padding-inline-start: calc(var(--depth, 0) * var(--space-5));
+}
+.chart-list li[data-depth="0"] {
+  font-weight: var(--weight-strong);
+}
+
+/* An account's drawer: that it is closed, at the top, and why something cannot be done yet. */
+.account-closed-note {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+.account-told {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.account-told p {
   margin: 0;
 }
 
@@ -652,6 +800,9 @@ input.cell-input {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.combobox-list > .combobox-add {
+  gap: var(--space-2);
+}
 .combobox-list > [role="option"][aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -685,6 +836,12 @@ input.cell-input {
 }
 .account-list .account-link[data-depth="0"] .account-link-name {
   font-weight: var(--weight-strong);
+}
+.account-link-closed {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
 }
 .account-list .num {
   flex: none;
@@ -3622,4 +3779,7 @@ a.ranked-row:hover .ranked-name {
 }
 .line-drawer-actions .btn {
   white-space: nowrap;
+}
+.line-drawer-actions .grow {
+  flex: 1;
 }

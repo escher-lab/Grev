@@ -33,7 +33,7 @@ use super::invoices::{money, summary_of};
 use super::open_items::{OpenBook, Viewing, item_view, payment_kind};
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
-use crate::actions::{guard_reconciled, parse_date, validate};
+use crate::actions::{accounts_of, guard_reconciled, parse_date, validate};
 use crate::api::{
     AccountRef, Allocate, CommandResult, CommodityView, Counted, Created, EditPayment, InvoiceSide,
     PaymentDraftItem, PaymentDraftQuery, PaymentDraftView, PaymentKind, PaymentOwed, RecordPayment,
@@ -898,7 +898,8 @@ impl App {
         if let Some(existing) = existing {
             guard_reconciled(existing, Some(&transaction), &index)?;
         }
-        validate(&transaction, &index, &owed_currency)?;
+        let kept = existing.map(accounts_of).unwrap_or_default();
+        validate(&transaction, &index, &owed_currency, &kept)?;
 
         let allocations = shares
             .iter()
@@ -1014,7 +1015,7 @@ impl App {
     }
 
     /// What one unit of `from` is worth in `to`, as the price list has it on `date`.
-    fn listed_rate(
+    pub(crate) fn listed_rate(
         &self,
         index: &AccountIndex,
         from: &Commodity,
@@ -1390,16 +1391,18 @@ impl App {
             })
             .map(|(row, _)| index.account_ref(row.account.id))
             .collect::<Result<_, _>>()?;
+        let still_open =
+            |account: &AccountId| index.get(*account).is_some_and(|row| !row.account.hidden);
         let last_used = |with: Option<grev_domain::PartyId>| {
             book.parts
                 .iter()
                 .rev()
-                .find(|part| {
+                .filter(|part| {
                     book.is_payment(part)
                         && book.side_of(part.account) == Some(kind.side())
                         && with.is_none_or(|with| part.party == Some(with))
                 })
-                .and_then(|part| part.money)
+                .find_map(|part| part.money.filter(still_open))
         };
         let proposed_money = match query.account.as_deref().map(str::trim) {
             Some(text) if !text.is_empty() => Some(index.resolve(text)?.account.id),

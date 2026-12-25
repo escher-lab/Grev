@@ -6,6 +6,7 @@ use grev_domain::{AccountId, AccountKind, Amount, CommodityId, CommodityKind, Ro
 use grev_invest::{Lot, Lots, Method, term, wash_sales};
 use grev_store::{AccountInvesting, BookInvesting, PriceRow};
 
+use crate::account_changes::OPENING_ROLE;
 use crate::accounts::AccountIndex;
 use crate::api::{
     AccountInvestingInput, AccountInvestingView, AccountRole, AccountTax, CommandResult,
@@ -320,7 +321,13 @@ impl App {
                     row.account.kind,
                     AccountKind::Asset | AccountKind::Liability
                 );
-            let setting = settings.get(&account);
+            // An account may have a role that says nothing of investments, such as what
+            // customers owe.
+            let setting = settings.get(&account).filter(|setting| {
+                setting.cost_basis.is_some()
+                    || setting.tax != AccountTax::Taxable.code()
+                    || setting.role == AccountRole::Gains.code()
+            });
             if !holds_security && setting.is_none() {
                 continue;
             }
@@ -439,9 +446,12 @@ impl App {
                 tax: AccountTax::Taxable.code().to_owned(),
                 role: String::new(),
             });
-        // What an account is for in the business, holding what customers or suppliers owe,
-        // is not the investment settings' to take away.
-        let kept_role = matches!(current.role.as_str(), "receivable" | "payable");
+        // What an account is for elsewhere, holding what customers or suppliers owe or being
+        // where opening balances come from, is not the investment settings' to take away.
+        let kept_role = matches!(
+            current.role.as_str(),
+            "receivable" | "payable" | OPENING_ROLE
+        );
         let wanted = AccountInvesting {
             cost_basis: request
                 .cost_basis

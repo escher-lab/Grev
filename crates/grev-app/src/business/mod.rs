@@ -141,16 +141,18 @@ impl App {
     /// The account a reference names, by id or path. Where it is a path no account has yet,
     /// a new one of `kind` is planned in the book's currency, under the account its path puts
     /// above it, which must be there (or planned already). An account that is there must be of
-    /// `kind`, where a kind is required.
+    /// `kind`, where a kind is required. A closed one is refused, and so is a new one inside it,
+    /// unless it is among `kept`: those that what is being changed names already.
     pub(crate) fn account_or_new(
         &self,
         index: &AccountIndex,
         reference: &str,
         kind: AccountKind,
         new: &mut NewAccounts,
+        kept: &[AccountId],
     ) -> Result<AccountId, AppError> {
         let reference = reference.trim();
-        match index.resolve(reference) {
+        match index.resolve_open(reference, kept) {
             Ok(row) => return Ok(row.account.id),
             Err(AppError::AccountNotFound { .. }) => {}
             Err(other) => return Err(other),
@@ -190,14 +192,14 @@ impl App {
         Ok(id)
     }
 
-    /// An account in the book by id or path, or one already planned by its path.
+    /// An open account in the book by id or path, or one already planned by its path.
     fn account_or_planned(
         &self,
         index: &AccountIndex,
         path: &str,
         new: &NewAccounts,
     ) -> Result<AccountId, AppError> {
-        match index.resolve(path) {
+        match index.resolve_open(path, &[]) {
             Ok(row) => Ok(row.account.id),
             Err(AppError::AccountNotFound { reference }) => {
                 // A parent planned in this same command, named by its own path.
@@ -216,17 +218,20 @@ impl App {
         }
     }
 
-    /// An account a reference names, which must be in the book: by id or path. Empty is none.
+    /// An account a reference names, which must be in the book: by id or path. Empty is none. A
+    /// closed one is refused, unless it is the one `kept`: the one named there already.
     pub(crate) fn account_or_none(
         &self,
         index: &AccountIndex,
         reference: &str,
+        kept: Option<AccountId>,
     ) -> Result<Option<AccountId>, AppError> {
         let reference = reference.trim();
         if reference.is_empty() {
             return Ok(None);
         }
-        Ok(Some(index.resolve(reference)?.account.id))
+        let row = index.resolve_open(reference, kept.as_slice())?;
+        Ok(Some(row.account.id))
     }
 
     /// The account's reference for an answer, where there is one.

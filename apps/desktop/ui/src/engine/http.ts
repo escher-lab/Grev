@@ -42,6 +42,7 @@ export function httpTransport(base = "/api"): Transport {
     canChooseBook: false,
     session: () => call("/session"),
     currencies: () => call("/currencies"),
+    charts: () => call("/charts"),
     openBook: unsupported,
     createBook: unsupported,
     importBook: unsupported,

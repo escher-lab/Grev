@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use grev_app::api::{
-    Command, DeleteTransaction, EditTransaction, NewSplit, PostTransaction, RegisterQuery,
-    RegisterView, SetCleared,
+    AccountNamed, Command, CreateAccount, DeleteTransaction, EditAccount, EditTransaction,
+    MoveAccount, NewSplit, PostTransaction, RegisterQuery, RegisterView, SetCleared,
 };
 use grev_app::{App, Environment, Identity, SampleSpec};
 use jiff::Timestamp;
@@ -192,6 +192,141 @@ fn a_register_caught_up_after_each_change_matches_one_worked_out_afresh() {
     same(&warm, "two undos");
     warm.dispatch(Command::Redo).unwrap();
     same(&warm, "a redo");
+}
+
+/// The same must hold through every change to an account, whether the register is kept through it
+/// or not, with a filter that looks at accounts' names and with the accounts below one shown too.
+#[test]
+fn a_register_kept_through_changes_to_accounts_matches_one_worked_out_afresh() {
+    let edited = |account: &str, name: &str| {
+        Command::EditAccount(EditAccount {
+            account: account.into(),
+            name: Some(name.into()),
+            ..Default::default()
+        })
+    };
+    let moved = |account: &str, parent: Option<&str>, position: u32| {
+        Command::MoveAccount(MoveAccount {
+            account: account.into(),
+            parent: parent.map(Into::into),
+            position: Some(position),
+        })
+    };
+    let added = |name: &str, position: Option<u32>| {
+        Command::CreateAccount(CreateAccount {
+            name: name.into(),
+            parent: Some("Expenses".into()),
+            position,
+            ..Default::default()
+        })
+    };
+    let named = |account: &str| AccountNamed {
+        account: account.into(),
+    };
+    let steps = [
+        ("adding an account", added("Pets", Some(0))),
+        (
+            "posting to it",
+            Command::PostTransaction(PostTransaction {
+                contact: None,
+                date: "2026-08-01".into(),
+                description: "Vet".into(),
+                number: None,
+                currency: None,
+                notes: None,
+                splits: vec![
+                    split("Assets:Checking", "-40.00"),
+                    split("Expenses:Pets", "40.00"),
+                ],
+            }),
+        ),
+        ("another name for it", edited("Expenses:Pets", "Animals")),
+        (
+            "another name for one used often",
+            edited("Expenses:Groceries", "Food"),
+        ),
+        (
+            "moving one into another",
+            moved("Expenses:Dining out", Some("Expenses:Food"), 0),
+        ),
+        (
+            "another place in the list",
+            moved("Expenses:Animals", None, 3),
+        ),
+        (
+            "closing one",
+            Command::CloseAccount(named("Expenses:Animals")),
+        ),
+        ("adding a second", added("Unused", None)),
+        (
+            "deleting it",
+            Command::DeleteAccount(named("Expenses:Unused")),
+        ),
+        (
+            "reopening the first",
+            Command::ReopenAccount(named("Expenses:Animals")),
+        ),
+        (
+            "another name for what holds them",
+            edited("Expenses", "Spending"),
+        ),
+        (
+            "another name for its own",
+            edited("Assets:Checking", "Current account"),
+        ),
+    ];
+
+    for (account, filter, subaccounts) in [
+        ("Assets:Checking", "", false),
+        ("Assets:Checking", "account:groceries", false),
+        ("Assets:Checking", "food", false),
+        ("Expenses", "", true),
+        ("Expenses", "account:current", true),
+    ] {
+        let (dir, mut warm) = sample(120, 3);
+        // By its id, which it keeps under another name.
+        let id = warm
+            .accounts_view()
+            .unwrap()
+            .accounts
+            .into_iter()
+            .find(|found| found.path == account)
+            .unwrap()
+            .id;
+        let query = RegisterQuery {
+            account: id,
+            filter: filter.into(),
+            limit: 1_000,
+            subaccounts,
+            ..Default::default()
+        };
+        let same = |warm: &App, step: &str| {
+            let fresh = App::open_with(
+                &dir.path().join("sample"),
+                identity(),
+                Box::<TestEnvironment>::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                warm.register_view(&query).unwrap(),
+                fresh.register_view(&query).unwrap(),
+                "`{account}` with `{filter}`, after {step}"
+            );
+        };
+        same(&warm, "nothing yet");
+        for (step, command) in steps.clone() {
+            warm.dispatch(command).unwrap();
+            same(&warm, step);
+        }
+        for (step, _) in steps.iter().rev() {
+            warm.dispatch(Command::Undo).unwrap();
+            same(&warm, &format!("undoing {step}"));
+        }
+        for (step, _) in &steps {
+            warm.dispatch(Command::Redo).unwrap();
+            same(&warm, &format!("redoing {step}"));
+        }
+    }
 }
 
 fn split(account: &str, quantity: &str) -> NewSplit {

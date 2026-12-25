@@ -35,7 +35,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -51,6 +51,7 @@ fn book() -> App {
             commodity: None,
             code: None,
             placeholder: false,
+            ..Default::default()
         }))
         .unwrap();
     }
@@ -642,6 +643,7 @@ fn an_account_in_another_currency_is_shown_and_left_out_of_totals() {
         commodity: Some("EUR".into()),
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     let split = |account: &str, quantity: &str, value: &str| NewSplit {

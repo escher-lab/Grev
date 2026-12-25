@@ -13,21 +13,20 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use clap::{Parser, Subcommand, ValueEnum};
 use grev_app::api::{
-    AccountKind, AccountsView, AddDocuments, AddedDocuments, AgeBasis, BookView, BudgetInput,
-    BudgetPeriodKind, BudgetQuery, BudgetSpan, BudgetView, BudgetsView, BusinessReportKind,
-    BusinessReportQuery, BusinessSort, ChangeKind, ColumnKind, Command, CommandResult,
-    CreateAccount, DatePreset, DocumentFile, DocumentIds, DocumentKind, DocumentOrigin,
-    DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView, EnterLines, ErrorReport,
-    ExploreMeasure, ExploreQuery, ExploreView, FileFormat, FinishReconciliation, HistoryView,
-    ImportReport, ImportStatement, InboxQuery, InboxShow, InboxView, InvestmentReportKind,
-    InvestmentReportQuery, InvoiceSide, NewSplit, OtherSide, Outcome, Paper, PaymentKind,
-    PostTransaction, Proposal, ProposalLevel, ReadingStatus, ReconcileQuery, ReconcileState,
-    ReconcileView, ReconciliationRef, ReconciliationReportQuery, ReconciliationReportView,
-    RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare, ReportFileQuery,
-    ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView, ReviewStatus,
-    SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay, SchedulesView,
-    SendReminder, SetYearStart, StatementFile, StatementLetterQuery, StatementReading, TargetId,
-    TaxLineInput, UntaxedRef, VerifyView,
+    AddDocuments, AddedDocuments, AgeBasis, BookView, BudgetInput, BudgetPeriodKind, BudgetQuery,
+    BudgetSpan, BudgetView, BudgetsView, BusinessReportKind, BusinessReportQuery, BusinessSort,
+    ChangeKind, ColumnKind, Command, CommandResult, DatePreset, DocumentFile, DocumentIds,
+    DocumentKind, DocumentOrigin, DocumentState, DocumentTargetRef, DocumentsQuery, DocumentsView,
+    EnterLines, ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat,
+    FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
+    InboxView, InvestmentReportKind, InvestmentReportQuery, InvoiceSide, NewSplit, OtherSide,
+    Outcome, Paper, PaymentKind, PostTransaction, Proposal, ProposalLevel, ReadingStatus,
+    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, ReconciliationReportQuery,
+    ReconciliationReportView, RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare,
+    ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView,
+    ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay,
+    SchedulesView, SendReminder, SetYearStart, StatementFile, StatementLetterQuery,
+    StatementReading, TargetId, TaxLineInput, UntaxedRef, VerifyView,
 };
 use grev_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
@@ -38,6 +37,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+mod accounts;
 mod business;
 mod business_reports;
 mod fetch;
@@ -80,33 +80,63 @@ enum Commands {
         /// The ISO code of the currency the book is kept in.
         #[arg(long, default_value = "USD")]
         currency: String,
-        /// Start with no accounts instead of the starter chart.
-        #[arg(long)]
+        /// The accounts to start with: household or business.
+        #[arg(long, value_name = "CHART", default_value = "household")]
+        accounts: String,
+        /// Start with no accounts.
+        #[arg(long, conflicts_with = "accounts")]
         empty: bool,
     },
     /// Show the book's name, currency and size.
     Info { dir: PathBuf },
     /// Show the chart of accounts with balances.
-    Accounts { dir: PathBuf },
-    /// Add an account.
+    Accounts {
+        dir: PathBuf,
+        /// Closed accounts too. One that still holds something is always shown.
+        #[arg(long)]
+        closed: bool,
+    },
+    /// Add an account, with what it holds or owes already if you say so.
     AddAccount {
         dir: PathBuf,
-        name: String,
-        /// The parent account, as a path such as `Assets` or `Expenses:Home`.
-        #[arg(long)]
-        parent: Option<String>,
-        /// Required at the top level. Otherwise taken from the parent.
-        #[arg(long, value_enum)]
-        kind: Option<KindArgument>,
-        /// The code of the commodity the account holds, such as EUR.
-        #[arg(long)]
-        commodity: Option<String>,
-        /// A reference number, as in a numbered chart of accounts.
-        #[arg(long)]
-        code: Option<String>,
-        /// Make it a group that cannot be posted to.
-        #[arg(long)]
-        placeholder: bool,
+        #[command(flatten)]
+        given: Box<accounts::AddArguments>,
+    },
+    /// Change an account's name, number, description, notes, or whether it only groups others;
+    /// and, while nothing uses it, its type and what it holds.
+    EditAccount {
+        dir: PathBuf,
+        /// The account, as a path such as `Expenses:Groceries`.
+        account: String,
+        #[command(flatten)]
+        given: Box<accounts::EditArguments>,
+    },
+    /// Move an account into another, to the top, or to another place among those beside it.
+    MoveAccount {
+        dir: PathBuf,
+        /// The account, as a path.
+        account: String,
+        #[command(flatten)]
+        given: Box<accounts::MoveArguments>,
+    },
+    /// Close an account: it leaves the lists and takes nothing new, and its history stays. It
+    /// must be empty, unless it is an income or expense account.
+    CloseAccount {
+        dir: PathBuf,
+        /// The account, as a path.
+        account: String,
+    },
+    /// Open a closed account again.
+    ReopenAccount {
+        dir: PathBuf,
+        /// The account, as a path.
+        account: String,
+    },
+    /// Delete an account that nothing uses.
+    DeleteAccount {
+        dir: PathBuf,
+        /// The account, as a path.
+        account: String,
     },
     /// Post a transaction.
     Post {
@@ -1889,27 +1919,6 @@ impl From<PeriodArgument> for BudgetPeriodKind {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum KindArgument {
-    Asset,
-    Liability,
-    Equity,
-    Income,
-    Expense,
-}
-
-impl From<KindArgument> for AccountKind {
-    fn from(kind: KindArgument) -> Self {
-        match kind {
-            KindArgument::Asset => AccountKind::Asset,
-            KindArgument::Liability => AccountKind::Liability,
-            KindArgument::Equity => AccountKind::Equity,
-            KindArgument::Income => AccountKind::Income,
-            KindArgument::Expense => AccountKind::Expense,
-        }
-    }
-}
-
 /// Reads `ACCOUNT=QUANTITY` or `ACCOUNT=QUANTITY@VALUE`.
 fn parse_split(text: &str) -> Result<NewSplit, String> {
     let (account, amounts) = text
@@ -2021,13 +2030,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             dir,
             name,
             currency,
+            accounts,
             empty,
         } => {
             let name = name.clone().unwrap_or_else(|| folder_name(dir));
             let book = NewBook {
                 name,
                 currency: currency.clone(),
-                starter_accounts: !*empty,
+                chart: (!*empty).then(|| accounts.clone()),
             };
             let app = App::create(dir, &book, identity()?)?;
             let info = app.book_view()?;
@@ -2045,29 +2055,26 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let info = open(dir)?.book_view()?;
             print(json, &info, || render_info(&info));
         }
-        Commands::Accounts { dir } => {
-            let view = open(dir)?.accounts_view()?;
-            print(json, &view, || render_accounts(&view));
-        }
-        Commands::AddAccount {
+        Commands::Accounts { dir, closed } => accounts::accounts(dir, json, *closed)?,
+        Commands::AddAccount { dir, given } => accounts::add(dir, json, given)?,
+        Commands::EditAccount {
             dir,
-            name,
-            parent,
-            kind,
-            commodity,
-            code,
-            placeholder,
-        } => {
-            let command = Command::CreateAccount(CreateAccount {
-                name: name.clone(),
-                parent: parent.clone(),
-                kind: kind.map(AccountKind::from),
-                commodity: commodity.clone(),
-                code: code.clone(),
-                placeholder: *placeholder,
-            });
-            let outcome = open(dir)?.dispatch(command)?;
-            print(json, &outcome, || render_outcome(&outcome));
+            account,
+            given,
+        } => accounts::edit(dir, json, account, given)?,
+        Commands::MoveAccount {
+            dir,
+            account,
+            given,
+        } => accounts::move_to(dir, json, account, given)?,
+        Commands::CloseAccount { dir, account } => {
+            accounts::act(dir, json, account, Command::CloseAccount)?;
+        }
+        Commands::ReopenAccount { dir, account } => {
+            accounts::act(dir, json, account, Command::ReopenAccount)?;
+        }
+        Commands::DeleteAccount { dir, account } => {
+            accounts::act(dir, json, account, Command::DeleteAccount)?;
         }
         Commands::Post {
             dir,
@@ -4559,6 +4566,11 @@ fn describe(command: &str) -> &str {
         "book.import" => "Import",
         "book.sample" => "Add made-up transactions",
         "account.create" => "Add account",
+        "account.edit" => "Change account",
+        "account.move" => "Move account",
+        "account.close" => "Close account",
+        "account.reopen" => "Reopen account",
+        "account.delete" => "Delete account",
         "transaction.post" => "Post transaction",
         "transaction.edit" => "Change transaction",
         "transaction.delete" => "Delete transaction",
@@ -4669,65 +4681,6 @@ fn render_info(info: &BookView) -> String {
     out
 }
 
-fn render_accounts(view: &AccountsView) -> String {
-    let rows: Vec<(String, String)> = view
-        .accounts
-        .iter()
-        .filter(|account| !account.hidden)
-        .map(|account| {
-            let name = format!("{}{}", "  ".repeat(account.depth as usize), account.name);
-            // A group shows its total; an account with nothing under it shows its balance.
-            let figure = match (&account.total, account.has_children) {
-                (Some(total), true) => format!("{total} {}", account.commodity.code),
-                (None, true) => "mixed currencies".to_owned(),
-                (_, false) => format!("{} {}", account.balance, account.commodity.code),
-            };
-            (name, figure)
-        })
-        .collect();
-
-    let code = &view.base_currency.code;
-    let totals = [
-        ("Assets", format!("{} {code}", view.totals.assets)),
-        ("Liabilities", format!("{} {code}", view.totals.liabilities)),
-        ("Net worth", format!("{} {code}", view.totals.net_worth)),
-    ];
-
-    let name_width = widest(
-        rows.iter()
-            .map(|row| row.0.as_str())
-            .chain(["Account", "Liabilities"]),
-    );
-    let figure_width = widest(
-        rows.iter()
-            .map(|row| row.1.as_str())
-            .chain(totals.iter().map(|total| total.1.as_str()))
-            .chain(["Balance"]),
-    );
-
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{:<name_width$}  {:>figure_width$}",
-        "Account", "Balance"
-    );
-    for (name, figure) in &rows {
-        let _ = writeln!(out, "{name:<name_width$}  {figure:>figure_width$}");
-    }
-    let _ = writeln!(out);
-    for (label, figure) in &totals {
-        let _ = writeln!(out, "{label:<name_width$}  {figure:>figure_width$}");
-    }
-    if view.totals.accounts_left_out > 0 {
-        let _ = writeln!(
-            out,
-            "\n{} account(s) in other currencies are left out of these totals.",
-            view.totals.accounts_left_out
-        );
-    }
-    out
-}
-
 fn render_added(added: &AddedDocuments) -> String {
     let mut out = format!("Added {} document(s).\n", added.added.len());
     for duplicate in &added.duplicates {
@@ -4826,6 +4779,19 @@ fn render_outcome(outcome: &Outcome) -> String {
         .unwrap_or_default();
     match &outcome.result {
         CommandResult::AccountCreated(_) => format!("Added the account `{detail}`.\n"),
+        CommandResult::AccountEdited(_) => {
+            unchanged_or(outcome, format!("Changed the account `{detail}`.\n"))
+        }
+        CommandResult::AccountMoved(_) => {
+            unchanged_or(outcome, format!("Moved the account `{detail}`.\n"))
+        }
+        CommandResult::AccountClosed(_) => {
+            unchanged_or(outcome, format!("Closed the account `{detail}`.\n"))
+        }
+        CommandResult::AccountReopened(_) => {
+            unchanged_or(outcome, format!("Reopened the account `{detail}`.\n"))
+        }
+        CommandResult::AccountDeleted(_) => format!("Deleted the account `{detail}`.\n"),
         CommandResult::TransactionPosted(_) => format!("Posted `{detail}`.\n"),
         CommandResult::TransactionEdited(_) => format!("Changed `{detail}`.\n"),
         CommandResult::TransactionDeleted(_) => format!("Deleted `{detail}`.\n"),

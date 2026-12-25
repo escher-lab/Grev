@@ -8,6 +8,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 
 export function CashDrawer(props: {
   open: boolean;
@@ -45,9 +46,11 @@ function CashForm(props: {
   const formId = useId();
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
   const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(props.chosen));
-  const assets = (accounts.data?.accounts ?? []).filter(
-    (account) => account.kind === "asset" && !account.hidden,
-  );
+  const assets = offeredAccounts(accounts.data?.accounts ?? [], {
+    kinds: ["asset"],
+    groups: true,
+    chosen: props.chosen,
+  });
 
   function save(event: FormEvent) {
     event.preventDefault();

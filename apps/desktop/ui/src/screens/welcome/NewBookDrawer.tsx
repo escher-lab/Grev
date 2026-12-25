@@ -1,15 +1,18 @@
-// The form for a new book: its name, its currency, and whether to begin with a chart of
-// accounts. Where it is kept is chosen next, in the system's own folder picker.
+// The form for a new book: its name, its currency, and the accounts it begins with. Where it is
+// kept is chosen next, in the system's own folder picker.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type CSSProperties, type FormEvent, useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
-import type { NewBookRequest } from "../../engine";
+import type { ChartChoice, NewBookRequest } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { currencyName, likelyCurrency } from "../../format/currency";
 import { describeError, useT } from "../../i18n";
+
+/** The charts the engine has words here for, and beginning with none. */
+const BEGINNINGS = ["household", "business", "none"] as const;
 
 export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const engine = useEngine();
@@ -23,13 +26,19 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
   const [name, setName] = useState("");
   // Until the reader chooses, the currency is a guess from their locale.
   const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
-  const [starterAccounts, setStarterAccounts] = useState(true);
+  const [beginning, setBeginning] = useState<(typeof BEGINNINGS)[number]>("household");
 
   const currencies = useQuery({
     queryKey: keys.currencies,
     queryFn: () => engine.currencies(),
     enabled: isOpen,
   });
+  const charts = useQuery({
+    queryKey: keys.charts,
+    queryFn: () => engine.charts(),
+    enabled: isOpen,
+  });
+  const chart = charts.data?.find((one) => one.id === beginning);
   const choices = currencies.data ?? [];
   const currency = chosenCurrency ?? likelyCurrency(locale, choices);
 
@@ -46,7 +55,11 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    create.mutate({ name: name.trim(), currency, starterAccounts });
+    create.mutate({
+      name: name.trim(),
+      currency,
+      ...(beginning === "none" ? {} : { chart: beginning }),
+    });
   }
 
   return (
@@ -114,14 +127,25 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
               </span>
             </div>
 
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={starterAccounts}
-                onChange={(event) => setStarterAccounts(event.target.checked)}
-              />
-              <span>{t("newBook.starter")}</span>
-            </label>
+            <fieldset className="beginnings">
+              <legend>{t("newBook.accounts")}</legend>
+              {BEGINNINGS.map((one) => (
+                <label key={one} className="check beginning">
+                  <input
+                    type="radio"
+                    name="beginning"
+                    value={one}
+                    checked={one === beginning}
+                    onChange={() => setBeginning(one)}
+                  />
+                  <span>
+                    {t(`newBook.accounts.${one}` as const)}
+                    <span className="field-hint">{t(`newBook.accounts.${one}.hint` as const)}</span>
+                  </span>
+                </label>
+              ))}
+              {chart && beginning !== "none" && <ChartList chart={chart} of={beginning} />}
+            </fieldset>
 
             <p className="field-hint">{t("newBook.where")}</p>
 
@@ -149,5 +173,38 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
         </Dialog>
       </Modal>
     </ModalOverlay>
+  );
+}
+
+/** The accounts a chart has, folded away until they are asked for. */
+function ChartList({ chart, of }: { chart: ChartChoice; of: "household" | "business" }) {
+  const t = useT();
+  // Those that only group others are not counted, as on the Accounts screen.
+  const count = chart.accounts.filter((account) => !account.placeholder).length;
+  return (
+    <details className="drawer-more">
+      <summary>
+        <span className="drawer-more-mark">
+          <Icon name="chevron" />
+        </span>
+        {t(`newBook.accounts.${of}.list` as const, { count })}
+      </summary>
+      <div className="drawer-more-body">
+        <ul className="chart-list">
+          {chart.accounts.map((account, index) => (
+            <li
+              // Names repeat between groups, and the list never changes its order.
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, never sorted or cut.
+              key={index}
+              data-depth={account.depth}
+              style={{ "--depth": account.depth } as CSSProperties}
+            >
+              {account.name}
+            </li>
+          ))}
+        </ul>
+        <p className="field-hint">{t("newBook.accounts.change")}</p>
+      </div>
+    </details>
   );
 }

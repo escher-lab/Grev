@@ -25,7 +25,8 @@ an AI, Claude, as its commits show.
 
 ## What it does so far
 
-You can import a GnuCash book, then work in
+You can start a new book with a household's accounts, a small business's or none, or import a
+GnuCash book. Accounts are added, changed, moved, closed and deleted as you go. Then you work in
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
@@ -110,6 +111,33 @@ A book is a folder holding `book.db`. Amounts are whole numbers of a currency's 
 unit, never floating point. A transaction's splits must sum to zero, and the store checks
 that again before every commit. Account balances are kept up to date as splits change,
 and `verify` checks every one against the splits.
+
+## Accounts
+
+The Accounts screen lists every account with what it holds, each under the one it is inside, and
+opens its register. "Add account" there, and "Edit" on each row and at the head of each register,
+open the one drawer where accounts are added, changed, moved, closed and deleted. Every change is
+one step, which Undo takes back.
+
+- **A new book** starts with a household's accounts, a small business's, or none yet. The
+  business's come with the accounts for what customers owe and what suppliers are owed, which
+  setting the business up then finds. The lists are in `packs/accounts/`.
+- **Adding one** usually takes a name and nothing more: what it is inside suggests its type and
+  currency. What it holds or owes already can be given with it, on a date, and is entered against
+  "Opening balances"; in another currency, the day's rate is offered.
+- **Changing one.** Its name, number, description, notes and place, and what it is inside, can
+  change at any time; its type and currency only while nothing uses it. Where a saved report finds
+  the account by a name it is about to lose, the drawer says so first.
+- **Closing one** takes it out of the lists and out of every field where an account is chosen, and
+  keeps its history. It has to be empty first, unless it is an income or expense account, and
+  nothing may still enter transactions in it: a schedule, a rule, a contact, a tax code or the
+  business's own settings. "Show closed accounts" brings them back into view, marked, and one press
+  opens one again. A closed account that still holds something, as one from GnuCash may, is always
+  shown, so that the list adds up.
+- **Deleting one** is for an account nothing uses. Otherwise the drawer says what does, such as
+  "38 transactions and 2 rules", and offers to close it instead.
+- **While entering a transaction,** or filing a line from the bank, an account that does not exist
+  yet can be added from the field where its name was typed, and everything else typed is kept.
 
 ## The register
 
@@ -1056,6 +1084,25 @@ table by table and index by index:
 cargo run --release -p grev-store --example space -- ./big-book
 ```
 
+### Accounts
+
+On the same book, over the development server with `tools/perf/measure-accounts.mjs`, measured for
+milestone 7:
+
+| What                                                        | Measured       |
+| ----------------------------------------------------------- | -------------- |
+| Adding, changing, moving, closing or deleting an account    | 1.2 to 7 ms    |
+| What uses an account with all 100,000 transactions          | 39 to 46 ms    |
+| The register, after a change to an account none of it shows | 11 to 12 ms    |
+| The register, after another name for an account it shows    | 0.39 to 0.42 s |
+
+Now and then a change takes 70 to 90 ms, as any save did before, when SQLite moves what was written
+lately into the book's file. The register keeps its rows through a change to an account unless one
+of them would read differently for it. Another name does that, since a filter looks at the names, so
+the register is worked out again, as when it is first opened. A page, a save, catching up, a filter
+and autocomplete take as long as they did before accounts could be managed here, timed in turn with
+the build from before.
+
 ### Everyday money
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
@@ -1403,6 +1450,23 @@ cargo run -p grev-cli -- verify ./my-book
 cargo run -p grev-cli -- import ./household.gnucash ./imported-book
 cargo run -p grev-cli -- sample ./big-book --transactions 100000
 ```
+
+Accounts:
+
+```
+cargo run -p grev-cli -- new ./my-business --accounts business
+cargo run -p grev-cli -- accounts ./my-book --closed
+cargo run -p grev-cli -- add-account ./my-book "Rainy day" --parent Assets --opening 250 --opening-date 2026-12-01
+cargo run -p grev-cli -- edit-account ./my-book Assets:Savings --name "Holiday savings" --code 1020
+cargo run -p grev-cli -- move-account ./my-book "Assets:Rainy day" --place 1
+cargo run -p grev-cli -- close-account ./my-book Expenses:Entertainment
+cargo run -p grev-cli -- reopen-account ./my-book Expenses:Entertainment
+cargo run -p grev-cli -- delete-account ./my-book Income:Interest
+```
+
+`new` takes `--accounts household`, the default, `--accounts business`, or `--empty` for none.
+`move-account` takes `--into` another account, `--top` for none, and `--place` among those beside
+it. Closing or deleting an account that is still needed is refused, and says what needs it.
 
 Statements, the inbox, reconciliation, schedules and budgets:
 

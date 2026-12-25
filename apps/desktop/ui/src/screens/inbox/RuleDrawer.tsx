@@ -8,8 +8,9 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
-import type { AccountView, RuleInput } from "../../engine";
+import type { RuleInput } from "../../engine";
 import { describeError, useT } from "../../i18n";
+import { MONEY_KINDS, offeredAccounts } from "../accounts/offered";
 import { useDebounced } from "../register/data";
 
 /** A rule as the drawer starts with it: one to change, or the makings of a new one. */
@@ -85,12 +86,9 @@ function RuleForm(props: {
   const [confirming, setConfirming] = useState(false);
 
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
-  const postable: AccountView[] = (accounts.data?.accounts ?? []).filter(
-    (candidate) => !candidate.placeholder && !candidate.hidden,
-  );
-  const banks = postable.filter(
-    (candidate) => candidate.kind === "asset" || candidate.kind === "liability",
-  );
+  const all = accounts.data?.accounts ?? [];
+  const postable = offeredAccounts(all, { chosen: [account] });
+  const banks = offeredAccounts(all, { kinds: MONEY_KINDS, chosen: [from] });
 
   const tried = useDebounced(condition.trim(), 300);
   const test = useQuery({

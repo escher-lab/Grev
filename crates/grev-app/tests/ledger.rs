@@ -33,7 +33,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -366,6 +366,7 @@ fn a_transaction_across_currencies_is_not_edited_in_place() {
         commodity: Some("EUR".into()),
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     app.dispatch(Command::PostTransaction(PostTransaction {

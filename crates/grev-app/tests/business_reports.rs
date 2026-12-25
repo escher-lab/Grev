@@ -136,6 +136,7 @@ fn account(app: &mut App, name: &str, parent: &str) {
             commodity: None,
             code: None,
             placeholder: false,
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -329,7 +330,7 @@ fn studio_at(dir: Option<&Path>) -> Studio {
     let new = NewBook {
         name: "Studio".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let environment = Box::<TestEnvironment>::default();
     let mut app = match dir {

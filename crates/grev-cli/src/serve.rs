@@ -24,10 +24,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use grev_app::api::{
-    Answer, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings, FetchSettingsView,
-    Outcome, PriceFetchQuery, Query, Session, SymbolFound,
+    Answer, ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
+    FetchSettingsView, Outcome, PriceFetchQuery, Query, Session, SymbolFound,
 };
-use grev_app::{App, AppError, FolderWatch, Identity, known_currencies};
+use grev_app::{App, AppError, FolderWatch, Identity, known_charts, known_currencies};
 use grev_domain::ErrorCode;
 use grev_fetch::{InMemory, Keychain, Recorded};
 use tokio::net::TcpListener;
@@ -184,6 +184,7 @@ pub fn serve(
         let router = Router::new()
             .route("/api/session", get(session))
             .route("/api/currencies", get(currencies))
+            .route("/api/charts", get(charts))
             .route("/api/watch", get(watched))
             .route("/api/dispatch", post(dispatch))
             .route("/api/query", post(query))
@@ -225,6 +226,10 @@ async fn session(State(shared): State<Shared>) -> Result<Json<Session>, Refusal>
 
 async fn currencies() -> Json<Vec<CurrencyChoice>> {
     Json(known_currencies())
+}
+
+async fn charts() -> Json<Vec<ChartChoice>> {
+    Json(known_charts())
 }
 
 /// The folder watched for new documents. Only the command that started the server can

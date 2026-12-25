@@ -12,6 +12,7 @@ import type { AccountView, CommodityView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { canonical } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { blankRow, type DraftRow, isSimple, type ScheduleDraft, toInput } from "./draft";
 import { NextDates, RepeatFields } from "./RepeatFields";
 
@@ -87,11 +88,11 @@ function ScheduleForm(props: {
 
   const commodity = props.commodities.find((candidate) => candidate.code === draft.currency);
   const scale = commodity?.scale ?? 2;
-  // Only accounts that hold the schedule's currency can be in it.
-  const choices = props.accounts.filter(
-    (account) =>
-      !account.placeholder && !account.hidden && account.commodity.code === draft.currency,
-  );
+  // Only accounts that hold the schedule's currency can be in it, and those it has already.
+  const choices = offeredAccounts(props.accounts, {
+    commodity: commodity?.id ?? "",
+    chosen: [...draft.from, ...draft.to].map((row) => row.account),
+  });
 
   async function save(event: FormEvent) {
     event.preventDefault();

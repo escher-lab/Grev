@@ -429,6 +429,8 @@ impl App {
                 Some(amount.minor())
             }
         };
+        // A closed account the contact has already may stay, unless it is being taken up again.
+        let had = existing.filter(|party| party.active || !input.active);
         let party = PartyRow {
             id,
             name,
@@ -457,9 +459,21 @@ impl App {
             exempt_reason: tidy(&input.exempt_reason),
             exempt_certificate: tidy(&input.exempt_certificate),
             exempt_until,
-            income_account: self.account_or_none(&index, &input.income_account)?,
-            expense_account: self.account_or_none(&index, &input.expense_account)?,
-            card_account: self.account_or_none(&index, &input.card_account)?,
+            income_account: self.account_or_none(
+                &index,
+                &input.income_account,
+                had.and_then(|party| party.income_account),
+            )?,
+            expense_account: self.account_or_none(
+                &index,
+                &input.expense_account,
+                had.and_then(|party| party.expense_account),
+            )?,
+            card_account: self.account_or_none(
+                &index,
+                &input.card_account,
+                had.and_then(|party| party.card_account),
+            )?,
             prices_include_tax: input.prices_include_tax,
             discount,
             credit_limit,

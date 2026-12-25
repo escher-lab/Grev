@@ -26,6 +26,18 @@ use ts_rs::TS;
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Command {
     CreateAccount(CreateAccount),
+    /// Change what an account is called and says of itself. Its type and its currency change only
+    /// while nothing uses it.
+    EditAccount(EditAccount),
+    /// Put an account into another, or give it another place among those beside it.
+    MoveAccount(MoveAccount),
+    /// Close an account: it leaves the lists and the pickers and nothing new goes into it, while
+    /// its history stays.
+    CloseAccount(AccountNamed),
+    /// Open a closed account again, with each closed account it is in.
+    ReopenAccount(AccountNamed),
+    /// Delete an account that nothing uses.
+    DeleteAccount(AccountNamed),
     PostTransaction(PostTransaction),
     EditTransaction(EditTransaction),
     DeleteTransaction(DeleteTransaction),
@@ -218,7 +230,7 @@ pub enum Command {
     Redo,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAccount {
     pub name: String,
@@ -243,6 +255,104 @@ pub struct CreateAccount {
     /// A placeholder groups other accounts and cannot be posted to.
     #[serde(default)]
     pub placeholder: bool,
+    /// A line about what it is for.
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    /// Its place among the accounts beside it, closed ones counted too, from 0. Leave out for
+    /// the last.
+    #[serde(default)]
+    #[ts(optional)]
+    pub position: Option<u32>,
+    /// What it holds or owes already on the day it is opened.
+    #[serde(default)]
+    #[ts(optional)]
+    pub opening: Option<OpeningBalance>,
+}
+
+/// What an account holds or owes when it is opened. It is entered against the account opening
+/// balances come from, which is made where the book has none.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpeningBalance {
+    /// In the account's own currency, signed the way a person reads it: positive for money held,
+    /// or owed. Nothing is entered for an empty amount, or for nought.
+    pub amount: String,
+    /// The day it stood at that, as `YYYY-MM-DD`.
+    pub date: String,
+    /// What one unit of the account's currency was worth that day in the book's, where they
+    /// differ. Leave out for the book's own rate.
+    #[serde(default)]
+    #[ts(optional)]
+    pub rate: Option<String>,
+}
+
+/// Changes to an account. What is left out stays as it is.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditAccount {
+    /// The account, by id or path.
+    pub account: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// Its reference number. Empty takes it off.
+    #[serde(default)]
+    #[ts(optional)]
+    pub code: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notes: Option<String>,
+    /// Whether it only groups others. One that is posted to cannot.
+    #[serde(default)]
+    #[ts(optional)]
+    pub placeholder: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<AccountKind>,
+    /// What it holds, as in [`CreateAccount`].
+    #[serde(default)]
+    #[ts(optional)]
+    pub commodity: Option<String>,
+    /// The account it is to be in, by id or path. Empty for the top level.
+    #[serde(default)]
+    #[ts(optional)]
+    pub parent: Option<String>,
+    /// Its place among the accounts beside it, closed ones counted too, from 0.
+    #[serde(default)]
+    #[ts(optional)]
+    pub position: Option<u32>,
+}
+
+/// Another place for an account.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveAccount {
+    /// The account, by id or path.
+    pub account: String,
+    /// The account it is to be in, by id or path. Empty for the top level. Leave out to stay
+    /// in the one it is in.
+    #[serde(default)]
+    #[ts(optional)]
+    pub parent: Option<String>,
+    /// Its place among the accounts beside it, closed ones counted too, from 0. Leave out to
+    /// stay where it is, or to go last in another account.
+    #[serde(default)]
+    #[ts(optional)]
+    pub position: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountNamed {
+    /// The account, by id or path.
+    pub account: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -386,6 +496,11 @@ pub struct BookChanged {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CommandResult {
     AccountCreated(Created),
+    AccountEdited(Created),
+    AccountMoved(Created),
+    AccountClosed(Created),
+    AccountReopened(Created),
+    AccountDeleted(Created),
     TransactionPosted(Created),
     TransactionEdited(Created),
     TransactionDeleted(Created),
@@ -550,6 +665,11 @@ pub struct UndoState {
 pub enum Query {
     Book,
     Accounts,
+    /// What uses one account, and so whether it can be closed or deleted.
+    AccountUses(AccountNamed),
+    /// What a currency was worth in the book's own on a day, by the price list: the rate an
+    /// opening balance takes where none is given.
+    DayRate(DayRateQuery),
     History(HistoryQuery),
     Verify,
     /// One window of an account's register.
@@ -760,6 +880,8 @@ pub struct HistoryQuery {
 pub enum Answer {
     Book(BookView),
     Accounts(AccountsView),
+    AccountUses(Box<AccountUsesView>),
+    DayRate(DayRateView),
     History(HistoryView),
     Verify(VerifyView),
     Register(RegisterView),
@@ -1207,7 +1329,11 @@ pub struct AccountView {
     pub kind: AccountKind,
     pub commodity: CommodityView,
     pub placeholder: bool,
+    /// Whether it is closed.
     pub hidden: bool,
+    /// Whether a list of accounts shows it: an open one, or a closed one that still holds
+    /// something or has such a one inside it, since the figures would not add up without it.
+    pub listed: bool,
     /// 0 for a top-level account.
     pub depth: u32,
     pub has_children: bool,
@@ -1221,6 +1347,101 @@ pub struct AccountView {
     /// with every sub-account in the book's currency, at today's prices and rates, signed as
     /// `balance` is. `null` where nothing needs converting, or a price or rate is missing.
     pub worth: Option<String>,
+}
+
+/// What can use an account.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountUse {
+    Transactions,
+    /// Accounts inside it.
+    Accounts,
+    /// Bank statements brought in for it.
+    Statements,
+    /// Statement lines given it as their other side; in what keeps it open, lines waiting in the
+    /// inbox.
+    Lines,
+    Reconciliations,
+    Rules,
+    Schedules,
+    Budgets,
+    /// Invoices, bills and the like; in what keeps it open, drafts of them.
+    Documents,
+    Contacts,
+    TaxRates,
+    /// The business's own details, or the business itself where its invoices or bills have no
+    /// other account to go to.
+    Business,
+    /// Saved reports that name it.
+    Reports,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUseCount {
+    pub kind: AccountUse,
+    pub count: u32,
+}
+
+/// One account in full, with what uses it, and so what can be done with it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUsesView {
+    pub id: String,
+    pub path: String,
+    /// A line about what it is for.
+    pub description: String,
+    pub notes: String,
+    /// Everything that uses it. While there is anything, it cannot be deleted.
+    pub uses: Vec<AccountUseCount>,
+    /// What it still holds or owes and must first be rid of to be closed, as a person reads it,
+    /// or `null` where that is nothing. What an income or expense account comes to does not
+    /// keep it open.
+    pub holds: Option<String>,
+    /// What else keeps it from being closed: whatever may still post to it by itself, or waits to.
+    pub blocks: Vec<AccountUseCount>,
+    /// Whether its type and its currency must stay as they are.
+    pub fixed: bool,
+    /// Whether it can be made to only group others, or does already.
+    pub can_group: bool,
+    /// The saved reports that find it by its name, which another name may keep from them.
+    pub reports: Vec<ReportNaming>,
+}
+
+/// A saved report that looks for an account by its name.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportNaming {
+    pub id: String,
+    pub name: String,
+    pub terms: Vec<NameTerm>,
+}
+
+/// What a saved report looks for in accounts' paths, in lower case.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NameTerm {
+    pub text: String,
+    /// Whether it must be the whole path, or the whole of its last names, rather than found
+    /// anywhere in it.
+    pub whole: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DayRateQuery {
+    /// The currency's code.
+    pub currency: String,
+    /// The day, as `YYYY-MM-DD`.
+    pub date: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DayRateView {
+    /// What one unit of the currency was worth in the book's own, as decimal text, or `null`
+    /// where the price list has nothing to go by.
+    pub rate: Option<String>,
 }
 
 /// The book's headline figures, in its base currency, accounts in other commodities converted
@@ -1311,8 +1532,31 @@ pub struct NewBookRequest {
     pub name: String,
     /// The ISO code of the currency the book is kept in.
     pub currency: String,
-    /// Whether to begin with a small household chart of accounts.
-    pub starter_accounts: bool,
+    /// The accounts it begins with, by the id of a [`ChartChoice`]. Leave out for none.
+    #[serde(default)]
+    #[ts(optional)]
+    pub chart: Option<String>,
+}
+
+/// Accounts a new book can begin with.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartChoice {
+    /// Such as `household` or `business`. The interface has the words for each.
+    pub id: String,
+    /// Its accounts, each before those inside it.
+    pub accounts: Vec<ChartAccountView>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartAccountView {
+    pub name: String,
+    pub kind: AccountKind,
+    /// 0 at the top level.
+    pub depth: u32,
+    /// Whether it only groups others.
+    pub placeholder: bool,
 }
 
 /// A currency a new book can be kept in.

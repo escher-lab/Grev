@@ -10,10 +10,11 @@ use grev_domain::{
     StatementLineId, Transaction, TransactionId, YearStart,
 };
 use grev_store::{
-    ChangeKind, ChangeOp, Committed, CountedFrom, CsvLayoutRow, Direction, DocumentKind,
-    DocumentOrigin, DocumentRow, DocumentState, DocumentTarget, LineState, NewChangeSet, Problem,
-    ReconciliationRow, RemovedOriginalRow, RetentionRule, RuleRow, SCHEMA_VERSION, Stamp,
-    StatementLineRow, StatementRow, Store, StoreError, TRACKED_TABLES, hash_of,
+    AccountUse, ChangeKind, ChangeOp, Committed, CountedFrom, CsvLayoutRow, Direction,
+    DocumentKind, DocumentOrigin, DocumentRow, DocumentState, DocumentTarget, LineState,
+    NewChangeSet, Problem, ReconciliationRow, RemovedOriginalRow, RetentionRule, RuleRow,
+    SCHEMA_VERSION, Stamp, StatementLineRow, StatementRow, Store, StoreError, TRACKED_TABLES,
+    hash_of,
 };
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -306,6 +307,137 @@ fn a_folder_or_database_that_is_not_a_book_is_refused() {
         Store::open(dir.path()),
         Err(StoreError::NotABook { .. })
     ));
+}
+
+// ---------------------------------------------------------------------------------------
+// Accounts changed, moved and deleted
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn an_account_is_changed_moved_and_deleted_and_each_is_undone_and_redone_exactly() {
+    let mut book = fixture();
+    let (checking, savings, groceries, salary) =
+        (book.checking, book.savings, book.groceries, book.salary);
+    book.transfer("Pay", salary, checking, 250_000);
+    let stored = |book: &Fixture, id: AccountId| {
+        book.store
+            .read()
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.account.id == id)
+            .map(|row| (row.account, row.position))
+    };
+    let mut digests = vec![book.digest()];
+
+    // Everything an account says of itself, and which account it is in.
+    let changed = Account {
+        parent: None,
+        name: "Rainy days".into(),
+        code: Some("1200".into()),
+        placeholder: true,
+        hidden: true,
+        description: "For the roof".into(),
+        notes: "Two months' pay".into(),
+        ..stored(&book, savings).unwrap().0
+    };
+    let new = book.clock.change("account.edit", "Savings");
+    book.store
+        .write(&new, |writer| writer.update_account(&changed))
+        .unwrap();
+    assert_eq!(stored(&book, savings).unwrap().0, changed);
+    digests.push(book.digest());
+
+    let new = book.clock.change("account.move", "Checking");
+    book.store
+        .write(&new, |writer| writer.set_account_position(checking, 40))
+        .unwrap();
+    assert_eq!(stored(&book, checking).unwrap().1, 40);
+    assert_eq!(book.balance(checking), 250_000);
+    digests.push(book.digest());
+
+    let new = book.clock.change("account.delete", "Groceries");
+    book.store
+        .write(&new, |writer| writer.delete_account(groceries))
+        .unwrap();
+    assert_eq!(stored(&book, groceries), None);
+    digests.push(book.digest());
+    book.assert_healthy();
+
+    for before in digests.iter().rev().skip(1) {
+        assert!(book.undo());
+        assert_eq!(book.digest(), *before);
+    }
+    for after in digests.iter().skip(1) {
+        assert!(book.redo());
+        assert_eq!(book.digest(), *after);
+    }
+    book.assert_healthy();
+
+    // One that is not there is not changed, moved or deleted without a word.
+    let gone = Account {
+        id: groceries,
+        ..changed
+    };
+    let new = book.clock.change("account.edit", "Groceries");
+    assert!(matches!(
+        book.store
+            .write(&new, |writer| writer.update_account(&gone)),
+        Err(StoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        book.store
+            .write(&new, |writer| writer.set_account_position(groceries, 1)),
+        Err(StoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        book.store
+            .write(&new, |writer| writer.delete_account(groceries)),
+        Err(StoreError::NotFound { .. })
+    ));
+}
+
+#[test]
+fn what_uses_an_account_is_counted_as_a_person_would_count_it() {
+    let mut book = fixture();
+    let (assets, checking, savings, brokerage) =
+        (book.assets, book.checking, book.savings, book.brokerage);
+    let (groceries, salary) = (book.groceries, book.salary);
+    assert_eq!(book.store.read().account_uses(savings).unwrap(), []);
+
+    book.transfer("Pay", salary, checking, 250_000);
+    // Two splits in one account are one transaction that uses it.
+    let shop = book.transaction(
+        "Shop",
+        &[
+            (groceries, 5_000, 5_000),
+            (groceries, 1_500, 1_500),
+            (checking, -6_500, -6_500),
+        ],
+    );
+    book.try_post(&shop).unwrap();
+
+    let uses = |book: &Fixture, id: AccountId| book.store.read().account_uses(id).unwrap();
+    assert_eq!(uses(&book, checking), [(AccountUse::Transactions, 2)]);
+    assert_eq!(uses(&book, groceries), [(AccountUse::Transactions, 1)]);
+    assert_eq!(uses(&book, assets), [(AccountUse::Accounts, 3)]);
+    assert_eq!(uses(&book, brokerage), []);
+
+    // Money in it, and what is over and done with, does not post to it by itself; an open
+    // account inside it may.
+    let pending = |book: &Fixture, id: AccountId| book.store.read().account_pending(id).unwrap();
+    assert_eq!(pending(&book, checking), []);
+    assert_eq!(pending(&book, assets), [(AccountUse::Accounts, 3)]);
+
+    for id in [checking, groceries, assets] {
+        let new = book.clock.change("account.delete", "Used");
+        assert!(
+            book.store
+                .write(&new, |writer| writer.delete_account(id))
+                .is_err()
+        );
+    }
+    book.assert_healthy();
 }
 
 // ---------------------------------------------------------------------------------------

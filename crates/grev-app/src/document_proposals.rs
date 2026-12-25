@@ -763,7 +763,7 @@ impl App {
                 split(into, amount),
             ],
         };
-        validate(&transaction, index, &currency)?;
+        validate(&transaction, index, &currency, &[])?;
         Ok(transaction)
     }
 
@@ -888,7 +888,8 @@ fn tell(
 
 /// A transaction to enter for a document with a date and a total in a currency the book
 /// keeps: paid from the account its supplier's earlier transactions were, or else the one
-/// last paid from for a document, to the account they went to.
+/// last paid from for a document, to the account they went to. A closed account is never
+/// proposed.
 fn draft(
     row: &DocumentRow,
     told: &Told,
@@ -903,7 +904,7 @@ fn draft(
     let holds = |account: AccountId| {
         index
             .get(account)
-            .is_some_and(|row| row.account.commodity == currency)
+            .is_some_and(|row| row.account.commodity == currency && !row.account.hidden)
     };
     let supplier = told.supplier.value.clone().unwrap_or_default();
     let learned = if supplier.is_empty() {

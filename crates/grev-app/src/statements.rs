@@ -151,7 +151,8 @@ impl App {
     }
 
     /// The account a statement probably belongs to: the one the last statement naming the
-    /// same bank account went to, or the last one read with the same CSV layout.
+    /// same bank account went to, or the last one read with the same CSV layout. A closed one is
+    /// never it.
     fn proposed_account(
         &self,
         index: &AccountIndex,
@@ -160,8 +161,11 @@ impl App {
     ) -> Result<Option<grev_domain::AccountId>, AppError> {
         let read = self.store.read();
         let usable = |row: Option<StatementRow>| {
-            row.map(|row| row.account)
-                .filter(|account| index.get(*account).is_some())
+            row.map(|row| row.account).filter(|account| {
+                index
+                    .get(*account)
+                    .is_some_and(|found| !found.account.hidden)
+            })
         };
         if let Some(name) = &statement.account
             && let Some(account) = usable(read.latest_statement_naming(name)?)
@@ -186,7 +190,7 @@ impl App {
         let statement = &read.statement;
         let account = match query.account.as_deref().map(str::trim) {
             None | Some("") => self.proposed_account(&index, statement, read.saved.as_ref())?,
-            Some(reference) => Some(index.resolve(reference)?.account.id),
+            Some(reference) => Some(index.resolve_open(reference, &[])?.account.id),
         };
 
         let mut lines = Vec::new();
@@ -367,7 +371,7 @@ impl App {
 
     pub(crate) fn import_statement(&mut self, request: ImportStatement) -> Result<Done, AppError> {
         let index = AccountIndex::load(self.store.read())?;
-        let row = index.resolve(&request.account)?;
+        let row = index.resolve_open(&request.account, &[])?;
         let account = row.account.id;
         if row.account.placeholder {
             return Err(AppError::ImportIntoPlaceholder {

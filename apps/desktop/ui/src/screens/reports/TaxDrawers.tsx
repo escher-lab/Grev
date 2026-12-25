@@ -10,6 +10,7 @@ import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { AccountKind, AccountView, TaxLineInput } from "../../engine";
 import { useT } from "../../i18n";
+import { MONEY_KINDS, offeredAccounts } from "../accounts/offered";
 
 export interface TaxChoice {
   sales: readonly string[];
@@ -61,13 +62,17 @@ function Checklist(props: {
   hint?: string;
   accounts: readonly AccountView[];
   kinds: readonly AccountKind[];
+  /** Those counted when the drawer opened: one closed since can still be unticked. */
+  chosen: readonly string[];
   ticked: ReadonlySet<string>;
   onTick: (id: string, ticked: boolean) => void;
 }) {
   const hintId = useId();
-  const shown = props.accounts.filter(
-    (account) => props.kinds.includes(account.kind) && !account.hidden,
-  );
+  const shown = offeredAccounts(props.accounts, {
+    kinds: props.kinds,
+    groups: true,
+    chosen: props.chosen,
+  });
   return (
     <fieldset
       className="cash-choices tax-choices"
@@ -152,7 +157,8 @@ function TaxAccountsForm(props: {
         <Checklist
           legend={t("report.tax.tax")}
           accounts={all}
-          kinds={["asset", "liability"]}
+          kinds={MONEY_KINDS}
+          chosen={props.chosen.tax}
           ticked={tax}
           onTick={(id, on) => setTax((current) => toggled(current, id, on))}
         />
@@ -160,6 +166,7 @@ function TaxAccountsForm(props: {
           legend={t("report.tax.sales")}
           accounts={all}
           kinds={["income"]}
+          chosen={props.chosen.sales}
           ticked={sales}
           onTick={(id, on) => setSales((current) => toggled(current, id, on))}
         />
@@ -167,6 +174,7 @@ function TaxAccountsForm(props: {
           legend={t("report.tax.purchases")}
           accounts={all}
           kinds={["expense"]}
+          chosen={props.chosen.purchases}
           ticked={purchases}
           onTick={(id, on) => setPurchases((current) => toggled(current, id, on))}
         />
@@ -310,6 +318,7 @@ function TaxLineFields(props: {
         legend={t("report.lines.accounts")}
         accounts={props.accounts}
         kinds={["income", "expense"]}
+        chosen={props.line.accounts}
         ticked={ticked}
         onTick={(id, on) =>
           props.onChange({

@@ -12,6 +12,7 @@ import {
   type MouseEvent,
   memo,
   type ReactNode,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -21,10 +22,13 @@ import {
 import { Icon } from "../../components/Icon";
 import { useGrowingRows } from "../../components/useGrowingRows";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
-import type { AccountView, InboxRow, InboxShow } from "../../engine";
+import type { AccountKind, AccountView, InboxRow, InboxShow } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { type Translate, useT } from "../../i18n";
+import { AccountDrawer } from "../accounts/AccountDrawer";
+import { likelyKind, nameIn } from "../accounts/account";
+import { offeredAccounts } from "../accounts/offered";
 import { Combobox, PathChoice } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
 import { useInboxRows } from "./data";
@@ -64,6 +68,14 @@ export function InboxTable(
   const [choosing, setChoosing] = useState<{ index: number; id: string; text: string } | null>(
     null,
   );
+  // An account the book has not got, wanted for a line, while its drawer is open, and then the
+  // one made there.
+  const [adding, setAdding] = useState<{
+    row: InboxRow;
+    typed: string;
+    likely: AccountKind;
+  } | null>(null);
+  const [made, setMade] = useState<{ row: InboxRow; account: AccountView } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
@@ -83,10 +95,7 @@ export function InboxTable(
     count,
   );
 
-  const postable = useMemo(
-    () => props.accounts.filter((account) => !account.placeholder && !account.hidden),
-    [props.accounts],
-  );
+  const offered = useMemo(() => offeredAccounts(props.accounts), [props.accounts]);
 
   // --- moving the cursor --------------------------------------------------------------
 
@@ -141,6 +150,17 @@ export function InboxTable(
       focusRow(index);
     }
   }
+
+  // An account made for a line is chosen for it once its drawer has gone. Until then the drawer
+  // keeps the focus to itself, and the line could not have it back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the drawer goes.
+  useEffect(() => {
+    if (adding === null && made !== null) {
+      setMade(null);
+      stopChoosing(true);
+      props.onChoose(made.row, made.account);
+    }
+  }, [adding, made]);
 
   // --- the keyboard and the mouse -----------------------------------------------------
 
@@ -284,12 +304,20 @@ export function InboxTable(
             <AccountChooser
               row={row}
               text={choosing.text}
-              accounts={postable.filter((account) => account.id !== row.account.id)}
+              accounts={offered.filter((account) => account.id !== row.account.id)}
               onType={(text) => setChoosing((current) => current && { ...current, text })}
               onChoose={(account) => {
                 stopChoosing(true);
                 props.onChoose(row, account);
               }}
+              adding={adding !== null}
+              onAdd={(typed) =>
+                setAdding({
+                  row,
+                  typed,
+                  likely: likelyKind(row.account.kind, !row.amount.startsWith("-")),
+                })
+              }
               onCancel={stopChoosing}
             />
           ) : null
@@ -373,6 +401,15 @@ export function InboxTable(
       <p id={keysId} className="sr-only">
         {t("inbox.keys")}
       </p>
+      <AccountDrawer
+        target={adding}
+        onClose={() => setAdding(null)}
+        onDone={(_said, outcome) => {
+          if (adding && outcome.made) {
+            setMade({ row: adding.row, account: outcome.made });
+          }
+        }}
+      />
     </div>
   );
 }
@@ -384,11 +421,15 @@ function AccountChooser(props: {
   accounts: readonly AccountView[];
   onType(text: string): void;
   onChoose(account: AccountView): void;
+  /** Whether the drawer for a new account is open. The field keeps what was typed until then. */
+  adding: boolean;
+  onAdd(typed: string): void;
   onCancel(returnFocus: boolean): void;
 }) {
   const t = useT();
   const input = useRef<HTMLInputElement | null>(null);
   const chose = useRef(false);
+  const name = nameIn(props.text);
   useLayoutEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -416,8 +457,16 @@ function AccountChooser(props: {
           chose.current = true;
           props.onChoose(account);
         }}
+        adding={
+          name === ""
+            ? undefined
+            : {
+                label: t("accounts.addNamed", { name }),
+                onAdd: () => props.onAdd(props.text),
+              }
+        }
         onSettle={() => {
-          if (!chose.current) {
+          if (!chose.current && !props.adding) {
             props.onCancel(false);
           }
         }}

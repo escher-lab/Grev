@@ -7,6 +7,7 @@
 
 import type {
   AccountsView,
+  AccountUsesView,
   AgeingQuery,
   AgeingView,
   Answer,
@@ -18,6 +19,7 @@ import type {
   BusinessReportQuery,
   BusinessReportView,
   BusinessView,
+  ChartChoice,
   Command,
   ContactPageView,
   ContactsQuery,
@@ -26,6 +28,8 @@ import type {
   CostsQuery,
   CostsView,
   CurrencyChoice,
+  DayRateQuery,
+  DayRateView,
   DocumentHistoryView,
   DocumentOriginalView,
   DocumentPageView,
@@ -188,6 +192,8 @@ export interface Transport {
 
   session(): Promise<Session>;
   currencies(): Promise<CurrencyChoice[]>;
+  /** The sets of accounts a new book can begin with. */
+  charts(): Promise<ChartChoice[]>;
   /** Lets the person pick a book to open. Resolves unchanged if they cancel. */
   openBook(): Promise<Session>;
   /** Lets the person pick where a new book goes, then creates it. */
@@ -330,6 +336,10 @@ export class Engine {
     return this.#transport.currencies();
   }
 
+  charts(): Promise<ChartChoice[]> {
+    return this.#transport.charts();
+  }
+
   openBook(): Promise<Session> {
     return this.#transport.openBook();
   }
@@ -414,6 +424,16 @@ export class Engine {
 
   async accounts(): Promise<AccountsView> {
     return answerOf(await this.#transport.query({ type: "accounts" }), "accounts");
+  }
+
+  /** What uses an account, and what keeps it from being closed or deleted. */
+  async accountUses(account: string): Promise<AccountUsesView> {
+    return answerOf(await this.#transport.query({ type: "accountUses", account }), "accountUses");
+  }
+
+  /** What a currency was worth on a day, in the book's own. */
+  async dayRate(request: DayRateQuery): Promise<DayRateView> {
+    return answerOf(await this.#transport.query({ type: "dayRate", ...request }), "dayRate");
   }
 
   async history(limit: number): Promise<HistoryView> {

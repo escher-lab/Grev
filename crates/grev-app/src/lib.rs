@@ -9,6 +9,7 @@
 //! Their TypeScript definitions are generated from the Rust types in [`api`]; see
 //! [`typescript_bindings`].
 
+mod account_changes;
 mod accounts;
 mod actions;
 mod app;
@@ -49,6 +50,7 @@ pub mod api;
 
 pub use app::{App, NewBook, commands, known_currencies};
 pub use bindings::typescript_bindings;
+pub use chart::known_charts;
 pub use environment::{Environment, Identity, SystemEnvironment};
 pub use error::AppError;
 pub use print::{MOST_PRINTED_ROWS, Picture, PrintFailure, PrintReports};

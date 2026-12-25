@@ -275,6 +275,15 @@ impl Filter {
             .collect()
     }
 
+    /// Everything it looks for in accounts' paths, in lower case: its words, which are looked for
+    /// there too, and what its `account:` terms ask for.
+    pub(crate) fn sought_in_paths(&self) -> impl Iterator<Item = &str> {
+        self.words
+            .iter()
+            .map(|word| word.text.as_str())
+            .chain(self.accounts.iter().map(String::as_str))
+    }
+
     pub(crate) fn matches(&self, candidate: &Candidate<'_>) -> bool {
         let found = |place: usize| place < MOST_SEARCHED && candidate.found & (1 << place) != 0;
         let document = candidate.document.as_ref();

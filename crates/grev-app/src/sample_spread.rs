@@ -759,7 +759,7 @@ impl App {
         let book = NewBook {
             name: "Sample household and business".to_owned(),
             currency: business.map_or("USD", Country::currency).to_owned(),
-            starter_accounts: false,
+            chart: None,
         };
         let mut app = App::create_with(dir, &book, identity, environment)?;
         if let Err(error) = app.write_spread(spec, business) {

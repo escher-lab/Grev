@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use grev_domain::{AccountKind, Date, Rate, TaxCodeId, TaxCodePartId, TaxRateId, TaxRateValueId};
+use grev_domain::{
+    AccountId, AccountKind, Date, Rate, TaxCodeId, TaxCodePartId, TaxRateId, TaxRateValueId,
+};
 use grev_store::{TaxCodeRow, TaxRateRow, TaxRateValueRow};
 
 use crate::accounts::AccountIndex;
@@ -87,17 +89,34 @@ impl App {
         }
         let index = AccountIndex::load(read)?;
         let mut new = NewAccounts::default();
+        // A closed account the rate has already may stay, unless it is being taken up again.
+        let had = |account: fn(&TaxRateRow) -> Option<AccountId>| -> Vec<AccountId> {
+            existing
+                .as_ref()
+                .filter(|rate| rate.active || !input.active)
+                .and_then(account)
+                .into_iter()
+                .collect()
+        };
         let sales_account = match input.sales_account.trim() {
             "" => None,
-            reference => {
-                Some(self.account_or_new(&index, reference, AccountKind::Liability, &mut new)?)
-            }
+            reference => Some(self.account_or_new(
+                &index,
+                reference,
+                AccountKind::Liability,
+                &mut new,
+                &had(|rate| rate.sales_account),
+            )?),
         };
         let purchases_account = match input.purchases_account.trim() {
             "" => None,
-            reference => {
-                Some(self.account_or_new(&index, reference, AccountKind::Asset, &mut new)?)
-            }
+            reference => Some(self.account_or_new(
+                &index,
+                reference,
+                AccountKind::Asset,
+                &mut new,
+                &had(|rate| rate.purchases_account),
+            )?),
         };
         let row = TaxRateRow {
             id,

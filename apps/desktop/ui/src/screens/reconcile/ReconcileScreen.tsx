@@ -30,6 +30,7 @@ import {
   toMinor,
 } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { AdjustmentDialog } from "./AdjustmentDialog";
 import { PastReconciliations } from "./PastReconciliations";
@@ -207,13 +208,9 @@ function ReconcileForm(props: {
     );
   }
 
-  const others = (accounts.data?.accounts ?? []).filter(
-    (candidate) =>
-      !candidate.placeholder &&
-      !candidate.hidden &&
-      candidate.id !== account.id &&
-      candidate.commodity.id === commodity.id,
-  );
+  const others = offeredAccounts(accounts.data?.accounts ?? [], {
+    commodity: commodity.id,
+  }).filter((candidate) => candidate.id !== account.id);
   const differenceText =
     difference === null ? "" : formatAmount(canonical(difference, scale), commodity, { locale });
 

@@ -20,6 +20,7 @@ import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
 import type {
+  AccountKind,
   AccountView,
   Command,
   CommodityView,
@@ -30,6 +31,8 @@ import { toEngineError } from "../../engine";
 import { formatAmount } from "../../format/amount";
 import { canonical, evaluateFigure, formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { AccountDrawer } from "../accounts/AccountDrawer";
+import { likelyKind, nameIn } from "../accounts/account";
 import { Combobox, PathChoice } from "./Combobox";
 import { useDebounced } from "./data";
 import {
@@ -110,6 +113,12 @@ export function Editor(props: EditorProps) {
   const [problem, setProblem] = useState<Shown | null>(null);
   const [confirming, setConfirming] = useState<{ account: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // An account the book has not got, wanted for a split, while its drawer is open.
+  const [adding, setAdding] = useState<{
+    split: string;
+    typed: string;
+    likely: AccountKind;
+  } | null>(null);
 
   const isNew = draft.transactionId === undefined;
   const names = COLUMN_NAMES[account.kind];
@@ -356,8 +365,10 @@ export function Editor(props: EditorProps) {
   }));
 
   function onKeyDown(event: KeyboardEvent<HTMLTableSectionElement>) {
-    // A list that is open has already used the key.
-    if (event.defaultPrevented) {
+    // A list that is open has already used the key. A drawer or a question opened from here has
+    // keys of its own: they come by this way too, though it is drawn elsewhere.
+    const here = event.target instanceof Node && event.currentTarget.contains(event.target);
+    if (event.defaultPrevented || !here) {
       return;
     }
     if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
@@ -410,7 +421,15 @@ export function Editor(props: EditorProps) {
   const balance = draft.expanded ? imbalance(draft, currency.scale, locale) : null;
   const options = (split: DraftSplit) => matchAccounts(accounts, split.accountText);
 
+  /** The type an account not in the book yet probably has, from which way the money goes. On one
+   * line the figure is this account's own; split by split, it is the other's. */
+  function likelyFor(split: DraftSplit): AccountKind {
+    const comesIn = draft.expanded ? split.credit : (own?.debit ?? "");
+    return likelyKind(account.kind, comesIn.trim() !== "");
+  }
+
   function accountField(split: DraftSplit) {
+    const name = nameIn(split.accountText);
     return (
       <Combobox
         label={t("editor.account")}
@@ -421,6 +440,19 @@ export function Editor(props: EditorProps) {
         optionKey={(option) => option.id}
         renderOption={(option) => <PathChoice path={option.path} />}
         onChoose={(option) => chooseAccount(split.key, option)}
+        adding={
+          name === ""
+            ? undefined
+            : {
+                label: t("accounts.addNamed", { name }),
+                onAdd: () =>
+                  setAdding({
+                    split: split.key,
+                    typed: split.accountText,
+                    likely: likelyFor(split),
+                  }),
+              }
+        }
         onSettle={settleAccount}
         invalid={problem?.kind === "account" && problem.split === split.key ? true : undefined}
         describedBy={describedBy(`account:${split.key}`)}
@@ -629,6 +661,15 @@ export function Editor(props: EditorProps) {
               onCancel={() => setConfirming(null)}
             />
           )}
+          <AccountDrawer
+            target={adding}
+            onClose={() => setAdding(null)}
+            onDone={(_said, { made }) => {
+              if (made && adding) {
+                chooseAccount(adding.split, made);
+              }
+            }}
+          />
         </td>
       </tr>
     </tbody>

@@ -1083,6 +1083,7 @@ function chartAccount(
     commodity,
     placeholder: false,
     hidden: false,
+    listed: true,
     worth: null,
     depth: names.length - 1,
     hasChildren: false,

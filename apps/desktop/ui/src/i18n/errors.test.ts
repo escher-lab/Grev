@@ -12,6 +12,15 @@ const failure = (code: string, details: Record<string, string>) =>
   new EngineError({ code, message: code, details });
 
 describe("failures in words", () => {
+  it("name an account that is not there as it was typed, but never by its id", () => {
+    const told = (reference: string) =>
+      describeError(t, failure("account.not_found", { reference }));
+    expect(told("Expenses:Pets")).toBe("There is no account called Expenses:Pets.");
+    expect(told("01a2a8e1-d277-778d-b880-101fee649391")).toBe(
+      "That account is no longer in the book.",
+    );
+  });
+
   it("list what an e-invoice still needs, each field in words", () => {
     const fields = "buyer_postcode,buyer_reference,buyer_endpoint";
     expect(describeError(t, failure("einvoice.missing", { format: "xrechnung", fields }))).toBe(
@@ -131,6 +140,44 @@ describe("failures in words", () => {
         "take its place. It can be renamed instead.",
     );
     expect(told("payable")).toContain("already holds what is owed to suppliers");
+  });
+
+  it("say what uses an account that cannot be deleted, closed or made a group", () => {
+    const told = (code: string) =>
+      describeError(
+        t,
+        failure(code, { account: "Assets:Checking", rules: "2", transactions: "38", budgets: "0" }),
+      );
+    expect(told("account.in_use")).toBe(
+      "Assets:Checking cannot be deleted, because it is used by 38 transactions and 2 rules. It " +
+        "can be closed instead.",
+    );
+    expect(told("account.in_use_closing")).toContain(
+      "cannot be closed yet, because it is still needed by 38 transactions and 2 rules.",
+    );
+    expect(told("account.in_use_group")).toContain("cannot only group others");
+  });
+
+  it("say what an account still holds, and why one cannot open with a balance", () => {
+    expect(
+      describeError(
+        t,
+        failure("account.not_empty", {
+          account: "Assets:Checking",
+          balance: "1500.00",
+          commodity: "USD",
+        }),
+      ),
+    ).toBe(
+      "Assets:Checking still stands at 1,500.00 USD. Bring that to nought first, then close it.",
+    );
+    const opening = (why: string) =>
+      describeError(t, failure("account.opening", { account: "Wages", why }));
+    expect(opening("group")).toBe(
+      "Wages cannot open with a balance: it only groups other accounts.",
+    );
+    expect(opening("kind")).toContain("income and expenses begin at nought.");
+    expect(opening("security")).toContain("its shares come in as a trade.");
   });
 
   it("say what to do about a tax Grev cannot work out", () => {

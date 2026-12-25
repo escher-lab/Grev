@@ -34,7 +34,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -169,6 +169,7 @@ fn a_held_security_keeps_its_places_and_cannot_be_deleted() {
         commodity: Some(id.clone()),
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     let view = app.securities_view().unwrap();
@@ -473,6 +474,7 @@ fn fetched_prices_are_stored_in_one_change_with_the_euro_they_need() {
         commodity: Some("GBP".into()),
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     // Dollars and pounds: the bank's rates for both, against a euro the book does not have yet.

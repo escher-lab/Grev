@@ -214,6 +214,40 @@ describe("the inbox", () => {
     expect(await screen.findByText("Chose Assets:Cash for “ACME PAYROLL”")).toBeVisible();
   });
 
+  it("adds an account for a line where none fits, and chooses it", async () => {
+    const { user, dispatched } = await openInbox();
+
+    await user.click(await rowFor("ACME PAYROLL"));
+    await user.keyboard("a");
+    const label = "Account for the line from ACME PAYROLL";
+    await user.type(await screen.findByRole("combobox", { name: label }), "Wages");
+    expect(screen.getByRole("option", { name: "Add an account named “Wages”" })).toBeVisible();
+    await user.keyboard("{Enter}");
+    const drawer = await screen.findByRole("dialog", { name: "Add an account" });
+    expect(await within(drawer).findByRole("textbox", { name: "Name" })).toHaveValue("Wages");
+    // Money that comes in was probably earned.
+    expect(within(drawer).getByRole("combobox", { name: "Type" })).toHaveDisplayValue("Income");
+
+    // Leaving the drawer goes back to what was typed.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const field = screen.getByRole("combobox", { name: label });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue("Wages");
+
+    await user.keyboard("{ArrowDown}{Enter}");
+    const again = within(await screen.findByRole("dialog", { name: "Add an account" }));
+    await user.click(await again.findByRole("button", { name: "Add account" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual({ type: "chooseForLine", line: "l4", account: "Wages" }),
+    );
+    expect(dispatched).toContainEqual(
+      expect.objectContaining({ type: "createAccount", name: "Wages", kind: "income" }),
+    );
+    expect(await screen.findByText("Chose Wages for “ACME PAYROLL”")).toBeVisible();
+    await waitFor(async () => expect(await rowFor("ACME PAYROLL")).toHaveFocus());
+  });
+
   it("makes a rule from a line with R, counting what it would match", async () => {
     const { user, dispatched } = await openInbox();
 

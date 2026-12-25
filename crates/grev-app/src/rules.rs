@@ -56,16 +56,36 @@ fn condition(text: &str, scale: Scale) -> Result<Filter, AppError> {
 }
 
 impl App {
-    fn checked_rule(&self, index: &AccountIndex, input: RuleInput) -> Result<Checked, AppError> {
+    /// Checks a rule as given. A closed account that the rule being changed names already may
+    /// stay in it, unless the rule is being switched on.
+    fn checked_rule(
+        &self,
+        index: &AccountIndex,
+        input: RuleInput,
+        existing: Option<&RuleRow>,
+    ) -> Result<Checked, AppError> {
+        let kept: Vec<AccountId> = existing
+            .filter(|rule| rule.enabled || !input.enabled)
+            .map(|rule| {
+                rule.from_account
+                    .into_iter()
+                    .chain([rule.account])
+                    .collect()
+            })
+            .unwrap_or_default();
         let from_account = input
             .from_account
             .as_deref()
             .map(str::trim)
             .filter(|reference| !reference.is_empty())
-            .map(|reference| index.resolve(reference).map(|row| row.account.id))
+            .map(|reference| {
+                index
+                    .resolve_open(reference, &kept)
+                    .map(|row| row.account.id)
+            })
             .transpose()?;
         condition(&input.condition, scale_for(self, index, from_account)?)?;
-        let account = index.resolve(&input.account)?;
+        let account = index.resolve_open(&input.account, &kept)?;
         if account.account.placeholder {
             return Err(grev_domain::TransactionError::PlaceholderAccount {
                 account: account.account.id,
@@ -96,7 +116,7 @@ impl App {
     pub(crate) fn create_rule(&mut self, input: RuleInput) -> Result<Done, AppError> {
         let index = AccountIndex::load(self.store.read())?;
         let enabled = input.enabled;
-        let checked = self.checked_rule(&index, input)?;
+        let checked = self.checked_rule(&index, input, None)?;
         // A new rule comes last, so it decides only what no earlier rule does.
         let position = self
             .store
@@ -131,7 +151,7 @@ impl App {
         let index = AccountIndex::load(self.store.read())?;
         let existing = self.stored_rule(&request.id)?;
         let enabled = request.rule.enabled;
-        let checked = self.checked_rule(&index, request.rule)?;
+        let checked = self.checked_rule(&index, request.rule, Some(&existing))?;
         let rule = RuleRow {
             name: checked.name,
             condition: checked.condition,

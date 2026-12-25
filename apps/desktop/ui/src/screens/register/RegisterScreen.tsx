@@ -2,18 +2,20 @@
 // with a line at the bottom for the next one. The filter lives in the address, so a view
 // survives a reload and can be returned to.
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
+import { focusIfLost } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
-import type { AccountView, RegisterView } from "../../engine";
+import { type AccountView, type RegisterView, toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { AccountDrawer, type AccountTarget } from "../accounts/AccountDrawer";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { TradeDrawer, type TradeTarget } from "../investments/TradeDrawer";
 import { fileName } from "../reports/print";
@@ -30,6 +32,7 @@ export function RegisterScreen() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const engine = useEngine();
+  const queryClient = useQueryClient();
   const t = useT();
   const typed = search.q ?? "";
   // The engine is asked once typing pauses, not at every letter.
@@ -49,7 +52,20 @@ export function RegisterScreen() {
   const tableRef = useRef<RegisterTableHandle>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [trade, setTrade] = useState<TradeTarget | null>(null);
+  const [editing, setEditing] = useState<AccountTarget | null>(null);
   const [announcement, announce] = useAnnouncement(accountId);
+
+  const reopen = useMutation({
+    mutationFn: (account: AccountView) =>
+      engine.dispatch({ type: "reopenAccount", account: account.id }),
+    onSuccess: async (_outcome, account) => {
+      announce(t("accountDrawer.done.reopened", { account: account.name }));
+      await queryClient.invalidateQueries({ queryKey: keys.book });
+      // The button goes with the note it was in.
+      focusIfLost(() => editRef.current);
+    },
+  });
+  const editRef = useRef<HTMLButtonElement>(null);
 
   function setQuery(query: string) {
     void navigate({
@@ -68,12 +84,24 @@ export function RegisterScreen() {
     });
   }
 
+  // An undo can take an account away while its register is open.
+  const failure = summary.isError ? toEngineError(summary.error) : null;
+  const gone = failure?.code === "account.not_found" && failure.details.reference === accountId;
+  const backRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (gone) {
+      focusIfLost(() => backRef.current);
+    }
+  }, [gone]);
+
   const data = summary.data;
   const view = data?.view;
   const sub = view?.subaccounts === true;
   // An account holding a security keeps its trades: they are entered through the trade
   // drawer, and its figures are shares, what they cost and what they are worth.
   const trading = view !== undefined && view.account.commodity.kind !== "currency" && !sub;
+  // Nothing new goes into a closed account. What is in it already can still be put right.
+  const closed = view?.account.hidden === true && !sub;
 
   return (
     <>
@@ -88,7 +116,18 @@ export function RegisterScreen() {
         <div className="page register-page">
           <ProblemBanner />
 
-          {summary.isError ? (
+          {gone ? (
+            <>
+              <Link ref={backRef} to="/accounts" className="back-link">
+                <Icon name="chevronLeft" />
+                {t("register.backToAccounts")}
+              </Link>
+              <div className="banner banner-warning" role="status">
+                <Icon name="warning" />
+                <span>{t("register.gone")}</span>
+              </div>
+            </>
+          ) : summary.isError ? (
             <div className="banner banner-negative" role="alert">
               <Icon name="error" />
               <span>{describeError(t, summary.error)}</span>
@@ -163,8 +202,40 @@ export function RegisterScreen() {
                       {t("register.reconcile")}
                     </Link>
                   )}
+                  {!sub && (
+                    <button
+                      ref={editRef}
+                      type="button"
+                      className="btn"
+                      onClick={() => setEditing({ account: view.account.id })}
+                    >
+                      <Icon name="edit" />
+                      {t("register.editAccount")}
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {closed && (
+                <div className="register-waiting">
+                  <Icon name="none" size={18} />
+                  <span>{t("register.closed")}</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={reopen.isPending}
+                    onClick={() => reopen.mutate(view.account)}
+                  >
+                    {t("accountDrawer.reopen")}
+                  </button>
+                </div>
+              )}
+              {reopen.isError && (
+                <div className="banner banner-negative" role="alert">
+                  <Icon name="error" />
+                  <span>{describeError(t, reopen.error)}</span>
+                </div>
+              )}
 
               {view.with.length > 0 && (
                 <p className="register-waiting">
@@ -235,6 +306,7 @@ export function RegisterScreen() {
                 </span>
                 {!view.account.placeholder &&
                   !sub &&
+                  !closed &&
                   !view.converted &&
                   (trading ? (
                     <button
@@ -280,6 +352,19 @@ export function RegisterScreen() {
         accounts={accounts.data?.accounts ?? []}
         onClose={() => setTrade(null)}
         onDone={announce}
+      />
+      <AccountDrawer
+        target={editing}
+        onClose={() => setEditing(null)}
+        onDone={(said, { deleted }) => {
+          if (deleted) {
+            // Its register goes with it, so it is said where this leads.
+            queryClient.setQueryData(keys.accountDeleted, said);
+            void navigate({ to: "/accounts" });
+          } else {
+            announce(said);
+          }
+        }}
       />
     </>
   );
@@ -390,7 +475,7 @@ function AccountList(props: { accounts: readonly AccountView[]; current: string 
   return (
     <nav aria-label={t("register.sidebar.label")} className="account-list">
       {props.accounts
-        .filter((account) => !account.hidden)
+        .filter((account) => account.listed || account.id === props.current)
         .map((account) => (
           <Link
             key={account.id}
@@ -401,7 +486,12 @@ function AccountList(props: { accounts: readonly AccountView[]; current: string 
             data-depth={account.depth}
             style={{ "--depth": account.depth } as CSSProperties}
           >
-            <span className="account-link-name">{account.name}</span>
+            <span className="account-link-name">
+              {account.name}
+              {account.hidden && (
+                <span className="account-link-closed">{t("accounts.closed")}</span>
+              )}
+            </span>
             {!account.placeholder && (
               <span className="num">
                 <Figure amount={account.balance} commodity={account.commodity} />

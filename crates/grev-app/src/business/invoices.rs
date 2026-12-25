@@ -683,7 +683,7 @@ impl App {
             let account = match input.account.trim() {
                 "" => fallback,
                 text => {
-                    let row = index.resolve(text)?;
+                    let row = index.resolve_open(text, &[])?;
                     if row.account.placeholder {
                         return Err(wrong("account_kind"));
                     }

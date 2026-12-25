@@ -45,7 +45,7 @@ fn new_book() -> NewBook {
     NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     }
 }
 
@@ -90,6 +90,7 @@ fn account(name: &str, parent: Option<&str>) -> CreateAccount {
         commodity: None,
         code: None,
         placeholder: false,
+        ..Default::default()
     }
 }
 

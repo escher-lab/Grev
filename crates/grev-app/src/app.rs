@@ -32,7 +32,14 @@ pub mod commands {
     pub const BOOK_IMPORT: &str = "book.import";
     /// Made-up transactions, added to a sample book for measuring and showing the app.
     pub const BOOK_SAMPLE: &str = "book.sample";
+    /// The detail of each is the account's path, as it is once the action is done.
     pub const ACCOUNT_CREATE: &str = "account.create";
+    pub const ACCOUNT_EDIT: &str = "account.edit";
+    pub const ACCOUNT_MOVE: &str = "account.move";
+    pub const ACCOUNT_CLOSE: &str = "account.close";
+    pub const ACCOUNT_REOPEN: &str = "account.reopen";
+    /// The detail is the path the account had.
+    pub const ACCOUNT_DELETE: &str = "account.delete";
     pub const TRANSACTION_POST: &str = "transaction.post";
     pub const TRANSACTION_EDIT: &str = "transaction.edit";
     pub const TRANSACTION_DELETE: &str = "transaction.delete";
@@ -256,8 +263,8 @@ pub struct NewBook {
     pub name: String,
     /// The ISO 4217 code of the currency the book is kept in, such as `USD`.
     pub currency: String,
-    /// Whether to begin with a small household chart of accounts, or with none.
-    pub starter_accounts: bool,
+    /// The accounts it begins with, by the id of one of [`crate::known_charts`], or none.
+    pub chart: Option<String>,
 }
 
 impl From<&crate::api::NewBookRequest> for NewBook {
@@ -265,7 +272,7 @@ impl From<&crate::api::NewBookRequest> for NewBook {
         NewBook {
             name: request.name.clone(),
             currency: request.currency.clone(),
-            starter_accounts: request.starter_accounts,
+            chart: request.chart.clone(),
         }
     }
 }
@@ -286,7 +293,7 @@ pub fn known_currencies() -> Vec<crate::api::CurrencyChoice> {
 struct BookPlan {
     name: String,
     currency: &'static KnownCurrency,
-    starter_accounts: bool,
+    chart: Option<&'static chart::Chart>,
 }
 
 impl BookPlan {
@@ -299,10 +306,16 @@ impl BookPlan {
             known_currency(book.currency.trim()).ok_or_else(|| AppError::UnknownCurrency {
                 code: book.currency.trim().to_owned(),
             })?;
+        let chart = match book.chart.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(id) => Some(chart::chart(id).ok_or_else(|| AppError::UnknownChart {
+                chart: id.to_owned(),
+            })?),
+        };
         Ok(Self {
             name: name.to_owned(),
             currency,
-            starter_accounts: book.starter_accounts,
+            chart,
         })
     }
 }
@@ -454,6 +467,11 @@ impl App {
     pub fn dispatch(&mut self, command: Command) -> Result<Outcome, AppError> {
         let (result, change_set, tables) = match command {
             Command::CreateAccount(request) => self.create_account(request)?,
+            Command::EditAccount(request) => self.edit_account(request)?,
+            Command::MoveAccount(request) => self.move_account(&request)?,
+            Command::CloseAccount(request) => self.close_account(&request)?,
+            Command::ReopenAccount(request) => self.reopen_account(&request)?,
+            Command::DeleteAccount(request) => self.delete_account(&request)?,
             Command::PostTransaction(request) => self.post_transaction(request)?,
             Command::EditTransaction(request) => self.edit_transaction(request)?,
             Command::DeleteTransaction(request) => self.delete_transaction(request)?,
@@ -566,6 +584,10 @@ impl App {
         Ok(match query {
             Query::Book => Answer::Book(self.book_view()?),
             Query::Accounts => Answer::Accounts(self.accounts_view()?),
+            Query::AccountUses(request) => {
+                Answer::AccountUses(Box::new(self.account_uses_view(&request)?))
+            }
+            Query::DayRate(request) => Answer::DayRate(self.day_rate_view(&request)?),
             Query::History(request) => Answer::History(self.history_view(request.limit)?),
             Query::Verify => Answer::Verify(self.verify_view()?),
             Query::Register(request) => Answer::Register(self.register_view(&request)?),
@@ -889,13 +911,11 @@ impl App {
             plan.currency.name,
             plan.currency.scale(),
         )?;
-        let accounts = if plan.starter_accounts {
-            chart::starter_accounts(currency.id, || {
+        let accounts = plan.chart.map_or_else(Vec::new, |chart| {
+            chart.starting(currency.id, || {
                 AccountId::from_uuid(self.environment.new_uuid())
             })
-        } else {
-            Vec::new()
-        };
+        });
         let book_id = BookId::from_uuid(self.environment.new_uuid());
 
         let new = self.change(commands::BOOK_CREATE, &plan.name);
@@ -903,8 +923,11 @@ impl App {
         self.store.write(&new, |writer| {
             writer.insert_commodity(&currency)?;
             writer.insert_book(book_id, &plan.name, currency.id, created_at)?;
-            for (account, position) in &accounts {
-                writer.insert_account(account, *position)?;
+            for starting in &accounts {
+                writer.insert_account(&starting.account, starting.position)?;
+                if let Some(role) = starting.role {
+                    writer.set_account_role(starting.account.id, role)?;
+                }
             }
             Ok::<_, StoreError>(())
         })?;

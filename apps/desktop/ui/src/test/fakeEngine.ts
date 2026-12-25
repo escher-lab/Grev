@@ -4,16 +4,20 @@
 // behaviour is tested in Rust; these tests are about what the interface shows and sends.
 // Its ledger is just enough for the register: three transactions in Checking, which can be
 // posted to, changed, cleared and deleted. An account's register can show the accounts below
-// it too, and keep only the dates and words its filter asks for.
+// it too, and keep only the dates and words its filter asks for. Its accounts can be added,
+// renamed, closed, opened again and deleted.
 
 import type {
   AccountKind,
   AccountRef,
   AccountsView,
+  AccountUseCount,
+  AccountUsesView,
   AccountView,
   Answer,
   BookChanged,
   BookView,
+  ChartChoice,
   Command,
   CommodityView,
   ContactSummary,
@@ -80,6 +84,7 @@ function account(
     commodity: USD,
     placeholder: false,
     hidden: false,
+    listed: true,
     depth: names.length - 1,
     hasChildren: false,
     balance,
@@ -107,6 +112,44 @@ export const ACCOUNTS: AccountsView = {
     account("Expenses:Dining out", "expense", "80.00"),
   ],
 };
+
+/** Two accounts that were closed: one with nothing in it, and one that money was spent through. */
+const CLOSED: readonly AccountView[] = [
+  account("Assets:Old savings", "asset", "0.00", { hidden: true, listed: false }),
+  account("Expenses:Cinema", "expense", "36.00", { hidden: true, listed: false }),
+];
+
+/** A chart with one more account in it, after those already inside the same one. */
+function withOneMore(chart: readonly AccountView[], one: AccountView): AccountView[] {
+  const above = one.parentId ?? "";
+  const last = chart.findLastIndex(
+    (candidate) => candidate.id === above || candidate.path.startsWith(`${above}:`),
+  );
+  const at = above === "" || last === -1 ? chart.length : last + 1;
+  return [...chart.slice(0, at), one, ...chart.slice(at)];
+}
+
+/** What a new book can begin with: far fewer accounts than the engine's own charts have. */
+const CHARTS: ChartChoice[] = [
+  {
+    id: "household",
+    accounts: [
+      { name: "Assets", kind: "asset", depth: 0, placeholder: true },
+      { name: "Checking", kind: "asset", depth: 1, placeholder: false },
+      { name: "Expenses", kind: "expense", depth: 0, placeholder: true },
+      { name: "Groceries", kind: "expense", depth: 1, placeholder: false },
+    ],
+  },
+  {
+    id: "business",
+    accounts: [
+      { name: "Assets", kind: "asset", depth: 0, placeholder: true },
+      { name: "Accounts receivable", kind: "asset", depth: 1, placeholder: false },
+      { name: "Income", kind: "income", depth: 0, placeholder: true },
+      { name: "Sales", kind: "income", depth: 1, placeholder: false },
+    ],
+  },
+];
 
 const SHOP = { command: "transaction.post", detail: "Weekly shop", asks: false };
 
@@ -452,8 +495,10 @@ function reconcileOf(
 }
 
 /** An account as other answers name it. */
-export function refOf(path: string): AccountRef {
-  const found = ACCOUNTS.accounts.find((candidate) => candidate.id === path);
+export const refOf = (path: string): AccountRef => refIn(ACCOUNTS.accounts, path);
+
+function refIn(chart: readonly AccountView[], path: string): AccountRef {
+  const found = chart.find((candidate) => candidate.id === path);
   if (!found) {
     throw report("account.not_found", `\`${path}\` does not name an account`, {
       reference: path,
@@ -603,6 +648,10 @@ export function fakeEngine(
     payments?: boolean;
     /** Whether the chart has a receivable account, with the bakery's invoice and payment. */
     receivable?: boolean;
+    /** Whether two accounts were closed: a savings account, empty, and one for the cinema. */
+    closed?: boolean;
+    /** What else is said to use an account, by its id. */
+    uses?: Record<string, Partial<AccountUsesView>>;
     /** What the bakery takes its documents as; PDF where not said. */
     bakeryTakes?: DocumentFormat;
     /** Whether a supplier's e-invoice also waits for review. */
@@ -662,8 +711,16 @@ export function fakeEngine(
     kind: "asset",
     commodity: EUR,
   };
+  // The chart as it is now: accounts are added to it, renamed, closed and deleted.
+  let kept: AccountView[] = [
+    ...ACCOUNTS.accounts,
+    ...(options.receivable ? [account(RECEIVABLE, "asset", "350.00")] : []),
+  ];
+  if (options.closed) {
+    kept = CLOSED.reduce(withOneMore, kept);
+  }
   const inbox = fakeInbox(
-    refOf,
+    (path) => refIn(kept, path),
     (statement) => reconciliations.some((reconciliation) => reconciliation.statement === statement),
     {
       payment: options.payments === true,
@@ -707,12 +764,45 @@ export function fakeEngine(
   const trading = fakeTrades(USD, { typed: options.typedTrade === true });
   const chart = (): AccountsView => ({
     ...ACCOUNTS,
-    accounts: [
-      ...ACCOUNTS.accounts,
-      ...(options.receivable ? [account(RECEIVABLE, "asset", "350.00")] : []),
-      ...(options.investing ? trading.accounts(USD) : []),
-    ],
+    accounts: [...kept, ...(options.investing ? trading.accounts(USD) : [])],
   });
+  const inChart = (id: string): AccountView => {
+    const found = chart().accounts.find((candidate) => candidate.id === id);
+    if (!found) {
+      throw report("account.not_found", `\`${id}\` does not name an account`, { reference: id });
+    }
+    return found;
+  };
+  const setHidden = (id: string, hidden: boolean) => {
+    kept = kept.map((one) => (one.id === id ? { ...one, hidden, listed: !hidden } : one));
+  };
+  const usesOf = (id: string): AccountUsesView => {
+    const found = inChart(id);
+    const through = transactions.filter((transaction) =>
+      transaction.splits.some((split) => split.account === id),
+    ).length;
+    const inside: AccountUseCount[] = kept.some((one) => one.parentId === id)
+      ? [{ kind: "accounts", count: kept.filter((one) => one.parentId === id).length }]
+      : [];
+    const uses: AccountUseCount[] = [
+      ...(through > 0 ? [{ kind: "transactions" as const, count: through }] : []),
+      ...inside,
+    ];
+    const holding = found.kind !== "income" && found.kind !== "expense";
+    return {
+      id,
+      path: found.path,
+      description: "",
+      notes: "",
+      uses,
+      holds: holding && minor(found.balance) !== 0n ? found.balance : null,
+      blocks: inside,
+      fixed: uses.length > 0,
+      canGroup: through === 0,
+      reports: [],
+      ...options.uses?.[id],
+    };
+  };
   const reports = fakeReports(refOf, USD, EUR, () => ({
     waitingLines: inbox.waiting(),
     documentsToReview: documents.waiting(),
@@ -926,6 +1016,7 @@ export function fakeEngine(
     },
     session: async () => session(),
     currencies: async () => CURRENCIES,
+    charts: async () => CHARTS,
     openBook: async () => {
       book = BOOK;
       return session();
@@ -1037,8 +1128,46 @@ export function fakeEngine(
           );
           return done({ type: "clearedChanged", id: command.transaction });
         }
-        case "createAccount":
-          return done({ type: "accountCreated", id: command.name });
+        case "createAccount": {
+          const path = [command.parent ?? [], command.name].flat().join(":");
+          if (kept.some((one) => one.path === path)) {
+            throw report("account.name_taken", `\`${path}\` is there already`, {
+              name: command.name,
+            });
+          }
+          const one = account(path, command.kind ?? "asset", command.opening?.amount ?? "0.00", {
+            commodity: command.commodity === EUR.code ? EUR : USD,
+            placeholder: command.placeholder,
+          });
+          kept = withOneMore(kept, one);
+          return done({ type: "accountCreated", id: one.id });
+        }
+        case "editAccount": {
+          const { path, name } = inChart(command.account);
+          const renamed = `${path.slice(0, path.length - name.length)}${command.name ?? name}`;
+          kept = kept.map((one) =>
+            one.path === path || one.path.startsWith(`${path}:`)
+              ? {
+                  ...one,
+                  path: `${renamed}${one.path.slice(path.length)}`,
+                  name: one.path === path ? (command.name ?? name) : one.name,
+                }
+              : one,
+          );
+          return done({ type: "accountEdited", id: command.account });
+        }
+        case "moveAccount":
+          // Said to be done, and no more: where it goes is for the engine's own tests.
+          return done({ type: "accountMoved", id: command.account });
+        case "closeAccount":
+          setHidden(command.account, true);
+          return done({ type: "accountClosed", id: command.account });
+        case "reopenAccount":
+          setHidden(command.account, false);
+          return done({ type: "accountReopened", id: command.account });
+        case "deleteAccount":
+          kept = kept.filter((one) => one.id !== command.account);
+          return done({ type: "accountDeleted", id: command.account });
         case "finishReconciliation": {
           const view = reconcileOf(transactions, reconciliations, command.account, undefined);
           const ticked = view.entries.filter((entry) => command.splits.includes(entry.splitId));
@@ -1159,6 +1288,10 @@ export function fakeEngine(
           };
         case "accounts":
           return { type: "accounts", ...chart() };
+        case "accountUses":
+          return { type: "accountUses", ...usesOf(query.account) };
+        case "dayRate":
+          return { type: "dayRate", rate: query.currency === EUR.code ? "1.08" : null };
         case "history":
           return { type: "history", ...history() };
         case "verify":

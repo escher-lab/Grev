@@ -46,6 +46,7 @@ function account(path: string): AccountView {
     commodity: USD,
     placeholder: false,
     hidden: false,
+    listed: true,
     depth: parts.length - 1,
     hasChildren: false,
     balance: "0.00",

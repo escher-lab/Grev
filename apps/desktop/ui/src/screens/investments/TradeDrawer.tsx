@@ -19,6 +19,7 @@ import type {
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, today } from "../../format/entry";
 import { describeError, type MessageId, type Translate, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { useDebounced } from "../register/data";
 
 /** Every kind of trade, in the order they are offered. */
@@ -183,7 +184,10 @@ function TradeForm(props: {
   const account =
     props.accounts.find((candidate) => candidate.id === entered) ?? props.target.account;
   const security = account.commodity;
-  const choices = useMemo(() => accountChoices(props.accounts, account), [props.accounts, account]);
+  const choices = useMemo(
+    () => accountChoices(props.accounts, account, props.initial),
+    [props.accounts, account, props.initial],
+  );
   const [fields, setFields] = useState<Fields>(() =>
     startingFields(props.initial, choices, props.accounts, t, security),
   );
@@ -887,8 +891,17 @@ interface Choices {
   nearby: string;
 }
 
-function accountChoices(accounts: readonly AccountView[], account: AccountView): Choices {
-  const postable = accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden);
+function accountChoices(
+  accounts: readonly AccountView[],
+  account: AccountView,
+  initial: TradeInput | null,
+): Choices {
+  // A trade being changed keeps the accounts it has, one closed since among them.
+  const postable = offeredAccounts(accounts, {
+    chosen: [initial?.cash, initial?.income, initial?.withheldAccount, initial?.toAccount].flatMap(
+      (id) => id ?? [],
+    ),
+  });
   const holdsMoney = (candidate: AccountView) => candidate.commodity.kind === "currency";
   const money = postable.filter(
     (candidate) =>

@@ -57,7 +57,7 @@ Every account, with its full path and its place in the tree.
 | `code`         | text    | The account's code, or nothing.                                                                                   |
 | `description`  | text    | What the account is for, in its owner's words.                                                                    |
 | `placeholder`  | integer | `1` for an account that only holds others and takes no transactions.                                              |
-| `hidden`       | integer | `1` for an account kept out of sight.                                                                             |
+| `hidden`       | integer | `1` for a closed account: it takes nothing new, and is left out of the lists.                                     |
 
 ## `report_transactions`
 

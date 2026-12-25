@@ -9,8 +9,9 @@ use grev_store::{AccountRow, Queries, StoreError};
 use crate::api::{AccountRef, AccountView, AccountsView, CommodityView, Totals};
 use crate::error::AppError;
 
-/// Far deeper than any real chart. Reaching it means the parent links form a loop.
-const MAX_DEPTH: usize = 64;
+/// The most names a path has. Far deeper than any real chart: going past it means the parent
+/// links form a loop.
+pub(crate) const MAX_DEPTH: usize = 64;
 
 pub(crate) struct AccountIndex {
     rows: Vec<AccountRow>,
@@ -129,9 +130,24 @@ impl AccountIndex {
         Ok(())
     }
 
+    /// Adds a commodity that is to be made, for an account to be planned in.
+    pub(crate) fn plan_commodity(&mut self, commodity: Commodity) {
+        self.commodities.insert(commodity.id, commodity);
+    }
+
     /// Whether an account is one still to be made.
     pub(crate) fn is_planned(&self, id: AccountId) -> bool {
         self.planned.contains(&id)
+    }
+
+    /// Refuses a closed account, since nothing new goes into one.
+    pub(crate) fn refuse_closed(&self, id: AccountId) -> Result<(), AppError> {
+        if self.get(id).is_some_and(|row| row.account.hidden) {
+            return Err(AppError::AccountClosed {
+                account: self.path_of(id).unwrap_or_default().to_owned(),
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -229,10 +245,31 @@ impl AccountIndex {
     /// Whether `parent` already has a child with this name, ignoring case, so that a book
     /// cannot end up with both `Cash` and `cash` side by side.
     pub(crate) fn has_child_named(&self, parent: Option<AccountId>, name: &str) -> bool {
+        self.child_named(parent, name, None)
+    }
+
+    /// As [`AccountIndex::has_child_named`], leaving out the account being renamed or moved,
+    /// which is not in its own way.
+    pub(crate) fn has_other_child_named(
+        &self,
+        parent: Option<AccountId>,
+        name: &str,
+        except: AccountId,
+    ) -> bool {
+        self.child_named(parent, name, Some(except))
+    }
+
+    fn child_named(
+        &self,
+        parent: Option<AccountId>,
+        name: &str,
+        except: Option<AccountId>,
+    ) -> bool {
         let wanted = name.to_lowercase();
         self.children_of(parent)
             .iter()
-            .any(|index| self.rows[*index].account.name.to_lowercase() == wanted)
+            .map(|index| &self.rows[*index].account)
+            .any(|account| Some(account.id) != except && account.name.to_lowercase() == wanted)
     }
 
     /// Finds the account a reference names.
@@ -277,11 +314,52 @@ impl AccountIndex {
         }
     }
 
+    /// The account a reference names, for something new that will post to it. A closed one is
+    /// refused, unless it is among those `kept`: chosen while it was open, by what is now being
+    /// changed.
+    pub(crate) fn resolve_open(
+        &self,
+        reference: &str,
+        kept: &[AccountId],
+    ) -> Result<&AccountRow, AppError> {
+        let row = self.resolve(reference)?;
+        if !kept.contains(&row.account.id) {
+            self.refuse_closed(row.account.id)?;
+        }
+        Ok(row)
+    }
+
     fn children_of(&self, parent: Option<AccountId>) -> &[usize] {
         self.children
             .get(&parent)
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+
+    /// The accounts directly inside another, or at the top, in display order.
+    pub(crate) fn children(&self, parent: Option<AccountId>) -> Vec<AccountId> {
+        self.children_of(parent)
+            .iter()
+            .map(|index| self.rows[*index].account.id)
+            .collect()
+    }
+
+    /// How many names an account's path has: 1 at the top.
+    pub(crate) fn depth_of(&self, id: AccountId) -> usize {
+        std::iter::successors(self.get(id), |row| {
+            row.account.parent.and_then(|parent| self.get(parent))
+        })
+        .count()
+    }
+
+    /// How many levels an account and those inside it take up: 1 where nothing is inside it.
+    pub(crate) fn height_of(&self, id: AccountId) -> usize {
+        let above = self.depth_of(id).saturating_sub(1);
+        self.subtree(id)
+            .into_iter()
+            .map(|below| self.depth_of(below) - above)
+            .max()
+            .unwrap_or(1)
     }
 
     /// An account and every account below it, in display order.
@@ -347,11 +425,21 @@ impl AccountIndex {
             .iter()
             .map(|row| Some(i128::from(row.balance.minor())))
             .collect();
+        // A closed account that still holds something stays in the list, and so does each one it
+        // is in: the figures would not add up without it.
+        let mut listed: Vec<bool> = self
+            .rows
+            .iter()
+            .map(|row| !row.account.hidden || holds_something(row))
+            .collect();
         for (index, _) in order.iter().rev() {
             let row = &self.rows[*index];
             let Some(parent) = row.account.parent.and_then(|id| self.by_id.get(&id)) else {
                 continue;
             };
+            if listed[*index] {
+                listed[*parent] = true;
+            }
             let same_commodity = self.rows[*parent].account.commodity == row.account.commodity;
             subtotals[*parent] = match (subtotals[*parent], subtotals[*index]) {
                 (Some(parent_total), Some(child_total)) if same_commodity => {
@@ -382,6 +470,7 @@ impl AccountIndex {
                 commodity: CommodityView::from(commodity),
                 placeholder: account.placeholder,
                 hidden: account.hidden,
+                listed: listed[*index],
                 depth: *depth,
                 has_children: !self.children_of(Some(account.id)).is_empty(),
                 balance: shown(i128::from(row.balance.minor()))?,
@@ -426,6 +515,14 @@ impl AccountIndex {
             accounts_left_out: left_out,
         })
     }
+}
+
+/// Whether an account holds something that closing it would put out of sight. What was earned or
+/// spent is not held in its account: it stays in the reports.
+pub(crate) fn holds_something(row: &AccountRow) -> bool {
+    use grev_domain::AccountKind::{Expense, Income};
+
+    !row.balance.is_zero() && !matches!(row.account.kind, Income | Expense)
 }
 
 fn amount(raw: i128) -> Result<Amount, AppError> {

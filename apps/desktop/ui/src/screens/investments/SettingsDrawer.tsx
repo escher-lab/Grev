@@ -18,6 +18,7 @@ import type {
   TaxRules,
 } from "../../engine";
 import { describeError, type MessageId, type Translate, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 
 const METHODS: CostBasis[] = ["fifo", "lifo", "average", "chosen"];
 const TAXES: AccountTax[] = ["taxable", "deferred", "exempt"];
@@ -130,9 +131,13 @@ function SettingsForm(props: {
   const [method, setMethod] = useState<CostBasis>(view.costBasis);
   const [rules, setRules] = useState<TaxRules>(view.taxRules);
   const holders = view.accounts.filter((setting) => setting.account.commodity.kind !== "currency");
-  const incomes = props.accounts.filter(
-    (account) => account.kind === "income" && !account.placeholder && !account.hidden,
-  );
+  // One that gains go to already is listed though it has been closed, so that it can be unticked.
+  const incomes = offeredAccounts(props.accounts, {
+    kinds: ["income"],
+    chosen: view.accounts
+      .filter((setting) => setting.role === "gains")
+      .map((setting) => setting.account.id),
+  });
   const settingOf = (id: string) => view.accounts.find((setting) => setting.account.id === id);
   const [fields, setFields] = useState<Record<string, AccountFields>>(() =>
     Object.fromEntries(

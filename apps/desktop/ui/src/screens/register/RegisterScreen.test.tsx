@@ -169,6 +169,90 @@ describe("the register", () => {
     );
   });
 
+  it("adds an account where none is found, and keeps what was typed", async () => {
+    const { user, dispatched } = await openRegister();
+    const line = await newLine();
+    const field = within(line).getByRole("combobox", { name: "Account" });
+
+    await user.type(within(line).getByRole("combobox", { name: "Description" }), "Vet");
+    await user.type(field, "Expenses:Pets");
+    expect(screen.getByRole("option", { name: "Add an account named “Pets”" })).toBeVisible();
+    await user.keyboard("{Enter}");
+    const drawer = within(await screen.findByRole("dialog", { name: "Add an account" }));
+    expect(await drawer.findByRole("textbox", { name: "Name" })).toHaveValue("Pets");
+    expect(drawer.getByRole("combobox", { name: "Inside" })).toHaveDisplayValue("Expenses");
+    expect(drawer.getByRole("combobox", { name: "Type" })).toHaveDisplayValue("Expense");
+
+    // Escape leaves the drawer, and nothing else.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue("Expenses:Pets");
+    expect(within(line).getByRole("combobox", { name: "Description" })).toHaveValue("Vet");
+
+    // Moving on with Tab makes nothing.
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dispatched).toEqual([]);
+
+    await user.click(field);
+    await user.keyboard("{ArrowDown}{Enter}");
+    const again = within(await screen.findByRole("dialog", { name: "Add an account" }));
+    await user.click(await again.findByRole("button", { name: "Add account" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(dispatched).toEqual([
+      {
+        type: "createAccount",
+        name: "Pets",
+        parent: "Expenses",
+        kind: "expense",
+        commodity: "USD",
+        placeholder: false,
+      },
+    ]);
+    await waitFor(() => expect(field).toHaveFocus());
+
+    await user.type(within(line).getByRole("textbox", { name: "Out" }), "45{Enter}");
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({
+          type: "postTransaction",
+          description: "Vet",
+          splits: [
+            { account: "Assets:Checking", quantity: "-45.00" },
+            { account: "Expenses:Pets", quantity: "45.00" },
+          ],
+        }),
+      ),
+    );
+  });
+
+  it("says that an account is closed, takes nothing new, and reopens it in one press", async () => {
+    const fake = fakeEngine({ closed: true });
+    const user = userEvent.setup();
+    render(<App engine={fake.engine} />);
+    await user.click(await screen.findByRole("link", { name: "Accounts" }));
+    await user.click(await screen.findByRole("checkbox", { name: /^Show closed accounts/ }));
+    await user.click(await screen.findByRole("link", { name: "Old savings" }));
+    expect(await screen.findByRole("heading", { name: "Old savings", level: 1 })).toBeVisible();
+
+    expect(screen.getByText("This account is closed. Nothing new goes into it.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New transaction" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Description" })).not.toBeInTheDocument();
+    // The list beside it has this one, marked, and not the other closed one.
+    const list = within(screen.getByRole("navigation", { name: "Accounts" }));
+    expect(list.getByRole("link", { name: /^Old savings\s?Closed/ })).toBeVisible();
+    expect(list.queryByRole("link", { name: /Cinema/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reopen account" }));
+    expect(await screen.findByText("Old savings is open again.")).toBeVisible();
+    expect(fake.dispatched).toEqual([{ type: "reopenAccount", account: "Assets:Old savings" }]);
+    expect(await screen.findByRole("button", { name: "New transaction" })).toBeVisible();
+    expect(screen.queryByText(/^This account is closed/)).not.toBeInTheDocument();
+    // The button pressed is gone, and the keyboard goes on from the one above it.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit account" })).toHaveFocus());
+  });
+
   it("says what is missing rather than saving", async () => {
     const { user, dispatched } = await openRegister();
     const line = await newLine();
@@ -232,6 +316,19 @@ describe("the register", () => {
       }),
     );
     expect(await screen.findByText("Marked “Weekly shop” cleared")).toBeInTheDocument();
+  });
+
+  it("says so when an undo takes its account away, and leads back to the others", async () => {
+    const { user, engine } = await openRegister();
+    // The account goes as it would with the undo of adding it.
+    await engine.dispatch({ type: "deleteAccount", account: "Assets:Checking" });
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText(/^This account is no longer in the book/)).toBeVisible();
+    const back = screen.getByRole("link", { name: "Back to accounts" });
+    await waitFor(() => expect(back).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: "All accounts", level: 1 })).toBeVisible();
   });
 
   it("asks before changing a transaction that has been reconciled", async () => {

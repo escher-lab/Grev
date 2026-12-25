@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "id": "household",
+  "accounts": [
+    {
+      "name": "Assets",
+      "kind": "asset",
+      "group": true,
+      "accounts": [{ "name": "Checking" }, { "name": "Savings" }, { "name": "Cash" }]
+    },
+    {
+      "name": "Liabilities",
+      "kind": "liability",
+      "group": true,
+      "accounts": [{ "name": "Credit card" }]
+    },
+    {
+      "name": "Equity",
+      "kind": "equity",
+      "group": true,
+      "accounts": [
+        {
+          "name": "Opening balances",
+          "role": "opening",
+          "description": "What the accounts held when they were opened here"
+        }
+      ]
+    },
+    {
+      "name": "Income",
+      "kind": "income",
+      "group": true,
+      "accounts": [{ "name": "Salary" }, { "name": "Interest" }, { "name": "Other income" }]
+    },
+    {
+      "name": "Expenses",
+      "kind": "expense",
+      "group": true,
+      "accounts": [
+        { "name": "Groceries" },
+        { "name": "Housing" },
+        { "name": "Utilities" },
+        { "name": "Transport" },
+        { "name": "Dining out" },
+        { "name": "Health" },
+        { "name": "Entertainment" },
+        { "name": "Other expenses" }
+      ]
+    }
+  ]
+}

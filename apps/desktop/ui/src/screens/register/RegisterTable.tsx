@@ -39,6 +39,7 @@ import { toEngineError } from "../../engine";
 import { formatAmount, formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { type Translate, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { tradeWord } from "../investments/TradeDrawer";
 import { ALONE, type RegisterScope, useRegisterRows } from "./data";
 import { draftFromView, emptyDraft } from "./draft";
@@ -57,6 +58,8 @@ interface OpenEdit {
   currency: CommodityView;
   state: ReconcileState;
   focus: FieldName;
+  /** The accounts it was in when it was opened: it can stay in them, closed or not. */
+  had: readonly string[];
 }
 
 export function RegisterTable(props: {
@@ -98,13 +101,11 @@ export function RegisterTable(props: {
   const business = view.business && !trading;
   const columns = (trading ? 8 : sub ? 9 : 8) + (shownIn ? 1 : 0) + (business ? 2 : 0);
 
-  const postable = useMemo(
-    () => props.accounts.filter((candidate) => !candidate.placeholder && !candidate.hidden),
-    [props.accounts],
-  );
+  const offered = useMemo(() => offeredAccounts(props.accounts), [props.accounts]);
   const dataCount = view.matchCount;
-  // A placeholder only groups other accounts, so nothing is entered in its register.
-  const entryIndex = account.placeholder || fixed || trading ? null : dataCount;
+  // A placeholder only groups other accounts, and a closed account takes nothing new, so nothing
+  // is entered in their registers.
+  const entryIndex = account.placeholder || account.hidden || fixed || trading ? null : dataCount;
   const count = dataCount + (entryIndex === null ? 0 : 1);
 
   // --- what is open, and where the cursor is -----------------------------------------
@@ -118,6 +119,11 @@ export function RegisterTable(props: {
   );
   const [edit, setEdit] = useState<OpenEdit | null>(null);
   const editIndex = edit !== null && edit.index < dataCount ? edit.index : null;
+  const had = edit?.had;
+  const offeredToEdit = useMemo(
+    () => (had ? offeredAccounts(props.accounts, { chosen: had }) : offered),
+    [props.accounts, offered, had],
+  );
   const entryRef = useRef<EditorHandle>(null);
   const editRef = useRef<EditorHandle>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
@@ -271,6 +277,7 @@ export function RegisterTable(props: {
         currency: found.currency,
         state: row.state,
         focus,
+        had: found.splits.map((split) => split.accountId),
         value: { draft: draftFromView(found, account.id, locale), touched: false },
       });
     } catch (error) {
@@ -431,7 +438,7 @@ export function RegisterTable(props: {
           value={entry.value}
           onChange={(value) => setEntry((current) => ({ ...current, value }))}
           account={account}
-          accounts={postable}
+          accounts={offered}
           currency={account.commodity}
           state={null}
           locale={locale}
@@ -479,7 +486,7 @@ export function RegisterTable(props: {
           value={edit.value}
           onChange={(value) => setEdit((current) => current && { ...current, value })}
           account={account}
-          accounts={postable}
+          accounts={offeredToEdit}
           currency={edit.currency}
           state={edit.state}
           locale={locale}

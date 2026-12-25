@@ -126,7 +126,7 @@ impl App {
         let book = NewBook {
             name: "Sample household".to_owned(),
             currency: "USD".to_owned(),
-            starter_accounts: true,
+            chart: Some("household".to_owned()),
         };
         let mut app = App::create_with(dir, &book, identity, environment)?;
         if let Err(error) = app.write_sample(spec) {

@@ -9,6 +9,7 @@ import { Icon } from "../../components/Icon";
 import type { AccountKind, AccountRef } from "../../engine";
 import { evaluateFigure } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 
 /** A drawer at the side of the window, holding one form. */
 export function SideDrawer(props: {
@@ -119,9 +120,7 @@ export function AccountField(props: {
   const t = useT();
   const id = useId();
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
-  const offered = (accounts.data?.accounts ?? []).filter(
-    (account) => props.kinds.includes(account.kind) && !account.placeholder,
-  );
+  const offered = offeredAccounts(accounts.data?.accounts ?? [], { kinds: props.kinds });
   return (
     <div className="field">
       <label htmlFor={id}>{props.label}</label>

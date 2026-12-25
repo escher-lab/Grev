@@ -28,9 +28,15 @@ export function useEngine(): Engine {
 export const keys = {
   session: ["session"],
   currencies: ["currencies"],
+  /** The sets of accounts a new book can begin with. */
+  charts: ["charts"],
   book: ["book"],
   bookInfo: ["book", "info"],
   accounts: ["book", "accounts"],
+  /** What uses one account. */
+  accountUses: (id: string) => ["book", "accountUses", id] as const,
+  /** What a currency was worth on a day, in the book's own. */
+  dayRate: (currency: string, date: string) => ["book", "dayRate", currency, date] as const,
   history: ["book", "history"],
   /**
    * One account's register, under one filter: alone, or with the accounts below it, and only
@@ -180,6 +186,8 @@ export const keys = {
   looseOriginals: ["book", "documents", "loose"],
   /** The folder watched for new documents: a setting of this computer, not of the book. */
   watchedFolder: ["watchedFolder"],
+  /** What the list of accounts says as it opens, left by the register of one just deleted. */
+  accountDeleted: ["book", "accountDeleted"],
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
 } as const;

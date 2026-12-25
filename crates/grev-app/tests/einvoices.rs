@@ -149,7 +149,7 @@ fn atelier() -> App {
     let new = NewBook {
         name: "Atelier".into(),
         currency: "EUR".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),

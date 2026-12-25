@@ -19,7 +19,7 @@ use grev_store::{AccountRow, LotChoiceRow, RegisterEntry, StoreError, TradeRow};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AccountIndex;
-use crate::actions::{guard_reconciled, parse_date, tidy, validate};
+use crate::actions::{accounts_of, guard_reconciled, parse_date, tidy, validate};
 use crate::api::{
     CommandResult, CommodityView, Created, EditTrade, LotChoiceInput, MarkKind, MarkTrade,
     OpenLotView, TradeDraftQuery, TradeDraftView, TradeInput, TradeKind, TradePartView,
@@ -414,7 +414,8 @@ impl App {
                 planned.transaction.currency = currency;
                 planned.transaction.splits[0].value = Amount::from_minor(-cost);
                 planned.transaction.splits[1].value = Amount::from_minor(cost);
-                validate(&planned.transaction, index, &planned.currency)?;
+                let kept = editing.map(accounts_of).unwrap_or_default();
+                validate(&planned.transaction, index, &planned.currency, &kept)?;
             }
         }
 
@@ -822,7 +823,8 @@ impl App {
                 .unwrap_or_default(),
             splits,
         };
-        validate(&transaction, index, &currency)?;
+        let kept = editing.map(accounts_of).unwrap_or_default();
+        validate(&transaction, index, &currency, &kept)?;
 
         Ok(Planned {
             kind: input.kind,

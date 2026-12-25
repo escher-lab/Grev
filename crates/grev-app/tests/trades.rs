@@ -43,6 +43,7 @@ fn account(app: &mut App, name: &str, parent: &str, commodity: Option<&str>, pla
         commodity: commodity.map(Into::into),
         code: None,
         placeholder,
+        ..Default::default()
     }))
     .unwrap();
 }
@@ -53,7 +54,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -1274,6 +1275,7 @@ fn trading_accounts_hold_securities_but_are_no_holdings() {
         commodity: Some("NWT".into()),
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     // A purchase as GnuCash books it with trading accounts: the shares balanced in equity.

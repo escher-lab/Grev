@@ -1223,7 +1223,7 @@ impl App {
                 })
                 .collect(),
         };
-        validate(&transaction, index, &currency)?;
+        validate(&transaction, index, &currency, &[])?;
         Ok(transaction)
     }
 
@@ -1464,7 +1464,7 @@ fn guess(
 }
 
 /// Whether money can go between a line's account and another: a different account, one
-/// that can be posted to, holding the same commodity.
+/// that can be posted to and is not closed, holding the same commodity.
 fn check_other_account(
     index: &AccountIndex,
     own: AccountId,
@@ -1480,6 +1480,7 @@ fn check_other_account(
     if row.account.placeholder {
         return Err(grev_domain::TransactionError::PlaceholderAccount { account: other }.into());
     }
+    index.refuse_closed(other)?;
     if index.commodity_of(own)?.id != row.account.commodity {
         return Err(AppError::OtherCommodity { account: path() });
     }

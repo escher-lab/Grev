@@ -31,6 +31,15 @@ describe("actions in words", () => {
     );
   });
 
+  it("name the account that was changed, and how", () => {
+    const told = (command: string) => describeAction(t, { command, detail: "Savings" });
+    expect(told("account.edit")).toBe("Change account “Savings”");
+    expect(told("account.move")).toBe("Move account “Savings”");
+    expect(told("account.close")).toBe("Close account “Savings”");
+    expect(told("account.reopen")).toBe("Reopen account “Savings”");
+    expect(told("account.delete")).toBe("Delete account “Savings”");
+  });
+
   it("name what a budget change was about", () => {
     expect(describeAction(t, { command: "budget.create", detail: "2027" })).toBe(
       "Add the budget “2027”",

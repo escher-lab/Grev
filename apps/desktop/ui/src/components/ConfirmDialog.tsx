@@ -1,6 +1,7 @@
 // Asks before something that cannot simply be taken back, or that undoes someone's
 // earlier work. Focus starts on the way out, so a stray Enter changes nothing.
 
+import { useEffect, useRef } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 
 export function ConfirmDialog(props: {
@@ -39,15 +40,25 @@ export function ConfirmDialog(props: {
             >
               {props.confirmLabel}
             </button>
-            {/* The person asked for this dialog; within it, the safe choice takes focus, as
-                the alert dialog pattern asks. */}
-            {/* biome-ignore lint/a11y/noAutofocus: focus starts on the least harmful choice. */}
-            <button type="button" className="btn" autoFocus onClick={props.onCancel}>
-              {props.cancelLabel}
-            </button>
+            <WayOut label={props.cancelLabel} onChoose={props.onCancel} />
           </div>
         </Dialog>
       </Modal>
     </ModalOverlay>
+  );
+}
+
+/**
+ * The safe choice. The person asked for this dialog, and within it this takes the focus, as the
+ * alert dialog pattern asks. It does so once everything is in place: over a drawer, which holds the
+ * focus while it is open, `autoFocus` comes too soon and the drawer takes the focus back.
+ */
+function WayOut(props: { label: string; onChoose: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <button ref={button} type="button" className="btn" onClick={props.onChoose}>
+      {props.label}
+    </button>
   );
 }

@@ -3,6 +3,7 @@
 // list and the choice in focus, and the keyboard does everything.
 
 import { type KeyboardEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { Icon } from "../../components/Icon";
 import { WithPath } from "../../components/Words";
 
 /** Room the list needs below its field before it opens upward instead: its own most. */
@@ -19,6 +20,9 @@ export interface ComboboxProps<Option> {
   optionKey(option: Option): string;
   renderOption(option: Option): ReactNode;
   onChoose(option: Option): void;
+  /** Where nothing fits what was typed: a last choice, which makes it. Tab passes it by, so
+   * nothing is made by moving on. */
+  adding?: { label: string; onAdd(): void } | undefined;
   /** Called when the field loses focus with the list closed, to settle what was typed. */
   onSettle?(): void;
   invalid?: boolean;
@@ -33,8 +37,10 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
   const [open, setOpenState] = useState(false);
   const [above, setAbove] = useState(false);
   const [active, setActive] = useState(0);
-  const showing = open && props.options.length > 0;
-  const activeIndex = Math.min(active, props.options.length - 1);
+  const adding = props.options.length === 0 && props.value.trim() !== "" ? props.adding : undefined;
+  const count = adding ? 1 : props.options.length;
+  const showing = open && count > 0;
+  const activeIndex = Math.min(active, count - 1);
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   /** Opens the list below the field, or above it where the space below runs out. */
@@ -55,6 +61,8 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
     const option = props.options[index];
     if (option !== undefined) {
       props.onChoose(option);
+    } else {
+      adding?.onAdd();
     }
     setOpen(false);
   }
@@ -68,14 +76,14 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
           setOpen(true);
           setActive(0);
         } else {
-          setActive((activeIndex + 1) % props.options.length);
+          setActive((activeIndex + 1) % count);
         }
         break;
       case "ArrowUp":
         if (showing) {
           event.preventDefault();
           event.stopPropagation();
-          setActive((activeIndex - 1 + props.options.length) % props.options.length);
+          setActive((activeIndex - 1 + count) % count);
         }
         break;
       case "Enter":
@@ -87,7 +95,7 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
         break;
       case "Tab":
         // Tab takes the choice in focus and moves on, as GnuCash's quickfill does.
-        if (showing) {
+        if (showing && !adding) {
           choose(activeIndex);
         }
         break;
@@ -160,6 +168,22 @@ export function Combobox<Option>(props: ComboboxProps<Option>) {
               {props.renderOption(option)}
             </div>
           ))}
+        {showing && adding && (
+          // biome-ignore lint/a11y/useFocusableInteractive: focus stays in the field.
+          <div
+            id={optionId(0)}
+            role="option"
+            aria-selected={true}
+            className="combobox-add"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              choose(0);
+            }}
+          >
+            <Icon name="plus" />
+            {adding.label}
+          </div>
+        )}
       </div>
     </div>
   );

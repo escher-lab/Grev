@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "id": "business",
+  "accounts": [
+    {
+      "name": "Assets",
+      "kind": "asset",
+      "group": true,
+      "accounts": [
+        { "name": "Bank account" },
+        { "name": "Savings" },
+        { "name": "Cash" },
+        {
+          "name": "Accounts receivable",
+          "role": "receivable",
+          "description": "What customers owe"
+        },
+        {
+          "name": "Equipment",
+          "description": "What the business owns and uses for years, at what it cost"
+        }
+      ]
+    },
+    {
+      "name": "Liabilities",
+      "kind": "liability",
+      "group": true,
+      "accounts": [
+        { "name": "Credit card" },
+        {
+          "name": "Accounts payable",
+          "role": "payable",
+          "description": "What suppliers are owed"
+        },
+        { "name": "Loans" }
+      ]
+    },
+    {
+      "name": "Equity",
+      "kind": "equity",
+      "group": true,
+      "accounts": [
+        {
+          "name": "Opening balances",
+          "role": "opening",
+          "description": "What the accounts held when they were opened here"
+        },
+        {
+          "name": "Paid in by the owner",
+          "description": "The owner's own money put into the business"
+        },
+        {
+          "name": "Taken out by the owner",
+          "description": "Money the owner takes for private use"
+        }
+      ]
+    },
+    {
+      "name": "Income",
+      "kind": "income",
+      "group": true,
+      "accounts": [
+        { "name": "Sales" },
+        {
+          "name": "Discounts received",
+          "description": "Taken off by suppliers for paying early"
+        },
+        { "name": "Interest" },
+        { "name": "Other income" }
+      ]
+    },
+    {
+      "name": "Expenses",
+      "kind": "expense",
+      "group": true,
+      "accounts": [
+        {
+          "name": "Goods and materials",
+          "description": "What is bought to be sold, or used up in the work"
+        },
+        { "name": "Subcontractors" },
+        { "name": "Wages" },
+        { "name": "Rent" },
+        { "name": "Utilities" },
+        { "name": "Phone and internet" },
+        { "name": "Office supplies" },
+        { "name": "Software" },
+        { "name": "Advertising" },
+        { "name": "Travel" },
+        { "name": "Meals" },
+        { "name": "Vehicle" },
+        { "name": "Insurance" },
+        { "name": "Accounting and legal" },
+        { "name": "Bank charges" },
+        { "name": "Interest paid" },
+        { "name": "Taxes and licences" },
+        {
+          "name": "Discounts allowed",
+          "description": "Taken off for customers who pay early"
+        },
+        {
+          "name": "Written off",
+          "description": "What customers owed and will not pay, and small differences"
+        },
+        { "name": "Other expenses" }
+      ]
+    }
+  ]
+}

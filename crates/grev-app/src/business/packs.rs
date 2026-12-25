@@ -344,6 +344,7 @@ impl App {
             &request.sales_account,
             AccountKind::Liability,
             &mut new,
+            &[],
         )?;
         let purchases = if pack.reclaimed {
             if request.purchases_account.trim().is_empty() {
@@ -354,6 +355,7 @@ impl App {
                 &request.purchases_account,
                 AccountKind::Asset,
                 &mut new,
+                &[],
             )?)
         } else {
             None
@@ -496,7 +498,7 @@ impl App {
         new: &mut NewAccounts,
     ) -> Result<AccountId, AppError> {
         if let Some(path) = index.path_of(parent) {
-            return self.account_or_new(index, &format!("{path}:{name}"), kind, new);
+            return self.account_or_new(index, &format!("{path}:{name}"), kind, new, &[]);
         }
         // The parent is new itself, so its children are too.
         Account::validate_name(name)?;

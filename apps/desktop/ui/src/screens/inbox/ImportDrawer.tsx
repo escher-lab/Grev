@@ -20,6 +20,7 @@ import type {
 import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, type MessageId, type Translate, useT } from "../../i18n";
+import { MONEY_KINDS, offeredAccounts } from "../accounts/offered";
 import {
   assignRole,
   type ColumnRole,
@@ -119,12 +120,6 @@ function ImportForm(props: {
   const [problem, setProblem] = useState<unknown>(null);
 
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
-  const targets = (accounts.data?.accounts ?? []).filter(
-    (candidate) =>
-      !candidate.placeholder &&
-      !candidate.hidden &&
-      (candidate.kind === "asset" || candidate.kind === "liability"),
-  );
   const asked = account || props.account;
   const preview = useQuery({
     // Not part of the book's queries: an import refreshes those, and this drawer closes then
@@ -160,7 +155,13 @@ function ImportForm(props: {
   }
 
   const view = preview.data;
+  // The bank's account may have been closed here since: it is still shown as the one the file is
+  // of, and the engine says that it takes nothing new.
   const target = account || view?.account?.id || props.account;
+  const targets = offeredAccounts(accounts.data?.accounts ?? [], {
+    kinds: MONEY_KINDS,
+    chosen: [target],
+  });
   const layout = reading.layout ?? view?.csv?.layout ?? null;
   const columns = view?.csv?.columns ?? 0;
   const shownRoles =

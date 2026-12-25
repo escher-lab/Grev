@@ -65,7 +65,7 @@ fn lived_in() -> (tempfile::TempDir, App) {
     let new = NewBook {
         name: "Household".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -85,6 +85,7 @@ fn lived_in() -> (tempfile::TempDir, App) {
         commodity: None,
         code: None,
         placeholder: false,
+        ..Default::default()
     }))
     .unwrap();
     post(
@@ -487,7 +488,7 @@ fn business_book() -> (tempfile::TempDir, App, Vec<String>) {
     let new = NewBook {
         name: "Studio".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),

@@ -4,7 +4,9 @@
 //! filter searches, and kept. A screen then asks for one window of rows at a time as it
 //! scrolls, and each window is answered from memory. When the book changes, only the
 //! transactions the change touched are read again; the running balances are then worked
-//! out afresh in memory, which is quick even for 100,000 rows.
+//! out afresh in memory, which is quick even for 100,000 rows. A change to an account starts it
+//! afresh only where a row would read differently for it: another name does that, while closing or
+//! describing one, or adding one, does not.
 //!
 //! A register can also show an account with every account below it, as a report's figure
 //! for a parent account is made of theirs. Each row is then the one that sub-account's own
@@ -55,6 +57,8 @@ pub(crate) struct RegisterCache {
     commodity: CommodityId,
     /// The latest change set when it was worked out.
     as_of: i64,
+    /// The chart as its rows were read with it.
+    chart: ChartRead,
     entries: Vec<Entry>,
     /// Running totals over every entry, debits positive.
     balance: i128,
@@ -64,6 +68,21 @@ pub(crate) struct RegisterCache {
     filtered: Option<Filtered>,
     /// Every row in another currency, the last asked for, kept until the entries change.
     converted: Option<ConvertedRows>,
+}
+
+/// What rows take from the chart: each account's path, which a filter searches, and what the account
+/// holds.
+type ChartRead = HashMap<AccountId, (String, CommodityId)>;
+
+fn chart_read(index: &AccountIndex) -> ChartRead {
+    index
+        .in_order()
+        .into_iter()
+        .filter_map(|(row, _)| {
+            let path = index.path_of(row.account.id)?.to_owned();
+            Some((row.account.id, (path, row.account.commodity)))
+        })
+        .collect()
 }
 
 /// A register's rows converted into another currency.
@@ -265,6 +284,7 @@ impl RegisterCache {
             members,
             commodity: row.account.commodity,
             as_of,
+            chart: chart_read(index),
             entries,
             balance: 0,
             cleared: 0,
@@ -330,10 +350,21 @@ impl RegisterCache {
         self.reconciled = reconciled;
     }
 
+    /// Whether its rows still read as they would if they were worked out with the chart as it is
+    /// now: the same accounts below it, in the same order, and every account with the path and the
+    /// commodity it had. No row kept names an account that is new since, or one that is gone.
+    fn reads_the_same(&self, index: &AccountIndex, now: &ChartRead) -> bool {
+        (self.members.len() == 1 || self.members == index.subtree(self.account))
+            && self
+                .chart
+                .iter()
+                .all(|(id, was)| now.get(id).is_none_or(|now| now == was))
+    }
+
     /// Catches up with the changes made since it was worked out, reading again only the
-    /// transactions they touched. False when that will not do: an account, a commodity or
-    /// the book itself changed, which can alter how every row reads, or so much changed
-    /// that working it out afresh is quicker. The caller then does that.
+    /// transactions they touched. False when that will not do: an account changed in a way its rows
+    /// show, a commodity or the book itself changed, which can alter how every row reads, or so
+    /// much changed that working it out afresh is quicker. The caller then does that.
     fn catch_up(&mut self, app: &App, index: &AccountIndex, as_of: i64) -> Result<bool, AppError> {
         let Some(subjects) = app
             .store
@@ -343,6 +374,7 @@ impl RegisterCache {
             return Ok(false);
         };
         let mut changed = HashSet::with_capacity(subjects.len());
+        let mut chart_changed = false;
         for subject in &subjects {
             match crate::app::Subject::of(subject) {
                 crate::app::Subject::Transaction(id) => {
@@ -351,8 +383,18 @@ impl RegisterCache {
                 // Statements, the inbox, rules and the like do not change how a register
                 // reads.
                 crate::app::Subject::Aside => {}
+                crate::app::Subject::Structure if subject.starts_with("account:") => {
+                    chart_changed = true;
+                }
                 crate::app::Subject::Structure => return Ok(false),
             }
+        }
+        if chart_changed {
+            let now = chart_read(index);
+            if !self.reads_the_same(index, &now) {
+                return Ok(false);
+            }
+            self.chart = now;
         }
 
         let queries = app.store.read();
@@ -907,8 +949,8 @@ mod tests {
 
     use super::*;
     use crate::api::{
-        Command, CreateAccount, ImportStatement, NewSplit, PostTransaction, StatementFile,
-        StatementReading,
+        AccountNamed, Command, CreateAccount, EditAccount, ImportStatement, MoveAccount, NewSplit,
+        PostTransaction, StatementFile, StatementReading,
     };
     use crate::app::NewBook;
     use crate::environment::{Environment, Identity};
@@ -948,12 +990,12 @@ mod tests {
         cache.catch_up(app, &index, latest).unwrap()
     }
 
-    #[test]
-    fn work_in_the_inbox_does_not_cost_the_register_its_cache() {
+    /// A household's book with one transaction in it.
+    fn household() -> App {
         let book = NewBook {
             name: "Household".into(),
             currency: "USD".into(),
-            starter_accounts: true,
+            chart: Some("household".to_owned()),
         };
         let identity = Identity {
             device_id: "device-a".into(),
@@ -970,14 +1012,22 @@ mod tests {
             splits: vec![split("Groceries", "5.00"), split("Checking", "-5.00")],
         }))
         .unwrap();
-        let query = RegisterQuery {
-            account: "Checking".into(),
-            filter: String::new(),
-            offset: 0,
+        app
+    }
+
+    fn asked(account: &str, subaccounts: bool) -> RegisterQuery {
+        RegisterQuery {
+            account: account.into(),
             limit: 10,
+            subaccounts,
             ..Default::default()
-        };
-        app.register_view(&query).unwrap();
+        }
+    }
+
+    #[test]
+    fn work_in_the_inbox_does_not_cost_the_register_its_cache() {
+        let mut app = household();
+        app.register_view(&asked("Checking", false)).unwrap();
 
         let statement = "OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD\
             <BANKACCTFROM><ACCTID>1</BANKACCTFROM><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT\
@@ -996,20 +1046,80 @@ mod tests {
             catches_up(&app),
             "a statement does not change how a register reads"
         );
+    }
 
-        app.register_view(&query).unwrap();
-        app.dispatch(Command::CreateAccount(CreateAccount {
-            name: "Pets".into(),
-            parent: Some("Expenses".into()),
-            kind: None,
-            commodity: None,
-            code: None,
-            placeholder: false,
-        }))
-        .unwrap();
-        assert!(
-            !catches_up(&app),
-            "a new account may change how every row reads"
-        );
+    #[test]
+    fn only_what_a_row_shows_of_an_account_costs_the_register_its_cache() {
+        let pets = || {
+            Command::CreateAccount(CreateAccount {
+                name: "Pets".into(),
+                parent: Some("Expenses".into()),
+                ..Default::default()
+            })
+        };
+        let named = |account: &str| AccountNamed {
+            account: account.into(),
+        };
+        let edit = |name: Option<&str>, notes: Option<&str>| {
+            Command::EditAccount(EditAccount {
+                account: "Groceries".into(),
+                name: name.map(Into::into),
+                notes: notes.map(Into::into),
+                ..Default::default()
+            })
+        };
+        let moved = |parent: Option<&str>, position: Option<u32>| {
+            Command::MoveAccount(MoveAccount {
+                account: "Groceries".into(),
+                parent: parent.map(Into::into),
+                position,
+            })
+        };
+        // Each change in turn, with whether the register of one account, and that of the expenses
+        // with every account below them, are kept through it.
+        let steps = [
+            ("adding an account", pets(), true, false),
+            ("notes", edit(None, Some("Weekly")), true, true),
+            ("closing", Command::CloseAccount(named("Pets")), true, true),
+            (
+                "reopening",
+                Command::ReopenAccount(named("Pets")),
+                true,
+                true,
+            ),
+            (
+                "another place in the list",
+                moved(None, Some(2)),
+                true,
+                false,
+            ),
+            ("another name", edit(Some("Food"), None), false, false),
+            ("undoing that", Command::Undo, false, false),
+            (
+                "moving into another",
+                moved(Some("Pets"), None),
+                false,
+                false,
+            ),
+            ("undoing that", Command::Undo, false, false),
+            (
+                "deleting",
+                Command::DeleteAccount(named("Pets")),
+                true,
+                false,
+            ),
+        ];
+        for (query, whole) in [
+            (asked("Checking", false), false),
+            (asked("Expenses", true), true),
+        ] {
+            let mut app = household();
+            for (what, command, one, many) in steps.clone() {
+                app.register_view(&query).unwrap();
+                app.dispatch(command).unwrap();
+                let kept = if whole { many } else { one };
+                assert_eq!(catches_up(&app), kept, "{what}, in {}", query.account);
+            }
+        }
     }
 }

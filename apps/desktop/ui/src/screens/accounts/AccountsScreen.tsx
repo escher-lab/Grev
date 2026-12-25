@@ -1,17 +1,30 @@
 // The chart of accounts: the book's headline figures, then every account with what it
-// holds. The reader chooses a kind of account in the sidebar and can search by name.
-// Both choices live in the address, so the view survives a reload and can be returned to.
+// holds. The reader chooses a kind of account in the sidebar, can search by name, and can have
+// the closed ones shown too. These choices live in the address, so the view survives a reload
+// and can be returned to. Accounts are added here, and each is changed from its own row.
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type MouseEvent, useEffect, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
+import { focusIfLost } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import type { AccountKind, AccountView, CommodityView } from "../../engine";
+import { toMinor } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
-import { ACCOUNT_KINDS, countByKind, visibleAccounts } from "./tree";
+import { useAnnouncement } from "../inbox/InboxFrame";
+import { AccountDrawer, type AccountTarget } from "./AccountDrawer";
+import {
+  ACCOUNT_KINDS,
+  type AccountsSearch,
+  countByKind,
+  countMatches,
+  listedAccounts,
+  readAccountsSearch,
+  visibleAccounts,
+} from "./tree";
 
 const route = getRouteApi("/accounts");
 
@@ -25,10 +38,25 @@ const KIND_NAMES: Record<AccountKind, MessageId> = {
 
 export function AccountsScreen() {
   const engine = useEngine();
+  const queryClient = useQueryClient();
   const t = useT();
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [target, setTarget] = useState<AccountTarget | null>(null);
+  const opener = useRef<Opener>({ button: null, place: 0 });
+  const [announcement, announce] = useAnnouncement("accounts");
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // One deleted from its own register leads here. The keyboard goes on from the top of the page.
+  useEffect(() => {
+    const said = queryClient.getQueryData<string>(keys.accountDeleted);
+    if (said !== undefined) {
+      queryClient.removeQueries({ queryKey: keys.accountDeleted });
+      announce(said);
+      focusIfLost(() => heading.current);
+    }
+  }, [queryClient, announce]);
 
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
   const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
@@ -59,40 +87,34 @@ export function AccountsScreen() {
   const base = view.baseCurrency;
   // Accounts in other commodities show what they are worth in the book's currency too.
   const converting = view.accounts.some((account) => account.worth !== null);
-  const counts = countByKind(view.accounts);
+  const closed = search.closed === 1;
+  const listed = listedAccounts(view.accounts, closed);
+  const counts = countByKind(listed);
   const countOfAll = ACCOUNT_KINDS.reduce((sum, kind) => sum + counts[kind], 0);
-  const rows = visibleAccounts(view.accounts, { kind: search.kind, query: search.q, collapsed });
+  const rows = visibleAccounts(listed, { kind: search.kind, query: search.q, collapsed });
   const searching = Boolean(search.q);
+  const ofKind = (account: AccountView) => !search.kind || account.kind === search.kind;
+  // Only what holds an account that is listed has anything to fold.
+  const holders = new Set(listed.filter(ofKind).map((account) => account.parentId));
+  // The closed accounts that are left out unless they are asked for.
+  const away = view.accounts.filter((account) => !account.listed && ofKind(account));
+  const awayFound = !closed && search.q ? countMatches(away, search.q) : 0;
 
-  function chooseKind(kind: AccountKind | undefined) {
-    void navigate({
-      search: (previous) => {
-        const next = { ...previous };
-        if (kind) {
-          next.kind = kind;
-        } else {
-          delete next.kind;
-        }
-        return next;
-      },
-    });
-  }
-
-  function setQuery(query: string) {
+  /** Changes what the address says of the list. What is not chosen is left out of it. */
+  function choose(
+    change: { [Choice in keyof AccountsSearch]: AccountsSearch[Choice] | undefined },
+  ) {
     void navigate({
       // Typing replaces the address rather than adding to history: Back should leave
       // the screen, not undo the search one letter at a time.
-      replace: true,
-      search: (previous) => {
-        const next = { ...previous };
-        if (query) {
-          next.q = query;
-        } else {
-          delete next.q;
-        }
-        return next;
-      },
+      replace: "q" in change,
+      search: (previous) => readAccountsSearch({ ...previous, ...change }),
     });
+  }
+
+  function add(event: MouseEvent<HTMLElement>) {
+    opener.current = { button: event.currentTarget, place: 0 };
+    setTarget({ typed: "", likely: search.kind ?? "asset" });
   }
 
   function toggle(id: string) {
@@ -119,7 +141,7 @@ export function AccountsScreen() {
             label={t("accounts.filter.all")}
             count={countOfAll}
             chosen={search.kind === undefined}
-            onChoose={() => chooseKind(undefined)}
+            onChoose={() => choose({ kind: undefined })}
           />
           {ACCOUNT_KINDS.map((kind) => (
             <KindChoice
@@ -127,7 +149,7 @@ export function AccountsScreen() {
               label={t(KIND_NAMES[kind])}
               count={counts[kind]}
               chosen={search.kind === kind}
-              onChoose={() => chooseKind(kind)}
+              onChoose={() => choose({ kind })}
             />
           ))}
         </nav>
@@ -139,12 +161,20 @@ export function AccountsScreen() {
 
           <div className="page-head">
             <div>
-              <h1>{search.kind ? t(KIND_NAMES[search.kind]) : t("accounts.filter.all")}</h1>
+              <h1 ref={heading} tabIndex={-1}>
+                {search.kind ? t(KIND_NAMES[search.kind]) : t("accounts.filter.all")}
+              </h1>
               <p>
                 {t("accounts.count", {
                   count: search.kind ? counts[search.kind] : countOfAll,
                 })}
               </p>
+            </div>
+            <div className="page-actions">
+              <button type="button" className="btn btn-primary" onClick={add}>
+                <Icon name="plus" />
+                {t("accounts.add")}
+              </button>
             </div>
           </div>
 
@@ -183,8 +213,22 @@ export function AccountsScreen() {
               aria-label={t("accounts.search.label")}
               placeholder={t("accounts.search.placeholder")}
               value={search.q ?? ""}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => choose({ q: event.target.value })}
             />
+            {away.length > 0 && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={closed}
+                  onChange={(event) => choose({ closed: event.target.checked ? 1 : undefined })}
+                />
+                <span>{t("accounts.showClosed", { count: away.length })}</span>
+              </label>
+            )}
+            <span className="grow" />
+            <span className="register-note" role="status">
+              {announcement}
+            </span>
           </div>
 
           {rows.length > 0 ? (
@@ -201,10 +245,13 @@ export function AccountsScreen() {
                       {t("accounts.column.worth", { code: base.code })}
                     </th>
                   )}
+                  <th scope="col" className="account-action">
+                    <span className="sr-only">{t("accounts.column.action")}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((account) => (
+                {rows.map((account, index) => (
                   <AccountRow
                     key={account.id}
                     account={account}
@@ -212,8 +259,12 @@ export function AccountsScreen() {
                     converting={converting}
                     folded={collapsed.has(account.id)}
                     // While searching, every match is shown, so there is nothing to fold.
-                    canFold={!searching}
+                    canFold={!searching && holders.has(account.id)}
                     onToggle={() => toggle(account.id)}
+                    onEdit={(button) => {
+                      opener.current = { button, place: index };
+                      setTarget({ account: account.id });
+                    }}
                   />
                 ))}
               </tbody>
@@ -222,24 +273,85 @@ export function AccountsScreen() {
             <div className="card">
               <div className="empty">
                 <h3>{t("accounts.noMatch.title")}</h3>
-                <p>{t("accounts.noMatch.body")}</p>
-                <button type="button" className="btn" onClick={() => setQuery("")}>
-                  {t("accounts.noMatch.clear")}
-                </button>
+                <p>
+                  {awayFound > 0
+                    ? t("accounts.noMatch.closed", { count: awayFound })
+                    : t("accounts.noMatch.body")}
+                </p>
+                <div className="empty-actions">
+                  {awayFound > 0 && (
+                    <button type="button" className="btn" onClick={() => choose({ closed: 1 })}>
+                      {t("accounts.showClosed", { count: away.length })}
+                    </button>
+                  )}
+                  <button type="button" className="btn" onClick={() => choose({ q: undefined })}>
+                    {t("accounts.noMatch.clear")}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
             <div className="card pattern-blocks">
               <div className="empty">
-                <h3>{t("accounts.empty.title")}</h3>
-                {view.accounts.length === 0 && <p>{t("accounts.empty.body")}</p>}
+                <h3>{t(away.length > 0 ? "accounts.empty.open" : "accounts.empty.title")}</h3>
+                {view.accounts.length === 0 ? (
+                  <p>{t("accounts.empty.body")}</p>
+                ) : (
+                  away.length === 0 && <p>{t("accounts.empty.kind")}</p>
+                )}
+                <div className="empty-actions">
+                  <button type="button" className="btn" onClick={add}>
+                    {t("accounts.add")}
+                  </button>
+                </div>
               </div>
             </div>
           )}
+
+          {/* Closed or not, what went through an account is in the totals above it. */}
+          {rows.length > 0 &&
+            !searching &&
+            !closed &&
+            away.some((account) => toMinor(account.balance, account.commodity.scale) !== 0n) && (
+              <p className="accounts-away">{t("accounts.closedLeft", { count: away.length })}</p>
+            )}
         </div>
       </main>
+
+      <AccountDrawer
+        target={target}
+        onClose={() => {
+          setTarget(null);
+          backToTheList(opener.current);
+        }}
+        onDone={(said) => announce(said)}
+      />
     </>
   );
+}
+
+/** The button that opened the drawer, and which row of the list it was in. */
+interface Opener {
+  button: HTMLElement | null;
+  place: number;
+}
+
+/**
+ * Where focus goes once an account's drawer closes: to the button that opened it. Where that is
+ * gone with its row, because the account was closed or deleted, or was moved out of sight, it goes
+ * to the row now in its place, or to "Add account" where none is left.
+ */
+function backToTheList({ button, place }: Opener) {
+  focusIfLost(() => {
+    if (button?.isConnected) {
+      return button;
+    }
+    const rows = document.querySelectorAll<HTMLElement>(".accounts-table .account-action button");
+    return (
+      rows[Math.min(place, rows.length - 1)] ??
+      document.querySelector<HTMLElement>(".page-actions button")
+    );
+  });
 }
 
 function KindChoice(props: {
@@ -273,6 +385,7 @@ function AccountRow(props: {
   folded: boolean;
   canFold: boolean;
   onToggle: () => void;
+  onEdit: (button: HTMLElement) => void;
 }) {
   const { account, base } = props;
   const t = useT();
@@ -285,7 +398,7 @@ function AccountRow(props: {
     <tr className="table-row-h" data-depth={account.depth}>
       <td className="account-cell" style={{ "--depth": account.depth } as CSSProperties}>
         <div className="account-cell-inner">
-          {account.hasChildren && props.canFold ? (
+          {props.canFold ? (
             <button
               type="button"
               className="tree-toggle"
@@ -309,6 +422,12 @@ function AccountRow(props: {
             {account.name}
           </Link>
           {account.code && <span className="account-code muted">{account.code}</span>}
+          {account.hidden && (
+            <span className="account-closed">
+              <Icon name="none" size={16} />
+              {t("accounts.closed")}
+            </span>
+          )}
         </div>
       </td>
       <td className="num">
@@ -323,6 +442,16 @@ function AccountRow(props: {
           {account.worth !== null && <Figure amount={account.worth} commodity={base} />}
         </td>
       )}
+      <td className="account-action">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-label={t("accounts.editNamed", { account: account.path })}
+          onClick={(event) => props.onEdit(event.currentTarget)}
+        >
+          {t("accounts.edit")}
+        </button>
+      </td>
     </tr>
   );
 }

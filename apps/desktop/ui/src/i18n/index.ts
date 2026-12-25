@@ -4,9 +4,9 @@ import { type I18n, setupI18n } from "@lingui/core";
 import { compileMessage } from "@lingui/message-utils/compileMessage";
 import { useLingui } from "@lingui/react";
 import { useCallback } from "react";
-import type { Reversible } from "../engine";
+import type { AccountUse, Reversible } from "../engine";
 import { toEngineError } from "../engine";
-import { readerLocale } from "../format/amount";
+import { formatDecimal, readerLocale } from "../format/amount";
 import { formatDate, listOf } from "../format/entry";
 import { english, isMessageId, type MessageId } from "./en";
 
@@ -79,6 +79,37 @@ export function describeItem(
     : t("openItem.said", { kind, number });
 }
 
+/** What can use an account, in the order a sentence lists it. */
+const ACCOUNT_USES: readonly AccountUse[] = [
+  "transactions",
+  "accounts",
+  "statements",
+  "lines",
+  "reconciliations",
+  "rules",
+  "schedules",
+  "budgets",
+  "documents",
+  "contacts",
+  "tax_rates",
+  "business",
+  "reports",
+];
+
+/** What uses an account, each kind with how many: “38 transactions and 2 rules”. */
+export function describeUses(
+  t: Translate,
+  uses: readonly { kind: AccountUse; count: number }[],
+): string {
+  return listOf(
+    uses.map(({ kind, count }) => t(`accountUse.${kind}` as const, { count })),
+    readerLocale(),
+  );
+}
+
+/** What an id looks like, as the engine writes one. */
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 /**
  * Words for a failure. The engine sends a code and its particulars; where the catalogue
  * has a sentence for the code, that is used, and otherwise the engine's own English.
@@ -98,6 +129,22 @@ export function describeError(t: Translate, error: unknown): string {
   if (failure.code === "payment.exceeds") {
     const { kind = "", number = "", date = "" } = failure.details;
     details.item = describeItem(t, { kind, number, date }, readerLocale());
+  }
+  // The screens name an account by its id, which would say nothing to a reader.
+  if (failure.code === "account.not_found") {
+    details.byId = String(ID.test(details.reference ?? ""));
+  }
+  // What uses an account comes as each kind's code with how many.
+  if (failure.code.startsWith("account.in_use")) {
+    details.uses = describeUses(
+      t,
+      ACCOUNT_USES.map((kind) => ({ kind, count: Number(failure.details[kind] ?? 0) })).filter(
+        (use) => use.count > 0,
+      ),
+    );
+  }
+  if (failure.code === "account.not_empty" && details.balance !== undefined) {
+    details.balance = formatDecimal(details.balance, readerLocale()).text;
   }
   // What an e-invoice still needs, each by its code, put in words and listed as a sentence does.
   // An issued document keeps what it went out without, which only a new one can carry.

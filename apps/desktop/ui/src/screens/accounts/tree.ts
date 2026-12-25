@@ -22,6 +22,17 @@ export interface TreeFilter {
   collapsed: ReadonlySet<string>;
 }
 
+/**
+ * The accounts a list shows: those that are open, and those closed that its figures would not
+ * add up without, which is for the engine to say. With `closed`, every one.
+ */
+export function listedAccounts(
+  accounts: readonly AccountView[],
+  closed: boolean,
+): readonly AccountView[] {
+  return closed ? accounts : accounts.filter((account) => account.listed);
+}
+
 export function visibleAccounts(
   accounts: readonly AccountView[],
   filter: TreeFilter,
@@ -66,6 +77,12 @@ export function visibleAccounts(
   return shown;
 }
 
+/** How many of these a search finds by their own name, path or number. */
+export function countMatches(accounts: readonly AccountView[], query: string): number {
+  const wanted = query.trim().toLowerCase();
+  return accounts.filter((account) => matches(account, wanted)).length;
+}
+
 function matches(account: AccountView, query: string): boolean {
   return (
     account.path.toLowerCase().includes(query) ||
@@ -90,10 +107,12 @@ export function countByKind(accounts: readonly AccountView[]): Record<AccountKin
   return counts;
 }
 
-/** What the address bar says about this screen: the kind chosen and the search typed. */
+/** What the address bar says about this screen: the kind chosen, the search typed, and whether
+ * closed accounts are shown too. */
 export interface AccountsSearch {
   kind?: AccountKind;
   q?: string;
+  closed?: 1;
 }
 
 /** Reads the screen's choices out of the address, ignoring anything it does not expect. */
@@ -107,6 +126,9 @@ export function readAccountsSearch(search: Record<string, unknown>): AccountsSea
   }
   if (typeof search.q === "string" && search.q !== "") {
     result.q = search.q;
+  }
+  if (search.closed === 1 || search.closed === "1" || search.closed === true) {
+    result.closed = 1;
   }
   return result;
 }

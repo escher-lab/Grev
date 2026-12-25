@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ACCOUNTS } from "../../test/fakeEngine";
-import { countByKind, readAccountsSearch, visibleAccounts } from "./tree";
+import {
+  countByKind,
+  countMatches,
+  listedAccounts,
+  readAccountsSearch,
+  visibleAccounts,
+} from "./tree";
 
 const all = ACCOUNTS.accounts;
 const none: ReadonlySet<string> = new Set();
@@ -56,6 +62,32 @@ describe("visibleAccounts", () => {
   });
 });
 
+describe("listedAccounts", () => {
+  const closed = all.map((account) =>
+    account.name === "Cash"
+      ? { ...account, hidden: true, listed: false }
+      : // Closed, but the figures would not add up without it.
+        account.name === "Checking"
+        ? { ...account, hidden: true }
+        : account,
+  );
+
+  it("leaves out what the engine says a list can do without, unless all are asked for", () => {
+    expect(paths([...listedAccounts(closed, false)])).toEqual(
+      paths(all).filter((path) => path !== "Assets:Cash"),
+    );
+    expect(listedAccounts(closed, true)).toEqual(closed);
+  });
+});
+
+describe("countMatches", () => {
+  it("counts what a search finds, and not the groups above it", () => {
+    expect(countMatches(all, " GROC ")).toBe(1);
+    expect(countMatches(all, "1010")).toBe(1);
+    expect(countMatches(all, "zzz")).toBe(0);
+  });
+});
+
 describe("countByKind", () => {
   it("counts the accounts that can be posted to, not the groups", () => {
     expect(countByKind(all)).toEqual({ asset: 3, liability: 1, equity: 0, income: 0, expense: 2 });
@@ -70,5 +102,7 @@ describe("readAccountsSearch", () => {
     });
     expect(readAccountsSearch({ kind: "bank", q: "" })).toEqual({});
     expect(readAccountsSearch({ kind: 7, q: ["x"] })).toEqual({});
+    expect(readAccountsSearch({ closed: 1 })).toEqual({ closed: 1 });
+    expect(readAccountsSearch({ closed: 0 })).toEqual({});
   });
 });

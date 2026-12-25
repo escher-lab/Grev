@@ -1,106 +1,22 @@
 //! The commands that change a book.
 
-use grev_domain::commodity::known_currency;
 use std::collections::HashSet;
 
 use grev_domain::{
-    Account, AccountId, Amount, Commodity, CommodityId, CommodityKind, Date, DocumentId, PartyId,
-    ReconcileState, Split, SplitId, Transaction, TransactionError, TransactionId,
+    AccountId, Amount, Commodity, CommodityId, Date, DocumentId, PartyId, ReconcileState, Split,
+    SplitId, Transaction, TransactionError, TransactionId,
 };
 use grev_store::{DocumentState, StoreError};
 
 use crate::accounts::AccountIndex;
 use crate::api::{
-    CommandResult, CreateAccount, Created, DeleteTransaction, EditTransaction, NewSplit,
-    PostTransaction, Reversible, SetCleared,
+    CommandResult, Created, DeleteTransaction, EditTransaction, NewSplit, PostTransaction,
+    Reversible, SetCleared,
 };
 use crate::app::{App, Done, commands};
 use crate::error::AppError;
 
 impl App {
-    pub(crate) fn create_account(&mut self, request: CreateAccount) -> Result<Done, AppError> {
-        Account::validate_name(&request.name)?;
-        let book = self.book()?;
-        let index = AccountIndex::load(self.store.read())?;
-
-        let parent = request
-            .parent
-            .as_deref()
-            .map(|reference| index.resolve(reference))
-            .transpose()?;
-        let parent_id = parent.map(|row| row.account.id);
-        let kind = match (request.kind, parent) {
-            (Some(kind), _) => kind.into(),
-            (None, Some(parent)) => parent.account.kind,
-            (None, None) => return Err(AppError::AccountKindRequired),
-        };
-        if let Some(parent) = parent {
-            Account::validate_nesting(kind, parent.account.kind)?;
-        }
-        if index.has_child_named(parent_id, &request.name) {
-            return Err(AppError::AccountNameTaken { name: request.name });
-        }
-
-        // An account may be opened in a currency the book has not used before. The
-        // currency is then added in the same change set, so one undo removes both.
-        let mut new_commodity = None;
-        let commodity = match request.commodity.as_deref().map(str::trim) {
-            None | Some("") => parent.map_or(book.base_currency, |row| row.account.commodity),
-            Some(code) => match self.commodity_named(code).ok() {
-                Some(existing) => existing.id,
-                None => {
-                    let known =
-                        known_currency(code).ok_or_else(|| AppError::CommodityNotFound {
-                            code: code.to_owned(),
-                        })?;
-                    let currency = Commodity::new(
-                        CommodityId::from_uuid(self.environment.new_uuid()),
-                        CommodityKind::Currency,
-                        known.code,
-                        known.name,
-                        known.scale(),
-                    )?;
-                    let id = currency.id;
-                    new_commodity = Some(currency);
-                    id
-                }
-            },
-        };
-
-        let account = Account {
-            id: AccountId::from_uuid(self.environment.new_uuid()),
-            parent: parent_id,
-            name: request.name,
-            code: tidy(request.code),
-            kind,
-            commodity,
-            placeholder: request.placeholder,
-            hidden: false,
-            description: String::new(),
-            notes: String::new(),
-        };
-
-        let new = self.change(
-            commands::ACCOUNT_CREATE,
-            &index.path_under(parent_id, &account.name),
-        );
-        let committed = self.store.write(&new, |writer| {
-            if let Some(currency) = &new_commodity {
-                writer.insert_commodity(currency)?;
-            }
-            let position = writer.read().next_account_position(account.parent)?;
-            writer.insert_account(&account, position)
-        })?;
-
-        Ok((
-            CommandResult::AccountCreated(Created {
-                id: account.id.to_string(),
-            }),
-            committed.change_set,
-            committed.tables,
-        ))
-    }
-
     pub(crate) fn post_transaction(&mut self, request: PostTransaction) -> Result<Done, AppError> {
         let post_date = parse_date(&request.date)?;
         let book = self.book()?;
@@ -122,7 +38,7 @@ impl App {
             notes: request.notes.unwrap_or_default(),
             splits,
         };
-        validate(&transaction, &index, &currency)?;
+        validate(&transaction, &index, &currency, &[])?;
 
         let new = self.change(commands::TRANSACTION_POST, &transaction.description);
         let entered_at = new.stamp.at;
@@ -170,7 +86,7 @@ impl App {
         if !request.confirm_reconciled {
             guard_reconciled(&existing, Some(&transaction), &index)?;
         }
-        validate(&transaction, &index, &currency)?;
+        validate(&transaction, &index, &currency, &accounts_of(&existing))?;
         self.guard_allocated(&existing, &transaction, party)?;
 
         let new = self.change(commands::TRANSACTION_EDIT, &transaction.description);
@@ -514,12 +430,24 @@ pub(crate) fn guard_reconciled(
     Ok(())
 }
 
+/// The accounts a transaction is in. Changing it may leave it in them, though they have been
+/// closed since.
+pub(crate) fn accounts_of(transaction: &Transaction) -> Vec<AccountId> {
+    transaction
+        .splits
+        .iter()
+        .map(|split| split.account)
+        .collect()
+}
+
 /// Checks the domain's rules, saying how far out an unbalanced transaction is in its own
-/// currency, which the domain does not know.
+/// currency, which the domain does not know. Then refuses one that goes into a closed account,
+/// unless that is among the accounts `kept`, which what is being changed was in already.
 pub(crate) fn validate(
     transaction: &Transaction,
     index: &AccountIndex,
     currency: &Commodity,
+    kept: &[AccountId],
 ) -> Result<(), AppError> {
     transaction
         .validate(&|account| index.facts(account))
@@ -535,7 +463,13 @@ pub(crate) fn validate(
                 currency: currency.code.clone(),
             },
             other => other.into(),
-        })
+        })?;
+    for split in &transaction.splits {
+        if !kept.contains(&split.account) {
+            index.refuse_closed(split.account)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_date(text: &str) -> Result<Date, AppError> {

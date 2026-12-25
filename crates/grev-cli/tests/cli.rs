@@ -136,6 +136,134 @@ fn a_book_can_be_created_posted_to_and_read_back() {
     assert!(line_for(&info, "Transactions").ends_with('1'), "{info}");
 }
 
+#[test]
+fn accounts_are_added_changed_moved_closed_and_deleted() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+
+    let added = sandbox.ok(&[
+        "add-account",
+        &book,
+        "Emergency fund",
+        "--parent",
+        "Assets",
+        "--description",
+        "For the roof",
+        "--place",
+        "1",
+        "--opening",
+        "1200.50",
+        "--opening-date",
+        "2026-10-31",
+    ]);
+    assert_eq!(added, "Added the account `Assets:Emergency fund`.\n");
+    let accounts = sandbox.ok(&["accounts", &book]);
+    let order: Vec<&str> = accounts
+        .lines()
+        .skip(1)
+        .take(3)
+        .map(|line| line.split("  ").find(|word| !word.is_empty()).unwrap())
+        .collect();
+    assert_eq!(order, ["Assets", "Emergency fund", "Checking"]);
+    assert!(line_for(&accounts, "Opening balances").ends_with("1200.50 USD"));
+
+    assert_eq!(
+        sandbox.ok(&[
+            "edit-account",
+            &book,
+            "Emergency fund",
+            "--name",
+            "Rainy days",
+            "--notes",
+            "Ask first",
+        ]),
+        "Changed the account `Assets:Rainy days`.\n"
+    );
+    assert_eq!(
+        sandbox.ok(&["edit-account", &book, "Rainy days", "--name", "Rainy days"]),
+        "Nothing to change.\n"
+    );
+    assert_eq!(
+        sandbox.ok(&["move-account", &book, "Rainy days", "--into", "Savings"]),
+        "Moved the account `Assets:Savings:Rainy days`.\n"
+    );
+    assert_eq!(
+        sandbox.ok(&["move-account", &book, "Rainy days", "--top"]),
+        "Moved the account `Rainy days`.\n"
+    );
+    // Something has to be said of where it goes, and of what is changed.
+    for nothing in ["move-account", "edit-account"] {
+        assert!(
+            !sandbox
+                .run(&[nothing, &book, "Rainy days"])
+                .status
+                .success()
+        );
+    }
+
+    // One that holds something stays open, and one that is used is not deleted.
+    let output = sandbox.run(&["--json", "close-account", &book, "Checking"]);
+    assert!(!output.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "account.not_empty");
+    let output = sandbox.run(&["delete-account", &book, "Groceries"]);
+    assert!(!output.status.success());
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("1 transaction"), "{said}");
+
+    assert_eq!(
+        sandbox.ok(&["close-account", &book, "Groceries"]),
+        "Closed the account `Expenses:Groceries`.\n"
+    );
+    let accounts = sandbox.ok(&["accounts", &book]);
+    assert!(!accounts.contains("Groceries"), "{accounts}");
+    assert!(
+        accounts.ends_with("\n1 closed account(s) are not shown; --closed shows them.\n"),
+        "{accounts}"
+    );
+    let accounts = sandbox.ok(&["accounts", &book, "--closed"]);
+    assert!(
+        line_for(&accounts, "Groceries (closed)").ends_with("54.20 USD"),
+        "{accounts}"
+    );
+    assert_eq!(
+        sandbox.ok(&["reopen-account", &book, "Groceries"]),
+        "Reopened the account `Expenses:Groceries`.\n"
+    );
+    assert_eq!(
+        sandbox.ok(&["delete-account", &book, "Dining out"]),
+        "Deleted the account `Expenses:Dining out`.\n"
+    );
+    assert_eq!(
+        sandbox.ok(&["undo", &book]),
+        "Undone: Delete account `Expenses:Dining out`.\n"
+    );
+    let verified = sandbox.ok(&["verify", &book]);
+    assert!(verified.starts_with("The book is healthy"), "{verified}");
+}
+
+#[test]
+fn a_new_book_starts_with_the_accounts_asked_for() {
+    let sandbox = Sandbox::new();
+    let studio = sandbox.path("studio");
+    let created = sandbox.ok(&["new", &studio, "--accounts", "business"]);
+    assert!(created.contains("USD, 40 accounts"), "{created}");
+    let accounts = sandbox.ok(&["accounts", &studio]);
+    line_for(&accounts, "Accounts receivable");
+    line_for(&accounts, "Accounts payable");
+
+    let bare = sandbox.path("bare");
+    let created = sandbox.ok(&["new", &bare, "--empty"]);
+    assert!(created.contains("USD, 0 accounts"), "{created}");
+
+    let farm = sandbox.path("farm");
+    let output = sandbox.run(&["--json", "new", &farm, "--accounts", "farm"]);
+    assert!(!output.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "book.unknown_chart");
+    assert!(!Path::new(&farm).join("book.db").exists());
+}
+
 /// A time zone where it is another day now than in UTC, and will be the same day for an hour at
 /// least, with that day.
 fn another_day() -> (&'static str, String) {

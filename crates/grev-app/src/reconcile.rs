@@ -209,7 +209,7 @@ impl App {
                     ),
                 ],
             };
-            validate(&transaction, &index, &commodity)?;
+            validate(&transaction, &index, &commodity, &[])?;
             Some(transaction)
         };
 

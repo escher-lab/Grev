@@ -111,7 +111,7 @@ fn book() -> App {
     let new = NewBook {
         name: "Studio".into(),
         currency: "USD".into(),
-        starter_accounts: true,
+        chart: Some("household".to_owned()),
     };
     let identity = Identity {
         device_id: "device-a".into(),
@@ -693,6 +693,7 @@ fn an_account_of_the_same_name_is_left_as_it_is() {
             commodity: None,
             code: None,
             placeholder: false,
+            ..Default::default()
         }),
     )
     .unwrap();

@@ -28,6 +28,7 @@ import type {
 import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks, rateFrom } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
+import { offeredAccounts } from "../accounts/offered";
 import { useBusiness } from "../business/BusinessHead";
 import { Combobox, PathChoice } from "../register/Combobox";
 import { matchAccounts } from "../register/draft";
@@ -681,7 +682,7 @@ function AccountField(props: {
   onPick(picked: Picked): void;
 }) {
   const fieldId = useId();
-  const usable = props.accounts.filter((account) => !account.placeholder);
+  const usable = offeredAccounts(props.accounts);
   return (
     <div className="field">
       <label htmlFor={fieldId}>{props.label}</label>

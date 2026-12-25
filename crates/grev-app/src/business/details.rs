@@ -168,7 +168,13 @@ impl App {
             if reference.trim().is_empty() {
                 continue;
             }
-            let account = self.account_or_new(&index, reference, kind, &mut new)?;
+            let account = self.account_or_new(
+                &index,
+                reference,
+                kind,
+                &mut new,
+                &read.accounts_with_role(role)?,
+            )?;
             if let Some(row) = index.get(account) {
                 if row.account.kind != kind {
                     return Err(AppError::BusinessAccountKind {
@@ -215,27 +221,31 @@ impl App {
 
         // Where discounts and write-offs go: accounts in the book, of the right kind.
         let mut kept: Vec<Option<AccountId>> = Vec::new();
-        for (reference, role, kinds, words) in [
+        let had = existing.as_ref();
+        for (reference, had, role, kinds, words) in [
             (
                 &input.discount_allowed,
+                had.and_then(|business| business.discount_allowed_account),
                 "discount_allowed",
                 &[AccountKind::Expense][..],
                 "an expense",
             ),
             (
                 &input.discount_received,
+                had.and_then(|business| business.discount_received_account),
                 "discount_received",
                 &[AccountKind::Income][..],
                 "an income",
             ),
             (
                 &input.write_off,
+                had.and_then(|business| business.write_off_account),
                 "write_off",
                 &[AccountKind::Expense, AccountKind::Income][..],
                 "an income or expense",
             ),
         ] {
-            let account = self.account_or_none(&index, reference)?;
+            let account = self.account_or_none(&index, reference, had)?;
             if let Some(account) = account
                 && let Some(row) = index.get(account)
                 && (!kinds.contains(&row.account.kind) || row.account.placeholder)

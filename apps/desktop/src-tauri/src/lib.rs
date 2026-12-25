@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use grev_app::api::{
-    Answer, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
-    FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat, NewBookRequest, Outcome,
-    PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile, SendReminder, Session,
-    StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
+    Answer, ChartChoice, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport,
+    FetchSettings, FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat,
+    NewBookRequest, Outcome, PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile,
+    SendReminder, Session, StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
 };
 use grev_app::{
-    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports,
+    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports, known_charts,
     known_currencies,
 };
 use grev_fetch::{InMemory, Keychain, Transport};
@@ -537,6 +537,12 @@ fn currencies() -> Vec<CurrencyChoice> {
     known_currencies()
 }
 
+/// The charts of accounts a new book can begin with.
+#[tauri::command]
+fn charts() -> Vec<ChartChoice> {
+    known_charts()
+}
+
 /// Lets the person pick a book's folder and opens it. If they pick nothing, nothing changes.
 #[tauri::command]
 async fn open_book(app: AppHandle, desk: State<'_, Desk>) -> Reply<Session> {
@@ -1004,6 +1010,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             session,
             currencies,
+            charts,
             open_book,
             create_book,
             import_book,
@@ -1099,7 +1106,7 @@ mod tests {
         NewBookRequest {
             name: name.into(),
             currency: "USD".into(),
-            starter_accounts: true,
+            chart: Some("household".to_owned()),
         }
     }
 
@@ -1182,6 +1189,7 @@ mod tests {
             commodity: Some("EUR".into()),
             code: None,
             placeholder: false,
+            ..Default::default()
         }))
         .unwrap();
         app.dispatch(Command::CreateSecurity(SecurityInput {
