@@ -11,16 +11,18 @@ use grev_domain::{
     Transaction, TransactionId,
 };
 use jiff::Timestamp;
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::changes::{
     self, ChangeKind, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
     StoredChangeSet,
 };
+use crate::copies::{self, KeptCopy};
 use crate::error::StoreError;
 use crate::originals::Originals;
 use crate::queries::Queries;
-use crate::schema::{self, APPLICATION_ID, TRACKED_TABLES};
+use crate::schema::{self, APPLICATION_ID, SCHEMA_VERSION, TRACKED_TABLES};
 
 /// An open book.
 pub struct Store {
@@ -28,6 +30,8 @@ pub struct Store {
     dir: Option<PathBuf>,
     /// Where its documents' originals are kept.
     originals: Originals,
+    /// The book as it was before this opening upgraded it, if it did.
+    before_upgrade: Option<KeptCopy>,
 }
 
 /// The result of a write that went through.
@@ -83,38 +87,57 @@ impl Store {
         configure(&conn, true)?;
         schema::migrate(&mut conn)?;
         set_aside_in_memory(&conn)?;
-        Ok(Self {
-            conn,
-            dir: Some(dir.to_owned()),
-            originals: Originals::in_book(dir),
-        })
+        Ok(Self::on_disk(conn, dir))
     }
 
     /// Opens the book in `dir`, bringing its schema up to date first.
-    pub fn open(dir: &Path) -> Result<Self, StoreError> {
-        let not_a_book = || StoreError::NotABook {
-            path: dir.to_owned(),
+    ///
+    /// A book of an older schema is copied before that, under the time `now`. If no copy can be
+    /// made it is not upgraded, and does not open. A going back to a copy that was stopped part
+    /// way is settled first of all.
+    pub fn open(dir: &Path, now: Timestamp) -> Result<Self, StoreError> {
+        copies::settle(dir)?;
+        let mut conn = connect(dir)?;
+        let schema: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let before_upgrade = if (1..SCHEMA_VERSION).contains(&schema) {
+            Some(copies::before_upgrade(&conn, dir, now)?)
+        } else {
+            None
         };
-        let file = dir.join(Self::DATABASE_FILE);
-        if !file.is_file() {
-            return Err(not_a_book());
-        }
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut conn = Connection::open_with_flags(&file, flags)?;
-        let application_id: i32 = conn
-            .pragma_query_value(None, "application_id", |row| row.get(0))
-            .map_err(|_| not_a_book())?;
-        if application_id != APPLICATION_ID {
-            return Err(not_a_book());
-        }
-        configure(&conn, true)?;
         schema::migrate(&mut conn)?;
         set_aside_in_memory(&conn)?;
         Ok(Self {
+            before_upgrade,
+            ..Self::on_disk(conn, dir)
+        })
+    }
+
+    /// Opens the book in `dir` a second time, beside whoever has it open, only to read it: as it
+    /// stands at this moment, whatever is written to it meanwhile.
+    pub fn open_to_read(dir: &Path) -> Result<Self, StoreError> {
+        let conn = connect(dir)?;
+        let found: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if found != SCHEMA_VERSION {
+            return Err(StoreError::NewerSchema {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        set_aside_in_memory(&conn)?;
+        conn.pragma_update(None, "query_only", true)?;
+        // One transaction for as long as it is open. Its first read is what fixes the moment.
+        conn.execute_batch("BEGIN")?;
+        conn.query_row("SELECT COUNT(*) FROM book", [], |_| Ok(()))?;
+        Ok(Self::on_disk(conn, dir))
+    }
+
+    fn on_disk(conn: Connection, dir: &Path) -> Self {
+        Self {
             conn,
             dir: Some(dir.to_owned()),
             originals: Originals::in_book(dir),
-        })
+            before_upgrade: None,
+        }
     }
 
     /// A book that lives only in memory. For tests and for trying things out.
@@ -127,12 +150,18 @@ impl Store {
             conn,
             dir: None,
             originals: Originals::in_memory(),
+            before_upgrade: None,
         })
     }
 
     /// The book's folder, or `None` for a book held in memory.
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
+    }
+
+    /// The copy made of the book as it was, where opening it upgraded it.
+    pub fn before_upgrade(&self) -> Option<&KeptCopy> {
+        self.before_upgrade.as_ref()
     }
 
     pub fn read(&self) -> Queries<'_> {
@@ -142,6 +171,13 @@ impl Store {
     /// Where the book's documents' originals are kept.
     pub fn originals(&self) -> &Originals {
         &self.originals
+    }
+
+    /// What stops whatever this is reading or writing, from another thread. It then fails, as an
+    /// interrupted statement does.
+    pub fn interrupter(&self) -> impl Fn() + Send + Sync + 'static {
+        let handle = self.conn.get_interrupt_handle();
+        move || handle.interrupt()
     }
 
     /// Makes one recorded change to the book.
@@ -281,8 +317,47 @@ impl Store {
     }
 }
 
+/// Opens the database in `dir`, once sure that it is a book's, whatever its schema.
+pub(crate) fn connect(dir: &Path) -> Result<Connection, StoreError> {
+    let not_a_book = || StoreError::NotABook {
+        path: dir.to_owned(),
+    };
+    let file = dir.join(Store::DATABASE_FILE);
+    if !file.is_file() {
+        return Err(not_a_book());
+    }
+    let conn = open_untouched(&file)?;
+    conn.busy_timeout(BUSY)?;
+    let application_id: i32 = conn.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if application_id != APPLICATION_ID {
+        return Err(not_a_book());
+    }
+    // Looked at only now that this has the file open: another program that takes the book back
+    // to a copy leaves its note first, and then looks whether anything has the file open.
+    if copies::under_way(dir) {
+        return Err(StoreError::InUse {
+            path: dir.to_owned(),
+        });
+    }
+    configure(&conn, true)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+    Ok(conn)
+}
+
+/// Opens a database so that closing it changes nothing. SQLite would otherwise empty its log into
+/// it and take the log away, and that should not be done to a book that is damaged.
+pub(crate) fn open_untouched(file: &Path) -> Result<Connection, StoreError> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(file, flags)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    Ok(conn)
+}
+
+/// How long to wait for another program that is writing to the book.
+const BUSY: Duration = Duration::from_secs(5);
+
 fn configure(conn: &Connection, on_disk: bool) -> Result<(), StoreError> {
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY)?;
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "trusted_schema", false)?;
     if on_disk {
@@ -951,8 +1026,12 @@ mod tests {
         const IN_MEMORY: i64 = 2;
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path().join("book");
-        for store in [Store::create, Store::open] {
-            let store = store(&dir).unwrap();
+        for made in [true, false] {
+            let store = if made {
+                Store::create(&dir).unwrap()
+            } else {
+                Store::open(&dir, Timestamp::UNIX_EPOCH).unwrap()
+            };
             let kept: i64 = store
                 .conn
                 .pragma_query_value(None, "temp_store", |row| row.get(0))

@@ -477,15 +477,23 @@ impl App {
             };
             let held = worked.lots.held(*account);
             if held != row.balance.minor() {
-                let scale = index.commodity(row.account.commodity)?.scale;
+                let security = index.commodity(row.account.commodity)?;
+                let path = index.path_of(*account).unwrap_or_default();
+                let kept = Amount::from_minor(held).to_decimal(security.scale);
+                let actual = row.balance.to_decimal(security.scale);
                 problems.push(ProblemView {
                     code: "verify.lots_out_of_step".to_owned(),
                     message: format!(
-                        "the lots of `{}` hold {} shares, but its balance is {}",
-                        index.path_of(*account).unwrap_or_default(),
-                        Amount::from_minor(held).to_decimal(scale),
-                        row.balance.to_decimal(scale),
+                        "the lots of `{path}` hold {kept} shares, but its balance is {actual}"
                     ),
+                    details: [
+                        ("account", path.to_owned()),
+                        ("kept", kept),
+                        ("actual", actual),
+                        ("code", security.code.clone()),
+                    ]
+                    .map(|(name, value)| (name.to_owned(), value))
+                    .into(),
                 });
             }
         }

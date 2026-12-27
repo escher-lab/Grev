@@ -3,7 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BookChanged } from "./bindings";
+import type { BookChanged, Progress } from "./bindings";
 import { type Transport, toEngineError } from "./client";
 
 /** The event the shell sends to every window after a command alters the book. */
@@ -11,6 +11,14 @@ const BOOK_CHANGED = "book-changed";
 
 /** The event the shell sends to every window as each document is read, with its hash. */
 const DOCUMENTS_READ = "documents-read";
+
+/** The event the shell sends to every window when it has seen to the book's copies by itself. */
+const BACKUPS_CHANGED = "backups-changed";
+
+/** The events the shell sends to every window as a book is brought back, and as one is checked:
+ * how many of its documents are done. */
+const BRINGING_BACK = "bringing-back";
+const CHECK_PROGRESS = "check-progress";
 
 export function tauriTransport(): Transport {
   async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
@@ -24,6 +32,7 @@ export function tauriTransport(): Transport {
 
   return {
     canChooseBook: true,
+    enlargesPage: true,
     session: () => call("session"),
     currencies: () => call("currencies"),
     charts: () => call("charts"),
@@ -31,6 +40,7 @@ export function tauriTransport(): Transport {
     createBook: (request) => call("create_book", { request }),
     importBook: () => call("import_book"),
     closeBook: () => call("close_book"),
+    retryBook: () => call("retry_book"),
     dispatch: (command) => call("dispatch", { command }),
     query: (query) => call("query", { query }),
     openOriginal: (id) => call("open_original", { id }),
@@ -50,6 +60,19 @@ export function tauriTransport(): Transport {
     forgetPriceKey: () => call("forget_price_key"),
     fetchPrices: () => call("fetch_prices"),
     searchSymbols: (words) => call("search_symbols", { words }),
+    backups: () => call("backups"),
+    makeBackup: () => call("make_backup"),
+    goBack: (name) => call("go_back", { name }),
+    chooseSecondPlace: (title) => call("choose_second_place", { title }),
+    leaveSecondPlace: () => call("leave_second_place"),
+    bringToSecondPlace: () => call("bring_to_second_place"),
+    findBackups: (folder, title) => call("find_backups", { folder, title }),
+    bringBackBook: (request, title) => call("bring_back_book", { request, title }),
+    bookPlace: () => call("book_place"),
+    checkBook: () => call("check_book"),
+    stopCheck: () => call("stop_check"),
+    interfaceSettings: () => call("interface_settings"),
+    saveTextSize: (textSize) => call("save_text_size", { textSize }),
 
     onChanged(listener) {
       return subscribe<BookChanged>(BOOK_CHANGED, listener);
@@ -57,6 +80,18 @@ export function tauriTransport(): Transport {
 
     onRead(listener) {
       return subscribe<string>(DOCUMENTS_READ, listener);
+    },
+
+    onBackupsChanged(listener) {
+      return subscribe<null>(BACKUPS_CHANGED, () => listener());
+    },
+
+    onBringingBack(listener) {
+      return subscribe<Progress>(BRINGING_BACK, listener);
+    },
+
+    onCheckProgress(listener) {
+      return subscribe<Progress>(CHECK_PROGRESS, listener);
     },
   };
 }

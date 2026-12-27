@@ -425,6 +425,133 @@ fn a_folder_that_is_not_a_book_is_reported_as_such() {
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("error[store.not_a_book]:"));
 }
 
+/// The names of a book's copies, latest first.
+fn copies(sandbox: &Sandbox, book: &str) -> Vec<String> {
+    let view: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["--json", "backups", book])).unwrap();
+    let copies = view["copies"].as_array().unwrap();
+    copies
+        .iter()
+        .map(|copy| copy["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_book_is_copied_and_taken_back_to_a_copy() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    let none = sandbox.ok(&["backups", &book]);
+    assert!(none.starts_with("There are no copies in "), "{none}");
+    let output = sandbox.run(&["restore", &book, "yesterday"]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .starts_with("error[backup.not_found]: there is no copy called `yesterday`")
+    );
+
+    let made = sandbox.ok(&["backup", &book]);
+    let name = copies(&sandbox, &book).remove(0);
+    assert!(name.ends_with("-asked"), "{name}");
+    assert!(
+        made.starts_with(&format!("Made the copy {name} in ")),
+        "{made}"
+    );
+    let listed = sandbox.ok(&["backups", &book]);
+    let line = line_for(&listed, &name);
+    assert!(
+        line.ends_with("2 transactions, asked for, as the book is now"),
+        "{listed}"
+    );
+
+    sandbox.ok(&["undo", &book]);
+    sandbox.ok(&["verify", &book]);
+    let listed = sandbox.ok(&["backups", &book]);
+    assert!(
+        line_for(&listed, &name).ends_with("2 transactions, asked for"),
+        "{listed}"
+    );
+
+    let back = sandbox.ok(&["restore", &book, &name]);
+    assert!(
+        back.starts_with(&format!(
+            "`Household` is as the copy {name} has it: 2 transactions.\nAs it was until now, it \
+             is the copy "
+        )),
+        "{back}"
+    );
+    assert!(line_for(&sandbox.ok(&["accounts", &book]), "Groceries").ends_with("54.20 USD"));
+    let names = copies(&sandbox, &book);
+    assert_eq!(names.len(), 2);
+    assert!(names[0].ends_with("-going-back"), "{names:?}");
+    let view: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["--json", "restore", &book, &names[0]])).unwrap();
+    assert_eq!(view["session"]["book"]["transactionCount"], 1);
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_book_is_brought_back_from_its_second_place_and_a_damaged_one_from_its_own() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    let place = sandbox.path("other disk");
+    std::fs::create_dir(&place).unwrap();
+    let made = sandbox.ok(&["backup", &book, "--to", &place]);
+    let there = Path::new(&place).join("Household");
+    assert!(
+        made.ends_with(&format!(
+            "The second place, {}, has every copy and document.\n",
+            there.display()
+        )),
+        "{made}"
+    );
+
+    // The computer is lost. The second place is all there is.
+    std::fs::rename(&book, sandbox.path("lost")).unwrap();
+    let output = sandbox.run(&["backups", &book]);
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error[store.not_a_book]:"));
+    let brought = sandbox.ok(&["restore", &book, "--from", &place]);
+    assert!(
+        brought.starts_with("Brought back `Household` in ")
+            && brought.contains(": 2 transactions, with 0 document(s)."),
+        "{brought}"
+    );
+    assert!(
+        sandbox
+            .ok(&["verify", &book, "--originals"])
+            .contains("healthy")
+    );
+    let again = sandbox.run(&["restore", &book, "--from", &place]);
+    assert!(String::from_utf8_lossy(&again.stderr).starts_with("error[store.already_exists]:"));
+    let nothing = sandbox.run(&[
+        "restore",
+        &sandbox.path("new"),
+        "--from",
+        &sandbox.path("lost/documents"),
+    ]);
+    assert!(!nothing.status.success());
+
+    // The second place goes away. The copy is made, and the command says what is wrong.
+    sandbox.ok(&["backup", &book, "--to", &place]);
+    std::fs::rename(&place, sandbox.path("in a drawer")).unwrap();
+    let output = sandbox.run(&["backup", &book]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("Made the copy "));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error[backup.place]:"));
+    let listed = sandbox.ok(&["backups", &book]);
+    assert!(
+        listed.contains("The last try failed: the folder is not there."),
+        "{listed}"
+    );
+
+    // A book that cannot be read still lists its copies, and is taken back to one.
+    std::fs::write(Path::new(&book).join("book.db"), vec![7; 50_000]).unwrap();
+    let output = sandbox.run(&["accounts", &book]);
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error[book.damaged]:"));
+    let name = copies(&sandbox, &book).remove(0);
+    let back = sandbox.ok(&["restore", &book, &name]);
+    assert!(back.contains("The damaged book is kept in "), "{back}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
 #[test]
 fn a_reader_that_stops_early_ends_the_command_quietly() {
     let sandbox = Sandbox::with_two_transactions();

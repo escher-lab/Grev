@@ -11,6 +11,9 @@
 //!
 //! Prices are fetched from the internet here too, never by the engine, and only for a book
 //! whose person turned fetching on. The EODHD key is kept in the system's keychain.
+//!
+//! What is kept on this computer about a book, such as the folder watched for it, is kept under
+//! the book's key and not its id, as two books can have one id: see `grev_app::book_key`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,14 +27,17 @@ use grev_app::api::{
     SendReminder, Session, StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
 };
 use grev_app::{
-    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, PrintReports, known_charts,
-    known_currencies,
+    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, OpenBook, Prepare,
+    PrintReports, folder_name, known_charts, known_currencies,
 };
 use grev_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+
+mod backups;
+mod settings;
 
 /// The event sent to every window after a command alters the book.
 const BOOK_CHANGED: &str = "book-changed";
@@ -45,13 +51,13 @@ type StartReading = Box<dyn Fn(&mut App) + Send + Sync>;
 /// Makes what hands the files found in a watched folder to the open book.
 type MakeDeliver = Box<dyn Fn() -> Deliver + Send + Sync>;
 
-/// Starts a fetch in the background, for a book that fetches as it opens.
-type FetchOnOpen = Box<dyn Fn() + Send + Sync>;
+/// Starts something in the background for the book that has just opened.
+type OnOpen = Box<dyn Fn() + Send + Sync>;
 
 /// Where the shell notes which book was open, so it can be opened again next time.
 const LAST_BOOK_FILE: &str = "last-book.json";
 
-/// Where the shell notes the folder watched for each book, by the book's id.
+/// Where the shell notes the folder watched for each book, by the book's key.
 const WATCHED_FILE: &str = "watched-folders.json";
 
 /// What every command replies with: the answer, or the engine's own report of why not.
@@ -59,7 +65,8 @@ type Reply<T> = Result<T, ErrorReport>;
 
 /// The shell's state: the book that is open, if any, and who is using this installation.
 struct Desk {
-    book: Mutex<Option<App>>,
+    /// The open book, with its copies and the check that is under way.
+    open: OpenBook,
     identity: Identity,
     config_dir: PathBuf,
     /// Starts reading a book's documents. Tests of the desk go without.
@@ -79,8 +86,10 @@ struct Desk {
     fetching: Mutex<()>,
     /// What the last fetch did, and for which book.
     last_fetch: Mutex<Option<(String, FetchReport)>>,
-    /// Fetches in the background as a book opens, where it is due. Tests of the desk go without.
-    fetch_on_open: Option<FetchOnOpen>,
+    /// Fetches prices, where it is due. Tests of the desk go without.
+    fetch_on_open: Option<OnOpen>,
+    /// Sees to the copies of a book that was there before. Tests of the desk go without.
+    tend_on_open: Option<OnOpen>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,7 +101,7 @@ struct LastBook {
 impl Desk {
     fn new(config_dir: PathBuf, identity: Identity) -> Self {
         Self {
-            book: Mutex::new(None),
+            open: OpenBook::new(config_dir.clone(), identity.clone()),
             identity,
             config_dir,
             start_reading: None,
@@ -104,51 +113,80 @@ impl Desk {
             fetching: Mutex::new(()),
             last_fetch: Mutex::new(None),
             fetch_on_open: None,
+            tend_on_open: None,
         }
     }
 
-    /// The open book. A panic in another command must not lock the book away for good,
-    /// so a poisoned lock is taken as it is.
+    /// The open book.
     fn book(&self) -> MutexGuard<'_, Option<App>> {
-        self.book.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.app()
     }
 
     fn session(&self) -> Reply<Session> {
-        let book = self
-            .book()
-            .as_ref()
-            .map(App::book_view)
-            .transpose()
-            .map_err(refusal)?;
-        Ok(Session { book })
+        self.open.session().map_err(refusal)
     }
 
-    /// Makes `app` the open book, starts reading its documents and watching its folder, and
-    /// remembers where it is kept.
-    fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
+    /// Starts reading a book's documents, and gives it what makes reports into files.
+    fn make_ready(&self, app: &mut App) {
         if let Some(start) = &self.start_reading {
-            start(&mut app);
+            start(app);
         }
         if let Some(printer) = &self.printer {
             app.set_printer(Arc::clone(printer));
         }
-        let watched = app
-            .book_view()
-            .ok()
-            .and_then(|book| self.watched_folders().remove(&book.id));
+    }
+
+    /// Makes `app` ready to take the place of the book that is open now, whose folder is no
+    /// longer watched.
+    fn before_opening(&self, app: &mut App) {
+        self.make_ready(app);
         self.stop_watching();
-        *self.book() = Some(app);
+    }
+
+    /// Sees to a book that is open now, besides showing it: watches its folder, remembers where
+    /// it is kept, and fetches its prices if they are due.
+    fn once_open(&self) {
+        let (Some(key), Some(dir)) = (self.open.key(), self.open.dir()) else {
+            return;
+        };
         // A folder that has gone, or cannot be watched now, is left for the person to choose
         // again.
-        if let Some(folder) = watched {
+        if let Some(folder) = self.watched_folders().remove(&key) {
             let _ = self.start_watching(&folder);
         }
         // Failing to note the book's place costs only the convenience of reopening it.
-        let _ = self.remember(Some(dir));
+        let _ = self.remember(Some(&dir));
         if let Some(fetch) = &self.fetch_on_open {
             fetch();
         }
+    }
+
+    /// Has the copies of a book that was there before seen to, once its screens are up.
+    fn tend_soon(&self) {
+        if self.open.key().is_some()
+            && let Some(tend) = &self.tend_on_open
+        {
+            tend();
+        }
+    }
+
+    /// Makes `app`, which was made just now in `dir`, the open book.
+    fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
+        self.before_opening(&mut app);
+        self.open.put(app, dir).map_err(refusal)?;
+        self.once_open();
         self.session()
+    }
+
+    /// Opens a book in one of the ways there are.
+    fn open_by(
+        &self,
+        open: impl FnOnce(Prepare<'_>) -> Result<Session, AppError>,
+    ) -> Reply<Session> {
+        let session = open(&|app| self.before_opening(app)).map_err(refusal)?;
+        self.once_open();
+        self.tend_soon();
+        Ok(session)
     }
 
     /// The folders watched, by book.
@@ -161,13 +199,13 @@ impl Desk {
 
     /// Notes the folder watched for the open book, or that none is.
     fn note_watched(&self, folder: Option<&Path>) -> std::io::Result<()> {
-        let Some(book) = self.book().as_ref().and_then(|app| app.book_view().ok()) else {
+        let Some(key) = self.open.key() else {
             return Ok(());
         };
         let mut folders = self.watched_folders();
         match folder {
-            Some(folder) => folders.insert(book.id, folder.to_owned()),
-            None => folders.remove(&book.id),
+            Some(folder) => folders.insert(key, folder.to_owned()),
+            None => folders.remove(&key),
         };
         fs::create_dir_all(&self.config_dir)?;
         fs::write(
@@ -234,9 +272,14 @@ impl Desk {
         app.add_from_folder(files).unwrap_or_default()
     }
 
+    /// Opens the book in a folder that the person chose.
     fn open(&self, dir: &Path) -> Reply<Session> {
-        let app = App::open(dir, self.identity.clone()).map_err(refusal)?;
-        self.adopt(app, dir)
+        self.open_by(|prepare| self.open.open(dir, prepare))
+    }
+
+    /// Tries once more to open the book that did not.
+    fn retry(&self) -> Reply<Session> {
+        self.open_by(|prepare| self.open.retry(prepare))
     }
 
     fn create(&self, dir: &Path, request: &NewBookRequest) -> Reply<Session> {
@@ -256,9 +299,11 @@ impl Desk {
         })
     }
 
+    /// Closes the book, or puts away what was said of one that did not open. Neither is opened
+    /// next time.
     fn close(&self) -> Reply<Session> {
         self.stop_watching();
-        *self.book() = None;
+        self.open.close();
         let _ = self.remember(None);
         self.session()
     }
@@ -280,35 +325,31 @@ impl Desk {
         }
     }
 
-    /// Opens the book that was open last time, if it is still there. Any failure simply
-    /// leaves no book open, and the interface offers to open or create one.
+    /// Opens the book that was open last time. If it does not open, the session says which book
+    /// it is and why.
     fn reopen_last(&self) {
         let Ok(note) = fs::read_to_string(self.config_dir.join(LAST_BOOK_FILE)) else {
             return;
         };
         if let Ok(last) = serde_json::from_str::<LastBook>(&note) {
-            let _ = self.open(&last.path);
+            let _ = self.open_by(|prepare| self.open.open_again(&last.path, prepare));
         }
     }
 }
 
 // Prices from the internet
 impl Desk {
-    /// The open book's id.
-    fn open_book_id(&self) -> Reply<String> {
-        self.book()
-            .as_ref()
-            .ok_or_else(no_book_open)?
-            .book_id()
-            .map_err(refusal)
+    /// What this computer's settings for the open book are kept under.
+    fn open_key(&self) -> Reply<String> {
+        self.open.key().ok_or_else(no_book_open)
     }
 
-    /// Does `work` with the open book, if it is still the one with `book_id`: another may have
-    /// been opened while prices were being fetched.
-    fn with_book<T>(&self, book_id: &str, work: impl FnOnce(&mut App) -> Reply<T>) -> Reply<T> {
+    /// Does `work` with the open book, if it is still the one with `key`: another may have been
+    /// opened while prices were being fetched.
+    fn with_book<T>(&self, key: &str, work: impl FnOnce(&mut App) -> Reply<T>) -> Reply<T> {
         let mut book = self.book();
         let app = book.as_mut().ok_or_else(no_book_open)?;
-        if app.book_id().map_err(refusal)? != book_id {
+        if self.open.key().as_deref() != Some(key) {
             return Err(shell_failure(
                 "fetch.book_changed",
                 "Another book was opened while prices were being fetched.",
@@ -320,23 +361,23 @@ impl Desk {
     /// How prices are fetched for the open book on this computer, where the key is kept, and
     /// what the last fetch did.
     fn fetch_view(&self) -> Reply<FetchSettingsView> {
-        let book_id = self.open_book_id()?;
+        let key = self.open_key()?;
         let last = self
             .last_fetch
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .filter(|(id, _)| *id == book_id)
+            .filter(|(of, _)| *of == key)
             .map(|(_, report)| report.clone());
-        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        let settings = grev_fetch::settings::load(&self.config_dir, &key);
         Ok(grev_fetch::view(settings, self.keychain.as_ref(), last))
     }
 
     /// Keeps the open book's choices. The day of the last fetch is kept as it is.
     fn save_fetch_settings(&self, given: FetchSettings) -> Reply<FetchSettingsView> {
-        let book_id = self.open_book_id()?;
-        let last = grev_fetch::settings::load(&self.config_dir, &book_id).last;
-        grev_fetch::settings::save(&self.config_dir, &book_id, &FetchSettings { last, ..given })
+        let key = self.open_key()?;
+        let last = grev_fetch::settings::load(&self.config_dir, &key).last;
+        grev_fetch::settings::save(&self.config_dir, &key, &FetchSettings { last, ..given })
             .map_err(|error| shell_failure("fetch.settings", error))?;
         self.fetch_view()
     }
@@ -370,21 +411,21 @@ impl Desk {
     fn fetch_prices(&self, told: &dyn Fn(&Outcome)) -> Reply<FetchReport> {
         let transport = self.transport()?;
         let _one_at_a_time = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
-        let book_id = self.open_book_id()?;
-        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        let key = self.open_key()?;
+        let settings = grev_fetch::settings::load(&self.config_dir, &key);
         let report = grev_fetch::fetch(
             &settings,
             self.keychain.as_ref(),
             transport.as_ref(),
             &std::thread::sleep,
             || {
-                self.with_book(&book_id, |app| {
+                self.with_book(&key, |app| {
                     app.price_fetch_plan(&PriceFetchQuery::default())
                         .map_err(refusal)
                 })
             },
             |command| {
-                let outcome = self.with_book(&book_id, |app| {
+                let outcome = self.with_book(&key, |app| {
                     app.dispatch(Command::AddFetchedPrices(command))
                         .map_err(refusal)
                 })?;
@@ -393,18 +434,17 @@ impl Desk {
             },
         )?;
         // The prices are stored; failing to note the day only means asking again.
-        let _ = grev_fetch::settings::note_fetched(&self.config_dir, &book_id, &report.day);
+        let _ = grev_fetch::settings::note_fetched(&self.config_dir, &key, &report.day);
         *self
             .last_fetch
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((book_id, report.clone()));
+            .unwrap_or_else(PoisonError::into_inner) = Some((key, report.clone()));
         Ok(report)
     }
 
     /// Fetches for the open book if it fetches as it opens and has not fetched today.
     fn fetch_if_due(&self, told: &dyn Fn(&Outcome)) -> Reply<Option<FetchReport>> {
-        let book_id = self.open_book_id()?;
-        let settings = grev_fetch::settings::load(&self.config_dir, &book_id);
+        let settings = grev_fetch::settings::load(&self.config_dir, &self.open_key()?);
         if !grev_fetch::settings::due_on_open(&settings) {
             return Ok(None);
         }
@@ -464,7 +504,43 @@ fn shell_failure(code: &str, message: impl std::fmt::Display) -> ErrorReport {
 }
 
 fn no_book_open() -> ErrorReport {
-    shell_failure("shell.no_book", "No book is open.")
+    refusal(AppError::NoBookOpen)
+}
+
+/// Does something that may take a while on a worker, away from the window's own thread.
+async fn away<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle, &Desk) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || work(&app, &app.state::<Desk>()))
+        .await
+        .map_err(|_| shell_failure("shell.stopped", "This stopped before it was finished."))?
+}
+
+/// Lets the person choose a folder, in a window that `title` says the purpose of. None if they
+/// choose none. The window opens where the last one was left.
+fn pick_folder(app: &AppHandle, title: &str) -> Reply<Option<PathBuf>> {
+    pick_folder_from(app, title, None)
+}
+
+/// The same, in a window that opens at `start`, if there is one.
+fn pick_folder_from(
+    app: &AppHandle,
+    title: &str,
+    start: Option<PathBuf>,
+) -> Reply<Option<PathBuf>> {
+    let mut window = app.dialog().file().set_title(title);
+    if let Some(start) = start {
+        window = window.set_directory(start);
+    }
+    window
+        .blocking_pick_folder()
+        .map(|folder| {
+            folder
+                .into_path()
+                .map_err(|error| shell_failure("shell.path", error))
+        })
+        .transpose()
 }
 
 /// Refuses a place whose file cannot be written over, such as one open in another program,
@@ -484,43 +560,6 @@ fn hand_over(kept: &Path, place: &Path) -> Reply<()> {
     fs::read(kept)
         .and_then(|bytes| fs::write(place, bytes))
         .map_err(|error| shell_failure("shell.save", error))
-}
-
-/// A folder name for a book, made from the book's name.
-///
-/// Windows forbids some characters and some whole names in a path, and a name that is
-/// fine on one system should not stop the book being copied to another. Whatever the
-/// book is called, this is safe everywhere.
-fn folder_name(book_name: &str) -> String {
-    const FORBIDDEN: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
-    const RESERVED: &[&str] = &[
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-
-    let replaced: String = book_name
-        .chars()
-        .map(|c| {
-            if FORBIDDEN.contains(&c) || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let tidy = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    let tidy = tidy.trim_end_matches(['.', ' ']).trim_start_matches(' ');
-
-    let stem = tidy.split('.').next().unwrap_or_default();
-    if tidy.is_empty()
-        || RESERVED
-            .iter()
-            .any(|reserved| reserved.eq_ignore_ascii_case(stem))
-    {
-        "Book".to_owned()
-    } else {
-        tidy.to_owned()
-    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -834,6 +873,12 @@ fn close_book(desk: State<'_, Desk>) -> Reply<Session> {
     desk.close()
 }
 
+/// Tries once more to open the book that did not.
+#[tauri::command]
+async fn retry_book(app: AppHandle) -> Reply<Session> {
+    away(app, |_, desk| desk.retry()).await
+}
+
 #[tauri::command]
 fn dispatch(app: AppHandle, desk: State<'_, Desk>, command: Command) -> Reply<Outcome> {
     let outcome = desk
@@ -971,6 +1016,9 @@ pub fn run() {
                         .fetch_if_due(&|outcome| tell(&windows, outcome));
                 });
             }));
+            // The copies of a book are made in the background too, and brought to its second
+            // place.
+            desk.tend_on_open = Some(backups::tend_on_open(app.handle().clone()));
             let handle = app.handle().clone();
             desk.start_reading = Some(Box::new(move |book: &mut App| {
                 let Ok(program) = std::env::current_exe() else {
@@ -1004,7 +1052,9 @@ pub fn run() {
             // The desk is in place before the last book opens, since watching its folder may
             // hand it files at once.
             app.manage(desk);
+            settings::enlarge(app.handle());
             app.state::<Desk>().reopen_last();
+            backups::tend_every_hour(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1015,6 +1065,7 @@ pub fn run() {
             create_book,
             import_book,
             close_book,
+            retry_book,
             dispatch,
             query,
             open_original,
@@ -1031,7 +1082,20 @@ pub fn run() {
             save_price_key,
             forget_price_key,
             fetch_prices,
-            search_symbols
+            search_symbols,
+            backups::backups,
+            backups::make_backup,
+            backups::go_back,
+            backups::choose_second_place,
+            backups::leave_second_place,
+            backups::bring_to_second_place,
+            backups::find_backups,
+            backups::bring_back_book,
+            settings::book_place,
+            settings::check_book,
+            settings::stop_check,
+            settings::interface_settings,
+            settings::save_text_size
         ])
         .run(tauri::generate_context!())
         .expect("the desktop shell could not start");
@@ -1039,6 +1103,10 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{OnceLock, Weak};
+    use std::time::{Duration, Instant};
+
+    use grev_app::api::BringBackRequest;
     use grev_app::{Picture, PrintFailure};
 
     use super::*;
@@ -1108,25 +1176,6 @@ mod tests {
             currency: "USD".into(),
             chart: Some("household".to_owned()),
         }
-    }
-
-    #[test]
-    fn a_book_name_becomes_a_folder_name_that_is_safe_everywhere() {
-        assert_eq!(folder_name("Household"), "Household");
-        assert_eq!(folder_name("  Smith & Sons  "), "Smith & Sons");
-        assert_eq!(folder_name("Books: 2026/27"), "Books 2026 27");
-        assert_eq!(folder_name("What?*"), "What");
-        assert_eq!(folder_name("Trailing dots..."), "Trailing dots");
-        assert_eq!(folder_name("Tab\there"), "Tab here");
-    }
-
-    #[test]
-    fn a_name_with_nothing_usable_or_reserved_by_windows_falls_back() {
-        for name in ["", "   ", "???", "...", "CON", "con", "nul.txt", "LPT1"] {
-            assert_eq!(folder_name(name), "Book", "{name:?}");
-        }
-        // Reserved only as a whole name, not as part of one.
-        assert_eq!(folder_name("Console"), "Console");
     }
 
     #[test]
@@ -1290,7 +1339,7 @@ mod tests {
     fn with_no_book_open_the_session_is_empty() {
         let settings = tempfile::tempdir().unwrap();
         let desk = Desk::new(settings.path().to_owned(), identity());
-        assert_eq!(desk.session().unwrap(), Session { book: None });
+        assert_eq!(desk.session().unwrap(), Session::with(None));
     }
 
     #[test]
@@ -1325,28 +1374,159 @@ mod tests {
         let desk = Desk::new(settings.path().to_owned(), identity());
         desk.create(&books.path().join("Household"), &request("Household"))
             .unwrap();
-        assert_eq!(desk.close().unwrap(), Session { book: None });
+        assert_eq!(desk.close().unwrap(), Session::with(None));
         drop(desk);
 
         let desk = Desk::new(settings.path().to_owned(), identity());
         desk.reopen_last();
-        assert_eq!(desk.session().unwrap(), Session { book: None });
+        assert_eq!(desk.session().unwrap(), Session::with(None));
     }
 
     #[test]
-    fn a_remembered_book_that_has_gone_leaves_no_book_open() {
+    fn a_remembered_book_that_does_not_open_is_named_until_it_does_or_is_put_away() {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
         let dir = books.path().join("Household");
+        let away = books.path().join("In a drawer");
+        let started = || {
+            let desk = Desk::new(settings.path().to_owned(), identity());
+            desk.reopen_last();
+            desk
+        };
 
         let desk = Desk::new(settings.path().to_owned(), identity());
         desk.create(&dir, &request("Household")).unwrap();
         drop(desk);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::rename(&dir, &away).unwrap();
 
-        let desk = Desk::new(settings.path().to_owned(), identity());
-        desk.reopen_last();
-        assert_eq!(desk.session().unwrap(), Session { book: None });
+        // It says so each time the app is started, and opens the book once it is there again.
+        for _ in 0..2 {
+            let session = started().session().unwrap();
+            let trouble = session.trouble.expect("the book is named");
+            assert_eq!((trouble.name.as_str(), trouble.gone), ("Household", true));
+            assert_eq!(trouble.folder, dir.display().to_string());
+            assert!(session.book.is_none());
+        }
+        let desk = started();
+        assert!(desk.retry().unwrap().trouble.is_some());
+        fs::rename(&away, &dir).unwrap();
+        assert!(desk.retry().unwrap().book.is_some());
+        drop(desk);
+        fs::rename(&dir, &away).unwrap();
+
+        // Put away, it is not spoken of again.
+        assert_eq!(started().close().unwrap(), Session::with(None));
+        assert_eq!(started().session().unwrap(), Session::with(None));
+    }
+
+    /// A desk whose watched folder hands what it finds to the book that is open, as the app's
+    /// own does.
+    fn desk_that_watches(settings: &Path) -> Arc<Desk> {
+        let itself: Arc<OnceLock<Weak<Desk>>> = Arc::default();
+        let mut desk = Desk::new(settings.to_owned(), identity());
+        let handed_to = Arc::clone(&itself);
+        desk.deliver = Some(Box::new(move || {
+            let handed_to = Arc::clone(&handed_to);
+            Box::new(move |files| {
+                if let Some(desk) = handed_to.get().and_then(Weak::upgrade) {
+                    desk.take_found(files);
+                }
+            })
+        }));
+        let desk = Arc::new(desk);
+        itself.set(Arc::downgrade(&desk)).unwrap();
+        desk
+    }
+
+    fn documents(desk: &Desk) -> u32 {
+        let place = desk.book().as_ref().unwrap().place_view().unwrap();
+        place.unwrap().documents
+    }
+
+    #[test]
+    fn a_book_is_taken_back_and_its_folder_is_watched_again() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let scans = tempfile::tempdir().unwrap();
+        let desk = desk_that_watches(settings.path());
+        assert_eq!(desk.backups_view().unwrap_err().code, "shell.no_book");
+        assert_eq!(desk.go_back("any").unwrap_err().code, "shell.no_book");
+        desk.create(&books.path().join("Household"), &request("Household"))
+            .unwrap();
+        desk.watch(scans.path()).unwrap();
+        let mut name = desk.make_backup().unwrap().copies[0].name.clone();
+
+        // Files come in while the book is taken back again and again. A watch that waits for the
+        // book, and a book that waits for its watch, would wait for ever.
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut file = 0;
+        while Instant::now() < until {
+            file += 1;
+            let content = format!("%PDF-1.4 made up, number {file}");
+            fs::write(scans.path().join(format!("{file}.pdf")), content).unwrap();
+            let back = desk.go_back(&name).unwrap();
+            assert!(back.session.book.is_some());
+            assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
+            name = back.kept.unwrap().name;
+        }
+        // One that could not be done leaves the folder watched too.
+        assert_eq!(
+            desk.go_back("yesterday's").unwrap_err().code,
+            "backup.not_found"
+        );
+        let last = Instant::now() + Duration::from_secs(20);
+        while documents(&desk) < file && Instant::now() < last {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(documents(&desk), file);
+    }
+
+    #[test]
+    fn a_book_brought_back_beside_the_first_shares_none_of_its_settings() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let place = tempfile::tempdir().unwrap();
+        let scans = tempfile::tempdir().unwrap();
+        let first = books.path().join("Household");
+        let desk = desk_that_watches(settings.path());
+        desk.create(&first, &request("Household")).unwrap();
+        desk.watch(scans.path()).unwrap();
+        desk.save_fetch_settings(FetchSettings {
+            on: true,
+            ..FetchSettings::default()
+        })
+        .unwrap();
+
+        // The app sees to its copies by itself: one is made, and both places have it.
+        let view = desk.choose_second_place(place.path()).unwrap();
+        assert!(view.copies.is_empty() && view.second_place.is_some());
+        assert!(desk.tend());
+        let view = desk.backups_view().unwrap();
+        assert_eq!(view.copies.len(), 1);
+        let second = view.second_place.unwrap();
+        assert!(second.reached_at.is_some() && second.trouble.is_none());
+
+        desk.close().unwrap();
+        let wanted = BringBackRequest {
+            folder: second.book_folder,
+            name: view.copies[0].name.clone(),
+        };
+        let brought = desk
+            .bring_back(&wanted, books.path(), &mut |_, _| {})
+            .unwrap();
+        assert!(brought.session.book.is_some());
+        let beside = books.path().join("Household 2");
+        assert_eq!(brought.folder, Some(beside.display().to_string()));
+        assert_eq!(desk.watched(), None);
+        assert!(!desk.fetch_view().unwrap().settings.on);
+        assert_eq!(desk.backups_view().unwrap().second_place, None);
+
+        // The first has its own still, whichever of the two is open next time.
+        desk.open(&first).unwrap();
+        assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
+        assert!(desk.fetch_view().unwrap().settings.on);
+        desk.leave_second_place().unwrap();
+        assert_eq!(desk.backups_view().unwrap().second_place, None);
     }
 
     #[test]
@@ -1358,7 +1538,7 @@ mod tests {
         let error = desk.open(empty.path()).unwrap_err();
 
         assert_eq!(error.code, "store.not_a_book");
-        assert_eq!(desk.session().unwrap(), Session { book: None });
+        assert_eq!(desk.session().unwrap(), Session::with(None));
     }
 
     #[test]

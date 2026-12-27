@@ -25,10 +25,11 @@
 }
 
 /* In a narrow window the sections wrap onto a second line of the bar, rather than pushing
- * Undo and Redo out of sight; nothing is made smaller. */
+ * Undo and Redo out of sight; nothing is made smaller. In a narrower one they are one menu. */
 .topbar-sections {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   align-self: stretch;
   min-inline-size: 0;
 }
@@ -149,6 +150,12 @@ button.nav-item {
 
 .accounts-search {
   min-inline-size: 18rem;
+}
+
+/* At some text sizes the headings of a region that scrolls are drawn a hair below the edge which
+ * cuts its rows off, and the rows show there. What the headings throw upwards covers them. */
+:where(.register-scroll thead, .rows-in-view thead, .report-scroll thead) th {
+  box-shadow: 0 calc(-1 * var(--rule-width)) 0 var(--ground);
 }
 
 /* The heading stays in view as one piece, at the very top of the page, over its padding, so no
@@ -925,6 +932,29 @@ input.cell-input {
 .welcome-progress {
   min-block-size: 1.5em;
   margin: var(--space-3) 0 0;
+}
+
+/* The book that did not open, above the way to another. It is read, not glanced at, so its words
+ * start at one edge. */
+.trouble {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border-block-end: var(--border-width) solid var(--border);
+}
+.trouble h1 {
+  font-size: var(--text-xl);
+}
+.trouble p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.trouble .banner {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.trouble > [role="status"]:empty {
+  margin-block-end: calc(-1 * var(--space-4));
 }
 
 /* What Grev is, and the licence in full. Its paragraphs fill the width there is, but for its
@@ -2105,6 +2135,100 @@ input[type="month"] {
   gap: var(--space-3);
 }
 
+/* The settings: sections one after another, as keeping documents has them. What came of a button
+ * is said beside it, as the top of the page may be out of sight. */
+.settings-page .keeping-section + .keeping-section {
+  padding-block-start: var(--space-6);
+  border-block-start: var(--border-width) solid var(--border);
+}
+.settings-page .banner,
+.settings-page .status {
+  max-inline-size: 70ch;
+  margin: 0;
+}
+/* When the latest copy was made is what the page is there to say. */
+.settings-page .status {
+  font-size: var(--text-base);
+}
+.settings-page p {
+  margin: 0;
+}
+.settings-said {
+  align-self: center;
+}
+/* Where something will be said is there from the start, and takes no room until it is. */
+.settings-page [role="status"]:empty {
+  margin-block-start: calc(-1 * var(--space-3));
+}
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+.settings-facts dt {
+  color: var(--muted);
+}
+.settings-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings-page button.report-link {
+  inline-size: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-page button.report-link:hover {
+  background: var(--raised);
+}
+.check-book {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* How far something long has got: its bar, and how much of it is done. */
+.progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.progress-line progress {
+  inline-size: 16rem;
+  accent-color: var(--accent);
+}
+
+/* What a check of the book found: each kind of problem, what to do about it, and where it is. */
+.problem-list {
+  display: grid;
+  gap: var(--space-5);
+  max-inline-size: 70ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.problem-list > li {
+  display: grid;
+  gap: var(--space-2);
+}
+.problem-list h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-base);
+}
+.problem-places {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-8);
+  overflow-wrap: anywhere;
+}
+
 /* How long a filed document is kept, above what reading found, in reading type. */
 .document-kept {
   color: var(--ink);
@@ -2366,6 +2490,8 @@ input[type="month"] {
   border: var(--border-width) solid var(--border-strong);
   border-radius: var(--radius);
   box-shadow: var(--shadow-md);
+  /* It is given no more height than there is beside its button. */
+  overflow-y: auto;
 }
 /* The menu holds focus only on its way to a choice, which shows the ring itself. */
 .menu,
@@ -2391,6 +2517,13 @@ input[type="month"] {
 }
 .menu-item[data-focus-visible] {
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* The choice that holds now, and how much waits behind one. */
+.menu-item[data-selected] {
+  font-weight: var(--weight-strong);
+}
+.menu-item > .tab-count {
+  margin-inline-start: auto;
 }
 /* A choice with a line under it saying what choosing it does. */
 .menu-item-text {
@@ -3782,4 +3915,31 @@ a.ranked-row:hover .ranked-name {
 }
 .line-drawer-actions .grow {
   flex: 1;
+}
+
+/* --- a book's copies ---------------------------------------------------------------------- */
+
+/* The drawers about a book's copies. What is under way, and what got in its way, is said above the
+ * buttons, where it stays in sight however many copies there are. */
+.copies-drawer > .body > p {
+  margin: 0;
+}
+.copies-drawer h3 {
+  margin-block-end: var(--space-1);
+}
+.copies-drawer .status {
+  font-size: var(--text-base);
+}
+.copies-drawer > footer {
+  flex-wrap: wrap;
+}
+.copies-drawer > footer > :not(button) {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.copies-drawer > footer > [role="status"]:empty {
+  margin-block-end: calc(-1 * var(--space-2));
+}
+.copies-drawer > footer .btn {
+  white-space: nowrap;
 }

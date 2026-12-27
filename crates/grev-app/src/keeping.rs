@@ -94,7 +94,7 @@ impl Periods {
 }
 
 /// Bytes as whole kilobytes, rounded up, so that something is never shown as nothing.
-fn kilobytes(bytes: u64) -> u32 {
+pub(crate) fn kilobytes(bytes: u64) -> u32 {
     u32::try_from(bytes.div_ceil(1024)).unwrap_or(u32::MAX)
 }
 

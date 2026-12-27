@@ -13,8 +13,11 @@ export const english = {
   "app.retry": "Try again",
   // A row of a long list, while the page it is on is still on its way.
   "list.loadingRow": "Loading",
+  "list.more": "and {count, number} more",
+  "progress.count": "{done, number} of {all, number}",
 
   "nav.sections": "Sections",
+  "nav.sections.at": "Sections: {section}",
   "nav.overview": "Overview",
   "nav.accounts": "Accounts",
   "nav.investments": "Investments",
@@ -29,6 +32,7 @@ export const english = {
   "nav.budgets": "Budgets",
   "nav.reports": "Reports",
   "nav.history": "History",
+  "more.label": "More",
   "book.close": "Close book",
 
   "undo.label": "Undo",
@@ -1137,6 +1141,10 @@ export const english = {
     "{count, plural, one {# payment has money not yet set against anything} other {# payments have money not yet set against anything}}",
   "overview.attention.investments":
     "{count, plural, one {# thing needs} other {# things need}} attention on the Investments screen",
+  "overview.attention.notCopied":
+    "{never, select, true {No copy of the book could be made yet} other {No copy of the book could be made since {since}}}: {why}",
+  "overview.attention.placeNotReached":
+    "{never, select, true {Nothing has reached the second place for copies yet} other {Nothing has reached the second place for copies since {since}}}: {why}",
   "overview.attention.overMore":
     "{count, plural, one {# more account is} other {# more accounts are}} over the plan",
   "overview.netWorth.title": "Net worth",
@@ -1630,6 +1638,7 @@ export const english = {
     "A book is a folder on this computer. It holds your accounts and everything posted to them.",
   "welcome.open": "Open a book",
   "welcome.new": "Start a new book",
+  "welcome.bringBack": "Bring back a book from a copy",
 
   "newBook.title": "Start a new book",
   "newBook.name": "Name",
@@ -1665,6 +1674,302 @@ export const english = {
   "about.licence": "The licence in full",
   "about.close": "Close",
 
+  // A book that should have opened and did not.
+  "trouble.title": "“{name}” did not open",
+  "trouble.folder": "It is in {folder}",
+  "trouble.gone":
+    "There is no book in {folder} now. If it is on a disk that is not connected, connect that first.",
+  "trouble.notUpgraded":
+    "This version of Grev keeps books in a newer way, and it copies a book before it changes it. As that could not be done, the book was left as it was.",
+  "trouble.goBack": "Go back to a copy",
+  "trouble.bringBack": "Bring it back from its second place",
+  "trouble.putAway": "Put it away",
+  "trouble.putAway.hint":
+    "Put away, it only leaves this screen, and Grev no longer opens it by itself. Nothing is deleted.",
+  "trouble.still": "It still does not open.",
+  "trouble.otherwise": "Or go on with another book",
+
+  // The settings.
+  "appSettings.title": "Settings",
+  "appSettings.subtitle": "The safety of this book, and how Grev looks on this computer",
+
+  // The book's copies.
+  "backups.title": "Backups",
+  "backups.hint":
+    "Grev copies the book by itself: once a day if it has changed, before an update of Grev changes how books are stored, and before you go back to an earlier copy.",
+  "backups.kept":
+    "One copy is kept for each of the last 7 days, 4 weeks and 12 months, and for a year each one from before an update or a going back. Together they take at most 2 GB, but at least three always stay.",
+  "backups.loading": "Looking at the copies",
+  "backups.latest.unchanged": "The latest copy is from {when}. The book has not changed since.",
+  "backups.latest.changed": "The latest copy is from {when}. The book has changed since.",
+  "backups.none": "There is no copy yet. Grev makes the first one by itself within the hour.",
+  "backups.failing": "The last try to make a copy did not work: {why}.",
+  "backups.count": "Copies",
+  "backups.count.value": "{count, number}, taking {size}",
+  "backups.folder": "Folder",
+  "backups.make": "Make a copy now",
+  "backups.making": "Making a copy",
+  "backups.made": "A copy is made.",
+  "backups.goBack": "Go back to an earlier copy",
+  // Why a copy could not be made, in the middle of a sentence.
+  "backup.why":
+    "{reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} missing {the folder is not there} other {something unexpected got in the way}}",
+
+  // One copy.
+  "copy.reason":
+    "{reason, select, daily {Made by itself} upgrade {Made before an update} asked {Made when you asked} other {Made before going back}}",
+  "copy.transactions": "{count, plural, one {# transaction} other {# transactions}}",
+  "copy.asNow": "The book is the same now.",
+  "copy.unreadable": "This copy cannot be read.",
+  "copy.older":
+    "An earlier version of Grev made it. The book is brought up to date from it as it opens.",
+
+  // A second place for the copies.
+  "place.title": "A second place for the copies",
+  "place.hint":
+    "If this computer is lost or its disk fails, the copies on it go too. Choose a folder on another disk, or one that a service such as OneDrive keeps in the cloud. Every copy then goes there as well, with the book’s documents.",
+  "place.open":
+    "Anyone who can open that folder can read everything in the copies. They have no password.",
+  "place.folder": "Folder",
+  "place.never": "Nothing has been copied there yet.",
+  "place.reached": "Everything was there on {when}.",
+  "place.trouble": "The last try did not work: {why}.",
+  "place.why":
+    "{reason, select, full {there is no room left} denied {Grev is not allowed to write there} damaged {a copy of the book could not be read} in_use {another program is using a file there} missing {the folder is not there, as when a disk is not connected} other {something unexpected got in the way}}",
+  "place.bringing": "Copying there now. The first time can take a while.",
+  "place.bring": "Copy there now",
+  "place.tryAgain": "Try again",
+  "place.window": "Choose a second place for the copies",
+  "place.choose": "Choose a folder",
+  "place.another": "Choose another folder",
+  "place.leave": "Stop copying there",
+  "place.left": "Copies now stay in the book’s own folder. What is in {folder} is left as it is.",
+
+  // Going back to a copy.
+  "goBack.body":
+    "The book becomes what it was when the copy was made. The book as it is now is kept as a copy first, so you can undo this by going back to that one.",
+  "goBack.body.didNotOpen":
+    "The book becomes what it was when the copy was made. The files that did not open are kept as well, so nothing is lost by trying.",
+  "goBack.copies": "Copies of this book, the latest first",
+  "goBack.none": "There is no copy yet that the book can go back to.",
+  "goBack.confirm": "Go back to {when}",
+  "goBack.confirm.none": "Go back",
+  "goBack.going": "Going back. This can take a moment.",
+  "goBack.cancel": "Cancel",
+  "goBack.close": "Close",
+
+  // Bringing a book back from a copy.
+  "bringBack.window": "Choose the folder that holds the copies",
+  "bringBack.where": "Choose where the book goes",
+  "bringBack.found": "Found in {folder}",
+  "bringBack.hint":
+    "Choose a copy, and then where the book is to go. It gets a new folder there, named after it. The copies stay as they are.",
+  "bringBack.book":
+    "{count, plural, =0 {{name}} one {{name}, with # document} other {{name}, with # documents}}",
+  "bringBack.none": "There are no copies of a book in {folder}",
+  "bringBack.none.hint":
+    "Look in the folder that was chosen as the second place for the copies. It has a folder named after your book in it.",
+  "bringBack.going": "Bringing back the book",
+  "bringBack.documents": "Bringing back its documents",
+  "bringBack.choose": "Choose where it goes",
+  "bringBack.look": "Look in another folder",
+  "bringBack.cancel": "Cancel",
+  "bringBack.close": "Close",
+
+  // What came of either, told once the book is open.
+  "returned.back.title": "The book is back to an earlier copy",
+  "returned.brought.title": "“{name}” is back",
+  "returned.asItWas":
+    "The book is as it was on {when}, with {count, plural, one {# transaction} other {# transactions}}.",
+  "returned.back.kept":
+    "The book as it was until now is kept as the copy from {when}. To undo this, go back to that copy.",
+  "returned.back.aside": "The files of the book that did not open are kept in {folder}",
+  "returned.back.loose":
+    "{count, plural, one {# document was} other {# documents were}} added after that copy was made, so the book does not list {count, plural, one {it now. Its file is} other {them now. Their files are}} still there.",
+  "returned.back.loose.see": "See the files no longer in the book",
+  "returned.missing.title":
+    "{count, plural, one {A document’s file is} other {# documents’ files are}} missing",
+  "returned.missing.body":
+    "{way, select, back {{count, plural, one {The copy names it, but its file is no longer there. That is no damage if the document was removed for good after the copy was made.} other {The copy names them, but their files are no longer there. That is no damage if the documents were removed for good after the copy was made.}}} other {{count, plural, one {The book names it, but its file was not with the copies.} other {The book names them, but their files were not with the copies.}}}} {count, plural, one {If you still have the file, add it on the Documents page: it goes back in its place.} other {If you still have one of these files, add it on the Documents page: it goes back in its place.}}",
+  "returned.brought.documents":
+    "{missing, plural, =0 {{count, plural, one {Its document came with it.} other {Its # documents came with it.}}} other {{count, plural, one {# document came with it.} other {# documents came with it.}}}}",
+  "returned.brought.place": "Its copies stay in its own folder on this computer for now.",
+  "returned.brought.place.choose": "Choose a second place for them",
+  "returned.close": "Close",
+
+  // Where the book is, and a check of it.
+  "thisBook.title": "This book",
+  "thisBook.folder": "Folder",
+  "thisBook.size": "Size",
+  "thisBook.documents": "Documents",
+  "thisBook.documents.value":
+    "{count, plural, =0 {None} one {# file, taking {size}} other {# files, taking {size}}}",
+  "check.hint":
+    "Checking reads the whole book and every document in it, and says if anything is wrong. It changes nothing, and you can go on working meanwhile.",
+  "check.start": "Check this book",
+  "check.again": "Check it again",
+  "check.stop": "Stop checking",
+  "check.reading": "Checking the book",
+  "check.documents": "Checking its documents",
+  "check.healthy":
+    "Nothing is wrong. {transactions, plural, one {# transaction} other {# transactions}} and {documents, plural, one {# document} other {# documents}} were checked on {when}.",
+  "check.found.grave":
+    "Something is wrong with this book, as checked on {when}. This is what was found, and what to do about it.",
+  "check.found.minor": "The book is whole, but something in it needs a look, as checked on {when}.",
+  "check.report":
+    "If the same is found after going back as well, it may be a fault in Grev. Please report it at {address}, without anything private from your book.",
+
+  // The kinds of problem a check can find: each with what to do about it, and how one is named.
+  "problem.unknown":
+    "{count, plural, one {Something} other {# things}} that this version of Grev has no words for",
+  "problem.damaged": "The book’s file is damaged",
+  "problem.damaged.advice":
+    "Part of it cannot be read as it was written, as can happen when a disk is failing. Go back to a copy from before, and keep every copy you have until you are sure.",
+  "problem.damaged.place": "{detail}",
+  "problem.broken_reference": "Something refers to what is not in the book",
+  "problem.broken_reference.advice":
+    "Grev never leaves a book so. Something else has changed its file, or part of it is lost. Go back to a copy from before.",
+  "problem.broken_reference.place":
+    "An entry in “{table}” refers to one missing from “{refers_to}”",
+  "problem.unbalanced":
+    "{count, plural, one {A transaction does} other {# transactions do}} not balance",
+  "problem.unbalanced.advice":
+    "What goes into some accounts should be what comes out of others. Open the transaction and correct it, or go back to a copy from before.",
+  "problem.unbalanced.place":
+    "{date}{described, select, true {, “{description}”} other {}}: out by {imbalance} {code}",
+  "problem.no_splits":
+    "{count, plural, one {A transaction has} other {# transactions have}} no amounts",
+  "problem.no_splits.advice":
+    "There is a date and a description but no account, which Grev never leaves behind. Go back to a copy from before.",
+  "problem.no_splits.place": "{date}{described, select, true {, “{description}”} other {}}",
+  "problem.history_altered": "The history was altered",
+  "problem.history_altered.advice":
+    "Each change is sealed as it is made, and {count, plural, one {this one no longer matches its seal} other {these no longer match their seals}}. The figures may still be right, but the history does not prove it. If you do not know why, go back to a copy from before.",
+  "problem.history_altered.place": "{at}: {action}",
+  "problem.history_unlinked": "Part of the history is missing, or out of order",
+  "problem.history_unlinked.advice":
+    "Each change follows on from the one before it, and {count, plural, one {this one does not} other {these do not}}. Something other than Grev has changed the book’s file. Go back to a copy from before.",
+  "problem.history_unlinked.place": "{at}: {action}",
+  "problem.history_unsealed": "Part of the history has no seal",
+  "problem.history_unsealed.advice":
+    "Grev seals each change as it is made, so something else has written in the book’s file. Go back to a copy from before.",
+  "problem.history_unsealed.place": "{at}: {action}",
+  "problem.open_change_set": "A change was left unfinished",
+  "problem.open_change_set.advice":
+    "Grev keeps a change whole or not at all, so something else has written in the book’s file. Go back to a copy from before.",
+  "problem.balance_out_of_step":
+    "{count, plural, one {An account’s balance is} other {The balances of # accounts are}} not what the transactions come to",
+  "problem.balance_out_of_step.advice":
+    "The transactions are what counts. Grev keeps each balance beside them, so that it need not add them up every time, and the two should never differ. Go back to a copy from before.",
+  "problem.balance_out_of_step.place":
+    "{account}: {kept} {code} is shown, and the transactions come to {actual} {code}",
+  "problem.month_out_of_step":
+    "{count, plural, one {An account’s total for a month is} other {# totals for a month are}} not what the transactions come to",
+  "problem.month_out_of_step.advice":
+    "Reports are made from these totals, so they may show wrong figures. The transactions are what counts. Go back to a copy from before.",
+  "problem.month_out_of_step.place":
+    "{account}, {month}: {kept} {code} is shown, and the transactions come to {actual} {code}",
+  "problem.open_item_out_of_step":
+    "What is owed on {count, plural, one {a transaction} other {# transactions}} is out of step",
+  "problem.open_item_out_of_step.advice":
+    "What is still owed is worked out from the transaction, and here the two differ. Go back to a copy from before.",
+  "problem.open_item_out_of_step.place":
+    "{date}{described, select, true {, “{description}”} other {}}, in {account}",
+  "problem.reconciled_split_astray":
+    "{count, plural, one {An amount} other {# amounts}} counted by a reconciliation {count, plural, one {is} other {are}} no longer reconciled",
+  "problem.reconciled_split_astray.advice":
+    "The reconciliation may not agree with its statement any more. Reopen the account’s reconciliations, the latest first, as far back as that one, and finish them again.",
+  "problem.reconciled_split_astray.place":
+    "{date}{described, select, true {, “{description}”} other {}}, in {account}",
+  "problem.allocation_exceeds":
+    "More is set against {count, plural, one {a document or payment} other {# documents and payments}} than there is to settle",
+  "problem.allocation_exceeds.advice":
+    "On the contact’s page, take apart what was set against it, and set it again.",
+  "problem.allocation_exceeds.place":
+    "{date}{described, select, true {, “{description}”} other {}}, in {account}",
+  "problem.allocation_mismatch":
+    "{count, plural, one {A payment is} other {# payments are}} set against the wrong thing",
+  "problem.allocation_mismatch.advice":
+    "The two should be one contact’s, in one account. On the contact’s page, take them apart, and set the payment against the right document.",
+  "problem.allocation_mismatch.place": "{name}, {date}",
+  "problem.original_missing":
+    "{count, plural, one {A document’s file is} other {# documents’ files are}} missing",
+  "problem.original_missing.advice":
+    "After going back to a copy from before a file was removed, this is no damage. If you still have the file, add it on the Documents page: it goes back in its place. The second place for the copies may have it too, in its documents folder.",
+  "problem.original_missing.place":
+    "{titled, select, true {{title} ({file_name})} other {{file_name}}}",
+  "problem.original_wrong_size":
+    "{count, plural, one {A document’s file has} other {# documents’ files have}} another size than before",
+  "problem.original_wrong_size.advice":
+    "Something other than Grev has changed the file, or its disk is failing. If you have it as it was, add it on the Documents page: it takes its place again. The second place for the copies may have it too, in its documents folder.",
+  "problem.original_wrong_size.place":
+    "{titled, select, true {{title} ({file_name})} other {{file_name}}}",
+  "problem.original_altered":
+    "{count, plural, one {A document’s file was} other {# documents’ files were}} altered",
+  "problem.original_altered.advice":
+    "Something other than Grev has changed the file, or its disk is failing. If you have it as it was, add it on the Documents page: it takes its place again. The second place for the copies may have it too, in its documents folder.",
+  "problem.original_altered.place":
+    "{titled, select, true {{title} ({file_name})} other {{file_name}}}",
+  "problem.document_astray":
+    "{count, plural, one {A statement or reconciliation names} other {# statements and reconciliations name}} a document that is not in the book",
+  "problem.document_astray.advice":
+    "No figure is touched by this. Only the paper itself is gone, and a copy from before may still have it.",
+  "problem.document_astray.place":
+    "{table, select, statement {Statement} other {Reconciliation}} of {account}, {date}",
+  "problem.document_figures":
+    "{count, plural, one {An invoice or bill does not agree with its transaction} other {# invoices and bills do not agree with their transactions}}",
+  "problem.document_figures.advice":
+    "Either its own figures do not add up, or its transaction says something else. Cancel it and issue it again, or go back to a copy from before.",
+  "problem.document_figures.place": "{number}",
+  "problem.number_missing":
+    "{count, plural, one {A number is} other {# numbers are}} missing from a series",
+  "problem.number_missing.advice":
+    "Nothing is damaged. A tax office may ask why a number was never used, so write down the reason if you know it.",
+  "problem.number_missing.place":
+    "{number}, in “{series}”{dated, select, true { for {year}} other {}}",
+  "problem.price_not_reduced":
+    "{count, plural, one {A price is} other {# prices are}} not written the way Grev writes them",
+  "problem.price_not_reduced.advice":
+    "The price itself is right, and nothing is lost. Entering it again puts this right.",
+  "problem.price_not_reduced.place": "{of} in {currency}, {date}",
+  "problem.price_source_unknown":
+    "{count, plural, one {A price comes} other {# prices come}} from a source this version does not know",
+  "problem.price_source_unknown.advice":
+    "A newer version of Grev may have fetched it. Nothing is lost.",
+  "problem.price_source_unknown.place": "{of} in {currency}, {date}: “{source}”",
+  "problem.price_not_in_currency":
+    "{count, plural, one {A price is} other {# prices are}} not in a currency",
+  "problem.price_not_in_currency.advice":
+    "Only a price in a currency can be used. Delete it from the security’s prices, and enter it again.",
+  "problem.price_not_in_currency.place": "{of} in {currency}, {date}",
+  "problem.rate_not_reduced":
+    "{count, plural, one {A rate is} other {# rates are}} not written the way Grev writes them",
+  "problem.rate_not_reduced.advice":
+    "The rate itself is right, and nothing is lost. Saving it again puts this right.",
+  "problem.rate_not_reduced.place": "{name}",
+  "problem.lots_out_of_step":
+    "The lots of {count, plural, one {an account} other {# accounts}} do not add up to the shares held",
+  "problem.lots_out_of_step.advice":
+    "What shares cost, and the gains on those sold, may then be wrong. Look over the trades on the security’s page: one may have been entered as an ordinary transaction.",
+  "problem.lots_out_of_step.place": "{account}: lots of {kept}, and {actual} {code} held",
+
+  // How large everything on the screen is.
+  "textSize.title": "Text size",
+  "textSize.hint":
+    "Everything on the screen grows with the words. Ctrl with + or − does the same from anywhere, and Ctrl with 0 goes back to 100%.",
+  "textSize.hint.browser":
+    "This is for the desktop app. A browser enlarges the page by itself: Ctrl with + or −.",
+  "textSize.now":
+    "Text size {size}%{end, select, larger {, the largest there is} smaller {, the smallest there is} other {}}",
+
+  // The settings that are kept with what they are about.
+  "elsewhere.title": "Other settings",
+  "elsewhere.watch": "New documents in a folder, such as a scanner’s, are added by themselves",
+  "elsewhere.prices": "Whether prices and rates are fetched, and from where",
+  "elsewhere.investments": "How the cost of shares sold is worked out, and the tax rules",
+  "elsewhere.business.title": "Business details",
+  "elsewhere.business": "The name and address on invoices, terms of payment, and numbering",
+
   "error.dismiss": "Dismiss",
   "error.engine.unreachable": "The app could not reach its engine. {message}",
   "error.store.not_a_book": "That folder does not hold a book.",
@@ -1672,6 +1977,24 @@ export const english = {
     "That folder already holds a book. Open it instead, or choose another place.",
   "error.store.newer_schema":
     "This book was last used by a newer version of the app. Update the app to open it.",
+  "error.store.io":
+    "{reason, select, full {The disk is full.} denied {Grev is not allowed to use {file}.} missing {{file} is not there.} other {{file} could not be read or written.}}",
+  "error.store.database":
+    "{reason, select, full {The disk is full, so nothing was saved.} denied {Grev is not allowed to write in the book’s folder.} other {The book’s file could not be read or written.}}",
+  "error.store.corrupt": "The book holds something that Grev cannot read.",
+  "error.book.in_use": "Another program has this book open. Close it there, then try again.",
+  "error.book.damaged": "The book’s file is damaged and cannot be read.",
+  "error.backup.failed":
+    "No copy of the book could be made in {folder}: {reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} missing {the folder is not there} other {something unexpected got in the way}}.",
+  "error.backup.unreadable": "That copy cannot be read, so it was not used. Choose another one.",
+  "error.backup.place":
+    "{reason, select, inside {{folder} is inside the book’s own folder, so it would be no second place. Choose one elsewhere.} missing {{folder} is not there.} full {There is no room left in {folder}.} denied {Grev is not allowed to write in {folder}.} other {Copies cannot be kept in {folder}.}}",
+  "error.backup.not_found": "That copy is no longer there.",
+  "error.backup.only_copies":
+    "{folder} holds copies of a book, not a book. To use them, choose “Bring back a book from a copy”.",
+  "error.settings.not_kept": "That could not be remembered on this computer: {why}",
+  "error.check.stopped": "The check was stopped before it was finished.",
+  "error.shell.stopped": "That stopped before it was finished. Try again.",
   "error.book.name_required": "Give the book a name.",
   "error.book.unknown_currency": "{code} is not a currency this version knows.",
   "error.book.missing": "That folder holds a database with no book in it.",
@@ -1811,7 +2134,7 @@ export const english = {
   "error.document.one_for_reconciliation":
     "A reconciliation keeps one statement, so attach one file.",
   "error.document.original_missing":
-    "The original of “{title}” is not in the book’s documents folder.",
+    "The original of “{title}” is not in the book’s documents folder. If you have the file, add it again: it goes back in its place.",
   "error.document.page_not_found": "That page was not read.",
   "error.document.other_commodity": "“{account}” holds another currency than the document.",
   "error.document.same_account": "Choose two different accounts.",
@@ -2125,6 +2448,8 @@ export const english = {
   "document.refused.unreadable": "it could not be read",
   "document.added": "{count, plural, one {Kept # document.} other {Kept # documents.}}",
   "document.duplicate": "{file} is already in the book, as “{title}”.",
+  "document.putBack":
+    "{file} is back in its place: the original of “{title}” was missing or altered.",
   "document.refused": "{file} was not kept: {why}.",
   "document.nothingAdded": "Nothing was kept.",
   "document.title.loading": "Opening the document",

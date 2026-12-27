@@ -11,8 +11,13 @@ import type {
   AgeingQuery,
   AgeingView,
   Answer,
+  BackupsView,
   BookChanged,
+  BookCheckView,
+  BookPlaceView,
   BookView,
+  BringBackRequest,
+  BroughtBackView,
   BudgetQuery,
   BudgetsView,
   BudgetView,
@@ -45,12 +50,15 @@ import type {
   FetchReport,
   FetchSettings,
   FetchSettingsView,
+  FoundBackups,
+  GoneBackView,
   HistoryView,
   HoldingsView,
   ImportOutcome,
   InboxLineView,
   InboxQuery,
   InboxView,
+  InterfaceSettings,
   InvestmentReportQuery,
   InvestmentReportView,
   InvestmentSettingsView,
@@ -90,6 +98,7 @@ import type {
   PriceHistoryView,
   PriceListView,
   PricePreview,
+  Progress,
   Query,
   ReconcileQuery,
   ReconcileView,
@@ -190,6 +199,12 @@ export interface Transport {
    */
   readonly canChooseBook: boolean;
 
+  /**
+   * Whether the window itself grows with the text size that is kept. The desktop app's does. A
+   * browser enlarges its pages by itself, with the same keys.
+   */
+  readonly enlargesPage: boolean;
+
   session(): Promise<Session>;
   currencies(): Promise<CurrencyChoice[]>;
   /** The sets of accounts a new book can begin with. */
@@ -200,7 +215,10 @@ export interface Transport {
   createBook(request: NewBookRequest): Promise<Session>;
   /** Lets the person pick a GnuCash file and where the new book goes, then imports it. */
   importBook(): Promise<ImportOutcome>;
+  /** Closes the open book, or puts away what is said of one that did not open. */
   closeBook(): Promise<Session>;
+  /** Tries once more to open the book that did not. */
+  retryBook(): Promise<Session>;
 
   dispatch(command: Command): Promise<Outcome>;
   query(query: Query): Promise<Answer>;
@@ -303,6 +321,58 @@ export interface Transport {
   fetchPrices?(): Promise<FetchReport>;
   /** Asks EODHD for the securities a name or an ISIN finds: one call. */
   searchSymbols?(words: string): Promise<SymbolFound[]>;
+
+  /** The open book's copies, and the second place they go to. */
+  backups(): Promise<BackupsView>;
+  /** Makes a copy of the open book now. */
+  makeBackup(): Promise<BackupsView>;
+  /**
+   * Takes the open book back to one of its copies, by name, or the one that did not open. The
+   * book as it is now is kept first. It is closed meanwhile, so nothing is to be asked of it
+   * until this answers.
+   */
+  goBack(name: string): Promise<GoneBackView>;
+  /**
+   * Lets the person choose, in a window called `title`, a folder that the copies and the
+   * documents go to from now on as well. Resolves with null if they choose none. What there is
+   * is then brought there by `bringToSecondPlace`.
+   */
+  chooseSecondPlace(title: string): Promise<BackupsView | null>;
+  /** Has the copies stay in the book's own folder. What the second place holds is left there. */
+  leaveSecondPlace(): Promise<BackupsView>;
+  /** Brings the second place every copy and document it does not have yet: at first, a while. */
+  bringToSecondPlace(): Promise<BackupsView>;
+  /** Calls `listener` when the app has seen to the copies by itself. A transport whose app never
+   * does may leave it out. */
+  onBackupsChanged?(listener: () => void): () => void;
+
+  /**
+   * Looks for copies of books in `folder` or, given null, in one the person chooses in a window
+   * called `title`. Resolves with null if they choose none.
+   */
+  findBackups(folder: string | null, title: string): Promise<FoundBackups | null>;
+  /**
+   * Makes a book from a copy and opens it. It goes into a new folder in the one the person
+   * chooses in a window called `title`. If they choose none, the answer names no folder, and
+   * nothing has changed.
+   */
+  bringBackBook(request: BringBackRequest, title: string): Promise<BroughtBackView>;
+  /** Calls `listener` as a book is brought back, with how many of its documents are done. */
+  onBringingBack(listener: (progress: Progress) => void): () => void;
+
+  /** Where the open book is, and how much room it takes. Null for one held in memory. */
+  bookPlace(): Promise<BookPlaceView | null>;
+  /** Checks the whole of the open book, beside whatever else is done with it. */
+  checkBook(): Promise<BookCheckView>;
+  /** Stops the check that is under way, which is then refused with `check.stopped`. */
+  stopCheck(): Promise<void>;
+  /** Calls `listener` as a book is checked, with how many of its documents are done. */
+  onCheckProgress(listener: (progress: Progress) => void): () => void;
+
+  /** How the interface looks on this computer. */
+  interfaceSettings(): Promise<InterfaceSettings>;
+  /** Keeps how large everything is to be, in per cent, and has the window grow where it can. */
+  saveTextSize(textSize: number): Promise<InterfaceSettings>;
 }
 
 /** The refusal where prices cannot be fetched from the internet. */
@@ -326,6 +396,10 @@ export class Engine {
 
   get canChooseBook(): boolean {
     return this.#transport.canChooseBook;
+  }
+
+  get enlargesPage(): boolean {
+    return this.#transport.enlargesPage;
   }
 
   session(): Promise<Session> {
@@ -354,6 +428,10 @@ export class Engine {
 
   closeBook(): Promise<Session> {
     return this.#transport.closeBook();
+  }
+
+  retryBook(): Promise<Session> {
+    return this.#transport.retryBook();
   }
 
   dispatch(command: Command): Promise<Outcome> {
@@ -408,6 +486,70 @@ export class Engine {
 
   searchSymbols(words: string): Promise<SymbolFound[]> {
     return this.#transport.searchSymbols?.(words) ?? cannotFetch();
+  }
+
+  backups(): Promise<BackupsView> {
+    return this.#transport.backups();
+  }
+
+  makeBackup(): Promise<BackupsView> {
+    return this.#transport.makeBackup();
+  }
+
+  goBack(name: string): Promise<GoneBackView> {
+    return this.#transport.goBack(name);
+  }
+
+  chooseSecondPlace(title: string): Promise<BackupsView | null> {
+    return this.#transport.chooseSecondPlace(title);
+  }
+
+  leaveSecondPlace(): Promise<BackupsView> {
+    return this.#transport.leaveSecondPlace();
+  }
+
+  bringToSecondPlace(): Promise<BackupsView> {
+    return this.#transport.bringToSecondPlace();
+  }
+
+  onBackupsChanged(listener: () => void): () => void {
+    return this.#transport.onBackupsChanged?.(listener) ?? (() => {});
+  }
+
+  findBackups(folder: string | null, title: string): Promise<FoundBackups | null> {
+    return this.#transport.findBackups(folder, title);
+  }
+
+  bringBackBook(request: BringBackRequest, title: string): Promise<BroughtBackView> {
+    return this.#transport.bringBackBook(request, title);
+  }
+
+  onBringingBack(listener: (progress: Progress) => void): () => void {
+    return this.#transport.onBringingBack(listener);
+  }
+
+  bookPlace(): Promise<BookPlaceView | null> {
+    return this.#transport.bookPlace();
+  }
+
+  checkBook(): Promise<BookCheckView> {
+    return this.#transport.checkBook();
+  }
+
+  stopCheck(): Promise<void> {
+    return this.#transport.stopCheck();
+  }
+
+  onCheckProgress(listener: (progress: Progress) => void): () => void {
+    return this.#transport.onCheckProgress(listener);
+  }
+
+  interfaceSettings(): Promise<InterfaceSettings> {
+    return this.#transport.interfaceSettings();
+  }
+
+  saveTextSize(textSize: number): Promise<InterfaceSettings> {
+    return this.#transport.saveTextSize(textSize);
   }
 
   /** What fetching prices would ask for, and of whom. */

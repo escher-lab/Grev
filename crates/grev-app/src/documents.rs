@@ -147,11 +147,18 @@ impl App {
                 None => rows.iter().find(|row| row.hash == accepted.hash).cloned(),
             };
             if let Some(existing) = earlier {
+                // Where the document's own file has gone missing, this is the way to mend it.
+                let put_back = self.store.originals().put_back(
+                    &accepted.hash,
+                    accepted.media_type,
+                    &accepted.bytes,
+                )?;
                 duplicates.push(DuplicateDocument {
                     file_name,
                     id: existing.id.to_string(),
                     title: display_title(&existing),
                     added_at: existing.added_at.to_string(),
+                    put_back,
                 });
                 continue;
             }

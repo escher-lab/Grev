@@ -26,5 +26,6 @@ system's keychain except to go to the service it belongs to.
 
 - Documents are read in a helper process of their own, but that helper is not locked in yet. It has
   the same rights as the app. Locking it in is planned before the first release.
-- A book is not encrypted. Anyone who can open its folder can read it.
+- Neither a book nor a copy of it is encrypted. Anyone who can open its folder, or the second place
+  that was chosen for its copies, can read it.
 - Installers are not signed, so Windows warns about them.

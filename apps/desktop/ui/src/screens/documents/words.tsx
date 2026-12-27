@@ -168,7 +168,9 @@ export function addedSentence(t: Translate, added: Added): string {
     parts.push(t("document.added", { count: added.added.length }));
   }
   for (const duplicate of added.duplicates) {
-    parts.push(t("document.duplicate", { file: duplicate.fileName, title: duplicate.title }));
+    // One whose own file was missing has it again.
+    const words = duplicate.putBack ? "document.putBack" : "document.duplicate";
+    parts.push(t(words, { file: duplicate.fileName, title: duplicate.title }));
   }
   for (const refused of added.refused) {
     parts.push(t("document.refused", { file: refused.fileName, why: refusalOf(t, refused.code) }));

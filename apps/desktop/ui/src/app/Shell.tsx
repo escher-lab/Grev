@@ -1,17 +1,20 @@
 // The frame around every screen of an open book: the ink bar with the app's name, its
 // sections and the actions that apply everywhere, and beneath it the section itself.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Outlet } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { focusIfLost, pageHeading } from "../components/focus";
 import { Icon } from "../components/Icon";
 import type { EnteredSchedules, ImportReport } from "../engine";
-import { readerLocale } from "../format/amount";
 import { today } from "../format/entry";
 import { useT } from "../i18n";
+import { type Returned, ReturnedDrawer } from "../screens/backups/ReturnedDrawer";
 import { invoiceWords } from "../screens/schedules/draft";
 import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
+import { MoreMenu } from "./MoreMenu";
+import { Sections } from "./Sections";
 import { UndoRedo } from "./UndoRedo";
 
 /**
@@ -87,9 +90,7 @@ function DueOnOpen() {
 export function Shell() {
   const engine = useEngine();
   const queryClient = useQueryClient();
-  const problems = useProblems();
   const t = useT();
-  const path = useRouterState({ select: (state) => state.location.pathname });
 
   const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
   // Left by an import, to be shown once the book it made is open.
@@ -100,117 +101,21 @@ export function Shell() {
     initialData: null,
   });
 
-  const close = useMutation({
-    mutationFn: () => engine.closeBook(),
-    onSuccess: (session) => {
-      queryClient.setQueryData(keys.session, session);
-      queryClient.removeQueries({ queryKey: keys.book });
-    },
-    onError: problems.report,
+  // Left by going back to a copy, or by bringing a book back from one.
+  const returned = useQuery<Returned | null>({
+    queryKey: keys.returned,
+    queryFn: () => null,
+    enabled: false,
+    initialData: null,
   });
-
-  // An account's register is part of the accounts section.
-  const inOverview = path === "/";
-  const inAccounts = path === "/accounts" || path.startsWith("/account/");
-  const inInvestments = path === "/investments" || path.startsWith("/investments/");
-  const inBusiness = path === "/business" || path.startsWith("/business/");
-  const inInbox = path === "/inbox" || path.startsWith("/inbox/");
-  const inDocuments = path === "/documents" || path.startsWith("/documents/");
-  const inReports = path === "/reports" || path.startsWith("/reports/");
-  const waiting = book.data?.waitingLines ?? 0;
-  const due = book.data?.dueSchedules ?? 0;
-  const toReview = book.data?.documentsToReview ?? 0;
 
   return (
     <div className="app">
       <header className="topbar">
         <strong className="topbar-name">{t("app.name")}</strong>
-        <nav className="topbar-sections" aria-label={t("nav.sections")}>
-          <Link
-            to="/"
-            className="topbar-section"
-            activeOptions={{ exact: true }}
-            aria-current={inOverview ? "page" : undefined}
-          >
-            {t("nav.overview")}
-          </Link>
-          <Link
-            to="/accounts"
-            className="topbar-section"
-            aria-current={inAccounts ? "page" : undefined}
-          >
-            {t("nav.accounts")}
-          </Link>
-          <Link
-            to="/investments"
-            className="topbar-section"
-            aria-current={inInvestments ? "page" : undefined}
-          >
-            {t("nav.investments")}
-          </Link>
-          <Link
-            to="/business"
-            className="topbar-section"
-            aria-current={inBusiness ? "page" : undefined}
-          >
-            {t("nav.business")}
-          </Link>
-          <Link to="/inbox" className="topbar-section" aria-current={inInbox ? "page" : undefined}>
-            {t("nav.inbox")}
-            {waiting > 0 && (
-              <span className="topbar-count">
-                <span aria-hidden="true">{waiting.toLocaleString(readerLocale())}</span>
-                <span className="sr-only">{t("nav.inbox.waiting", { count: waiting })}</span>
-              </span>
-            )}
-          </Link>
-          <Link
-            to="/documents"
-            className="topbar-section"
-            aria-current={inDocuments ? "page" : undefined}
-          >
-            {t("nav.documents")}
-            {toReview > 0 && (
-              <span className="topbar-count">
-                <span aria-hidden="true">{toReview.toLocaleString(readerLocale())}</span>
-                <span className="sr-only">{t("nav.documents.toReview", { count: toReview })}</span>
-              </span>
-            )}
-          </Link>
-          <Link to="/schedules" className="topbar-section">
-            {t("nav.schedules")}
-            {due > 0 && (
-              <span className="topbar-count">
-                <span aria-hidden="true">{due.toLocaleString(readerLocale())}</span>
-                <span className="sr-only">{t("nav.schedules.due", { count: due })}</span>
-              </span>
-            )}
-          </Link>
-          <Link to="/budgets" className="topbar-section">
-            {t("nav.budgets")}
-          </Link>
-          <Link
-            to="/reports"
-            className="topbar-section"
-            aria-current={inReports ? "page" : undefined}
-          >
-            {t("nav.reports")}
-          </Link>
-          <Link to="/history" className="topbar-section">
-            {t("nav.history")}
-          </Link>
-        </nav>
+        <Sections book={book.data} />
         <UndoRedo state={book.data?.undo ?? null} />
-        {engine.canChooseBook && (
-          <button
-            type="button"
-            className="bar-button"
-            disabled={close.isPending}
-            onClick={() => close.mutate()}
-          >
-            {t("book.close")}
-          </button>
-        )}
+        <MoreMenu />
       </header>
       <DueOnOpen />
       <div className="shell">
@@ -219,6 +124,14 @@ export function Shell() {
       <ImportReportDrawer
         report={report.data}
         onClose={() => queryClient.setQueryData(keys.importReport, null)}
+      />
+      <ReturnedDrawer
+        returned={returned.data}
+        onClose={() => {
+          queryClient.setQueryData(keys.returned, null);
+          // What it was asked with was in a drawer, or on a screen, that has gone.
+          focusIfLost(pageHeading);
+        }}
       />
     </div>
   );

@@ -264,7 +264,7 @@ fn a_book_created_on_disk_can_be_opened_again_with_everything_in_it() {
         (book.digest(), checking)
     };
 
-    let reopened = Store::open(&path).unwrap();
+    let reopened = Store::open(&path, Clock::new().now()).unwrap();
     assert_eq!(reopened.content_digest().unwrap(), digest);
     assert_eq!(reopened.verify().unwrap(), Vec::<Problem>::new());
     assert_eq!(reopened.read().book().unwrap().unwrap().name, "Test book");
@@ -293,7 +293,7 @@ fn a_book_is_never_created_on_top_of_another() {
 fn a_folder_or_database_that_is_not_a_book_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(
-        Store::open(dir.path()),
+        Store::open(dir.path(), Clock::new().now()),
         Err(StoreError::NotABook { .. })
     ));
 
@@ -304,7 +304,7 @@ fn a_folder_or_database_that_is_not_a_book_is_refused() {
         .unwrap();
     drop(other);
     assert!(matches!(
-        Store::open(dir.path()),
+        Store::open(dir.path(), Clock::new().now()),
         Err(StoreError::NotABook { .. })
     ));
 }
@@ -1715,7 +1715,7 @@ fn a_book_from_schema_version_three_upgrades_with_its_history_and_seals_intact()
     };
     assert_eq!((sets.len(), changes.len()), (11, 52));
 
-    let mut store = Store::open(dir.path()).unwrap();
+    let mut store = Store::open(dir.path(), Clock::new().now()).unwrap();
 
     // Every seal still checks, and each device's chain still links up.
     assert_eq!(store.verify().unwrap(), Vec::<Problem>::new());
@@ -1835,7 +1835,7 @@ fn damage_done_before_the_upgrade_is_still_reported_after_it() {
     ];
     for (damage, expected) in reported_as {
         let dir = version_three_book(damage);
-        let store = Store::open(dir.path()).unwrap();
+        let store = Store::open(dir.path(), Clock::new().now()).unwrap();
         let problems = store.verify().unwrap();
         assert!(problems.iter().any(expected), "{damage}\n{problems:?}");
     }
@@ -1855,7 +1855,7 @@ fn an_upgrade_that_frees_much_of_the_file_gives_the_space_back_to_the_disk() {
     let file = dir.path().join(Store::DATABASE_FILE);
     let before = fs::metadata(&file).unwrap().len();
 
-    let store = Store::open(dir.path()).unwrap();
+    let store = Store::open(dir.path(), Clock::new().now()).unwrap();
 
     let conn = rusqlite::Connection::open(&file).unwrap();
     let free: i64 = conn
@@ -1877,7 +1877,7 @@ fn positions_of_changes_lost_before_the_upgrade_are_never_used_again() {
         "DELETE FROM change WHERE change_set_id = (SELECT id FROM change_set WHERE seq = 11);
          DELETE FROM change_set WHERE seq = 11;",
     );
-    let mut store = Store::open(dir.path()).unwrap();
+    let mut store = Store::open(dir.path(), Clock::new().now()).unwrap();
     let mut clock = Clock::new();
     let shares = Commodity::new(
         CommodityId::from_uuid(clock.uuid()),

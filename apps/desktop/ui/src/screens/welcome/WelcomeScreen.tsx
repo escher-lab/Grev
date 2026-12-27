@@ -1,20 +1,29 @@
-// What the app shows when no book is open: an invitation to open one, start one, or
-// bring one across from GnuCash.
+// What the app shows when no book is open: an invitation to open one, start one, bring one across
+// from GnuCash, or bring one back from a copy. Where the book that should have opened did not, it
+// says so first.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { oneAtATime } from "../../components/oneAtATime";
+import { useFocusKeeper } from "../../components/useFocusKeeper";
+import type { BookTrouble, FoundBackups } from "../../engine";
 import { describeError, useT } from "../../i18n";
+import { BringBackDrawer } from "../backups/BringBackDrawer";
 import { AboutDrawer } from "./AboutDrawer";
 import { NewBookDrawer } from "./NewBookDrawer";
+import { Trouble } from "./Trouble";
 
-export function WelcomeScreen() {
+export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
   const t = useT();
+  const page = useRef<HTMLElement>(null);
+  useFocusKeeper(page);
   const [creating, setCreating] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [found, setFound] = useState<FoundBackups | null>(null);
 
   const open = useMutation({
     mutationFn: () => engine.openBook(),
@@ -34,8 +43,18 @@ export function WelcomeScreen() {
     },
   });
 
-  const failure = open.error ?? importing.error;
-  const busy = open.isPending || importing.isPending;
+  // In the folder given, or else in one that the reader chooses.
+  const look = useMutation({
+    mutationFn: (folder: string | null) => engine.findBackups(folder, t("bringBack.window")),
+    onSuccess: (result) => {
+      if (result !== null) {
+        setFound(result);
+      }
+    },
+  });
+
+  const failure = open.error ?? importing.error ?? (found === null ? look.error : null);
+  const busy = open.isPending || importing.isPending || look.isPending;
 
   return (
     <div className="app">
@@ -47,11 +66,24 @@ export function WelcomeScreen() {
           </button>
         </div>
       </header>
-      <main className="main welcome pattern-blocks">
+      <main className="main welcome pattern-blocks" ref={page}>
         <div className="card welcome-card">
+          {trouble && (
+            <Trouble
+              trouble={trouble}
+              isBusy={busy}
+              onBringBack={(folder) => look.mutate(folder)}
+            />
+          )}
           <div className="empty">
-            <h1>{t("welcome.title")}</h1>
-            <p>{t("welcome.body")}</p>
+            {trouble ? (
+              <h2>{t("trouble.otherwise")}</h2>
+            ) : (
+              <>
+                <h1>{t("welcome.title")}</h1>
+                <p>{t("welcome.body")}</p>
+              </>
+            )}
             {failure && (
               <div className="banner banner-negative" role="alert">
                 <Icon name="error" />
@@ -61,9 +93,8 @@ export function WelcomeScreen() {
             <div className="welcome-actions">
               <button
                 type="button"
-                className="btn btn-primary btn-lg"
-                disabled={busy}
-                onClick={() => setCreating(true)}
+                className={trouble ? "btn btn-lg" : "btn btn-primary btn-lg"}
+                {...oneAtATime(busy, () => setCreating(true))}
               >
                 <Icon name="plus" />
                 {t("welcome.new")}
@@ -71,8 +102,7 @@ export function WelcomeScreen() {
               <button
                 type="button"
                 className="btn btn-lg"
-                disabled={busy}
-                onClick={() => open.mutate()}
+                {...oneAtATime(busy, () => open.mutate())}
               >
                 <Icon name="folder" />
                 {t("welcome.open")}
@@ -81,13 +111,20 @@ export function WelcomeScreen() {
                 <button
                   type="button"
                   className="btn btn-lg"
-                  disabled={busy}
-                  onClick={() => importing.mutate()}
+                  {...oneAtATime(busy, () => importing.mutate())}
                 >
                   <Icon name="file" />
                   {t("welcome.import")}
                 </button>
               )}
+              <button
+                type="button"
+                className="btn btn-lg"
+                {...oneAtATime(busy, () => look.mutate(null))}
+              >
+                <Icon name="restore" />
+                {t("welcome.bringBack")}
+              </button>
             </div>
             <p className="welcome-progress" role="status">
               {importing.isPending ? t("welcome.importing") : ""}
@@ -97,6 +134,16 @@ export function WelcomeScreen() {
       </main>
       <NewBookDrawer isOpen={creating} onClose={() => setCreating(false)} />
       <AboutDrawer isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <BringBackDrawer
+        found={found}
+        onClose={() => {
+          setFound(null);
+          look.reset();
+        }}
+        onLookAgain={() => look.mutate(null)}
+        isLooking={look.isPending}
+        failure={look.error}
+      />
     </div>
   );
 }

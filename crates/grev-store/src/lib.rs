@@ -17,6 +17,7 @@ mod accounts;
 mod budgets;
 mod business;
 mod changes;
+mod copies;
 mod documents;
 mod error;
 mod invoices;
@@ -24,6 +25,7 @@ mod jobs;
 mod keeping;
 mod open_items;
 mod originals;
+mod particulars;
 mod prices;
 mod queries;
 #[cfg(test)]
@@ -37,6 +39,7 @@ mod statements;
 mod store;
 mod templates;
 mod trades;
+mod unfinished;
 mod verify;
 
 pub use accounts::AccountUse;
@@ -46,6 +49,10 @@ pub use business::{
 };
 pub use changes::{
     ChangeKind, ChangeOp, ChangeRecord, ChangeSetRecord, Direction, NewChangeSet, Stamp,
+};
+pub use copies::{
+    BookBefore, BroughtBack, COPIES_DIR, Copies, CopyFacts, CopyName, CopyReason, KeptCopy,
+    LastChange, NamedDocument, book_facts, book_from_copy, go_back, make_copy,
 };
 pub use documents::{
     DocumentCounts, DocumentKind, DocumentOrigin, DocumentRow, DocumentState, DocumentTarget,

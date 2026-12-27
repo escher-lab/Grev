@@ -67,6 +67,47 @@ describe("the Overview", () => {
     expect(await screen.findByRole("heading", { name: "Budgets", level: 1 })).toBeVisible();
   });
 
+  it("says when the book has not been copied for a week, or the copies go nowhere else", async () => {
+    const uncopied = await openOverview(
+      fakeEngine({
+        backups: {
+          attention: {
+            kind: "not_copied",
+            folder: "C:\\Books\\Household\\backups",
+            since: "2026-12-15T17:00:00Z",
+            reason: "full",
+          },
+        },
+      }),
+    );
+    const line = await screen.findByRole("link", {
+      name: "No copy of the book could be made since 12/15/2026: the disk is full",
+    });
+    await uncopied.user.click(line);
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  });
+
+  it("says when nothing has ever reached the second place", async () => {
+    await openOverview(
+      fakeEngine({
+        backups: {
+          attention: {
+            kind: "place_not_reached",
+            folder: "E:\\Copies",
+            since: null,
+            reason: "missing",
+          },
+        },
+      }),
+    );
+
+    expect(
+      await screen.findByRole("link", {
+        name: "Nothing has reached the second place for copies yet: the folder is not there, as when a disk is not connected",
+      }),
+    ).toHaveAttribute("href", "/#/settings");
+  });
+
   it("draws net worth over the year, moved through by keyboard, with its figures as a table", async () => {
     const { user } = await openOverview();
     const chart = within(screen.getByRole("figure", { name: "Net worth" }));

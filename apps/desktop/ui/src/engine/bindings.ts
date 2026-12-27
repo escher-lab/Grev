@@ -716,13 +716,228 @@ export type ProblemView = { code: string,
 /**
  * An English description, for logs and as a fallback.
  */
-message: string, };
+message: string, 
+/**
+ * What it is about, by name, as far as the book can still say: a transaction's `date` and
+ * `description`, the `account`, the amounts `kept` and `actual`, a document's `title`.
+ */
+details: { [key in string]: string }, };
+
+export type BookCheckView = { healthy: boolean, 
+/**
+ * How many transactions and documents there were to check.
+ */
+transactions: number, documents: number, 
+/**
+ * What is wrong, each kind of problem once.
+ */
+problems: Array<ProblemGroup>, };
+
+export type ProblemGroup = { code: string, count: number, 
+/**
+ * The first of them. There may be many more.
+ */
+examples: Array<ProblemExample>, };
+
+export type ProblemExample = { 
+/**
+ * An English description, for logs and as a fallback.
+ */
+message: string, 
+/**
+ * As [`ProblemView::details`].
+ */
+details: { [key in string]: string }, };
+
+export type Progress = { done: number, all: number, };
+
+export type BookPlaceView = { folder: string, 
+/**
+ * The book itself, without its documents or its copies.
+ */
+kilobytes: number, documents: number, documentsKilobytes: number, };
+
+export type BackupReason = "daily" | "upgrade" | "asked" | "going_back";
+
+export type BackupView = { 
+/**
+ * What it is asked for by.
+ */
+name: string, madeAt: string, reason: BackupReason, kilobytes: number, 
+/**
+ * Whether it can be read. One that cannot is not gone back to.
+ */
+readable: boolean, transactions: number | null, 
+/**
+ * When the last change in it was made.
+ */
+lastChangeAt: string | null, 
+/**
+ * Whether nothing was changed in the book since.
+ */
+unchangedSince: boolean, 
+/**
+ * Whether it holds just what the book holds now. One from before an update does not, even if
+ * nothing was changed since: the book has been brought up to date.
+ */
+asNow: boolean, 
+/**
+ * Whether an earlier version of the app wrote it, so that it is upgraded once gone back to.
+ */
+olderVersion: boolean, };
+
+export type BackupsView = { 
+/**
+ * The folder they are in, inside the book's own.
+ */
+folder: string, 
+/**
+ * Latest first.
+ */
+copies: Array<BackupView>, 
+/**
+ * The room they take together.
+ */
+kilobytes: number, 
+/**
+ * Why the last try to make a copy failed: `full`, `denied`, `damaged`, `in_use`, `missing`
+ * or `other`. `null` if it did not.
+ */
+failing: string | null, secondPlace: SecondPlaceView | null, 
+/**
+ * What the Overview should say about all this, if anything.
+ */
+attention: BackupAttention | null, };
+
+export type SecondPlaceView = { 
+/**
+ * The folder the person chose, and the book's own in it.
+ */
+folder: string, bookFolder: string, 
+/**
+ * When it last had everything. `null` if it never did yet.
+ */
+reachedAt: string | null, 
+/**
+ * Why the last try did not get so far, as [`BackupsView::failing`] has it.
+ */
+trouble: string | null, 
+/**
+ * Whether something is being brought there now.
+ */
+busy: boolean, };
+
+export type BackupAttentionKind = "not_copied" | "place_not_reached";
+
+export type BackupAttention = { kind: BackupAttentionKind, folder: string, 
+/**
+ * When it last went well. `null` if it never did.
+ */
+since: string | null, 
+/**
+ * Why it does not, as [`BackupsView::failing`] has it.
+ */
+reason: string, };
+
+export type GoneBackView = { session: Session, 
+/**
+ * The copy that the book as it was until now has become.
+ */
+kept: BackupView | null, 
+/**
+ * Where the files of the book are that was there until now, if it was damaged.
+ */
+aside: string | null, 
+/**
+ * The documents it names again whose files were removed for good since.
+ */
+missing: Array<MissingDocument>, 
+/**
+ * How many documents were added since. The book no longer knows them, and their files are
+ * still in its folder.
+ */
+loose: number, };
+
+export type MissingDocument = { 
+/**
+ * Empty where it was never given one.
+ */
+title: string, fileName: string, };
+
+export type FoundBackups = { 
+/**
+ * The folder that was looked in.
+ */
+folder: string, books: Array<FoundBook>, };
+
+export type FoundBook = { 
+/**
+ * The folder with its copies, by which they are asked for.
+ */
+folder: string, name: string, 
+/**
+ * How many documents' files are there too.
+ */
+documents: number, 
+/**
+ * Latest first.
+ */
+copies: Array<BackupView>, };
+
+export type BringBackRequest = { 
+/**
+ * As [`FoundBook::folder`].
+ */
+folder: string, 
+/**
+ * As [`BackupView::name`].
+ */
+name: string, };
+
+export type BroughtBackView = { session: Session, 
+/**
+ * The folder the book is in now, and how many documents came with it. `null` when the
+ * person closed the folder picker without choosing.
+ */
+folder: string | null, documents: number, 
+/**
+ * The documents it names whose files were not there.
+ */
+missing: Array<MissingDocument>, };
+
+export type BookTrouble = { folder: string, 
+/**
+ * The book's name as its copies have it, or its folder's.
+ */
+name: string, 
+/**
+ * Whether there is no book at that place at all. It may be on a disk that is not there now.
+ */
+gone: boolean, error: ErrorReport, 
+/**
+ * The copies in its own folder, latest first.
+ */
+copies: Array<BackupView>, 
+/**
+ * The folder in its second place, where that can be reached and has copies.
+ */
+secondPlace: string | null, };
+
+export type InterfaceSettings = { 
+/**
+ * How large words are, in per cent: 100, 110, 125, 150 or 175.
+ */
+textSize: number, };
 
 export type Session = { 
 /**
  * The open book, or `null` when the interface should offer to open or create one.
  */
-book: BookView | null, };
+book: BookView | null, 
+/**
+ * The book that should have opened and did not, if there is one.
+ */
+trouble?: BookTrouble, };
 
 export type NewBookRequest = { name: string, 
 /**
@@ -2593,7 +2808,11 @@ export type DuplicateDocument = { fileName: string,
 /**
  * The document that already holds it.
  */
-id: string, title: string, addedAt: string, };
+id: string, title: string, addedAt: string, 
+/**
+ * Whether that document's own file was missing or altered, and this one has taken its place.
+ */
+putBack: boolean, };
 
 export type RefusedFile = { fileName: string, 
 /**

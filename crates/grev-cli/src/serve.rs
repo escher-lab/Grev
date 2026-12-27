@@ -9,12 +9,15 @@
 //!
 //! It fetches prices only from recorded responses (`--fetch-fixtures`), never from the
 //! services themselves, and keeps the key it is given in memory, never in the keychain.
+//!
+//! Where the desktop app would ask the person for a folder, this server takes the next of
+//! those it was started with (`--pick`). It makes no copies of the book by itself.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{StatusCode, header};
@@ -24,62 +27,85 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use grev_app::api::{
-    Answer, ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
-    FetchSettingsView, Outcome, PriceFetchQuery, Query, Session, SymbolFound,
+    Answer, BackupsView, BookCheckView, BookPlaceView, BringBackRequest, BroughtBackView,
+    ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
+    FetchSettingsView, FoundBackups, GoneBackView, InterfaceSettings, Outcome, PriceFetchQuery,
+    Query, Session, SymbolFound,
 };
-use grev_app::{App, AppError, FolderWatch, Identity, known_charts, known_currencies};
-use grev_domain::ErrorCode;
+use grev_app::{
+    App, AppError, Backups, CopyReason, FolderWatch, Identity, Moment, OpenBook, find_backups,
+    keep_text_size, known_charts, known_currencies, paced, text_size,
+};
+use grev_docs::helper::ReadFiles;
 use grev_fetch::{InMemory, Keychain, Recorded};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
+use crate::Failure;
 use crate::output::{complain, say};
 
 /// The largest request accepted: a statement file at the largest size the engine takes,
 /// once written as base64, and the rest of its command.
 const BODY_LIMIT: usize = 48 * 1024 * 1024;
 
-#[derive(Clone)]
-struct Shared {
-    app: Arc<Mutex<App>>,
-    /// Every change to the book, and every document read, as an event's name and its JSON,
-    /// for the screens that are listening.
+/// Makes what reads documents, once for each time the book is opened.
+pub type MakeReader = Box<dyn Fn() -> Option<Box<dyn ReadFiles>> + Send + Sync>;
+
+/// What the server is started with, besides the book.
+pub struct Start<'a> {
+    pub port: u16,
+    pub reader: MakeReader,
+    /// A folder to watch for new documents.
+    pub watch: Option<&'a Path>,
+    /// Recorded responses to answer from where prices are fetched.
+    pub fetch_fixtures: Option<&'a Path>,
+    /// The folders that a person would choose in the desktop app, in turn. The last of them is
+    /// chosen again and again.
+    pub pick: &'a [PathBuf],
+}
+
+/// What the server holds: the one book it was started with, open or in trouble.
+struct Served {
+    open: OpenBook,
+    config_dir: PathBuf,
+    reader: MakeReader,
+    /// Every change to the book, every document read, and how far something long has got, as an
+    /// event's name and its JSON, for the screens that are listening.
     changes: broadcast::Sender<(&'static str, String)>,
     /// The folder watched for new documents, if one was given.
     watched: Option<String>,
     /// Fetching prices, where recorded responses were given to answer from.
-    fetching: Option<Arc<Fetching>>,
+    fetching: Option<Fetching>,
+    picks: Mutex<VecDeque<PathBuf>>,
 }
 
-/// Fetching prices for the one book, answered from recorded responses.
+type Shared = State<Arc<Served>>;
+
+/// Fetching prices, answered from recorded responses.
 struct Fetching {
     transport: Recorded,
     /// The key the person typed, held until the server stops.
     keychain: InMemory,
     config_dir: PathBuf,
-    book_id: String,
     /// What the last fetch did.
     last_report: Mutex<Option<FetchReport>>,
 }
 
 impl Fetching {
-    fn settings(&self) -> FetchSettings {
-        grev_fetch::settings::load(&self.config_dir, &self.book_id)
+    /// The settings of the book whose key is `book`.
+    fn settings(&self, book: &str) -> FetchSettings {
+        grev_fetch::settings::load(&self.config_dir, book)
     }
 
-    fn view(&self) -> FetchSettingsView {
-        let last = self
-            .last_report
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        grev_fetch::view(self.settings(), &self.keychain, last)
+    fn view(&self, book: &str) -> FetchSettingsView {
+        let last = held(&self.last_report).clone();
+        grev_fetch::view(self.settings(book), &self.keychain, last)
     }
 
-    fn keep(&self, settings: &FetchSettings) -> Result<(), Refused> {
-        grev_fetch::settings::save(&self.config_dir, &self.book_id, settings).map_err(|error| {
+    fn keep(&self, book: &str, settings: &FetchSettings) -> Result<(), Refused> {
+        grev_fetch::settings::save(&self.config_dir, book, settings).map_err(|error| {
             let mut report = grev_fetch::refused("fetch.settings", &error.to_string());
             report.details.insert("why".to_owned(), error.to_string());
             Refused(report)
@@ -93,135 +119,231 @@ struct Watched {
     folder: Option<String>,
 }
 
-/// Tells the screens that the book changed.
-fn tell(changes: &broadcast::Sender<(&'static str, String)>, outcome: &Outcome) {
-    if let Some(changed) = outcome.changed()
-        && let Ok(json) = serde_json::to_string(&changed)
-    {
-        // Nobody listening is not an error.
-        let _ = changes.send(("changed", json));
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Served {
+    /// Tells the screens something. Nobody listening is not an error.
+    fn tell(&self, name: &'static str, what: &impl serde::Serialize) {
+        if let Ok(json) = serde_json::to_string(what) {
+            let _ = self.changes.send((name, json));
+        }
+    }
+
+    /// Tells the screens that the book changed, if it did.
+    fn tell_changed(&self, outcome: &Outcome) {
+        if let Some(changed) = outcome.changed() {
+            self.tell("changed", &changed);
+        }
+    }
+
+    /// Gives a book that is being opened what makes reports into files, as the desktop app does,
+    /// and starts reading its documents: the screens hear as each is done.
+    fn make_ready(&self, app: &mut App) {
+        app.set_printer(Arc::new(grev_print::Printer::new()));
+        let changes = self.changes.clone();
+        let told = move |hash: &str| {
+            let _ = changes.send(("read", serde_json::json!({ "hash": hash }).to_string()));
+        };
+        // A book whose documents cannot be read still opens: they say so one by one.
+        if let Some(reader) = (self.reader)() {
+            let _ = app.start_reading(reader, Box::new(told));
+        }
+    }
+
+    fn with_book<T>(&self, work: impl FnOnce(&mut App) -> Result<T, AppError>) -> Reply<T> {
+        let mut book = self.open.app();
+        Ok(work(book.as_mut().ok_or(AppError::NoBookOpen)?)?)
+    }
+
+    fn backups(&self) -> Reply<Arc<Backups>> {
+        Ok(self.open.backups().ok_or(AppError::NoBookOpen)?)
+    }
+
+    fn fetching(&self) -> Reply<(&Fetching, String)> {
+        let fetching = self.fetching.as_ref().ok_or_else(|| {
+            Refused(grev_fetch::refused(
+                "fetch.unavailable",
+                "This server fetches only from recorded responses: start it with --fetch-fixtures.",
+            ))
+        })?;
+        Ok((fetching, self.open.key().ok_or(AppError::NoBookOpen)?))
+    }
+
+    /// The folder that a person would have chosen in the desktop app. None if they would have
+    /// closed the window without choosing.
+    fn pick(&self) -> Option<PathBuf> {
+        let mut picks = held(&self.picks);
+        if picks.len() > 1 {
+            picks.pop_front()
+        } else {
+            picks.front().cloned()
+        }
     }
 }
 
 pub fn serve(
-    mut app: App,
-    port: u16,
-    reader: Box<dyn grev_docs::helper::ReadFiles>,
-    watch: Option<&Path>,
-    fetch_fixtures: Option<&Path>,
-) -> io::Result<()> {
-    let fetching = match fetch_fixtures {
+    dir: &Path,
+    identity: Identity,
+    config_dir: PathBuf,
+    start: Start<'_>,
+) -> Result<(), Failure> {
+    let failed = |source| Failure::io(format!("could not serve on port {}", start.port))(source);
+    let fetching = match start.fetch_fixtures {
         Some(folder) => {
-            let config_dir = Identity::config_dir().ok_or_else(|| {
-                io::Error::other("this system has no folder for application settings")
-            })?;
             say(&format!(
                 "Fetching prices from the recorded responses in {}.\n",
                 folder.display()
             ));
-            Some(Arc::new(Fetching {
-                transport: Recorded::open(folder)?,
+            Some(Fetching {
+                transport: Recorded::open(folder).map_err(failed)?,
                 keychain: InMemory::default(),
-                config_dir,
-                book_id: app.book_id().map_err(io::Error::other)?,
+                config_dir: config_dir.clone(),
                 last_report: Mutex::new(None),
-            }))
+            })
         }
         None => None,
     };
+    let served = Arc::new(Served {
+        open: OpenBook::new(config_dir.clone(), identity),
+        config_dir,
+        reader: start.reader,
+        changes: broadcast::channel(64).0,
+        watched: start.watch.map(|folder| folder.display().to_string()),
+        fetching,
+        picks: Mutex::new(start.pick.iter().cloned().collect()),
+    });
+    let session = served
+        .open
+        .open(dir, &|app| served.make_ready(app))
+        .map_err(Failure::from)?;
+    if let Some(trouble) = &session.trouble {
+        say(&format!(
+            "The book does not open: {}.\n",
+            trouble.error.message
+        ));
+    }
+
+    // New files in the watched folder are added as they settle, and the screens told.
+    let _watching = match start.watch {
+        Some(folder) => {
+            let to = Arc::clone(&served);
+            let deliver = Box::new(move |files| {
+                let added = match &mut *to.open.app() {
+                    Some(app) => app.add_from_folder(files),
+                    None => return,
+                };
+                match added {
+                    Ok(outcomes) => outcomes.iter().for_each(|outcome| to.tell_changed(outcome)),
+                    Err(error) => complain(&format!(
+                        "Could not add what the watched folder holds: {error}\n"
+                    )),
+                }
+            });
+            let watching = FolderWatch::start(folder, deliver).map_err(failed)?;
+            say(&format!(
+                "Watching {} for new documents.\n",
+                folder.display()
+            ));
+            Some(watching)
+        }
+        None => None,
+    };
+    let router = Router::new()
+        .route("/api/session", get(session_view))
+        .route("/api/close", post(close))
+        .route("/api/retry", post(retry))
+        .route("/api/currencies", get(currencies))
+        .route("/api/charts", get(charts))
+        .route("/api/watch", get(watched))
+        .route("/api/dispatch", post(dispatch))
+        .route("/api/query", post(query))
+        .route("/api/events", get(events))
+        .route("/api/fetch", get(fetch_settings))
+        .route("/api/fetch/settings", post(save_fetch_settings))
+        .route("/api/fetch/key", post(save_price_key))
+        .route("/api/fetch/forget", post(forget_price_key))
+        .route("/api/fetch/run", post(fetch_prices))
+        .route("/api/fetch/search", post(search_symbols))
+        .route("/api/place", get(book_place))
+        .route("/api/check", post(check_book))
+        .route("/api/check/stop", post(stop_check))
+        .route(
+            "/api/interface",
+            get(interface_settings).post(save_text_size),
+        )
+        .route("/api/backups", get(backups))
+        .route("/api/backups/make", post(make_backup))
+        .route("/api/backups/go-back", post(go_back))
+        .route("/api/backups/place", post(choose_second_place))
+        .route("/api/backups/leave", post(leave_second_place))
+        .route("/api/backups/bring", post(bring_to_second_place))
+        .route("/api/backups/find", post(find))
+        .route("/api/backups/bring-back", post(bring_back))
+        // A statement file travels inside a command, as base64, so a request may be a
+        // good deal larger than the 2 MB a server accepts by default.
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn(local_requests_only))
+        .with_state(served);
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?;
-    // Reports are made into files here, as the desktop app makes them.
-    app.set_printer(std::sync::Arc::new(grev_print::Printer::new()));
-    runtime.block_on(async move {
-        let (changes, _) = broadcast::channel(64);
-        // Documents are read in the background, and the screens told as each is done.
-        let read = changes.clone();
-        app.start_reading(
-            reader,
-            Box::new(move |hash: &str| {
-                let _ = read.send(("read", serde_json::json!({ "hash": hash }).to_string()));
-            }),
-        )
-        .map_err(io::Error::other)?;
-        let app = Arc::new(Mutex::new(app));
-        // New files in the watched folder are added as they settle, and the screens told.
-        let _watching = match watch {
-            Some(folder) => {
-                let (book, told) = (app.clone(), changes.clone());
-                let watching = FolderWatch::start(
-                    folder,
-                    Box::new(move |files| {
-                        let added = book
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .add_from_folder(files);
-                        match added {
-                            Ok(outcomes) => {
-                                outcomes.iter().for_each(|outcome| tell(&told, outcome))
-                            }
-                            Err(error) => complain(&format!(
-                                "Could not add what the watched folder holds: {error}\n"
-                            )),
-                        }
-                    }),
-                )?;
-                say(&format!(
-                    "Watching {} for new documents.\n",
-                    folder.display()
-                ));
-                Some(watching)
-            }
-            None => None,
-        };
-        let shared = Shared {
-            app,
-            changes,
-            watched: watch.map(|folder| folder.display().to_string()),
-            fetching,
-        };
-        let router = Router::new()
-            .route("/api/session", get(session))
-            .route("/api/currencies", get(currencies))
-            .route("/api/charts", get(charts))
-            .route("/api/watch", get(watched))
-            .route("/api/dispatch", post(dispatch))
-            .route("/api/query", post(query))
-            .route("/api/events", get(events))
-            .route("/api/fetch", get(fetch_settings))
-            .route("/api/fetch/settings", post(save_fetch_settings))
-            .route("/api/fetch/key", post(save_price_key))
-            .route("/api/fetch/forget", post(forget_price_key))
-            .route("/api/fetch/run", post(fetch_prices))
-            .route("/api/fetch/search", post(search_symbols))
-            // A statement file travels inside a command, as base64, so a request may be a
-            // good deal larger than the 2 MB a server accepts by default.
-            .layer(DefaultBodyLimit::max(BODY_LIMIT))
-            .layer(middleware::from_fn(local_requests_only))
-            .with_state(shared);
+        .build()
+        .map_err(failed)?;
+    runtime
+        .block_on(async move {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, start.port)).await?;
+            say(&format!(
+                "Serving the book on http://127.0.0.1:{} for development. Press Ctrl+C to stop.\n",
+                start.port
+            ));
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await
+        })
+        .map_err(failed)
+}
 
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-        say(&format!(
-            "Serving the book on http://127.0.0.1:{port} for development. Press Ctrl+C to stop.\n"
-        ));
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-    })
+/// Does something that may take a while away from the threads that answer the screens.
+async fn away<T: Send + 'static>(
+    served: Arc<Served>,
+    work: impl FnOnce(&Served) -> Reply<T> + Send + 'static,
+) -> Reply<Json<T>> {
+    tokio::task::spawn_blocking(move || work(&served))
+        .await
+        .map_err(|_| {
+            Refused(grev_fetch::refused(
+                "shell.stopped",
+                "This stopped before it was finished.",
+            ))
+        })?
+        .map(Json)
 }
 
 /// The one book this server was started with. Unlike the desktop app, it cannot open or
-/// create another.
-async fn session(State(shared): State<Shared>) -> Result<Json<Session>, Refusal> {
-    let book = shared
-        .app
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .book_view()?;
-    Ok(Json(Session { book: Some(book) }))
+/// create another, but for one brought back from a copy.
+async fn session_view(State(served): Shared) -> Reply<Json<Session>> {
+    Ok(Json(served.open.session()?))
+}
+
+/// Closes the book, so that the screen without one can be seen. The interface offers this in
+/// the desktop app only.
+async fn close(State(served): Shared) -> Reply<Json<Session>> {
+    away(served, |served| {
+        served.open.close();
+        Ok(served.open.session()?)
+    })
+    .await
+}
+
+async fn retry(State(served): Shared) -> Reply<Json<Session>> {
+    away(served, |served| {
+        Ok(served.open.retry(&|app| served.make_ready(app))?)
+    })
+    .await
 }
 
 async fn currencies() -> Json<Vec<CurrencyChoice>> {
@@ -234,76 +356,58 @@ async fn charts() -> Json<Vec<ChartChoice>> {
 
 /// The folder watched for new documents. Only the command that started the server can
 /// change it.
-async fn watched(State(shared): State<Shared>) -> Json<Watched> {
+async fn watched(State(served): Shared) -> Json<Watched> {
     Json(Watched {
-        folder: shared.watched.clone(),
+        folder: served.watched.clone(),
     })
 }
 
-async fn dispatch(
-    State(shared): State<Shared>,
-    Json(command): Json<Command>,
-) -> Result<Json<Outcome>, Refusal> {
-    let outcome = shared
-        .app
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .dispatch(command)?;
-    tell(&shared.changes, &outcome);
+async fn dispatch(State(served): Shared, Json(command): Json<Command>) -> Reply<Json<Outcome>> {
+    let outcome = served.with_book(|app| app.dispatch(command))?;
+    served.tell_changed(&outcome);
     Ok(Json(outcome))
 }
 
-async fn query(
-    State(shared): State<Shared>,
-    Json(query): Json<Query>,
-) -> Result<Json<Answer>, Refusal> {
-    let answer = shared
-        .app
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .query(query)?;
-    Ok(Json(answer))
+async fn query(State(served): Shared, Json(query): Json<Query>) -> Reply<Json<Answer>> {
+    served.with_book(|app| app.query(query)).map(Json)
 }
 
-/// A stream of events: `changed` for every command that alters the book, and `read` for every
-/// document read.
+/// A stream of events: `changed` for every command that alters the book, `read` for every
+/// document read, and `check` and `bringing` for how far a check, or bringing back a book, has
+/// got.
 async fn events(
-    State(shared): State<Shared>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = BroadcastStream::new(shared.changes.subscribe())
+    State(served): Shared,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<>> {
+    let stream = BroadcastStream::new(served.changes.subscribe())
         // A listener that falls behind misses events rather than stalling the others.
         .filter_map(|message| message.ok())
         .map(|(name, json)| Ok(Event::default().event(name).data(json)));
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+// ---------------------------------------------------------------------------------------
+// Prices
+// ---------------------------------------------------------------------------------------
+
 /// How prices are fetched for the book, or null where the server was started without
 /// recorded responses to answer from: then the interface offers no fetching.
-async fn fetch_settings(State(shared): State<Shared>) -> Json<Option<FetchSettingsView>> {
-    Json(shared.fetching.as_ref().map(|fetching| fetching.view()))
-}
-
-fn fetching(shared: &Shared) -> Result<Arc<Fetching>, Refused> {
-    shared.fetching.clone().ok_or_else(|| {
-        Refused(grev_fetch::refused(
-            "fetch.unavailable",
-            "This server fetches only from recorded responses: start it with --fetch-fixtures.",
-        ))
-    })
+async fn fetch_settings(State(served): Shared) -> Json<Option<FetchSettingsView>> {
+    let view = served.fetching.as_ref().zip(served.open.key());
+    Json(view.map(|(fetching, book)| fetching.view(&book)))
 }
 
 /// Turns fetching on or off, and its choices. The day of the last fetch is kept as it is.
 async fn save_fetch_settings(
-    State(shared): State<Shared>,
+    State(served): Shared,
     Json(given): Json<FetchSettings>,
-) -> Result<Json<FetchSettingsView>, Refused> {
-    let fetching = fetching(&shared)?;
+) -> Reply<Json<FetchSettingsView>> {
+    let (fetching, book) = served.fetching()?;
     let settings = FetchSettings {
-        last: fetching.settings().last,
+        last: fetching.settings(&book).last,
         ..given
     };
-    fetching.keep(&settings)?;
-    Ok(Json(fetching.view()))
+    fetching.keep(&book, &settings)?;
+    Ok(Json(fetching.view(&book)))
 }
 
 /// A key, as the interface sends it to be saved.
@@ -313,77 +417,56 @@ struct KeyGiven {
 }
 
 async fn save_price_key(
-    State(shared): State<Shared>,
+    State(served): Shared,
     Json(given): Json<KeyGiven>,
-) -> Result<Json<FetchSettingsView>, Refused> {
-    let fetching = fetching(&shared)?;
+) -> Reply<Json<FetchSettingsView>> {
+    let (fetching, book) = served.fetching()?;
     fetching
         .keychain
         .save(&given.key)
         .map_err(|error| Refused(grev_fetch::keychain_refusal(&error)))?;
-    Ok(Json(fetching.view()))
+    Ok(Json(fetching.view(&book)))
 }
 
-async fn forget_price_key(
-    State(shared): State<Shared>,
-) -> Result<Json<FetchSettingsView>, Refused> {
-    let fetching = fetching(&shared)?;
+async fn forget_price_key(State(served): Shared) -> Reply<Json<FetchSettingsView>> {
+    let (fetching, book) = served.fetching()?;
     fetching
         .keychain
         .forget()
         .map_err(|error| Refused(grev_fetch::keychain_refusal(&error)))?;
-    Ok(Json(fetching.view()))
+    Ok(Json(fetching.view(&book)))
 }
 
 /// Fetches what the book's plan names. The book is held only to plan and to store, never while
 /// the answers are awaited, and the screens hear of the prices stored.
-async fn fetch_prices(State(shared): State<Shared>) -> Result<Json<FetchReport>, Refused> {
-    let fetching = fetching(&shared)?;
-    let (app, changes) = (shared.app.clone(), shared.changes.clone());
-    let report = tokio::task::spawn_blocking(move || -> Result<FetchReport, ErrorReport> {
-        let settings = fetching.settings();
+async fn fetch_prices(State(served): Shared) -> Reply<Json<FetchReport>> {
+    away(served, |served| {
+        let (fetching, book) = served.fetching()?;
         let report = grev_fetch::fetch(
-            &settings,
+            &fetching.settings(&book),
             &fetching.keychain,
             &fetching.transport,
             &std::thread::sleep,
             || {
-                app.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .price_fetch_plan(&PriceFetchQuery::default())
-                    .map_err(|error| error.report())
+                served
+                    .with_book(|app| app.price_fetch_plan(&PriceFetchQuery::default()))
+                    .map_err(|Refused(report)| report)
             },
             |command| {
-                let outcome = app
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .dispatch(Command::AddFetchedPrices(command))
-                    .map_err(|error| error.report())?;
-                tell(&changes, &outcome);
+                let outcome = served
+                    .with_book(|app| app.dispatch(Command::AddFetchedPrices(command)))
+                    .map_err(|Refused(report)| report)?;
+                served.tell_changed(&outcome);
                 Ok(())
             },
-        )?;
+        )
+        .map_err(Refused)?;
         // The prices are stored; failing to note the day only means asking again.
-        let _ = grev_fetch::settings::note_fetched(
-            &fetching.config_dir,
-            &fetching.book_id,
-            &report.day,
-        );
-        *fetching
-            .last_report
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(report.clone());
+        let _ = grev_fetch::settings::note_fetched(&fetching.config_dir, &book, &report.day);
+        *held(&fetching.last_report) = Some(report.clone());
         Ok(report)
     })
     .await
-    .map_err(|_| {
-        Refused(grev_fetch::refused(
-            "fetch.stopped",
-            "The fetch stopped before it finished.",
-        ))
-    })?
-    .map_err(Refused)?;
-    Ok(Json(report))
 }
 
 /// Words to search EODHD by: a name or an ISIN.
@@ -393,43 +476,188 @@ struct SearchGiven {
 }
 
 async fn search_symbols(
-    State(shared): State<Shared>,
+    State(served): Shared,
     Json(given): Json<SearchGiven>,
-) -> Result<Json<Vec<SymbolFound>>, Refused> {
-    let fetching = fetching(&shared)?;
+) -> Reply<Json<Vec<SymbolFound>>> {
+    let (fetching, _) = served.fetching()?;
     grev_fetch::find_symbols(&given.words, &fetching.keychain, &fetching.transport)
         .map(Json)
         .map_err(Refused)
 }
 
-/// Fetching said no, in the same form as the engine's refusals.
+// ---------------------------------------------------------------------------------------
+// Settings, and a check of the book
+// ---------------------------------------------------------------------------------------
+
+async fn book_place(State(served): Shared) -> Reply<Json<Option<BookPlaceView>>> {
+    away(served, |served| served.with_book(|app| app.place_view())).await
+}
+
+async fn check_book(State(served): Shared) -> Reply<Json<BookCheckView>> {
+    away(served, |served| {
+        let mut went = paced(|progress| served.tell("check", &progress));
+        Ok(served.open.check(&mut went)?)
+    })
+    .await
+}
+
+async fn stop_check(State(served): Shared) -> Reply<Json<()>> {
+    away(served, |served| {
+        served.open.stop_check();
+        Ok(())
+    })
+    .await
+}
+
+async fn interface_settings(State(served): Shared) -> Json<InterfaceSettings> {
+    Json(InterfaceSettings {
+        text_size: text_size(&served.config_dir),
+    })
+}
+
+/// Keeps how large everything is to be. Unlike in the desktop app, nothing grows: a browser has
+/// its own way of doing that.
+async fn save_text_size(
+    State(served): Shared,
+    Json(given): Json<InterfaceSettings>,
+) -> Reply<Json<InterfaceSettings>> {
+    let text_size = keep_text_size(&served.config_dir, given.text_size).map_err(|error| {
+        AppError::SettingsNotKept {
+            why: error.to_string(),
+        }
+    })?;
+    Ok(Json(InterfaceSettings { text_size }))
+}
+
+// ---------------------------------------------------------------------------------------
+// Copies of the book
+// ---------------------------------------------------------------------------------------
+
+async fn backups(State(served): Shared) -> Reply<Json<BackupsView>> {
+    away(served, |served| {
+        Ok(served.backups()?.view(&Moment::now())?)
+    })
+    .await
+}
+
+async fn make_backup(State(served): Shared) -> Reply<Json<BackupsView>> {
+    away(served, |served| {
+        let backups = served.backups()?;
+        backups.make(CopyReason::Asked, &Moment::now())?;
+        Ok(backups.view(&Moment::now())?)
+    })
+    .await
+}
+
+/// One of the book's copies, by name.
+#[derive(serde::Deserialize)]
+struct CopyGiven {
+    name: String,
+}
+
+async fn go_back(State(served): Shared, Json(given): Json<CopyGiven>) -> Reply<Json<GoneBackView>> {
+    away(served, move |served| {
+        Ok(served
+            .open
+            .go_back(&given.name, &Moment::now(), &|app| served.make_ready(app))?)
+    })
+    .await
+}
+
+async fn choose_second_place(State(served): Shared) -> Reply<Json<Option<BackupsView>>> {
+    away(served, |served| {
+        let backups = served.backups()?;
+        let Some(folder) = served.pick() else {
+            return Ok(None);
+        };
+        backups.choose_second_place(&folder, &Moment::now())?;
+        Ok(Some(backups.view(&Moment::now())?))
+    })
+    .await
+}
+
+async fn leave_second_place(State(served): Shared) -> Reply<Json<BackupsView>> {
+    away(served, |served| {
+        let backups = served.backups()?;
+        backups.leave_second_place()?;
+        Ok(backups.view(&Moment::now())?)
+    })
+    .await
+}
+
+async fn bring_to_second_place(State(served): Shared) -> Reply<Json<BackupsView>> {
+    away(served, |served| {
+        let backups = served.backups()?;
+        backups.bring_to_second_place(&Moment::now())?;
+        Ok(backups.view(&Moment::now())?)
+    })
+    .await
+}
+
+/// Where to look for copies. Left out, a person would choose.
+#[derive(serde::Deserialize)]
+struct FolderGiven {
+    folder: Option<PathBuf>,
+}
+
+async fn find(
+    State(served): Shared,
+    Json(given): Json<FolderGiven>,
+) -> Reply<Json<Option<FoundBackups>>> {
+    away(served, move |served| {
+        Ok(match given.folder.or_else(|| served.pick()) {
+            Some(folder) => Some(find_backups(&folder)?),
+            None => None,
+        })
+    })
+    .await
+}
+
+async fn bring_back(
+    State(served): Shared,
+    Json(wanted): Json<BringBackRequest>,
+) -> Reply<Json<BroughtBackView>> {
+    away(served, move |served| {
+        let Some(parent) = served.pick() else {
+            return Ok(BroughtBackView {
+                session: served.open.session()?,
+                folder: None,
+                documents: 0,
+                missing: Vec::new(),
+            });
+        };
+        let mut went = paced(|progress| served.tell("bringing", &progress));
+        Ok(served
+            .open
+            .bring_back(&wanted, &parent, &mut went, &|app| served.make_ready(app))?)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------
+// Refusals
+// ---------------------------------------------------------------------------------------
+
+type Reply<T> = Result<T, Refused>;
+
+/// Something was refused. The interface gets the code and the English, as it does in the desktop
+/// app.
 struct Refused(ErrorReport);
+
+impl From<AppError> for Refused {
+    fn from(error: AppError) -> Self {
+        Refused(error.report())
+    }
+}
 
 impl IntoResponse for Refused {
     fn into_response(self) -> Response {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(self.0)).into_response()
-    }
-}
-
-/// The engine said no. The interface gets the code and the English, as it does in the
-/// desktop app.
-struct Refusal(AppError);
-
-impl From<AppError> for Refusal {
-    fn from(error: AppError) -> Self {
-        Refusal(error)
-    }
-}
-
-impl IntoResponse for Refusal {
-    fn into_response(self) -> Response {
-        let report = self.0.report();
         // A fault in the book or the disk is the server's; anything else is the request's.
-        let status = match self.0.code() {
+        let status = match self.0.code.as_str() {
             "store.database" | "store.io" | "store.corrupt" => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         };
-        (status, Json(report)).into_response()
+        (status, Json(self.0)).into_response()
     }
 }
 

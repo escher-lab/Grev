@@ -13,7 +13,8 @@ import { useT } from "../../i18n";
  * Cargo.toml. */
 const VERSION = /^\[workspace\.package\]\nversion = "([^"]+)"$/m.exec(cargo)?.[1] ?? "";
 
-const SOURCE = "github.com/escher-lab/Grev";
+/** Where Grev's source code is, and where a fault in it is reported. */
+export const SOURCE_ADDRESS = "github.com/escher-lab/Grev";
 
 /** The licence's own paragraphs. Its file breaks every line for a page 72 letters wide; here the
  * lines run on, to fill whatever width there is. */
@@ -70,7 +71,7 @@ export function AboutDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             </p>
             <p>{t("about.free")}</p>
             <p>{t("about.warranty")}</p>
-            <p>{t("about.source", { address: SOURCE })}</p>
+            <p>{t("about.source", { address: SOURCE_ADDRESS })}</p>
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text, scrolled by keyboard. */}
             <section aria-labelledby={licenceId} tabIndex={0}>
               <h3 id={licenceId}>{t("about.licence")}</h3>

@@ -38,6 +38,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 
 mod accounts;
+mod backups;
 mod business;
 mod business_reports;
 mod fetch;
@@ -180,6 +181,29 @@ enum Commands {
         /// Also read every document's original whole, to check it still has its hash.
         #[arg(long)]
         originals: bool,
+    },
+    /// Make a copy of the book as it is now, in its own folder and in its second place. The
+    /// app makes one by itself every day that the book has changed.
+    Backup {
+        dir: PathBuf,
+        /// The second place from now on: a folder on another disk, or one that is kept in the
+        /// cloud. The documents go there too.
+        #[arg(long, value_name = "FOLDER")]
+        to: Option<PathBuf>,
+    },
+    /// List the copies of a book, latest first.
+    Backups { dir: PathBuf },
+    /// Take a book back to one of its copies. The book as it is now becomes a copy first. With
+    /// --from, make a book from a copy instead, in a folder that has none yet.
+    Restore {
+        dir: PathBuf,
+        /// The copy, by the name that `grev backups` gives it. With --from, the latest if left
+        /// out.
+        #[arg(required_unless_present = "from")]
+        copy: Option<String>,
+        /// Where to find the copies: a second place, or a book's folder in one.
+        #[arg(long, value_name = "FOLDER")]
+        from: Option<PathBuf>,
     },
     /// Keep files with the book as documents: receipts, invoices, statements. Each is kept
     /// unchanged; a file the book already has is not added again.
@@ -1638,6 +1662,10 @@ enum Commands {
         /// offers no fetching: it never reaches the services themselves.
         #[arg(long)]
         fetch_fixtures: Option<PathBuf>,
+        /// A folder to answer with where the desktop app would let the person choose one. Given
+        /// several times, they are taken in turn, and the last one again after that.
+        #[arg(long, value_name = "FOLDER")]
+        pick: Vec<PathBuf>,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
     /// output. The program starts it itself; a person has no need to.
@@ -2133,6 +2161,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             if !report.healthy {
                 return Ok(ExitCode::from(2));
             }
+        }
+        Commands::Backup { dir, to } => backups::backup(dir, json, to.as_deref())?,
+        Commands::Backups { dir } => backups::backups(dir, json)?,
+        Commands::Restore { dir, copy, from } => {
+            backups::restore(dir, json, copy.as_deref(), from.as_deref())?;
         }
         Commands::AddDocument {
             dir,
@@ -3837,15 +3870,16 @@ Worked out in {:.1} ms.",
             port,
             watch,
             fetch_fixtures,
+            pick,
         } => {
-            serve::serve(
-                open(dir)?,
-                *port,
-                Box::new(reading_helper()?),
-                watch.as_deref(),
-                fetch_fixtures.as_deref(),
-            )
-            .map_err(Failure::io(format!("could not serve on port {port}")))?;
+            let start = serve::Start {
+                port: *port,
+                reader: Box::new(|| Some(Box::new(reading_helper().ok()?))),
+                watch: watch.as_deref(),
+                fetch_fixtures: fetch_fixtures.as_deref(),
+                pick,
+            };
+            serve::serve(dir, identity()?, config_dir()?, start)?;
         }
         Commands::ReadDocuments => return Ok(grev_reader::helper::run()),
     }
@@ -3900,6 +3934,12 @@ fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
 
 fn identity() -> Result<Identity, Failure> {
     Identity::for_this_device().map_err(Failure::io("could not read this installation's settings"))
+}
+
+/// Where this installation keeps its settings.
+fn config_dir() -> Result<PathBuf, Failure> {
+    Identity::config_dir()
+        .ok_or_else(|| Failure::usage("this system has no folder for application settings"))
 }
 
 /// A report saved by name, case aside, or by id.
@@ -4686,8 +4726,14 @@ fn render_added(added: &AddedDocuments) -> String {
     for duplicate in &added.duplicates {
         let _ = writeln!(
             out,
-            "{} is already in the book, as `{}`.",
-            duplicate.file_name, duplicate.title
+            "{} is already in the book, as `{}`.{}",
+            duplicate.file_name,
+            duplicate.title,
+            if duplicate.put_back {
+                " Its file was missing or altered, and is in its place again."
+            } else {
+                ""
+            }
         );
     }
     for refused in &added.refused {

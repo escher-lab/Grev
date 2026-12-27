@@ -1,4 +1,4 @@
-// Keeping the focus in a list once a drawer opened from one of its rows has closed.
+// Keeping the keyboard's place once a drawer has closed.
 
 /**
  * Gives the focus to what `find` finds, but only where it would be left nowhere. A drawer that
@@ -15,4 +15,13 @@ export function focusIfLost(find: () => HTMLElement | null | undefined) {
     }
   };
   requestAnimationFrame(() => setTimeout(go, 0));
+}
+
+/** The page's own heading, able to take the focus: where it goes when nothing nearer is left. */
+export function pageHeading(): HTMLElement | null {
+  const heading = document.querySelector<HTMLElement>("main h1");
+  if (heading) {
+    heading.tabIndex = -1;
+  }
+  return heading;
 }

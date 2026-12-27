@@ -12,6 +12,8 @@ please do not trust it with the only copy of anything.
   for, and nothing is sent anywhere unless you turn on fetching prices, which first shows you what
   it would send, and to whom.
 - **Mistakes can be taken back.** Changes can be undone, and a book keeps the history of every one.
+- **A book is copied by itself,** to a second place too if you choose one, and can be taken back to
+  any of its copies.
 - **Papers belong to the book.** Receipts, invoices and statements are read on your computer, and
   matched to their transactions.
 - **It is free software,** under the [GNU General Public License](#licence).
@@ -30,12 +32,14 @@ GnuCash book. Accounts are added, changed, moved, closed and deleted as you go. 
 each account's register: enter and change transactions in place, split them across
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
-book. Bank statements come into one inbox, where each line waits with a proposal of where
-it goes; accounts are reconciled against statements; transactions that repeat are entered
-from schedules; and budgets set what you plan against what you do. Receipts, invoices and
-statements are kept with the book, unchanged, and read on this computer; what each says is
-picked out, and it is matched to the transaction it belongs to or one is drafted for it, to
-be reviewed beside its page. They are found again by their words, kept for as long as each
+book. A book is copied by itself on each day it changes, can be taken back to a copy, or
+made again from one if the computer is lost, and is checked from the app. Bank statements
+come into one inbox, where each line waits with a proposal of where it goes; accounts are
+reconciled against statements; transactions that repeat are entered from schedules; and
+budgets set what you plan against what you do. Receipts, invoices and statements are kept
+with the book, unchanged, and read on this computer; what each says is picked out, and it
+is matched to the transaction it belongs to or one is drafted for it, to be reviewed
+beside its page. They are found again by their words, kept for as long as each
 kind must be, and can arrive from a watched folder. As for reports, a book opens on an
 Overview of where it stands, the standard statements are in, each figure opening the
 transactions behind it, an Explorer adds transactions up by whatever they are grouped by, a
@@ -107,10 +111,11 @@ Three ideas carry the design:
    TypeScript definitions generated from the Rust types, so the interface cannot send
    the wrong shape. Errors are codes that the interface puts into the reader's language.
 
-A book is a folder holding `book.db`. Amounts are whole numbers of a currency's smallest
-unit, never floating point. A transaction's splits must sum to zero, and the store checks
-that again before every commit. Account balances are kept up to date as splits change,
-and `verify` checks every one against the splits.
+A book is a folder holding `book.db`, the `documents` kept with it, its `backups`, and a
+`cache` that can be made again. Amounts are whole numbers of a currency's smallest unit,
+never floating point. A transaction's splits must sum to zero, and the store checks that
+again before every commit. Account balances are kept up to date as splits change, and
+`verify` checks every one against the splits.
 
 ## Accounts
 
@@ -348,8 +353,9 @@ cargo run -p grev-cli -- serve ./my-book --watch ./scans
 A book opens on its Overview. Four figures lead: net worth, and how it has moved since the
 financial year began; income and spending this month, against last month; and, when a budget
 covers today, what is left to spend. Then what needs attention: lines waiting in the inbox,
-documents to review, schedules due, and the accounts a budget plans for that are over their
-plan, each a link to where it is dealt with. Then the last year in charts: net worth at the
+documents to review, schedules due, the accounts a budget plans for that are over their
+plan, and [copies](#backups) that for a week could not be made, or brought to their second
+place, each a link to where it is dealt with. Then the last year in charts: net worth at the
 end of each month, income and spending month by month, and this month's spending by
 category, the largest eight and the rest together. Months are calendar months, this one so
 far, whatever day the financial year starts on.
@@ -361,6 +367,56 @@ Each chart's figures can be shown as a table instead. Figures come from the stat
 figures, so they agree with them: accounts in other currencies, and investments, count in the
 book's currency as the statements convert them, and one with no rate is left out and said to
 be.
+
+## Backups
+
+A book is copied by itself. A copy is the whole of `book.db`, which SQLite writes while the book
+stays in use. It is checked, and only then given its name, in the `backups` folder beside the book.
+One is made:
+
+- once a day if the book has changed, soon after it opens or while it is open;
+- before a newer version of Grev changes how the book is stored. If that copy cannot be made, the
+  book is left as it is, and the app says why;
+- before the book is taken back to an earlier copy;
+- whenever you ask for one.
+
+One copy is kept for each of the last 7 days, 4 weeks and 12 months, and for a year each one from
+before an update or a going back. Together they take at most 2 GB, but at least three always stay.
+Grev deletes only copies that it made of this very book. Documents are not copied there, as their
+files are never rewritten.
+
+**A second place** can be chosen as well: a folder on another disk, or one that a service such as
+OneDrive keeps in the cloud. A finished copy is safe in such a folder, where a book in use is not.
+It gets the documents too. If nothing has reached it for a week, the Overview says so. Copies are no
+more encrypted than the book is, so anyone who can open that folder can read them.
+
+**Going back to a copy** is done on the Settings page. Each is listed with its date, its size and
+how many transactions it holds. The book as it is now becomes a copy first, so that going back can
+itself be undone. The files of a book that is damaged are kept too, together in a folder of their
+own. Stopped at any point, as by a power cut, the old book or the new one is whole. Afterwards the
+app says how many documents were added since the copy was made, whose files are still there, and
+names those in the copy whose files are not.
+
+**After a lost computer,** "Bring back a book from a copy" on the first screen makes a book from the
+second place alone, and names any document that is missing there. A book brought back beside the one
+it was copied from has settings of its own.
+
+**A book that does not open** is named on the first screen, with the reason. It can be tried again,
+taken back to one of its copies, or brought back from its second place.
+
+## Settings
+
+The More menu at the end of the bar holds the settings, "About Grev" and "Close book". The settings
+are one page: the copies and their second place; where the book is, how much room it takes, and a
+check of it; the text size; and links to the settings that are kept with what they are about: the
+watched folder, prices, investments and business details.
+
+"Check this book" does what `verify --originals` does, and Grev can be used meanwhile. It says in
+plain words what is wrong, where, and what to do about it.
+
+The text size goes from 100% to 175%, also with Ctrl and + or − from anywhere, and is remembered on
+this computer. Everything on the screen grows with the words, as when a browser enlarges a page.
+Where the names of the sections no longer fit in two rows of the bar, they become a menu.
 
 ## Reports
 
@@ -1103,6 +1159,26 @@ the register is worked out again, as when it is first opened. A page, a save, ca
 and autocomplete take as long as they did before accounts could be managed here, timed in turn with
 the build from before.
 
+### Copies of a book
+
+On the same book, over the development server with `tools/perf/measure-copies.mjs`, measured for
+milestone 7:
+
+| What                                         | Measured      |
+| -------------------------------------------- | ------------- |
+| A copy, checked and named                    | 0.95 to 1.4 s |
+| A save while a copy is made                  | 2 to 12 ms    |
+| The list of nine copies                      | 7 to 9 ms     |
+| A check of the whole book                    | 1.7 to 1.9 s  |
+| A save while the book is checked             | 3 to 8 ms     |
+| Going back to a copy, until the book is open | 1.5 to 1.7 s  |
+
+A save with nothing else going on takes 2 to 9 ms, and now and then 65 to 95 ms, when SQLite moves
+its log into the file; so a copy or a check beside it does not slow it down. The copy made before an
+upgrade adds about 1.05 s to it. Opening this book takes 8 ms longer than before books were copied,
+42 ms in all. Saving and the register take as long as they did, timed in turn with the build from
+before.
+
 ### Everyday money
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
@@ -1468,6 +1544,19 @@ cargo run -p grev-cli -- delete-account ./my-book Income:Interest
 `move-account` takes `--into` another account, `--top` for none, and `--place` among those beside
 it. Closing or deleting an account that is still needed is refused, and says what needs it.
 
+Copies of a book:
+
+```
+cargo run -p grev-cli -- backup ./my-book --to ./second-place
+cargo run -p grev-cli -- backups ./my-book
+cargo run -p grev-cli -- restore ./my-book 2026-12-25T19-02-42Z-asked
+cargo run -p grev-cli -- restore ./brought-back --from ./second-place/Household
+```
+
+`backup` makes a copy now, and `--to` names the second place from then on. `restore` takes a book
+back to one of the copies that `backups` lists. With `--from` it makes a new book from the latest
+copy in a folder, or from the one named.
+
 Statements, the inbox, reconciliation, schedules and budgets:
 
 ```
@@ -1495,6 +1584,9 @@ cargo run -p grev-cli -- serve ./my-book
 pnpm --filter @grev/ui dev
 ```
 
+`serve` has no window to choose a folder in. `--pick` names one to answer with instead, and given
+several times, one after the other. It makes no copies by itself.
+
 After changing a type in `crates/grev-app/src/api.rs`, regenerate the interface's copy:
 
 ```
@@ -1506,6 +1598,10 @@ cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 against its SHA-256, and is placed beside the built programs. Without them the app works,
 and says that documents cannot be read. Tests that need them say so and pass, unless
 `GREV_REQUIRE_NATIVE` is set.
+
+One test fills a disk to the last byte, to see that a book and its copies come to no harm. It runs
+only where `GREV_SMALL_DISK` names a folder on a disk of a few megabytes, as in GitHub's checks on
+Linux.
 
 Documents from a terminal:
 
@@ -1854,7 +1950,8 @@ letter kept with the book, unless `--preview` says only to write it. Undo asks, 
 ### Notes
 
 - **Keep books off cloud-synced folders.** A file-sync tool can corrupt a database that is
-  being written. The app does not yet warn about this.
+  being written. The app does not yet warn about this. A copy is finished once it has its name, so
+  such a folder does well as the [second place](#backups).
 - **Build output.** If this repository sits in a synced folder, point Cargo's output
   elsewhere with a `.cargo/config.toml` (ignored by git) containing
   `[build] target-dir = "<a folder outside the synced one>"`.

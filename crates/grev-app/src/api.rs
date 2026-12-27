@@ -1511,6 +1511,245 @@ pub struct ProblemView {
     pub code: String,
     /// An English description, for logs and as a fallback.
     pub message: String,
+    /// What it is about, by name, as far as the book can still say: a transaction's `date` and
+    /// `description`, the `account`, the amounts `kept` and `actual`, a document's `title`.
+    pub details: BTreeMap<String, String>,
+}
+
+/// What checking the open book found: the whole of it, and every document's file.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BookCheckView {
+    pub healthy: bool,
+    /// How many transactions and documents there were to check.
+    pub transactions: u32,
+    pub documents: u32,
+    /// What is wrong, each kind of problem once.
+    pub problems: Vec<ProblemGroup>,
+}
+
+/// One kind of problem, and where it was found.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemGroup {
+    pub code: String,
+    pub count: u32,
+    /// The first of them. There may be many more.
+    pub examples: Vec<ProblemExample>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemExample {
+    /// An English description, for logs and as a fallback.
+    pub message: String,
+    /// As [`ProblemView::details`].
+    pub details: BTreeMap<String, String>,
+}
+
+/// How far something long has got.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub done: u32,
+    pub all: u32,
+}
+
+/// Where the open book is, and how much room it takes.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPlaceView {
+    pub folder: String,
+    /// The book itself, without its documents or its copies.
+    pub kilobytes: u32,
+    pub documents: u32,
+    pub documents_kilobytes: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// Copies of a book
+// ---------------------------------------------------------------------------------------
+
+/// Why a copy was made.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupReason {
+    /// By itself, once a day.
+    Daily,
+    /// Before a newer version of the app brought the book up to date.
+    Upgrade,
+    /// Somebody asked for it.
+    Asked,
+    /// Before the book was taken back to an earlier copy.
+    GoingBack,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupView {
+    /// What it is asked for by.
+    pub name: String,
+    pub made_at: String,
+    pub reason: BackupReason,
+    pub kilobytes: u32,
+    /// Whether it can be read. One that cannot is not gone back to.
+    pub readable: bool,
+    pub transactions: Option<u32>,
+    /// When the last change in it was made.
+    pub last_change_at: Option<String>,
+    /// Whether nothing was changed in the book since.
+    pub unchanged_since: bool,
+    /// Whether it holds just what the book holds now. One from before an update does not, even if
+    /// nothing was changed since: the book has been brought up to date.
+    pub as_now: bool,
+    /// Whether an earlier version of the app wrote it, so that it is upgraded once gone back to.
+    pub older_version: bool,
+}
+
+/// The open book's copies, and the second place they go to.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsView {
+    /// The folder they are in, inside the book's own.
+    pub folder: String,
+    /// Latest first.
+    pub copies: Vec<BackupView>,
+    /// The room they take together.
+    pub kilobytes: u32,
+    /// Why the last try to make a copy failed: `full`, `denied`, `damaged`, `in_use`, `missing`
+    /// or `other`. `null` if it did not.
+    pub failing: Option<String>,
+    pub second_place: Option<SecondPlaceView>,
+    /// What the Overview should say about all this, if anything.
+    pub attention: Option<BackupAttention>,
+}
+
+/// The second place a book's copies and documents go to: another disk, or a folder that is kept
+/// in the cloud.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SecondPlaceView {
+    /// The folder the person chose, and the book's own in it.
+    pub folder: String,
+    pub book_folder: String,
+    /// When it last had everything. `null` if it never did yet.
+    pub reached_at: Option<String>,
+    /// Why the last try did not get so far, as [`BackupsView::failing`] has it.
+    pub trouble: Option<String>,
+    /// Whether something is being brought there now.
+    pub busy: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupAttentionKind {
+    /// No copy could be made for a week.
+    NotCopied,
+    /// The second place could not be reached for a week.
+    PlaceNotReached,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAttention {
+    pub kind: BackupAttentionKind,
+    pub folder: String,
+    /// When it last went well. `null` if it never did.
+    pub since: Option<String>,
+    /// Why it does not, as [`BackupsView::failing`] has it.
+    pub reason: String,
+}
+
+/// The book after it was taken back to a copy.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GoneBackView {
+    pub session: Session,
+    /// The copy that the book as it was until now has become.
+    pub kept: Option<BackupView>,
+    /// Where the files of the book are that was there until now, if it was damaged.
+    pub aside: Option<String>,
+    /// The documents it names again whose files were removed for good since.
+    pub missing: Vec<MissingDocument>,
+    /// How many documents were added since. The book no longer knows them, and their files are
+    /// still in its folder.
+    pub loose: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingDocument {
+    /// Empty where it was never given one.
+    pub title: String,
+    pub file_name: String,
+}
+
+/// The books whose copies were found in a folder.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundBackups {
+    /// The folder that was looked in.
+    pub folder: String,
+    pub books: Vec<FoundBook>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundBook {
+    /// The folder with its copies, by which they are asked for.
+    pub folder: String,
+    pub name: String,
+    /// How many documents' files are there too.
+    pub documents: u32,
+    /// Latest first.
+    pub copies: Vec<BackupView>,
+}
+
+/// Which copy to bring a book back from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BringBackRequest {
+    /// As [`FoundBook::folder`].
+    pub folder: String,
+    /// As [`BackupView::name`].
+    pub name: String,
+}
+
+/// A book made from a copy, now open.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BroughtBackView {
+    pub session: Session,
+    /// The folder the book is in now, and how many documents came with it. `null` when the
+    /// person closed the folder picker without choosing.
+    pub folder: Option<String>,
+    pub documents: u32,
+    /// The documents it names whose files were not there.
+    pub missing: Vec<MissingDocument>,
+}
+
+/// A book that did not open.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BookTrouble {
+    pub folder: String,
+    /// The book's name as its copies have it, or its folder's.
+    pub name: String,
+    /// Whether there is no book at that place at all. It may be on a disk that is not there now.
+    pub gone: bool,
+    pub error: ErrorReport,
+    /// The copies in its own folder, latest first.
+    pub copies: Vec<BackupView>,
+    /// The folder in its second place, where that can be reached and has copies.
+    pub second_place: Option<String>,
+}
+
+/// How the interface looks on this computer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InterfaceSettings {
+    /// How large words are, in per cent: 100, 110, 125, 150 or 175.
+    pub text_size: u32,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1523,6 +1762,20 @@ pub struct ProblemView {
 pub struct Session {
     /// The open book, or `null` when the interface should offer to open or create one.
     pub book: Option<BookView>,
+    /// The book that should have opened and did not, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trouble: Option<BookTrouble>,
+}
+
+impl Session {
+    /// The session with this book open, or with none.
+    pub fn with(book: Option<BookView>) -> Self {
+        Self {
+            book,
+            trouble: None,
+        }
+    }
 }
 
 /// What a person chose for a new book.
@@ -5971,6 +6224,8 @@ pub struct DuplicateDocument {
     pub id: String,
     pub title: String,
     pub added_at: String,
+    /// Whether that document's own file was missing or altered, and this one has taken its place.
+    pub put_back: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]

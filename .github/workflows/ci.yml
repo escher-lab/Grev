@@ -59,6 +59,15 @@ jobs:
       # placed beside the built programs. The tests then insist on them.
       - name: Native files
         run: node tools/native/fetch.mjs
+      # A disk of a few megabytes, in memory. One of the tests fills it to the last byte, to see
+      # that a book and its copies come to no harm.
+      - name: Small disk
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          sudo mkdir /mnt/small
+          sudo mount -t tmpfs -o size=8m,mode=1777 tmpfs /mnt/small
+          echo "GREV_SMALL_DISK=/mnt/small" >> "$GITHUB_ENV"
       # Where there is no Grev yet, a test that fails is a warning. The red cross that GitHub shows
       # beside a commit has to mean that Windows is broken.
       - name: Tests

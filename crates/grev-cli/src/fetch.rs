@@ -8,15 +8,15 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, BufRead};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use grev_app::Identity;
 use grev_app::api::{
     Command, ErrorReport, FetchReport, FetchSettings, PriceFetchPlan, PriceFetchQuery, SymbolFound,
 };
+use grev_app::book_key;
 use grev_fetch::{Https, InMemory, Keychain, Recorded, System, Transport};
 
-use crate::{Failure, open, print};
+use crate::{Failure, config_dir, open, print};
 
 /// What `grev fetch-prices` was asked.
 pub(crate) struct FetchArguments<'a> {
@@ -30,20 +30,15 @@ pub(crate) struct FetchArguments<'a> {
     pub today: Option<&'a str>,
 }
 
-fn config_dir() -> Result<PathBuf, Failure> {
-    Identity::config_dir()
-        .ok_or_else(|| Failure::usage("this system has no folder for application settings"))
-}
-
 pub(crate) fn fetch_prices(
     dir: &Path,
     json: bool,
     given: &FetchArguments<'_>,
 ) -> Result<(), Failure> {
     let mut app = open(dir)?;
-    let book_id = app.book_id()?;
     let config = config_dir()?;
-    let mut settings = grev_fetch::settings::load(&config, &book_id);
+    let book = book_key(&config, &app.book_id()?, dir);
+    let mut settings = grev_fetch::settings::load(&config, &book);
 
     if given.on || given.off || given.rates.is_some() || given.on_open.is_some() {
         settings.on = (settings.on || given.on) && !given.off;
@@ -53,7 +48,7 @@ pub(crate) fn fetch_prices(
         if let Some(on_open) = given.on_open {
             settings.on_open = on_open;
         }
-        grev_fetch::settings::save(&config, &book_id, &settings)
+        grev_fetch::settings::save(&config, &book, &settings)
             .map_err(Failure::io("could not keep the settings"))?;
         print(json, &settings, || render_settings(&settings));
         return Ok(());
@@ -99,7 +94,7 @@ pub(crate) fn fetch_prices(
         },
     )
     .map_err(refusal)?;
-    grev_fetch::settings::note_fetched(&config, &book_id, &report.day)
+    grev_fetch::settings::note_fetched(&config, &book, &report.day)
         .map_err(Failure::io("could not keep the settings"))?;
     print(json, &report, || render_report(&report));
     Ok(())

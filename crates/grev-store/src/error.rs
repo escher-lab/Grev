@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::io;
 use std::path::PathBuf;
 
 use grev_domain::ErrorCode;
@@ -11,7 +12,7 @@ pub enum StoreError {
     Io {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
     #[error("`{}` already holds a book", path.display())]
     AlreadyExists { path: PathBuf },
@@ -21,6 +22,17 @@ pub enum StoreError {
         "this book was written by a newer version of the app (schema {found}; this version reads up to {supported})"
     )]
     NewerSchema { found: i32, supported: i32 },
+    #[error("another program has the book in `{}` open", path.display())]
+    InUse { path: PathBuf },
+    #[error("could not make a copy of the book in `{}`: {source}", folder.display())]
+    CopyFailed {
+        /// Where the copy was to go.
+        folder: PathBuf,
+        #[source]
+        source: Box<StoreError>,
+    },
+    #[error("the copy `{}` cannot be used: {what}", path.display())]
+    CopyUnreadable { path: PathBuf, what: String },
     #[error("the book holds something unreadable: {what}")]
     Corrupt { what: String },
     #[error(
@@ -47,16 +59,48 @@ impl StoreError {
             what: what.to_string(),
         }
     }
+
+    /// What stood in the way, as a code, as far as the system said: for the particulars of a
+    /// message.
+    pub fn hindrance(&self) -> &'static str {
+        use rusqlite::ErrorCode as Sqlite;
+        match self {
+            StoreError::Sqlite(error) => match error.sqlite_error_code() {
+                Some(Sqlite::DiskFull) => "full",
+                Some(Sqlite::DatabaseCorrupt | Sqlite::NotADatabase) => "damaged",
+                Some(Sqlite::DatabaseBusy | Sqlite::DatabaseLocked) => "in_use",
+                Some(Sqlite::PermissionDenied | Sqlite::ReadOnly | Sqlite::CannotOpen) => "denied",
+                _ => "other",
+            },
+            StoreError::Io { source, .. } => match source.kind() {
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "full",
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => "denied",
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => "missing",
+                _ => "other",
+            },
+            StoreError::CopyFailed { source, .. } => source.hindrance(),
+            StoreError::Corrupt { .. } | StoreError::CopyUnreadable { .. } => "damaged",
+            StoreError::InUse { .. } => "in_use",
+            _ => "other",
+        }
+    }
 }
 
 impl ErrorCode for StoreError {
     fn code(&self) -> &'static str {
         match self {
-            StoreError::Sqlite(_) => "store.database",
+            StoreError::Sqlite(_) => match self.hindrance() {
+                "damaged" => "book.damaged",
+                "in_use" => "book.in_use",
+                _ => "store.database",
+            },
             StoreError::Io { .. } => "store.io",
             StoreError::AlreadyExists { .. } => "store.already_exists",
             StoreError::NotABook { .. } => "store.not_a_book",
             StoreError::NewerSchema { .. } => "store.newer_schema",
+            StoreError::InUse { .. } => "book.in_use",
+            StoreError::CopyFailed { .. } => "backup.failed",
+            StoreError::CopyUnreadable { .. } => "backup.unreadable",
             StoreError::Corrupt { .. } => "store.corrupt",
             StoreError::Unbalanced { .. } => "transaction.unbalanced",
             StoreError::NoSplits { .. } => "transaction.no_splits",

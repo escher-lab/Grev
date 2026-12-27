@@ -12,7 +12,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
+
 use crate::error::StoreError;
+use crate::unfinished::{clear_unfinished, unfinished};
 
 /// The folder inside a book that holds the originals.
 pub const DOCUMENTS_DIR: &str = "documents";
@@ -82,7 +85,8 @@ pub enum Originals {
 }
 
 impl Originals {
-    pub(crate) fn in_book(dir: &Path) -> Self {
+    /// Those kept in a book's folder, or in any other that is laid out as one.
+    pub fn in_book(dir: &Path) -> Self {
         Originals::Folder(dir.join(DOCUMENTS_DIR))
     }
 
@@ -107,69 +111,84 @@ impl Originals {
     }
 
     /// Keeps an original. Content already kept is left as it is.
-    ///
-    /// The file is written under a temporary name, flushed to the disk, then renamed into
-    /// place and marked read-only, so a power cut leaves either the whole file or none.
     pub fn keep(&self, hash: &str, media_type: &str, bytes: &[u8]) -> Result<(), StoreError> {
         if hash_of(bytes) != hash {
             return Err(StoreError::corrupt(format!(
                 "the content given does not have the hash {hash}"
             )));
         }
-        let path = self.path(hash, media_type)?;
-        let (Originals::Folder(_), Some(path)) = (self, path) else {
-            if let Originals::Memory(held) = self {
+        match (self, self.path(hash, media_type)?) {
+            (Originals::Folder(_), Some(path)) => keep_at(&path, hash, bytes),
+            (Originals::Memory(held), _) => {
                 held.lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .entry(hash.to_owned())
                     .or_insert_with(|| bytes.to_vec());
+                Ok(())
             }
-            return Ok(());
+            (Originals::Folder(_), None) => unreachable!("a folder always gives a path"),
+        }
+    }
+
+    /// Puts an original back where it has gone missing, or is no longer what its hash says. True if
+    /// it had to be.
+    pub fn put_back(&self, hash: &str, media_type: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        if self.rehash(hash, media_type)? == Some(true) {
+            return Ok(false);
+        }
+        // What is there in its place, if anything, is not the original.
+        self.remove(hash)?;
+        self.keep(hash, media_type, bytes)?;
+        Ok(true)
+    }
+
+    /// Keeps here an original that another folder keeps, under the same name. False if it is
+    /// not there, or is no longer what its hash says: then nothing is kept, so that damage does
+    /// not travel.
+    pub fn bring(&self, from: &Originals, hash: &str) -> Result<bool, StoreError> {
+        let (Originals::Folder(dir), Some(path)) = (self, from.find(hash)?) else {
+            return Ok(false);
         };
-        let io_error = |source: io::Error, at: &Path| StoreError::Io {
-            path: at.to_owned(),
+        let bytes = fs::read(&path).map_err(|source| StoreError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let Some(name) = path.file_name().filter(|_| hash_of(&bytes) == hash) else {
+            return Ok(false);
+        };
+        keep_at(&dir.join(&hash[..2]).join(name), hash, &bytes)?;
+        Ok(true)
+    }
+
+    /// The file an original is kept in, under whatever extension it has. None for a book held
+    /// in memory.
+    fn find(&self, hash: &str) -> Result<Option<PathBuf>, StoreError> {
+        if !is_hash(hash) {
+            return Err(StoreError::corrupt(format!(
+                "`{hash}` is not the hash of an original"
+            )));
+        }
+        let Originals::Folder(dir) = self else {
+            return Ok(None);
+        };
+        let folder = dir.join(&hash[..2]);
+        let io_error = |source: io::Error| StoreError::Io {
+            path: folder.clone(),
             source,
         };
-
-        if let Ok(found) = fs::metadata(&path) {
-            if found.len() == bytes.len() as u64 {
-                return Ok(());
-            }
-            // Something else is in its place. The content given is the original, so it
-            // takes the place back.
-            let mut permissions = found.permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            fs::set_permissions(&path, permissions).map_err(|error| io_error(error, &path))?;
-        }
-
-        let Some(folder) = path.parent() else {
-            return Err(StoreError::corrupt(format!(
-                "{} has no folder",
-                path.display()
-            )));
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(error)),
         };
-        fs::create_dir_all(folder).map_err(|error| io_error(error, folder))?;
-        let partial = folder.join(format!(".{hash}.{}.partial", std::process::id()));
-        let written = (|| {
-            let mut file = File::create(&partial)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&partial, &path)
-        })();
-        if let Err(error) = written {
-            let _ = fs::remove_file(&partial);
-            return Err(io_error(error, &path));
+        for entry in entries {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.split_once('.').map(|(stem, _)| stem) == Some(hash) && entry.path().is_file() {
+                return Ok(Some(entry.path()));
+            }
         }
-        sync_folder(folder);
-
-        let mut permissions = fs::metadata(&path)
-            .map_err(|error| io_error(error, &path))?
-            .permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&path, permissions).map_err(|error| io_error(error, &path))?;
-        Ok(())
+        Ok(None)
     }
 
     /// An original's content.
@@ -274,6 +293,17 @@ impl Originals {
         Ok(found)
     }
 
+    /// Takes away what is left of originals that were being kept when a program was stopped.
+    /// Anything written to within a day of `now` may still be somebody's work, and stays.
+    pub fn clear_unfinished(&self, now: Timestamp) {
+        let Originals::Folder(dir) = self else {
+            return;
+        };
+        for folder in fs::read_dir(dir).into_iter().flatten().flatten() {
+            clear_unfinished(&folder.path(), now, is_hash);
+        }
+    }
+
     /// Removes an original for good, under whatever extension it was kept. Returns how many
     /// bytes that gave back: none if it was not there.
     pub fn remove(&self, hash: &str) -> Result<u64, StoreError> {
@@ -339,9 +369,63 @@ impl Originals {
     }
 }
 
+/// Writes an original at `path`, whose content is known to have the hash given.
+///
+/// The file is written under a temporary name, flushed to the disk, then renamed into place and
+/// marked read-only, so a power cut leaves either the whole file or none.
+fn keep_at(path: &Path, hash: &str, bytes: &[u8]) -> Result<(), StoreError> {
+    let io_error = |source: io::Error, at: &Path| StoreError::Io {
+        path: at.to_owned(),
+        source,
+    };
+    if let Ok(found) = fs::metadata(path) {
+        if found.len() == bytes.len() as u64 {
+            return Ok(());
+        }
+        // Something else is in its place. The content given is the original, so it takes the
+        // place back.
+        let mut permissions = found.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions).map_err(|error| io_error(error, path))?;
+    }
+
+    let Some(folder) = path.parent() else {
+        return Err(StoreError::corrupt(format!(
+            "{} has no folder",
+            path.display()
+        )));
+    };
+    fs::create_dir_all(folder).map_err(|error| io_error(error, folder))?;
+    let partial = folder.join(unfinished(hash));
+    let written = (|| {
+        let mut file = File::create(&partial)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&partial, path)
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&partial);
+        // Another attempt at the same original may have been quicker.
+        if fs::metadata(path).is_ok_and(|found| found.len() == bytes.len() as u64) {
+            return Ok(());
+        }
+        return Err(io_error(error, path));
+    }
+    sync_folder(folder);
+
+    let mut permissions = fs::metadata(path)
+        .map_err(|error| io_error(error, path))?
+        .permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(path, permissions).map_err(|error| io_error(error, path))?;
+    Ok(())
+}
+
 /// Makes a rename in `folder` survive a power cut. Windows has no such step; elsewhere a
 /// failure here only leaves the rename as safe as the file system makes it by itself.
-fn sync_folder(folder: &Path) {
+pub(crate) fn sync_folder(folder: &Path) {
     #[cfg(unix)]
     if let Ok(handle) = File::open(folder) {
         let _ = handle.sync_all();
@@ -488,6 +572,61 @@ mod tests {
             }]
         );
         assert!(originals.remove("../escape").is_err());
+    }
+
+    #[test]
+    fn an_original_is_put_back_where_it_is_missing_or_altered_and_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(dir.path());
+        let content = b"%PDF-1.4 a receipt".as_slice();
+        let hash = hash_of(content);
+        let put_back = || {
+            originals
+                .put_back(&hash, "application/pdf", content)
+                .unwrap()
+        };
+        assert!(put_back(), "it was never there");
+        assert!(!put_back(), "it is there now");
+
+        // Altered, and still of the same size.
+        let path = originals.path(&hash, "application/pdf").unwrap().unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        fs::write(&path, b"%PDF-1.4 a rEceipt").unwrap();
+        assert!(put_back());
+        assert_eq!(originals.read(&hash, "application/pdf").unwrap(), content);
+        assert!(!put_back());
+    }
+
+    #[test]
+    fn an_original_is_brought_from_another_folder_only_while_it_is_what_its_hash_says() {
+        let (book, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (kept, copied) = (
+            Originals::in_book(book.path()),
+            Originals::in_book(place.path()),
+        );
+        let content = b"%PDF-1.4 a receipt".as_slice();
+        let hash = hash_of(content);
+        assert!(!copied.bring(&kept, &hash).unwrap(), "there is none yet");
+
+        kept.keep(&hash, "application/pdf", content).unwrap();
+        assert!(copied.bring(&kept, &hash).unwrap());
+        assert_eq!(copied.read(&hash, "application/pdf").unwrap(), content);
+        assert_eq!(copied.list().unwrap(), kept.list().unwrap());
+
+        // Altered where it is kept, it is not passed on.
+        copied.remove(&hash).unwrap();
+        let path = kept.path(&hash, "application/pdf").unwrap().unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        fs::write(&path, b"%PDF-1.4 altered").unwrap();
+        assert!(!copied.bring(&kept, &hash).unwrap());
+        assert_eq!(copied.list().unwrap(), []);
+        assert!(copied.bring(&kept, "../escape").is_err());
     }
 
     #[test]

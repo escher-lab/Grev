@@ -10,6 +10,7 @@ import { createI18n, describeError, useT } from "../i18n";
 import { WelcomeScreen } from "../screens/welcome/WelcomeScreen";
 import { EngineProvider, keys, ProblemsProvider, useEngine } from "./context";
 import { createAppRouter } from "./router";
+import { TextSizeKeys } from "./textSize";
 
 export function App({ engine }: { engine: Engine }) {
   const [queryClient] = useState(
@@ -33,6 +34,7 @@ export function App({ engine }: { engine: Engine }) {
       <QueryClientProvider client={queryClient}>
         <EngineProvider engine={engine}>
           <ProblemsProvider>
+            <TextSizeKeys />
             <Root />
           </ProblemsProvider>
         </EngineProvider>
@@ -64,6 +66,15 @@ function Root() {
     () =>
       engine.onRead(() => {
         void queryClient.invalidateQueries({ queryKey: keys.documents });
+      }),
+    [engine, queryClient],
+  );
+
+  // The desktop app sees to the book's copies by itself, and says when it has.
+  useEffect(
+    () =>
+      engine.onBackupsChanged(() => {
+        void queryClient.invalidateQueries({ queryKey: keys.backups });
       }),
     [engine, queryClient],
   );
@@ -103,7 +114,7 @@ function Root() {
   }
 
   if (session.data.book === null) {
-    return <WelcomeScreen />;
+    return <WelcomeScreen trouble={session.data.trouble} />;
   }
   return <RouterProvider router={router} />;
 }

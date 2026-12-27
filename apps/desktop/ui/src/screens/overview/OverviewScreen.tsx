@@ -16,7 +16,7 @@ import { Icon } from "../../components/Icon";
 import { Tile } from "../../components/Tile";
 import type { CommodityView, OverviewView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
-import { canonical, formatDate, today, toMinor } from "../../format/entry";
+import { canonical, dayOf, formatDate, today, toMinor } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
 import { isNought } from "../business/openItems";
 import { rangeLabel } from "../reports/data";
@@ -221,6 +221,9 @@ function investmentWords(t: Translate, view: OverviewView, locale: string): stri
 /** What needs doing, each with an icon, words and a way there. */
 function Attention(props: { t: Translate; view: OverviewView }) {
   const { t, view } = props;
+  const engine = useEngine();
+  // Asked for apart, so that the figures need not wait for it.
+  const backups = useQuery({ queryKey: keys.backups, queryFn: () => engine.backups() });
   const attention = view.attention;
   const items: ReactNode[] = [];
   if (attention.waitingLines > 0) {
@@ -331,6 +334,22 @@ function Attention(props: { t: Translate; view: OverviewView }) {
       <li key="more-over">
         <Icon name="warning" />
         <Link to="/budgets">{t("overview.attention.overMore", { count: more })}</Link>
+      </li>,
+    );
+  }
+  const copies = backups.data?.attention;
+  if (copies) {
+    const uncopied = copies.kind === "not_copied";
+    items.push(
+      <li key="backups">
+        <Icon name="warning" />
+        <Link to="/settings">
+          {t(uncopied ? "overview.attention.notCopied" : "overview.attention.placeNotReached", {
+            never: String(copies.since === null),
+            since: copies.since === null ? "" : formatDate(dayOf(copies.since), readerLocale()),
+            why: t(uncopied ? "backup.why" : "place.why", { reason: copies.reason }),
+          })}
+        </Link>
       </li>,
     );
   }

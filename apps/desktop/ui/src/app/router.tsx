@@ -59,6 +59,7 @@ import { ReportsScreen } from "../screens/reports/ReportsScreen";
 import { readReconciliationSearch } from "../screens/reports/reconciliation";
 import { SavedReportScreen } from "../screens/reports/SavedReportScreen";
 import { SchedulesScreen } from "../screens/schedules/SchedulesScreen";
+import { AppSettingsScreen } from "../screens/settings/AppSettingsScreen";
 import { Shell } from "./Shell";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -334,6 +335,13 @@ const historyRoute = createRoute({
   component: HistoryScreen,
 });
 
+/** The app's own settings, the book's copies, and a check of it. */
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  component: AppSettingsScreen,
+});
+
 const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountsRoute,
@@ -370,6 +378,7 @@ const routeTree = rootRoute.addChildren([
   savedReportRoute,
   reportRoute,
   historyRoute,
+  settingsRoute,
 ]);
 
 export function createAppRouter() {

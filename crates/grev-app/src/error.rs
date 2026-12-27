@@ -48,6 +48,23 @@ pub enum AppError {
     UnknownCurrency { code: String },
     #[error("this folder holds a database with no book in it")]
     MissingBook,
+    #[error("no book is open")]
+    NoBookOpen,
+    /// `reason` is as [`StoreError::hindrance`] has it, or `inside` for a folder that is the
+    /// book's own.
+    #[error("copies of the book cannot be kept in `{folder}`: {reason}")]
+    BackupPlace {
+        folder: String,
+        reason: &'static str,
+    },
+    #[error("there is no copy called `{name}`")]
+    BackupNotFound { name: String },
+    #[error("`{folder}` holds copies of a book, and is no book itself")]
+    OnlyCopies { folder: String },
+    #[error("the settings kept on this computer could not be written: {why}")]
+    SettingsNotKept { why: String },
+    #[error("the book's check was stopped before it was done")]
+    Stopped,
     #[error("`{chart}` is not a chart of accounts this version has")]
     UnknownChart { chart: String },
 
@@ -893,6 +910,12 @@ impl ErrorCode for AppError {
             AppError::BookNameRequired => "book.name_required",
             AppError::UnknownCurrency { .. } => "book.unknown_currency",
             AppError::MissingBook => "book.missing",
+            AppError::NoBookOpen => "shell.no_book",
+            AppError::BackupPlace { .. } => "backup.place",
+            AppError::BackupNotFound { .. } => "backup.not_found",
+            AppError::OnlyCopies { .. } => "backup.only_copies",
+            AppError::SettingsNotKept { .. } => "settings.not_kept",
+            AppError::Stopped => "check.stopped",
             AppError::UnknownChart { .. } => "book.unknown_chart",
             AppError::AccountNotFound { .. } => "account.not_found",
             AppError::AccountAmbiguous { .. } => "account.ambiguous",
@@ -1131,6 +1154,13 @@ impl AppError {
     /// wording. Values that came from the user are passed through as they were typed.
     fn details(&self) -> BTreeMap<String, String> {
         let pairs: Vec<(&str, String)> = match self {
+            AppError::Store(error) => store_details(error),
+            AppError::BackupPlace { folder, reason } => {
+                vec![("folder", folder.clone()), ("reason", (*reason).to_owned())]
+            }
+            AppError::BackupNotFound { name } => vec![("name", name.clone())],
+            AppError::OnlyCopies { folder } => vec![("folder", folder.clone())],
+            AppError::SettingsNotKept { why } => vec![("why", why.clone())],
             AppError::UnknownCurrency { code }
             | AppError::CommodityNotFound { code }
             | AppError::CommodityAmbiguous { code } => vec![("code", code.clone())],
@@ -1517,4 +1547,19 @@ impl AppError {
             .map(|(name, value)| (name.to_owned(), value))
             .collect()
     }
+}
+
+/// Where the store met with trouble, and what stood in its way.
+fn store_details(error: &StoreError) -> Vec<(&'static str, String)> {
+    let shown = |path: &std::path::Path| path.display().to_string();
+    let place = match error {
+        StoreError::NotABook { path } | StoreError::InUse { path } => ("folder", shown(path)),
+        StoreError::CopyFailed { folder, .. } => ("folder", shown(folder)),
+        StoreError::Io { path, .. } | StoreError::CopyUnreadable { path, .. } => {
+            ("file", shown(path))
+        }
+        StoreError::Sqlite(_) => return vec![("reason", error.hindrance().to_owned())],
+        _ => return Vec::new(),
+    };
+    vec![place, ("reason", error.hindrance().to_owned())]
 }

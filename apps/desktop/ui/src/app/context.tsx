@@ -190,6 +190,16 @@ export const keys = {
   accountDeleted: ["book", "accountDeleted"],
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
+  /** The open book's copies, and the second place they go to. */
+  backups: ["book", "backups"],
+  /** Where the open book is, and how much room it takes. */
+  bookPlace: ["book", "place"],
+  /** What the latest check of the open book found. Asked for only by hand. */
+  check: ["book", "check"],
+  /** What came of taking a book back to a copy, or of bringing one back, told once it is open. */
+  returned: ["returned"],
+  /** How the interface looks on this computer. */
+  interface: ["interface"],
 } as const;
 
 interface Problems {

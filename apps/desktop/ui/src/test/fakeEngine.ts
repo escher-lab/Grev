@@ -45,6 +45,7 @@ import type {
 } from "../engine";
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
+import { type BackupOptions, type FakeBackups, fakeBackups } from "./fakeBackups";
 import { fakeBudgets } from "./fakeBudgets";
 import { fakeBusiness } from "./fakeBusiness";
 import { fakeBusinessReports } from "./fakeBusinessReports";
@@ -621,6 +622,8 @@ export interface FakeEngine {
   announceChange: () => void;
   /** Says that a document's original has been read, as the reading queue does. */
   announceRead: (hash: string) => void;
+  /** The book's copies, their second place, a check of the book, and the text size. */
+  backups: FakeBackups;
   /** The EODHD key saved through the stand-in desktop app, if any. */
   priceKey: () => string | null;
 }
@@ -632,6 +635,9 @@ export function fakeEngine(
   options: {
     open?: boolean;
     canChooseBook?: boolean;
+    /** What there is to say of the book's copies, of a check of it, and of a book that did
+     * not open. */
+    backups?: BackupOptions;
     /** How many dates of automatic schedules are due when the book opens. */
     dueOnOpen?: number;
     /** Whether the book has its budget for 2026. */
@@ -822,6 +828,12 @@ export function fakeEngine(
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
   let watched: string | null = null;
+  const backups = fakeBackups(options.backups ?? {}, {
+    session: () => session(),
+    open: () => {
+      book = BOOK;
+    },
+  });
   const session = (): Session => ({
     book: book && {
       ...book,
@@ -831,7 +843,13 @@ export function fakeEngine(
       dueAutomatic: dueOnOpen,
       documentsToReview: documents.waiting(),
     },
+    ...troubleIfAny(),
   });
+  // The book that did not open is told of until another one is open.
+  const troubleIfAny = (): Pick<Session, "trouble"> => {
+    const trouble = book === null ? backups.trouble() : undefined;
+    return trouble ? { trouble } : {};
+  };
   const done = (result: Outcome["result"]): Outcome => ({
     result,
     changeSet: null,
@@ -957,6 +975,7 @@ export function fakeEngine(
 
   const transport: Transport = {
     ...fetchTransport,
+    ...backups.calls,
     canChooseBook: options.canChooseBook ?? true,
     watchedFolder: async () => watched,
     watchFolder: async () => {
@@ -1032,6 +1051,7 @@ export function fakeEngine(
     },
     closeBook: async () => {
       book = null;
+      backups.putAway();
       return session();
     },
     dispatch: async (command): Promise<Outcome> => {
@@ -1405,6 +1425,7 @@ export function fakeEngine(
     letters,
     created,
     announceChange,
+    backups,
     priceKey: fetching.key,
     announceRead: (hash) => {
       for (const listener of readers) {

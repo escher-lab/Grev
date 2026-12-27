@@ -9,19 +9,23 @@ use grev_docs::cache::{Cache, CachePlace};
 use grev_domain::commodity::{KnownCurrency, known_currency};
 use grev_domain::{AccountId, Amount, BookId, ChangeSetId, Commodity, CommodityId, CommodityKind};
 use grev_store::{
-    BookRow, ChangeSetRecord, NewChangeSet, Originals, SCHEMA_VERSION, Stamp, Store, StoreError,
+    BookRow, ChangeSetRecord, Found, KeptCopy, NewChangeSet, Originals, Problem, SCHEMA_VERSION,
+    Stamp, Store, StoreError,
 };
 
 use crate::accounts::AccountIndex;
 use crate::api::{
-    AccountsView, Answer, BookView, ChangeSetView, Command, CommandResult, CommodityView,
-    HistoryEntryView, HistoryView, Outcome, ProblemView, Query, Reversible, UndoState, VerifyView,
+    AccountsView, Answer, BookPlaceView, BookView, ChangeSetView, Command, CommandResult,
+    CommodityView, HistoryEntryView, HistoryView, MissingDocument, Outcome, ProblemView, Query,
+    Reversible, UndoState, VerifyView,
 };
+use crate::backups::is_second_place;
 use crate::chart;
 use crate::document_proposals::ReviewCache;
 use crate::environment::{Environment, Identity, SystemEnvironment};
 use crate::error::AppError;
 use crate::inbox::{InboxCache, LearnerCache};
+use crate::keeping::kilobytes;
 use crate::reading::ReadingQueue;
 use crate::register::RegisterCache;
 
@@ -446,9 +450,22 @@ impl App {
         identity: Identity,
         environment: Box<dyn Environment>,
     ) -> Result<Self, AppError> {
-        let app = Self::assemble(Store::open(dir)?, identity, environment);
+        let store = Store::open(dir, environment.now()).map_err(|error| match error {
+            StoreError::NotABook { .. } if is_second_place(dir) => AppError::OnlyCopies {
+                folder: dir.display().to_string(),
+            },
+            error => error.into(),
+        })?;
+        let app = Self::assemble(store, identity, environment);
         app.book()?;
         Ok(app)
+    }
+
+    /// Opens the book in `dir` a second time, beside whoever has it open, only to read it as it
+    /// stands now.
+    pub(crate) fn beside(dir: &Path, identity: Identity) -> Result<Self, AppError> {
+        let store = Store::open_to_read(dir)?;
+        Ok(Self::assemble(store, identity, Box::new(SystemEnvironment)))
     }
 
     /// Creates a book that lives only in memory. For tests and demonstrations.
@@ -866,15 +883,7 @@ impl App {
     /// Checks the whole book for damage, and that every account's lots add up to the shares
     /// it holds.
     pub fn verify_view(&self) -> Result<VerifyView, AppError> {
-        let mut problems: Vec<ProblemView> = self
-            .store
-            .verify()?
-            .iter()
-            .map(|problem| ProblemView {
-                code: problem.code().to_owned(),
-                message: problem.to_string(),
-            })
-            .collect();
+        let mut problems = self.problem_views(&self.store.verify()?);
         // Lots are worked out from a sound book only.
         if problems.is_empty() {
             problems.extend(self.lots_out_of_step()?);
@@ -888,19 +897,63 @@ impl App {
     /// Reads every document's original whole and checks that it still has its hash. Slower
     /// than [`App::verify_view`], which checks only that each is there at its size.
     pub fn verify_originals_view(&self) -> Result<VerifyView, AppError> {
-        let problems: Vec<ProblemView> = self
-            .store
-            .verify_originals_fully()?
-            .iter()
-            .map(|problem| ProblemView {
-                code: problem.code().to_owned(),
-                message: problem.to_string(),
-            })
-            .collect();
+        let problems = self.problem_views(&self.store.verify_originals_fully()?);
         Ok(VerifyView {
             healthy: problems.is_empty(),
             problems,
         })
+    }
+
+    fn problem_views(&self, problems: &[Problem]) -> Vec<ProblemView> {
+        problems
+            .iter()
+            .map(|problem| ProblemView {
+                code: problem.code().to_owned(),
+                message: problem.to_string(),
+                details: self.store.particulars(problem),
+            })
+            .collect()
+    }
+
+    /// The copy made of the book as it was, where opening it brought it up to this version.
+    pub fn before_upgrade(&self) -> Option<&KeptCopy> {
+        self.store.before_upgrade()
+    }
+
+    /// Where the book is, and how much room it takes. None for a book held in memory.
+    pub fn place_view(&self) -> Result<Option<BookPlaceView>, AppError> {
+        let Some(dir) = self.store.dir() else {
+            return Ok(None);
+        };
+        // The latest changes are in a log beside the file until SQLite folds them in.
+        let bytes = ["", "-wal"]
+            .iter()
+            .filter_map(|end| fs::metadata(dir.join(format!("{}{end}", Store::DATABASE_FILE))).ok())
+            .map(|metadata| metadata.len())
+            .sum();
+        let documents = self.store.originals().list()?;
+        Ok(Some(BookPlaceView {
+            folder: dir.display().to_string(),
+            kilobytes: kilobytes(bytes),
+            documents: u32::try_from(documents.len()).unwrap_or(u32::MAX),
+            documents_kilobytes: kilobytes(documents.iter().map(|file| file.size).sum()),
+        }))
+    }
+
+    /// The documents whose files are not there. After a book is taken back to a copy, those that
+    /// were removed for good since are among them.
+    pub fn missing_documents(&self) -> Result<Vec<MissingDocument>, AppError> {
+        let originals = self.store.originals();
+        let mut missing = Vec::new();
+        for row in self.store.read().documents()? {
+            if originals.check(&row.hash, &row.media_type, row.size)? == Found::Missing {
+                missing.push(MissingDocument {
+                    title: row.title,
+                    file_name: row.file_name,
+                });
+            }
+        }
+        Ok(missing)
     }
 
     fn initialise(&mut self, plan: &BookPlan) -> Result<(), AppError> {

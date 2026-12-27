@@ -1,0 +1,285 @@
+//! The book that a program has open, for everything in it that uses the book at once: its window,
+//! the watch on a folder, a check, and the copies made in the background.
+//!
+//! The desktop app has one of these, and so has `grev serve`. What must be right is here, once:
+//! that everything lets go of a book before an earlier copy takes its place, that nobody finds the
+//! book gone meanwhile, and that it is open again afterwards, however that went.
+//!
+//! A thread that needs more than one of the locks here takes the book's first.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::api::{
+    BookCheckView, BookTrouble, BringBackRequest, BroughtBackView, GoneBackView, Session,
+};
+use crate::app::App;
+use crate::backups::{
+    Backups, GoneBack, Moment, book_trouble, has_book_or_copies, is_second_place,
+};
+use crate::bring_back::{bring_back, place_to_bring_back_to};
+use crate::check::BookCheck;
+use crate::environment::Identity;
+use crate::error::AppError;
+use crate::settings::book_key;
+
+/// What a program does with a book it has opened before anything else gets to use it, such as
+/// starting to read its documents.
+pub type Prepare<'a> = &'a dyn Fn(&mut App);
+
+/// The book a program has open, if any, with its copies and the check that is under way.
+pub struct OpenBook {
+    config_dir: PathBuf,
+    identity: Identity,
+    app: Mutex<Option<App>>,
+    backups: Mutex<Option<Arc<Backups>>>,
+    checking: Mutex<Option<Arc<BookCheck>>>,
+    /// The book that should have opened and did not, and where it is.
+    trouble: Mutex<Option<(PathBuf, BookTrouble)>>,
+}
+
+impl OpenBook {
+    pub fn new(config_dir: PathBuf, identity: Identity) -> Self {
+        Self {
+            config_dir,
+            identity,
+            app: Mutex::new(None),
+            backups: Mutex::new(None),
+            checking: Mutex::new(None),
+            trouble: Mutex::new(None),
+        }
+    }
+
+    /// The open book. A panic elsewhere must not lock the book away for good, so a poisoned lock
+    /// is taken as it is.
+    pub fn app(&self) -> MutexGuard<'_, Option<App>> {
+        held(&self.app)
+    }
+
+    /// The open book's copies.
+    pub fn backups(&self) -> Option<Arc<Backups>> {
+        held(&self.backups).clone()
+    }
+
+    /// What this computer's settings for the open book are kept under.
+    pub fn key(&self) -> Option<String> {
+        self.backups().map(|backups| backups.key().to_owned())
+    }
+
+    /// The folder the open book is in.
+    pub fn dir(&self) -> Option<PathBuf> {
+        self.backups().map(|backups| backups.dir().to_owned())
+    }
+
+    /// Which book is open, or which one should be and why it is not.
+    pub fn session(&self) -> Result<Session, AppError> {
+        let app = self.app();
+        let book = app.as_ref().map(App::book_view).transpose()?;
+        let trouble = match book {
+            Some(_) => None,
+            None => held(&self.trouble)
+                .as_ref()
+                .map(|(_, trouble)| trouble.clone()),
+        };
+        Ok(Session { book, trouble })
+    }
+
+    /// Makes `app`, the book in `dir`, the one that is open, in place of any other.
+    pub fn put(&self, app: App, dir: &Path) -> Result<(), AppError> {
+        self.let_go();
+        self.put_in(self.app(), app, dir)
+    }
+
+    fn put_in(
+        &self,
+        mut place: MutexGuard<'_, Option<App>>,
+        app: App,
+        dir: &Path,
+    ) -> Result<(), AppError> {
+        let key = book_key(&self.config_dir, &app.book_id()?, dir);
+        let backups = Backups::new(dir, &self.config_dir, &key, &self.identity);
+        *place = Some(app);
+        *held(&self.backups) = Some(Arc::new(backups));
+        *held(&self.trouble) = None;
+        Ok(())
+    }
+
+    /// Ends what is under way with the open book, which is about to go.
+    fn let_go(&self) {
+        self.stop_check();
+        if let Some(backups) = self.backups() {
+            backups.close();
+        }
+    }
+
+    /// Closes the book, and puts away what was said of one that did not open.
+    pub fn close(&self) {
+        self.let_go();
+        let mut app = self.app();
+        *app = None;
+        *held(&self.backups) = None;
+        *held(&self.trouble) = None;
+    }
+
+    /// Opens the book in `dir`, which somebody chose. If there is one and it does not open, the
+    /// session says which book it is, why, and what copies of it there are. While another book is
+    /// open, that one stays open and the failure is returned.
+    pub fn open(&self, dir: &Path, prepare: Prepare<'_>) -> Result<Session, AppError> {
+        match App::open(dir, self.identity.clone()) {
+            Ok(app) => self.put_prepared(app, dir, prepare),
+            Err(error) => {
+                let is_a_book = has_book_or_copies(dir) && !is_second_place(dir);
+                if !is_a_book || self.app().is_some() {
+                    return Err(error);
+                }
+                self.say_trouble(dir, &error);
+                self.session()
+            }
+        }
+    }
+
+    /// Opens the book that was open last, in `dir`. If it does not open, the session says so, also
+    /// where nothing is left of it.
+    pub fn open_again(&self, dir: &Path, prepare: Prepare<'_>) -> Result<Session, AppError> {
+        match App::open(dir, self.identity.clone()) {
+            Ok(app) => self.put_prepared(app, dir, prepare),
+            Err(error) => {
+                self.say_trouble(dir, &error);
+                self.session()
+            }
+        }
+    }
+
+    /// Tries once more to open the book that did not.
+    pub fn retry(&self, prepare: Prepare<'_>) -> Result<Session, AppError> {
+        let dir = held(&self.trouble).as_ref().map(|(dir, _)| dir.clone());
+        match dir {
+            Some(dir) => self.open_again(&dir, prepare),
+            None => self.session(),
+        }
+    }
+
+    fn put_prepared(
+        &self,
+        mut app: App,
+        dir: &Path,
+        prepare: Prepare<'_>,
+    ) -> Result<Session, AppError> {
+        prepare(&mut app);
+        self.put(app, dir)?;
+        self.session()
+    }
+
+    fn say_trouble(&self, dir: &Path, error: &AppError) {
+        let trouble = book_trouble(dir, &self.config_dir, error);
+        *held(&self.trouble) = Some((dir.to_owned(), trouble));
+    }
+
+    /// Takes the open book back to the copy called `name`, or the one that did not open. Whoever
+    /// asks for the book meanwhile waits until it is open again. If it cannot be taken back, it is
+    /// opened as it was.
+    ///
+    /// Nothing that waits for the book may be waited for by `prepare`, nor by whoever calls this.
+    pub fn go_back(
+        &self,
+        name: &str,
+        now: &Moment,
+        prepare: Prepare<'_>,
+    ) -> Result<GoneBackView, AppError> {
+        let in_trouble = || {
+            let trouble = held(&self.trouble);
+            let (dir, _) = trouble.as_ref()?;
+            Some(Arc::new(Backups::of(dir, &self.config_dir, &self.identity)))
+        };
+        let backups = self
+            .backups()
+            .or_else(in_trouble)
+            .ok_or(AppError::NoBookOpen)?;
+        self.stop_check();
+
+        // Held from when the book is closed until it is open again.
+        let mut place = None;
+        let gone = backups
+            .go_back(name, self.identity.clone(), now, || {
+                let mut app = self.app();
+                *app = None;
+                place = Some(app);
+            })
+            .and_then(GoneBack::into_view);
+        match (gone, place) {
+            (Ok((view, mut app)), place) => {
+                prepare(&mut app);
+                self.put_in(place.unwrap_or_else(|| self.app()), app, backups.dir())?;
+                Ok(view)
+            }
+            // It never came to closing the book.
+            (Err(error), None) => Err(error),
+            (Err(error), Some(place)) => {
+                match App::open(backups.dir(), self.identity.clone()) {
+                    Ok(mut app) => {
+                        prepare(&mut app);
+                        self.put_in(place, app, backups.dir())?;
+                    }
+                    Err(closed) => {
+                        *held(&self.backups) = None;
+                        self.say_trouble(backups.dir(), &closed);
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Makes a book from a copy, in a new folder in `parent`, and opens it. `went` hears how many
+    /// documents are done, and of how many.
+    pub fn bring_back(
+        &self,
+        wanted: &BringBackRequest,
+        parent: &Path,
+        went: &mut dyn FnMut(u32, u32),
+        prepare: Prepare<'_>,
+    ) -> Result<BroughtBackView, AppError> {
+        let folder = Path::new(&wanted.folder);
+        let dir = place_to_bring_back_to(folder, &wanted.name, parent)?;
+        let brought = bring_back(folder, &wanted.name, &dir, went)?;
+        Ok(BroughtBackView {
+            session: self.open(&dir, prepare)?,
+            folder: Some(dir.display().to_string()),
+            documents: brought.documents,
+            missing: brought.missing,
+        })
+    }
+
+    /// Checks the open book, beside whatever else is done with it. `went` hears how many of its
+    /// documents' files are done, and of how many. A check that is under way already is stopped.
+    pub fn check(&self, went: &mut dyn FnMut(u32, u32)) -> Result<BookCheckView, AppError> {
+        let dir = self.dir().ok_or(AppError::NoBookOpen)?;
+        let check = Arc::new(BookCheck::default());
+        let before = held(&self.checking).replace(Arc::clone(&check));
+        if let Some(before) = before {
+            before.stop();
+        }
+        let checked = check.run(&dir, &self.identity, went);
+        let mut checking = held(&self.checking);
+        if checking
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &check))
+        {
+            *checking = None;
+        }
+        checked
+    }
+
+    /// Stops the check that is under way, if there is one, and waits until it has let go of the
+    /// book.
+    pub fn stop_check(&self) {
+        let check = held(&self.checking).take();
+        if let Some(check) = check {
+            check.stop_and_wait();
+        }
+    }
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
