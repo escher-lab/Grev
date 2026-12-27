@@ -16,6 +16,8 @@ import { fileSize } from "../documents/words";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { FetchDrawer } from "../investments/FetchDrawer";
 import { SettingsDrawer } from "../investments/SettingsDrawer";
+import { MoveDrawer } from "../places/MoveDrawer";
+import { whereaboutsLine } from "../places/words";
 import { BackupsSections } from "./BackupsSections";
 import { CheckBook } from "./CheckBook";
 
@@ -50,12 +52,18 @@ export function AppSettingsScreen() {
   );
 }
 
-/** Where the book is and how large, and a check of it. */
+/** Where the book is and how large, moving it elsewhere, and a check of it. */
 function ThisBook(props: { onGoBack: () => void }) {
   const engine = useEngine();
   const t = useT();
   const locale = readerLocale();
   const place = useQuery({ queryKey: keys.bookPlace, queryFn: () => engine.bookPlace() });
+  const whereabouts = useQuery({
+    queryKey: keys.whereabouts,
+    queryFn: () => engine.whereabouts(),
+  });
+  const line = whereabouts.data && whereaboutsLine(t, whereabouts.data.place);
+  const [moving, setMoving] = useState(false);
   return (
     <section className="keeping-section" aria-labelledby="this-book">
       <h2 id="this-book">{t("thisBook.title")}</h2>
@@ -80,6 +88,19 @@ function ThisBook(props: { onGoBack: () => void }) {
           </dd>
         </dl>
       )}
+      {line && (
+        <p className="status status-warning">
+          <Icon name="warning" />
+          <span>{line}</span>
+        </p>
+      )}
+      <div className="keeping-actions">
+        <button type="button" className="btn" onClick={() => setMoving(true)}>
+          <Icon name="folder" />
+          {t("thisBook.move")}
+        </button>
+      </div>
+      <MoveDrawer isOpen={moving} onClose={() => setMoving(false)} />
       <CheckBook onGoBack={props.onGoBack} />
     </section>
   );

@@ -2,18 +2,25 @@
 //! the watch on a folder, a check, and the copies made in the background.
 //!
 //! The desktop app has one of these, and so has `grev serve`. What must be right is here, once:
-//! that everything lets go of a book before an earlier copy takes its place, that nobody finds the
-//! book gone meanwhile, and that it is open again afterwards, however that went.
+//! that everything lets go of a book before an earlier copy takes its place or it goes to another
+//! folder, that nobody finds the book gone meanwhile, and that it is open again afterwards, however
+//! that went.
 //!
 //! A thread that needs more than one of the locks here takes the book's first.
 
+mod moving;
+
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use jiff::Timestamp;
+
 use crate::api::{
-    BookCheckView, BookTrouble, BringBackRequest, BroughtBackView, GoneBackView, Session,
+    BookCheckView, BookTrouble, BookWhereaboutsView, BringBackRequest, BroughtBackView,
+    GoneBackView, ImportOutcome, NewBookRequest, PlaceView, RecentBookView, Session,
 };
-use crate::app::App;
+use crate::app::{App, NewBook};
 use crate::backups::{
     Backups, GoneBack, Moment, book_trouble, has_book_or_copies, is_second_place,
 };
@@ -21,7 +28,10 @@ use crate::bring_back::{bring_back, place_to_bring_back_to};
 use crate::check::BookCheck;
 use crate::environment::Identity;
 use crate::error::AppError;
-use crate::settings::book_key;
+use crate::place::{new_folder, place_of, refuse_unsafe};
+use crate::settings::{self, Opening};
+
+pub use moving::MoveSteps;
 
 /// What a program does with a book it has opened before anything else gets to use it, such as
 /// starting to read its documents.
@@ -34,6 +44,8 @@ pub struct OpenBook {
     app: Mutex<Option<App>>,
     backups: Mutex<Option<Arc<Backups>>>,
     checking: Mutex<Option<Arc<BookCheck>>>,
+    /// Set to end the move that is under way.
+    moving: Mutex<Option<Arc<AtomicBool>>>,
     /// The book that should have opened and did not, and where it is.
     trouble: Mutex<Option<(PathBuf, BookTrouble)>>,
 }
@@ -46,6 +58,7 @@ impl OpenBook {
             app: Mutex::new(None),
             backups: Mutex::new(None),
             checking: Mutex::new(None),
+            moving: Mutex::new(None),
             trouble: Mutex::new(None),
         }
     }
@@ -85,27 +98,53 @@ impl OpenBook {
     }
 
     /// Makes `app`, the book in `dir`, the one that is open, in place of any other.
-    pub fn put(&self, app: App, dir: &Path) -> Result<(), AppError> {
+    fn put(&self, app: App, dir: &Path) -> Result<(), AppError> {
+        let known = Known::of(&app)?;
         self.let_go();
-        self.put_in(self.app(), app, dir)
+        self.put_in(self.app(), app, &known, dir, None);
+        Ok(())
     }
 
+    /// `from` is the folder that the book was moved from just now, if it was.
     fn put_in(
         &self,
         mut place: MutexGuard<'_, Option<App>>,
         app: App,
+        known: &Known,
         dir: &Path,
-    ) -> Result<(), AppError> {
-        let key = book_key(&self.config_dir, &app.book_id()?, dir);
+        from: Option<&Path>,
+    ) {
+        let opening = Opening {
+            name: &known.name,
+            at: Timestamp::now(),
+            from,
+        };
+        let key = settings::note_opening(&self.config_dir, &known.id, dir, &opening);
         let backups = Backups::new(dir, &self.config_dir, &key, &self.identity);
         *place = Some(app);
         *held(&self.backups) = Some(Arc::new(backups));
         *held(&self.trouble) = None;
-        Ok(())
+    }
+
+    /// Opens the book again that was closed for something that then failed.
+    fn put_back(&self, place: MutexGuard<'_, Option<App>>, dir: &Path, prepare: Prepare<'_>) {
+        let opened =
+            App::open(dir, self.identity.clone()).and_then(|app| Ok((Known::of(&app)?, app)));
+        match opened {
+            Ok((known, mut app)) => {
+                prepare(&mut app);
+                self.put_in(place, app, &known, dir, None);
+            }
+            Err(closed) => {
+                *held(&self.backups) = None;
+                self.say_trouble(dir, &closed);
+            }
+        }
     }
 
     /// Ends what is under way with the open book, which is about to go.
     fn let_go(&self) {
+        self.stop_move();
         self.stop_check();
         if let Some(backups) = self.backups() {
             backups.close();
@@ -148,6 +187,50 @@ impl OpenBook {
                 self.session()
             }
         }
+    }
+
+    /// Opens the book that is known by `key`, one of those opened lately. If it does not open, the
+    /// session says so.
+    pub fn open_recent(&self, key: &str, prepare: Prepare<'_>) -> Result<Session, AppError> {
+        match settings::place_of_key(&self.config_dir, key) {
+            Some(dir) => self.open_again(&dir, prepare),
+            None => Err(AppError::NoBookOpen),
+        }
+    }
+
+    /// The books that somebody opened on this computer last, the latest first. This looks for them
+    /// on their disks, which may be slow: it is nothing for a window's own thread.
+    pub fn recent(&self) -> Vec<RecentBookView> {
+        settings::recent_books(&self.config_dir)
+    }
+
+    /// Makes a new book in a folder of its own in `parent`, and opens it.
+    pub fn create(
+        &self,
+        wanted: &NewBookRequest,
+        parent: &Path,
+        prepare: Prepare<'_>,
+    ) -> Result<Session, AppError> {
+        let dir = new_folder(parent, &wanted.name)?;
+        let app = App::create(&dir, &NewBook::from(wanted), self.identity.clone())?;
+        self.put_prepared(app, &dir, prepare)
+    }
+
+    /// Makes a new book from a GnuCash file, in a folder in `parent` that is named after the file,
+    /// and opens it.
+    pub fn import(
+        &self,
+        file: &Path,
+        parent: &Path,
+        prepare: Prepare<'_>,
+    ) -> Result<ImportOutcome, AppError> {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let dir = new_folder(parent, &name)?;
+        let (app, report) = App::import_gnucash(&dir, file, self.identity.clone())?;
+        Ok(ImportOutcome {
+            session: self.put_prepared(app, &dir, prepare)?,
+            report,
+        })
     }
 
     /// Tries once more to open the book that did not.
@@ -208,23 +291,16 @@ impl OpenBook {
             .and_then(GoneBack::into_view);
         match (gone, place) {
             (Ok((view, mut app)), place) => {
+                let known = Known::of(&app)?;
                 prepare(&mut app);
-                self.put_in(place.unwrap_or_else(|| self.app()), app, backups.dir())?;
+                let place = place.unwrap_or_else(|| self.app());
+                self.put_in(place, app, &known, backups.dir(), None);
                 Ok(view)
             }
             // It never came to closing the book.
             (Err(error), None) => Err(error),
             (Err(error), Some(place)) => {
-                match App::open(backups.dir(), self.identity.clone()) {
-                    Ok(mut app) => {
-                        prepare(&mut app);
-                        self.put_in(place, app, backups.dir())?;
-                    }
-                    Err(closed) => {
-                        *held(&self.backups) = None;
-                        self.say_trouble(backups.dir(), &closed);
-                    }
-                }
+                self.put_back(place, backups.dir(), prepare);
                 Err(error)
             }
         }
@@ -244,9 +320,39 @@ impl OpenBook {
         let brought = bring_back(folder, &wanted.name, &dir, went)?;
         Ok(BroughtBackView {
             session: self.open(&dir, prepare)?,
-            folder: Some(dir.display().to_string()),
+            folder: dir.display().to_string(),
             documents: brought.documents,
             missing: brought.missing,
+        })
+    }
+
+    /// What a folder is like as a place for a book: for the open one, if that is to be `moving`, or
+    /// for a new one. Refused where it cannot go there. This is as slow as
+    /// [`OpenBook::whereabouts`].
+    pub fn judge_place(&self, moving: bool, folder: &Path) -> Result<PlaceView, AppError> {
+        if moving {
+            self.judge_move(folder)
+        } else {
+            refuse_unsafe(folder)
+        }
+    }
+
+    /// Whether the open book is in a good place. This asks other programs, and a disk that may be
+    /// slow: it is nothing for a window's own thread.
+    pub fn whereabouts(&self) -> Result<BookWhereaboutsView, AppError> {
+        let backups = self.backups().ok_or(AppError::NoBookOpen)?;
+        Ok(BookWhereaboutsView {
+            place: place_of(backups.dir()),
+            stays: settings::stays(&self.config_dir, backups.key()),
+        })
+    }
+
+    /// Has the open book stay where it is, although that is no good place for it. Nothing more is
+    /// said of it then, until it is moved.
+    pub fn have_stay(&self) -> Result<(), AppError> {
+        let key = self.key().ok_or(AppError::NoBookOpen)?;
+        settings::have_stay(&self.config_dir, &key).map_err(|error| AppError::SettingsNotKept {
+            why: error.to_string(),
         })
     }
 
@@ -277,6 +383,21 @@ impl OpenBook {
         if let Some(check) = check {
             check.stop_and_wait();
         }
+    }
+}
+
+/// What the settings know a book by.
+struct Known {
+    id: String,
+    name: String,
+}
+
+impl Known {
+    fn of(app: &App) -> Result<Self, AppError> {
+        Ok(Self {
+            id: app.book_id()?,
+            name: app.book_name()?,
+        })
     }
 }
 

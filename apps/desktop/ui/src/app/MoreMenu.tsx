@@ -54,11 +54,9 @@ export function MoreMenu() {
             <MenuItem id="about" className="menu-item">
               {t("about.title")}
             </MenuItem>
-            {engine.canChooseBook && (
-              <MenuItem id="close" className="menu-item">
-                {t("book.close")}
-              </MenuItem>
-            )}
+            <MenuItem id="close" className="menu-item">
+              {t("book.close")}
+            </MenuItem>
           </Menu>
         </Popover>
       </MenuTrigger>

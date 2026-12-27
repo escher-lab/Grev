@@ -1,5 +1,5 @@
-// Every way that keeping, copying and opening a book can fail has words of its own, whatever got
-// in the way. The codes and the reasons are read from the engine, so that a new one without words
+// Every way that keeping, copying, moving and opening a book can fail has words of its own, whatever
+// got in the way. The codes and the reasons are read from the engine, so that a new one without words
 // fails here.
 
 import { describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ const failure = (code: string, details: Record<string, string> = {}) =>
 
 const codes = [storeErrors, appErrors].flatMap((source) =>
   Array.from(
-    source.matchAll(/=>\s*"((?:backup|book|check|settings|store)\.[a-z_]+)"/g),
+    source.matchAll(/=>\s*"((?:backup|book|check|move|place|settings|store)\.[a-z_]+)"/g),
     (found) => found[1] ?? "",
   ),
 );
@@ -31,15 +31,22 @@ const FOLDER = "C:\\Books\\Household";
 describe("failures to keep a book, in words", () => {
   it("are read from the engine", () => {
     expect(codes).toEqual(
-      expect.arrayContaining(["store.io", "book.in_use", "backup.place", "settings.not_kept"]),
+      expect.arrayContaining([
+        "store.io",
+        "book.in_use",
+        "backup.place",
+        "settings.not_kept",
+        "place.network",
+        "move.failed",
+      ]),
     );
     expect(new Set(reasons)).toEqual(
-      new Set(["full", "denied", "damaged", "in_use", "missing", "other"]),
+      new Set(["full", "denied", "damaged", "in_use", "missing", "in_cloud", "other"]),
     );
   });
 
   it.each(codes.filter((code) => !INSIDE.includes(code)))("%s", (code) => {
-    for (const reason of [...reasons, "inside"]) {
+    for (const reason of [...reasons, "inside", "here"]) {
       const words = failure(code, {
         folder: FOLDER,
         file: `${FOLDER}\\book.db`,
@@ -65,6 +72,9 @@ describe("failures to keep a book, in words", () => {
     );
     expect(failure("store.io", { file: `${FOLDER}\\book.db`, reason: "denied" })).toBe(
       "Grev is not allowed to use C:\\Books\\Household\\book.db.",
+    );
+    expect(failure("move.failed", { folder: "D:\\Accounts", reason: "full" })).toBe(
+      "There is not enough room in D:\\Accounts. The book is where it was.",
     );
     // A book in use is told without its folder where the engine did not know it.
     expect(failure("book.in_use")).toBe(

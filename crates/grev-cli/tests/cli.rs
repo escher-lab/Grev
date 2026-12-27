@@ -12,6 +12,8 @@ struct Sandbox {
     dir: tempfile::TempDir,
     /// The time zone its commands are run in, where that is not this computer's.
     zone: Option<&'static str>,
+    /// A folder that a service says it keeps in the cloud.
+    cloud: Option<String>,
 }
 
 impl Sandbox {
@@ -19,6 +21,7 @@ impl Sandbox {
         Self {
             dir: tempfile::tempdir().unwrap(),
             zone: None,
+            cloud: None,
         }
     }
 
@@ -38,6 +41,9 @@ impl Sandbox {
             .env("GREV_CONFIG_DIR", self.dir.path().join("settings"));
         if let Some(zone) = self.zone {
             command.env("TZ", zone);
+        }
+        if let Some(cloud) = &self.cloud {
+            command.env("OneDrive", cloud);
         }
         command.output().unwrap()
     }
@@ -550,6 +556,51 @@ fn a_book_is_brought_back_from_its_second_place_and_a_damaged_one_from_its_own()
     let back = sandbox.ok(&["restore", &book, &name]);
     assert!(back.contains("The damaged book is kept in "), "{back}");
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
+#[test]
+fn a_book_made_in_a_folder_kept_in_the_cloud_comes_with_a_warning() {
+    let mut sandbox = Sandbox::new();
+    sandbox.cloud = Some(sandbox.path("cloud"));
+    let made_in = |folder: &str| {
+        let output = sandbox.run(&["new", &sandbox.path(folder), "--name", "Household"]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+
+    let told = made_in("cloud/Household");
+    assert!(
+        told.starts_with("Note: OneDrive keeps ")
+            && told.contains("in the cloud. A book in use can be damaged there."),
+        "{told}"
+    );
+    assert_eq!(made_in("Household"), "");
+    // It is said as the book is made, and not each time it is used.
+    let used = sandbox.run(&["accounts", &sandbox.path("cloud/Household")]);
+    assert!(used.status.success() && used.stderr.is_empty(), "{used:?}");
+}
+
+/// Nothing is asked of the server, so that none is needed here.
+#[cfg(windows)]
+#[test]
+fn no_book_is_made_on_a_network() {
+    let sandbox = Sandbox::with_two_transactions();
+    let copies = sandbox.path("other disk");
+    std::fs::create_dir(&copies).unwrap();
+    sandbox.ok(&["backup", &sandbox.book(), "--to", &copies]);
+
+    let there = r"\\no-such-server.invalid\books\Household";
+    let file = gnucash_fixture();
+    for arguments in [
+        ["new", there, "--name", "Household"].as_slice(),
+        &["import", &file, there],
+        &["restore", there, "--from", &copies],
+    ] {
+        let refused = sandbox.run(arguments);
+        assert_eq!(refused.status.code(), Some(1), "{arguments:?}");
+        let message = String::from_utf8_lossy(&refused.stderr);
+        assert!(message.starts_with("error[place.network]:"), "{message}");
+    }
 }
 
 #[test]

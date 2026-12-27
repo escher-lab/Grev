@@ -929,11 +929,6 @@ input.cell-input {
   font-size: var(--text-sm);
 }
 
-.welcome-progress {
-  min-block-size: 1.5em;
-  margin: var(--space-3) 0 0;
-}
-
 /* The book that did not open, above the way to another. It is read, not glanced at, so its words
  * start at one edge. */
 .trouble {
@@ -2126,8 +2121,14 @@ input[type="month"] {
   inline-size: 1.25rem;
   block-size: 1.25rem;
 }
+/* A long path goes on under itself, with its picture beside the first line. */
 .keeping-folder {
+  align-items: flex-start;
   overflow-wrap: anywhere;
+}
+.keeping-folder > svg {
+  flex: none;
+  margin-block-start: 0.125rem;
 }
 .keeping-actions {
   display: flex;
@@ -2173,7 +2174,7 @@ input[type="month"] {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.settings-page button.report-link {
+button.report-link {
   inline-size: 100%;
   border: 0;
   background: none;
@@ -2181,7 +2182,7 @@ input[type="month"] {
   text-align: start;
   cursor: pointer;
 }
-.settings-page button.report-link:hover {
+button.report-link:hover {
   background: var(--raised);
 }
 .check-book {
@@ -2273,6 +2274,24 @@ input[type="month"] {
   grid-row: 1 / span 2;
   color: var(--muted);
 }
+
+/* The books opened lately, as bordered rows. They are read, so they start at one edge. */
+.recent-books {
+  inline-size: 100%;
+  margin-block-start: var(--space-5);
+  text-align: start;
+}
+.recent-books h2 {
+  margin: 0 0 var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+.recent-books .report-link-about {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
 .reports-year {
   margin-block-end: var(--space-5);
 }
@@ -2767,6 +2786,22 @@ a.ranked-row:hover .ranked-name {
   min-block-size: var(--target-min);
   padding: var(--space-2) var(--space-3);
   border-bottom: var(--border-width) solid var(--border);
+}
+/* That the book is in no good place has two things to do about it, under the words where there is no
+ * room beside them. */
+.attention-list .attention-place {
+  flex-wrap: wrap;
+}
+.attention-place > svg {
+  flex: none;
+}
+.attention-place > #attention-place {
+  flex: 1 1 24rem;
+}
+.attention-place-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .attention-none {
   margin: 0;
@@ -3942,4 +3977,37 @@ a.ranked-row:hover .ranked-name {
 }
 .copies-drawer > footer .btn {
   white-space: nowrap;
+}
+
+/* --- where a book is ----------------------------------------------------------------------- */
+
+/* Where a book is, or is to go, under a name like a field's. */
+.book-place {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.book-place legend,
+.drawer .book-place h3 {
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+/* The gaps between the parts do not reach a legend. */
+.book-place legend {
+  margin-block-end: var(--space-2);
+}
+.drawer .book-place p {
+  margin: 0;
+}
+.book-place [role="status"] {
+  display: grid;
+  gap: var(--space-2);
+}
+.book-place .status {
+  font-size: var(--text-base);
 }

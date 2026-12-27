@@ -194,6 +194,12 @@ export const keys = {
   backups: ["book", "backups"],
   /** Where the open book is, and how much room it takes. */
   bookPlace: ["book", "place"],
+  /** Whether the book is in a good place. */
+  whereabouts: ["book", "whereabouts"],
+  /** The folder suggested for a new book, or for the open one to be moved to. */
+  booksPlace: (moving: boolean) => ["booksPlace", moving] as const,
+  /** The books opened on this computer lately. */
+  recentBooks: ["recentBooks"],
   /** What the latest check of the open book found. Asked for only by hand. */
   check: ["book", "check"],
   /** What came of taking a book back to a copy, or of bringing one back, told once it is open. */

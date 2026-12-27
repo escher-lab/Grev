@@ -11,6 +11,8 @@ export function ProgressBar(props: {
   /** The id of the element that says what is being done. */
   labelledBy: string;
   progress: Progress | null;
+  /** How much is done, in words, where that is not a number of things. */
+  said?: string;
 }) {
   const t = useT();
   const { progress } = props;
@@ -23,7 +25,7 @@ export function ProgressBar(props: {
       />
       {counted && (
         <span className="muted">
-          {t("progress.count", { done: progress.done, all: progress.all })}
+          {props.said ?? t("progress.count", { done: progress.done, all: progress.all })}
         </span>
       )}
     </div>

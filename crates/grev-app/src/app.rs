@@ -736,6 +736,10 @@ impl App {
         Ok(self.book()?.id.to_string())
     }
 
+    pub(crate) fn book_name(&self) -> Result<String, AppError> {
+        Ok(self.book()?.name)
+    }
+
     /// The book's name, currency and size.
     pub fn book_view(&self) -> Result<BookView, AppError> {
         let book = self.book()?;

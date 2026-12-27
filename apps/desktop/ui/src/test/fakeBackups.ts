@@ -16,6 +16,7 @@ import type {
   Session,
   Transport,
 } from "../engine";
+import { type Asked, announcer, type Holds, recorder } from "./standIn";
 
 /** The calls that are answered here. */
 type Calls = Pick<
@@ -126,15 +127,10 @@ export interface BackupOptions {
   loose?: number;
   /** Where the files of a damaged book went as it was taken back. */
   aside?: string;
-  /** Has a call wait until its promise settles. */
-  holds?: Partial<Record<Call, Promise<void>>>;
+  holds?: Holds<Call>;
 }
 
-export interface FakeBackups {
-  /** What was asked for, with what it was given, but for plain questions. */
-  asked: [call: Call, ...given: unknown[]][];
-  /** Set, they have a call refused from then on. */
-  refusals: Partial<Record<Call, ErrorReport>>;
+export interface FakeBackups extends Asked<Call> {
   /** Says that the app has seen to the copies by itself, with the copies there are now. */
   announceCopied: (copies: readonly BackupView[]) => void;
   /** Says how far a check has got. */
@@ -157,11 +153,10 @@ export function fakeBackups(
   let trouble = options.trouble;
   let textSize = 100;
   let stopCheck = () => {};
-  const asked: FakeBackups["asked"] = [];
-  const refusals: FakeBackups["refusals"] = {};
-  const copied = new Set<() => void>();
-  const checked = new Set<(progress: Progress) => void>();
-  const brought = new Set<(progress: Progress) => void>();
+  const { asked, refusals, ask } = recorder(options.holds);
+  const copied = announcer();
+  const checked = announcer<[Progress]>();
+  const brought = announcer<[Progress]>();
 
   const view = (): BackupsView => ({
     folder: "C:\\Books\\Household\\backups",
@@ -176,19 +171,6 @@ export function fakeBackups(
     app.open();
     return app.session();
   };
-  /** Records a call, has it wait if it is to, and refuses it if it is to be refused. */
-  const ask = async (call: Call, ...given: unknown[]) => {
-    asked.push([call, ...given]);
-    await options.holds?.[call];
-    const refusal = refusals[call];
-    if (refusal) {
-      throw refusal;
-    }
-  };
-  function listen<Heard>(listeners: Set<Heard>, listener: Heard): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }
 
   return {
     asked,
@@ -199,20 +181,10 @@ export function fakeBackups(
     },
     announceCopied: (now) => {
       copies = [...now];
-      for (const listener of copied) {
-        listener();
-      }
+      copied.announce();
     },
-    announceChecked: (progress) => {
-      for (const listener of checked) {
-        listener(progress);
-      }
-    },
-    announceBrought: (progress) => {
-      for (const listener of brought) {
-        listener(progress);
-      }
-    },
+    announceChecked: checked.announce,
+    announceBrought: brought.announce,
     calls: {
       enlargesPage: options.enlargesPage ?? true,
       retryBook: async () => {
@@ -271,24 +243,21 @@ export function fakeBackups(
         };
         return view();
       },
-      onBackupsChanged: (listener) => listen(copied, listener),
+      onBackupsChanged: copied.listen,
       findBackups: async (folder, title) => {
         await ask("findBackups", folder, title);
         return options.found === undefined ? FOUND : options.found;
       },
-      bringBackBook: async (request, title) => {
-        await ask("bringBackBook", request, title);
-        if (options.choosesNone) {
-          return { session: app.session(), folder: null, documents: 0, missing: [] };
-        }
+      bringBackBook: async (request, folder) => {
+        await ask("bringBackBook", request, folder);
         return {
           session: openBook(),
-          folder: "C:\\Books\\Household",
+          folder: `${folder}\\Household`,
           documents: 2,
           missing: options.missing ?? [],
         };
       },
-      onBringingBack: (listener) => listen(brought, listener),
+      onBringingBack: brought.listen,
       bookPlace: async () => ({
         folder: "C:\\Books\\Household",
         kilobytes: 2048,
@@ -306,7 +275,7 @@ export function fakeBackups(
         asked.push(["stopCheck"]);
         stopCheck();
       },
-      onCheckProgress: (listener) => listen(checked, listener),
+      onCheckProgress: checked.listen,
       interfaceSettings: async () => ({ textSize }),
       saveTextSize: async (size) => {
         await ask("saveTextSize", size);

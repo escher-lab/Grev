@@ -757,6 +757,57 @@ export type BookPlaceView = { folder: string,
  */
 kilobytes: number, documents: number, documentsKilobytes: number, };
 
+export type PlaceKind = "fine" | "synced" | "network" | "reserved";
+
+export type PlaceView = { folder: string, kind: PlaceKind, 
+/**
+ * The service that keeps it in the cloud, by the name people know it by. `null` if it is not
+ * synced, or if that is not known.
+ */
+service: string | null, };
+
+export type BookWhereaboutsView = { place: PlaceView, 
+/**
+ * Whether somebody said that it is to stay there all the same.
+ */
+stays: boolean, };
+
+export type RecentBookView = { 
+/**
+ * What it is asked for by.
+ */
+key: string, name: string, folder: string, 
+/**
+ * Whether the disk it was on is not there now.
+ */
+away: boolean, };
+
+export type MovedBookView = { session: Session, 
+/**
+ * Where it is now.
+ */
+folder: string, 
+/**
+ * How many of its documents came with it. Each was checked by its hash.
+ */
+documents: number, 
+/**
+ * How many could not, as their files were missing before.
+ */
+missing: number, 
+/**
+ * How many of those that came were damaged before. They are as they were.
+ */
+damaged: number, old: OldFolderView, };
+
+export type OldFolderView = { kind: OldFolderKind, 
+/**
+ * The folder, or the book's file in it, by the name it has now.
+ */
+path: string, };
+
+export type OldFolderKind = "renamed" | "shared" | "held" | "as_it_was";
+
 export type BackupReason = "daily" | "upgrade" | "asked" | "going_back";
 
 export type BackupView = { 
@@ -896,10 +947,9 @@ name: string, };
 
 export type BroughtBackView = { session: Session, 
 /**
- * The folder the book is in now, and how many documents came with it. `null` when the
- * person closed the folder picker without choosing.
+ * The folder the book is in now, and how many documents came with it.
  */
-folder: string | null, documents: number, 
+folder: string, documents: number, 
 /**
  * The documents it names whose files were not there.
  */
@@ -1023,11 +1073,13 @@ code: string, count: number,
  */
 detail: string, };
 
-export type ImportOutcome = { session: Session, 
+export type ImportFileView = { 
 /**
- * `null` when the person closed the file or folder picker without choosing.
+ * What it is asked for by.
  */
-report: ImportReport | null, };
+path: string, name: string, };
+
+export type ImportOutcome = { session: Session, report: ImportReport, };
 
 export type StatementFile = { 
 /**

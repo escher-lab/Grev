@@ -20,17 +20,17 @@ use grev_app::api::{
     EnterLines, ErrorReport, ExploreMeasure, ExploreQuery, ExploreView, FileFormat,
     FinishReconciliation, HistoryView, ImportReport, ImportStatement, InboxQuery, InboxShow,
     InboxView, InvestmentReportKind, InvestmentReportQuery, InvoiceSide, NewSplit, OtherSide,
-    Outcome, Paper, PaymentKind, PostTransaction, Proposal, ProposalLevel, ReadingStatus,
-    ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef, ReconciliationReportQuery,
-    ReconciliationReportView, RegisterQuery, RegisterView, RepeatView, ReportBy, ReportCompare,
-    ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery, ReportRowKind, ReportView,
-    ReviewStatus, SavedDefinition, SavedKind, SavedReportRef, SavedReportView, ScheduleDay,
-    SchedulesView, SendReminder, SetYearStart, StatementFile, StatementLetterQuery,
-    StatementReading, TargetId, TaxLineInput, UntaxedRef, VerifyView,
+    Outcome, Paper, PaymentKind, PlaceKind, PostTransaction, Proposal, ProposalLevel,
+    ReadingStatus, ReconcileQuery, ReconcileState, ReconcileView, ReconciliationRef,
+    ReconciliationReportQuery, ReconciliationReportView, RegisterQuery, RegisterView, RepeatView,
+    ReportBy, ReportCompare, ReportFileQuery, ReportLayout, ReportMeasure, ReportQuery,
+    ReportRowKind, ReportView, ReviewStatus, SavedDefinition, SavedKind, SavedReportRef,
+    SavedReportView, ScheduleDay, SchedulesView, SendReminder, SetYearStart, StatementFile,
+    StatementLetterQuery, StatementReading, TargetId, TaxLineInput, UntaxedRef, VerifyView,
 };
 use grev_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
-    StatementSpec, typescript_bindings,
+    StatementSpec, refuse_unsafe, typescript_bindings,
 };
 use grev_domain::ErrorCode;
 use jiff::Timestamp;
@@ -1662,9 +1662,9 @@ enum Commands {
         /// offers no fetching: it never reaches the services themselves.
         #[arg(long)]
         fetch_fixtures: Option<PathBuf>,
-        /// A folder to answer with where the desktop app would let the person choose one. Given
-        /// several times, they are taken in turn, and the last one again after that.
-        #[arg(long, value_name = "FOLDER")]
+        /// A file or folder to answer with where the desktop app would let the person choose one.
+        /// Given several times, they are taken in turn, and the last one again after that.
+        #[arg(long, value_name = "PATH")]
         pick: Vec<PathBuf>,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
@@ -2067,6 +2067,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                 currency: currency.clone(),
                 chart: (!*empty).then(|| accounts.clone()),
             };
+            check_place(dir)?;
             let app = App::create(dir, &book, identity()?)?;
             let info = app.book_view()?;
             print(json, &info, || {
@@ -2364,6 +2365,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             });
         }
         Commands::Import { file, dir } => {
+            check_place(dir)?;
             let (_app, report) = App::import_gnucash(dir, file, identity()?)?;
             print(json, &report, || render_import(&report, dir));
         }
@@ -3884,6 +3886,21 @@ Worked out in {:.1} ms.",
         Commands::ReadDocuments => return Ok(grev_reader::helper::run()),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuses a folder that no book can be kept in, before one is made there, and warns of a folder
+/// that something keeps in the cloud.
+pub(crate) fn check_place(dir: &Path) -> Result<(), Failure> {
+    let place = refuse_unsafe(dir)?;
+    if place.kind == PlaceKind::Synced {
+        let service = place.service.as_deref().unwrap_or("Something");
+        output::complain(&format!(
+            "Note: {service} keeps {} in the cloud. A book in use can be damaged there. A folder \
+             that is only on this computer is safer.\n",
+            place.folder
+        ));
+    }
+    Ok(())
 }
 
 /// The reading helper: this program, started again with the hidden command.

@@ -30,6 +30,11 @@ fn wanted(file_name: &str) -> Option<&str> {
     (numbered && !attempt.is_empty()).then_some(wanted)
 }
 
+/// Whether a file has only the name it has until it is whole.
+pub(crate) fn is_unfinished(file_name: &str) -> bool {
+    wanted(file_name).is_some()
+}
+
 /// Takes away from `folder` what was on its way to a name that `is_ours` knows when a program was
 /// stopped. Anything written to within a day of `now` may still be somebody's work, and stays.
 pub(crate) fn clear_unfinished(folder: &Path, now: Timestamp, is_ours: impl Fn(&str) -> bool) {

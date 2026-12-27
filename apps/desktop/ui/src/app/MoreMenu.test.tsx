@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { fakeEngine } from "../test/fakeEngine";
+import { RECENT } from "../test/fakePlaces";
 import { App } from "./App";
 
 async function openApp(options: Parameters<typeof fakeEngine>[0] = {}) {
@@ -30,12 +31,19 @@ describe("the More menu", () => {
     ).toBeVisible();
   });
 
-  it("does not offer to close a book that the app did not choose", async () => {
-    const { user } = await openApp({ canChooseBook: false });
+  it("leaves no page of the book that was closed to the next one", async () => {
+    const { user } = await openApp({ places: { recent: RECENT } });
+    await user.click(screen.getByRole("link", { name: "Accounts" }));
+    await user.click(await screen.findByRole("link", { name: "Groceries" }));
+    await screen.findByRole("heading", { name: "Groceries", level: 1 });
 
     await user.click(screen.getByRole("button", { name: "More" }));
-    await screen.findByRole("menuitem", { name: "Settings" });
-    expect(screen.queryByRole("menuitem", { name: "Close book" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("menuitem", { name: "Close book" }));
+    await user.click(await screen.findByRole("button", { name: /^Household/ }));
+
+    expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Groceries" })).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/");
   });
 
   it("is worked by the keyboard, and has the focus back afterwards", async () => {

@@ -1,17 +1,18 @@
-// What the app shows when no book is open: an invitation to open one, start one, bring one across
-// from GnuCash, or bring one back from a copy. Where the book that should have opened did not, it
-// says so first.
+// What the app shows when no book is open: the books opened lately, and an invitation to open
+// another, start one, bring one across from GnuCash, or bring one back from a copy. Where the book
+// that should have opened did not, it says so first.
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
-import type { BookTrouble, FoundBackups } from "../../engine";
+import type { BookTrouble, FoundBackups, ImportFileView, RecentBookView } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { BringBackDrawer } from "../backups/BringBackDrawer";
 import { AboutDrawer } from "./AboutDrawer";
+import { ImportDrawer } from "./ImportDrawer";
 import { NewBookDrawer } from "./NewBookDrawer";
 import { Trouble } from "./Trouble";
 
@@ -32,14 +33,27 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
     onSuccess: (session) => queryClient.setQueryData(keys.session, session),
   });
 
-  const importing = useMutation({
-    mutationFn: () => engine.importBook(),
-    onSuccess: (outcome) => {
-      // The report waits in the cache for the book's own screens to show it.
-      if (outcome.report !== null) {
-        queryClient.setQueryData(keys.importReport, outcome.report);
+  // A disk may have been connected since, so this is asked each time the screen comes up.
+  const recent = useQuery({
+    queryKey: keys.recentBooks,
+    queryFn: () => engine.recentBooks(),
+    staleTime: 0,
+    gcTime: 0,
+  });
+  // The one that did not open is spoken of already.
+  const books = (recent.data ?? []).filter((book) => book.folder !== trouble?.folder);
+  const openRecent = useMutation({
+    mutationFn: (key: string) => engine.openRecentBook(key),
+    onSuccess: (session) => queryClient.setQueryData(keys.session, session),
+  });
+
+  const [importing, setImporting] = useState<ImportFileView | null>(null);
+  const chooseFile = useMutation({
+    mutationFn: () => engine.chooseImportFile(t("importBook.window")),
+    onSuccess: (file) => {
+      if (file !== null) {
+        setImporting(file);
       }
-      queryClient.setQueryData(keys.session, outcome.session);
     },
   });
 
@@ -53,8 +67,12 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
     },
   });
 
-  const failure = open.error ?? importing.error ?? (found === null ? look.error : null);
-  const busy = open.isPending || importing.isPending || look.isPending;
+  const failure =
+    open.error ??
+    openRecent.error ??
+    (importing === null ? chooseFile.error : null) ??
+    (found === null ? look.error : null);
+  const busy = open.isPending || openRecent.isPending || chooseFile.isPending || look.isPending;
 
   return (
     <div className="app">
@@ -90,6 +108,9 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
                 <span>{describeError(t, failure)}</span>
               </div>
             )}
+            {books.length > 0 && (
+              <RecentBooks books={books} isBusy={busy} onOpen={(key) => openRecent.mutate(key)} />
+            )}
             <div className="welcome-actions">
               <button
                 type="button"
@@ -107,16 +128,14 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
                 <Icon name="folder" />
                 {t("welcome.open")}
               </button>
-              {engine.canChooseBook && (
-                <button
-                  type="button"
-                  className="btn btn-lg"
-                  {...oneAtATime(busy, () => importing.mutate())}
-                >
-                  <Icon name="file" />
-                  {t("welcome.import")}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-lg"
+                {...oneAtATime(busy, () => chooseFile.mutate())}
+              >
+                <Icon name="file" />
+                {t("welcome.import")}
+              </button>
               <button
                 type="button"
                 className="btn btn-lg"
@@ -126,14 +145,21 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
                 {t("welcome.bringBack")}
               </button>
             </div>
-            <p className="welcome-progress" role="status">
-              {importing.isPending ? t("welcome.importing") : ""}
-            </p>
           </div>
         </div>
       </main>
       <NewBookDrawer isOpen={creating} onClose={() => setCreating(false)} />
       <AboutDrawer isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <ImportDrawer
+        file={importing}
+        onClose={() => {
+          setImporting(null);
+          chooseFile.reset();
+        }}
+        onChooseAgain={() => chooseFile.mutate()}
+        isChoosing={chooseFile.isPending}
+        failure={chooseFile.error}
+      />
       <BringBackDrawer
         found={found}
         onClose={() => {
@@ -145,5 +171,42 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
         failure={look.error}
       />
     </div>
+  );
+}
+
+/** The books opened lately, the latest first: one press opens one. */
+function RecentBooks(props: {
+  books: readonly RecentBookView[];
+  isBusy: boolean;
+  onOpen: (key: string) => void;
+}) {
+  const t = useT();
+  return (
+    <section className="recent-books" aria-labelledby="recent-books">
+      <h2 id="recent-books">{t("welcome.recent")}</h2>
+      <ul className="report-list">
+        {props.books.map((book) => (
+          <li key={book.key}>
+            <button
+              type="button"
+              className="report-link"
+              {...oneAtATime(props.isBusy, () => props.onOpen(book.key))}
+            >
+              <span className="report-link-title">{book.name}</span>
+              <span className="report-link-about">
+                {book.folder}
+                {book.away && (
+                  <span className="status">
+                    <Icon name="warning" />
+                    {t("welcome.recent.away")}
+                  </span>
+                )}
+              </span>
+              <Icon name="chevron" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

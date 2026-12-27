@@ -1,7 +1,7 @@
 // The engine over HTTP, for development and tests.
 //
-// `grev serve <book>` exposes one book on a local port, and Vite proxies `/api` to it.
-// The requests are the same commands and queries the desktop app sends over its bridge.
+// `grev serve <book>` has a book open on a local port, and Vite proxies `/api` to it. The requests
+// are the same commands and queries the desktop app sends over its bridge.
 
 import type { BookChanged, ErrorReport, Progress } from "./bindings";
 import { EngineError, isErrorReport, type Transport, toEngineError } from "./client";
@@ -42,24 +42,25 @@ export function httpTransport(base = "/api"): Transport {
     };
   }
 
-  const unsupported = (): Promise<never> =>
-    Promise.reject(
-      new EngineError({
-        code: "engine.unsupported",
-        message: "The development server serves one book and cannot open or create another.",
-        details: {},
-      }),
-    );
-
   return {
-    canChooseBook: false,
     enlargesPage: false,
     session: () => call("/session"),
     currencies: () => call("/currencies"),
     charts: () => call("/charts"),
-    openBook: unsupported,
-    createBook: unsupported,
-    importBook: unsupported,
+    // Where the desktop app would ask for a file or a folder, the development server takes the next
+    // of those it was started with.
+    openBook: () => call("/open", {}),
+    recentBooks: () => call("/recent"),
+    openRecentBook: (key) => call("/recent", { key }),
+    booksPlace: (moving) => call("/new/place", { moving }),
+    chooseBooksPlace: (_title, moving) => call("/new/choose", { moving }),
+    createBook: (request, folder) => call("/new", { request, folder }),
+    chooseImportFile: () => call("/import/file", {}),
+    importBook: (file, folder) => call("/import", { file, folder }),
+    whereabouts: () => call("/whereabouts"),
+    keepBookHere: () => call("/whereabouts/stay", {}),
+    moveBook: (folder) => call("/move", { folder }),
+    stopMove: () => call("/move/stop", {}),
     closeBook: () => call("/close", {}),
     retryBook: () => call("/retry", {}),
     dispatch: (command) => call("/dispatch", command),
@@ -75,8 +76,7 @@ export function httpTransport(base = "/api"): Transport {
     forgetPriceKey: () => call("/fetch/forget", {}),
     fetchPrices: () => call("/fetch/run", {}),
     searchSymbols: (words) => call("/fetch/search", { words }),
-    // Where the desktop app would ask for a folder, the development server takes the next of
-    // those it was started with. It makes no copies by itself, so it never says that it did.
+    // The development server makes no copies by itself, so it never says that it did.
     backups: () => call("/backups"),
     makeBackup: () => call("/backups/make", {}),
     goBack: (name) => call("/backups/go-back", { name }),
@@ -84,7 +84,7 @@ export function httpTransport(base = "/api"): Transport {
     leaveSecondPlace: () => call("/backups/leave", {}),
     bringToSecondPlace: () => call("/backups/bring", {}),
     findBackups: (folder) => call("/backups/find", { folder }),
-    bringBackBook: (request) => call("/backups/bring-back", request),
+    bringBackBook: (request, folder) => call("/backups/bring-back", { request, folder }),
     bookPlace: () => call("/place"),
     checkBook: () => call("/check", {}),
     stopCheck: () => call("/check/stop", {}),
@@ -95,6 +95,7 @@ export function httpTransport(base = "/api"): Transport {
     onRead: (listener) => listen<{ hash: string }>("read", ({ hash }) => listener(hash)),
     onBringingBack: (listener) => listen<Progress>("bringing", listener),
     onCheckProgress: (listener) => listen<Progress>("check", listener),
+    onMovingBook: (listener) => listen<Progress>("moving", listener),
   };
 }
 

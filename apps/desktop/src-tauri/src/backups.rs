@@ -12,7 +12,7 @@ use grev_app::api::{BackupsView, BringBackRequest, BroughtBackView, FoundBackups
 use grev_app::{Backups, CopyReason, Moment, paced};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{Desk, OnOpen, Reply, away, no_book_open, pick_folder, pick_folder_from, refusal};
+use crate::{Desk, OnOpen, Reply, away, no_book_open, pick_folder, refusal};
 
 /// The event sent to every window when there is something new to show about the copies.
 const BACKUPS_CHANGED: &str = "backups-changed";
@@ -83,12 +83,7 @@ impl Desk {
         parent: &Path,
         went: &mut dyn FnMut(u32, u32),
     ) -> Reply<BroughtBackView> {
-        let brought = self
-            .open
-            .bring_back(wanted, parent, went, &|app| self.before_opening(app))
-            .map_err(refusal)?;
-        self.once_open();
-        Ok(brought)
+        self.open_new(|prepare| self.open.bring_back(wanted, parent, went, prepare))
     }
 
     /// Does what the app does by itself for the open book's copies. True if there is something
@@ -202,30 +197,19 @@ pub(crate) async fn find_backups(
     }
 }
 
-/// Makes a book from a copy and opens it. It goes into a new folder in the one that the person
-/// chooses in a window called `title`. If they choose none, nothing changes.
+/// Makes a book from a copy and opens it. It goes into a new folder in `folder`, which was chosen
+/// or suggested before.
 #[tauri::command]
 pub(crate) async fn bring_back_book(
     app: AppHandle,
-    desk: State<'_, Desk>,
     request: BringBackRequest,
-    title: String,
+    folder: String,
 ) -> Reply<BroughtBackView> {
-    // The last window was left where the copies are. A book in use has no place on a memory stick,
-    // or in a folder that something else keeps in the cloud, so this one does not open there.
-    let home = app.path().home_dir().ok();
-    let Some(parent) = pick_folder_from(&app, &title, home)? else {
-        return Ok(BroughtBackView {
-            session: desk.session()?,
-            folder: None,
-            documents: 0,
-            missing: Vec::new(),
-        });
-    };
     away(app, move |windows, desk| {
         let mut went = paced(|progress| {
             let _ = windows.emit(BRINGING_BACK, progress);
         });
+        let parent = desk.chosen.find(&folder).map_err(refusal)?;
         desk.bring_back(&request, &parent, &mut went)
     })
     .await

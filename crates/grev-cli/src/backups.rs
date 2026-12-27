@@ -108,10 +108,11 @@ fn bring(dir: &Path, json: bool, copy: Option<&str>, folder: &Path) -> Result<()
     let name = copy
         .or(latest.map(|copy| copy.name.as_str()))
         .unwrap_or_default();
+    crate::check_place(dir)?;
     let brought = bring_back(Path::new(&book.folder), name, dir, &mut |_, _| {})?;
     let view = BroughtBackView {
         session: Session::with(Some(App::open(dir, identity()?)?.book_view()?)),
-        folder: Some(dir.display().to_string()),
+        folder: dir.display().to_string(),
         documents: brought.documents,
         missing: brought.missing,
     };

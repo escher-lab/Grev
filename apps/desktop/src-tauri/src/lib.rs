@@ -14,6 +14,9 @@
 //!
 //! What is kept on this computer about a book, such as the folder watched for it, is kept under
 //! the book's key and not its id, as two books can have one id: see `grev_app::book_key`.
+//!
+//! The person chooses files and folders in the system's own windows, which the shell opens. The
+//! interface is shown what they chose, and can name nothing else as a place for a book.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,13 +25,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use grev_app::api::{
     Answer, ChartChoice, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport,
-    FetchSettings, FetchSettingsView, ImportOutcome, InvoiceFileQuery, InvoiceFormat,
-    NewBookRequest, Outcome, PriceFetchQuery, Query, ReportFileQuery, SaveInvoiceFile,
-    SendReminder, Session, StatementLetterQuery, SymbolFound, TemplateKind, TemplateQuery,
+    FetchSettings, FetchSettingsView, InvoiceFileQuery, InvoiceFormat, Outcome, PriceFetchQuery,
+    Query, ReportFileQuery, SaveInvoiceFile, SendReminder, Session, StatementLetterQuery,
+    SymbolFound, TemplateKind, TemplateQuery,
 };
 use grev_app::{
-    App, AppError, Deliver, FolderWatch, FoundFile, Identity, NewBook, OpenBook, Prepare,
-    PrintReports, folder_name, known_charts, known_currencies,
+    App, AppError, Chosen, Deliver, FolderWatch, FoundFile, Identity, OpenBook, Prepare,
+    PrintReports, books_dir, folder_name, known_charts, known_currencies,
 };
 use grev_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
@@ -37,6 +40,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 mod backups;
+mod places;
 mod settings;
 
 /// The event sent to every window after a command alters the book.
@@ -67,7 +71,9 @@ type Reply<T> = Result<T, ErrorReport>;
 struct Desk {
     /// The open book, with its copies and the check that is under way.
     open: OpenBook,
-    identity: Identity,
+    /// What the person chose in the system's windows, and where new books go otherwise. Tests of
+    /// the desk suggest no place.
+    chosen: Chosen,
     config_dir: PathBuf,
     /// Starts reading a book's documents. Tests of the desk go without.
     start_reading: Option<StartReading>,
@@ -101,8 +107,8 @@ struct LastBook {
 impl Desk {
     fn new(config_dir: PathBuf, identity: Identity) -> Self {
         Self {
-            open: OpenBook::new(config_dir.clone(), identity.clone()),
-            identity,
+            open: OpenBook::new(config_dir.clone(), identity),
+            chosen: Chosen::default(),
             config_dir,
             start_reading: None,
             watching: Mutex::new(None),
@@ -170,21 +176,19 @@ impl Desk {
         }
     }
 
-    /// Makes `app`, which was made just now in `dir`, the open book.
-    fn adopt(&self, mut app: App, dir: &Path) -> Reply<Session> {
-        self.before_opening(&mut app);
-        self.open.put(app, dir).map_err(refusal)?;
+    /// Makes a book in one of the ways there are, and opens it. It needs no copy yet.
+    fn open_new<T>(&self, make: impl FnOnce(Prepare<'_>) -> Result<T, AppError>) -> Reply<T> {
+        let made = make(&|app| self.before_opening(app)).map_err(refusal)?;
         self.once_open();
-        self.session()
+        Ok(made)
     }
 
-    /// Opens a book in one of the ways there are.
+    /// Opens a book that was there before, in one of the ways there are.
     fn open_by(
         &self,
         open: impl FnOnce(Prepare<'_>) -> Result<Session, AppError>,
     ) -> Reply<Session> {
-        let session = open(&|app| self.before_opening(app)).map_err(refusal)?;
-        self.once_open();
+        let session = self.open_new(open)?;
         self.tend_soon();
         Ok(session)
     }
@@ -280,23 +284,6 @@ impl Desk {
     /// Tries once more to open the book that did not.
     fn retry(&self) -> Reply<Session> {
         self.open_by(|prepare| self.open.retry(prepare))
-    }
-
-    fn create(&self, dir: &Path, request: &NewBookRequest) -> Reply<Session> {
-        let app =
-            App::create(dir, &NewBook::from(request), self.identity.clone()).map_err(refusal)?;
-        self.adopt(app, dir)
-    }
-
-    /// Makes a new book in `dir` from a GnuCash file, and opens it.
-    fn import(&self, file: &Path, dir: &Path) -> Reply<ImportOutcome> {
-        let (app, report) =
-            App::import_gnucash(dir, file, self.identity.clone()).map_err(refusal)?;
-        let session = self.adopt(app, dir)?;
-        Ok(ImportOutcome {
-            session,
-            report: Some(report),
-        })
     }
 
     /// Closes the book, or puts away what was said of one that did not open. Neither is opened
@@ -592,65 +579,6 @@ async fn open_book(app: AppHandle, desk: State<'_, Desk>) -> Reply<Session> {
         .into_path()
         .map_err(|error| shell_failure("shell.path", error))?;
     desk.open(&dir)
-}
-
-/// Lets the person pick where a new book goes, and creates it there in a folder named
-/// after the book. If they pick nothing, nothing changes.
-#[tauri::command]
-async fn create_book(
-    app: AppHandle,
-    desk: State<'_, Desk>,
-    request: NewBookRequest,
-) -> Reply<Session> {
-    // Refuse a nameless book before asking where to put it.
-    if request.name.trim().is_empty() {
-        return Err(refusal(AppError::BookNameRequired));
-    }
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
-        return desk.session();
-    };
-    let parent = folder
-        .into_path()
-        .map_err(|error| shell_failure("shell.path", error))?;
-    desk.create(&parent.join(folder_name(&request.name)), &request)
-}
-
-/// Lets the person pick a GnuCash file and where the new book goes, then imports it
-/// into a folder named after the file. If they pick nothing, nothing changes.
-#[tauri::command]
-async fn import_book(app: AppHandle, desk: State<'_, Desk>) -> Reply<ImportOutcome> {
-    let unchanged = || -> Reply<ImportOutcome> {
-        Ok(ImportOutcome {
-            session: desk.session()?,
-            report: None,
-        })
-    };
-    let Some(file) = app
-        .dialog()
-        .file()
-        .add_filter(
-            "GnuCash books",
-            &["gnucash", "gnc", "xac", "sqlite", "sqlite3"],
-        )
-        .add_filter("All files", &["*"])
-        .blocking_pick_file()
-    else {
-        return unchanged();
-    };
-    let file = file
-        .into_path()
-        .map_err(|error| shell_failure("shell.path", error))?;
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
-        return unchanged();
-    };
-    let parent = folder
-        .into_path()
-        .map_err(|error| shell_failure("shell.path", error))?;
-    let name = file
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    desk.import(&file, &parent.join(folder_name(&name)))
 }
 
 /// Makes a report into a file and saves it where the person chooses, offering the name the
@@ -1002,6 +930,7 @@ pub fn run() {
                 .ok_or("this system has no folder for application settings")?;
             let identity = Identity::load_or_create(&config_dir)?;
             let mut desk = Desk::new(config_dir, identity);
+            desk.chosen = Chosen::new(books_dir());
             desk.printer = Some(Arc::new(grev_print::Printer::new()));
             desk.keychain = Arc::new(grev_fetch::System);
             desk.transport = Some(Arc::new(grev_fetch::Https::new()));
@@ -1062,10 +991,19 @@ pub fn run() {
             currencies,
             charts,
             open_book,
-            create_book,
-            import_book,
             close_book,
             retry_book,
+            places::books_place,
+            places::choose_books_place,
+            places::create_book,
+            places::choose_import_file,
+            places::import_book,
+            places::recent_books,
+            places::open_recent_book,
+            places::book_whereabouts,
+            places::keep_book_here,
+            places::move_book,
+            places::stop_move,
             dispatch,
             query,
             open_original,
@@ -1106,7 +1044,7 @@ mod tests {
     use std::sync::{OnceLock, Weak};
     use std::time::{Duration, Instant};
 
-    use grev_app::api::BringBackRequest;
+    use grev_app::api::{BringBackRequest, NewBookRequest};
     use grev_app::{Picture, PrintFailure};
 
     use super::*;
@@ -1134,11 +1072,12 @@ mod tests {
         let dir = books.path().join("household");
 
         let desk = Desk::new(settings.path().to_owned(), identity());
-        let outcome = desk.import(&file, &dir).unwrap();
+        let outcome = desk.import(&file, books.path()).unwrap();
 
         let book = outcome.session.book.expect("the imported book is open");
         assert_eq!(book.name, "household");
-        assert_eq!(outcome.report.map(|report| report.transactions), Some(11));
+        assert_eq!(book.path, Some(dir.display().to_string()));
+        assert_eq!(outcome.report.transactions, 11);
         drop(desk);
 
         let desk = Desk::new(settings.path().to_owned(), identity());
@@ -1154,14 +1093,11 @@ mod tests {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
         let desk = Desk::new(settings.path().to_owned(), identity());
-        desk.create(&books.path().join("Household"), &request("Household"))
-            .unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         let notes = books.path().join("notes.txt");
         fs::write(&notes, "eggs").unwrap();
 
-        let error = desk
-            .import(&notes, &books.path().join("notes"))
-            .unwrap_err();
+        let error = desk.import(&notes, books.path()).unwrap_err();
 
         assert_eq!(error.code, "import.not_gnucash");
         assert_eq!(
@@ -1183,7 +1119,6 @@ mod tests {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
         let scans = tempfile::tempdir().unwrap();
-        let dir = books.path().join("Household");
         let (found, hear) = std::sync::mpsc::channel();
         let desk_for = |found: std::sync::mpsc::Sender<Vec<FoundFile>>| {
             let mut desk = Desk::new(settings.path().to_owned(), identity());
@@ -1198,7 +1133,7 @@ mod tests {
 
         let desk = desk_for(found.clone());
         assert_eq!(desk.watch(scans.path()).unwrap_err().code, "shell.no_book");
-        desk.create(&dir, &request("Household")).unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         assert_eq!(
             desk.watch(scans.path()).unwrap(),
             Some(scans.path().display().to_string())
@@ -1226,9 +1161,9 @@ mod tests {
 
     /// A household in dollars with a euro account and a made-up share set to be fetched,
     /// each last priced on 20 November 2026.
-    fn priced_book(desk: &Desk, dir: &Path) {
+    fn priced_book(desk: &Desk, parent: &Path) {
         use grev_app::api::{CreateAccount, SecurityInput, SetPrice};
-        desk.create(dir, &request("Household")).unwrap();
+        desk.create(&request("Household"), parent).unwrap();
         let mut book = desk.book();
         let app = book.as_mut().unwrap();
         app.dispatch(Command::CreateAccount(CreateAccount {
@@ -1274,7 +1209,7 @@ mod tests {
             told.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         };
         assert_eq!(desk.fetch_view().unwrap_err().code, "shell.no_book");
-        priced_book(&desk, &books.path().join("Household"));
+        priced_book(&desk, books.path());
 
         // Off, with no key saved, until the person says otherwise.
         let view = desk.fetch_view().unwrap();
@@ -1346,10 +1281,9 @@ mod tests {
     fn a_created_book_is_open_and_is_opened_again_next_time() {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
-        let dir = books.path().join("Household");
 
         let desk = Desk::new(settings.path().to_owned(), identity());
-        let session = desk.create(&dir, &request("Household")).unwrap();
+        let session = desk.create(&request("Household"), books.path()).unwrap();
         assert_eq!(
             session.book.as_ref().map(|book| book.name.as_str()),
             Some("Household")
@@ -1372,8 +1306,7 @@ mod tests {
         let books = tempfile::tempdir().unwrap();
 
         let desk = Desk::new(settings.path().to_owned(), identity());
-        desk.create(&books.path().join("Household"), &request("Household"))
-            .unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         assert_eq!(desk.close().unwrap(), Session::with(None));
         drop(desk);
 
@@ -1395,7 +1328,7 @@ mod tests {
         };
 
         let desk = Desk::new(settings.path().to_owned(), identity());
-        desk.create(&dir, &request("Household")).unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         drop(desk);
         fs::rename(&dir, &away).unwrap();
 
@@ -1451,8 +1384,7 @@ mod tests {
         let desk = desk_that_watches(settings.path());
         assert_eq!(desk.backups_view().unwrap_err().code, "shell.no_book");
         assert_eq!(desk.go_back("any").unwrap_err().code, "shell.no_book");
-        desk.create(&books.path().join("Household"), &request("Household"))
-            .unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         desk.watch(scans.path()).unwrap();
         let mut name = desk.make_backup().unwrap().copies[0].name.clone();
 
@@ -1489,7 +1421,7 @@ mod tests {
         let scans = tempfile::tempdir().unwrap();
         let first = books.path().join("Household");
         let desk = desk_that_watches(settings.path());
-        desk.create(&first, &request("Household")).unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
         desk.watch(scans.path()).unwrap();
         desk.save_fetch_settings(FetchSettings {
             on: true,
@@ -1516,7 +1448,7 @@ mod tests {
             .unwrap();
         assert!(brought.session.book.is_some());
         let beside = books.path().join("Household 2");
-        assert_eq!(brought.folder, Some(beside.display().to_string()));
+        assert_eq!(brought.folder, beside.display().to_string());
         assert_eq!(desk.watched(), None);
         assert!(!desk.fetch_view().unwrap().settings.on);
         assert_eq!(desk.backups_view().unwrap().second_place, None);
@@ -1542,20 +1474,60 @@ mod tests {
     }
 
     #[test]
-    fn creating_where_a_book_already_is_reports_it_and_keeps_the_open_book() {
+    fn a_book_that_cannot_be_made_is_reported_and_the_open_one_stays() {
         let settings = tempfile::tempdir().unwrap();
         let books = tempfile::tempdir().unwrap();
-        let dir = books.path().join("Household");
         let desk = Desk::new(settings.path().to_owned(), identity());
-        desk.create(&dir, &request("Household")).unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
 
-        let error = desk.create(&dir, &request("Another")).unwrap_err();
+        let error = desk.create(&request(" "), books.path()).unwrap_err();
 
-        assert_eq!(error.code, "store.already_exists");
+        assert_eq!(error.code, "book.name_required");
         assert_eq!(
             desk.session().unwrap().book.map(|book| book.name),
             Some("Household".to_owned())
         );
+    }
+
+    #[test]
+    fn a_moved_book_is_watched_for_and_opened_again_where_it_went() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let scans = tempfile::tempdir().unwrap();
+        let (first, second) = (books.path().join("Cloud"), books.path().join("Grev"));
+        let desk = desk_that_watches(settings.path());
+        assert_eq!(
+            desk.move_book(&second, &mut |_, _| {}).unwrap_err().code,
+            "shell.no_book"
+        );
+        desk.create(&request("Household"), &first).unwrap();
+        desk.watch(scans.path()).unwrap();
+
+        // Files come in while it is moved to and fro. None is lost, and nothing waits for ever.
+        let mut file = 0;
+        for parent in [&second, &first, &second] {
+            file += 1;
+            let content = format!("%PDF-1.4 made up, number {file}");
+            fs::write(scans.path().join(format!("{file}.pdf")), content).unwrap();
+            let moved = desk.move_book(parent, &mut |_, _| {}).unwrap().unwrap();
+            assert_eq!(moved.folder, parent.join("Household").display().to_string());
+            assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
+        }
+        // One that could not be done leaves the folder watched too.
+        let error = desk.move_book(&second, &mut |_, _| {}).unwrap_err();
+        assert_eq!(error.details["reason"], "here");
+        let last = Instant::now() + Duration::from_secs(20);
+        while documents(&desk) < file && Instant::now() < last {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(documents(&desk), file);
+        drop(desk);
+
+        let desk = desk_that_watches(settings.path());
+        desk.reopen_last();
+        assert_eq!(desk.open.dir(), Some(second.join("Household")));
+        assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
+        assert_eq!(documents(&desk), file);
     }
 
     /// Sets each document and letter as a few bytes naming it.
@@ -1601,8 +1573,7 @@ mod tests {
         let books = tempfile::tempdir().unwrap();
         let mut desk = Desk::new(settings.path().to_owned(), identity());
         desk.printer = Some(Arc::new(StandIn));
-        desk.create(&books.path().join("Studio"), &request("Studio"))
-            .unwrap();
+        desk.create(&request("Studio"), books.path()).unwrap();
         // A made-up studio, owed for one invoice since February.
         ask(
             &desk,

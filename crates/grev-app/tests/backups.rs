@@ -1048,7 +1048,7 @@ fn a_book_brought_back_is_open_and_has_settings_of_its_own() {
         .unwrap();
     drop(paced);
     let beside = home.work.path().join("Household 2");
-    assert_eq!(brought.folder, Some(beside.display().to_string()));
+    assert_eq!(brought.folder, beside.display().to_string());
     assert_eq!((brought.documents, brought.missing.len()), (1, 0));
     assert_eq!(transactions(&brought.session), 1);
     assert_eq!(went.last(), Some(&Progress { done: 1, all: 1 }));

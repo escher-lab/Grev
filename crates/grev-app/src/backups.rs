@@ -17,7 +17,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use grev_store::{
     BookBefore, Copies, CopyFacts, CopyName, CopyReason, Found, KeptCopy, LastChange, Originals,
-    SCHEMA_VERSION, Store, StoreError, book_facts, go_back, make_copy,
+    SCHEMA_VERSION, Store, StoreError, book_facts, finish_move, go_back, make_copy,
 };
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -303,6 +303,16 @@ pub struct Backups {
     /// How often another second place was chosen, or none. What is being brought to the one
     /// before ends once this changes.
     changes_of_place: AtomicU32,
+    /// Set once the book has moved to another folder, where these are no longer its copies.
+    /// Whatever waited here for the move to end then does nothing.
+    left: AtomicBool,
+}
+
+/// Held by whoever needs the book's folder to itself: no copy is made meanwhile, or brought to the
+/// second place.
+pub(crate) struct Quiet<'a> {
+    _none_is_made: MutexGuard<'a, ()>,
+    _none_is_brought: MutexGuard<'a, ()>,
 }
 
 impl Backups {
@@ -317,7 +327,33 @@ impl Backups {
             bringing: Mutex::new(()),
             closing: AtomicBool::new(false),
             changes_of_place: AtomicU32::new(0),
+            left: AtomicBool::new(false),
         }
+    }
+
+    /// Waits for a copy that is being made, and ends what is under way for the second place after
+    /// the file it is at. That is gone on with later. Refused once the book has moved away.
+    pub(crate) fn have_quiet(&self) -> Result<Quiet<'_>, AppError> {
+        let made = held(&self.copying);
+        self.closing.store(true, Ordering::Relaxed);
+        let brought = held(&self.bringing);
+        self.closing.store(false, Ordering::Relaxed);
+        if self.is_left() {
+            return Err(AppError::NoBookOpen);
+        }
+        Ok(Quiet {
+            _none_is_made: made,
+            _none_is_brought: brought,
+        })
+    }
+
+    /// The book has moved to another folder.
+    pub(crate) fn leave(&self) {
+        self.left.store(true, Ordering::Relaxed);
+    }
+
+    fn is_left(&self) -> bool {
+        self.left.load(Ordering::Relaxed)
     }
 
     /// The copies of the book in `dir`, for whoever does not have it open. One that cannot be read
@@ -364,6 +400,9 @@ impl Backups {
     /// Makes a copy of the book as it is now, and lets go of those that are no longer needed.
     pub fn make(&self, reason: CopyReason, now: &Moment) -> Result<KeptCopy, AppError> {
         let _one_at_a_time = held(&self.copying);
+        if self.is_left() {
+            return Err(AppError::NoBookOpen);
+        }
         self.make_held(reason, now)
     }
 
@@ -392,6 +431,9 @@ impl Backups {
     /// Makes the day's copy if one is due.
     pub fn make_if_due(&self, now: &Moment) -> Result<Option<KeptCopy>, AppError> {
         let _one_at_a_time = held(&self.copying);
+        if self.is_left() {
+            return Ok(None);
+        }
         let facts = book_facts(&self.dir)?;
         if is_due(&self.copies().list()?, facts.last_change.as_ref(), now) {
             self.make_held(CopyReason::Daily, now).map(Some)
@@ -416,7 +458,11 @@ impl Backups {
     /// Does what the app does by itself, as a book opens and every so often after that: makes the
     /// day's copy if one is due, and brings the second place what it does not have yet. True if
     /// there is anything new to show.
+    ///
+    /// If the book was moved here and something had the old folder open then, that one gets the
+    /// name that says so now.
     pub fn tend(&self, now: &Moment) -> bool {
+        let _ = finish_move(&self.dir);
         let before = self.kept();
         let copied = !matches!(self.make_if_due(now), Ok(None));
         let place = before.second_place.is_some();
@@ -440,13 +486,9 @@ impl Backups {
         now: &Moment,
         close: impl FnOnce(),
     ) -> Result<GoneBack, AppError> {
-        let _none_is_made = held(&self.copying);
+        // What is under way for the second place reads the book now and then.
+        let _quiet = self.have_quiet()?;
         let copy = bring_back::find(&self.copies(), name)?;
-        // What is under way for the second place reads the book now and then. It ends after the
-        // file it is at, and is gone on with later.
-        self.closing.store(true, Ordering::Relaxed);
-        let _none_is_brought = held(&self.bringing);
-        self.closing.store(false, Ordering::Relaxed);
         // A book that is damaged may not say what documents it had.
         let had = Store::open_to_read(&self.dir)
             .and_then(|store| store.read().documents())
@@ -553,7 +595,7 @@ impl Backups {
             .map(|name| (name.clone(), place.join(name)))
             .find(|(_, dir)| {
                 !dir.exists()
-                    || is_empty(dir)
+                    || settings::is_empty(dir)
                     || read_note(dir).is_some_and(|note| {
                         (note.book, note.device, note.key)
                             == (ours.book.clone(), ours.device.clone(), ours.key.clone())
@@ -577,6 +619,9 @@ impl Backups {
     /// the book was closed first, or another place was chosen, or none.
     pub fn bring_to_second_place(&self, now: &Moment) -> Result<bool, AppError> {
         let _one_at_a_time = held(&self.bringing);
+        if self.is_left() {
+            return Ok(false);
+        }
         let changes = self.changes_of_place.load(Ordering::Relaxed);
         let Some(mut place) = self.kept().second_place else {
             return Ok(false);
@@ -854,10 +899,6 @@ fn is_among(copy: &KeptCopy, copies: &[KeptCopy]) -> bool {
     copies
         .iter()
         .any(|other| other.name == copy.name && other.facts.is_some())
-}
-
-fn is_empty(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// Whether a folder is one that a second place holds a book's copies in.

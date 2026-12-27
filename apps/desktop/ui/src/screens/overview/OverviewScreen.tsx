@@ -2,10 +2,10 @@
 // what needs attention, then the last year in charts, each with its figures as a table. Every
 // figure opens what lies behind it: a statement, a register, or the screen that deals with it.
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
-import { keys, ProblemBanner, useEngine } from "../../app/context";
+import { type ReactNode, useRef, useState } from "react";
+import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { drawn } from "../../components/charts/axis";
 import { ChartFrame } from "../../components/charts/ChartFrame";
 import { ColumnChart, type ColumnGroup } from "../../components/charts/ColumnChart";
@@ -13,12 +13,16 @@ import { LineChart, type LinePoint } from "../../components/charts/LineChart";
 import { MOST_RANKED, RankedBars, type RankedItem } from "../../components/charts/RankedBars";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { oneAtATime } from "../../components/oneAtATime";
 import { Tile } from "../../components/Tile";
-import type { CommodityView, OverviewView } from "../../engine";
+import { useFocusKeeper } from "../../components/useFocusKeeper";
+import type { BookWhereaboutsView, CommodityView, OverviewView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { canonical, dayOf, formatDate, today, toMinor } from "../../format/entry";
 import { describeError, type Translate, useT } from "../../i18n";
 import { isNought } from "../business/openItems";
+import { MoveDrawer } from "../places/MoveDrawer";
+import { whereaboutsLine } from "../places/words";
 import { rangeLabel } from "../reports/data";
 
 /** The most accounts over their plan named one by one; the rest are counted. */
@@ -38,10 +42,12 @@ export function OverviewScreen() {
     queryFn: () => engine.overview(day),
   });
   const view = shown.data;
+  const page = useRef<HTMLDivElement>(null);
+  useFocusKeeper(page);
 
   return (
     <main className="main">
-      <div className="page overview-page">
+      <div className="page overview-page" ref={page}>
         <ProblemBanner />
         <div className="page-head">
           <div>
@@ -224,8 +230,17 @@ function Attention(props: { t: Translate; view: OverviewView }) {
   const engine = useEngine();
   // Asked for apart, so that the figures need not wait for it.
   const backups = useQuery({ queryKey: keys.backups, queryFn: () => engine.backups() });
+  const whereabouts = useQuery({
+    queryKey: keys.whereabouts,
+    queryFn: () => engine.whereabouts(),
+  });
+  const [moving, setMoving] = useState(false);
   const attention = view.attention;
   const items: ReactNode[] = [];
+  const whereItIs = whereabouts.data;
+  if (whereItIs && whereItIs.place.kind !== "fine" && !whereItIs.stays) {
+    items.push(<BadPlace key="place" where={whereItIs} onMove={() => setMoving(true)} />);
+  }
   if (attention.waitingLines > 0) {
     items.push(
       <li key="lines">
@@ -366,7 +381,48 @@ function Attention(props: { t: Translate; view: OverviewView }) {
           </span>
         </p>
       )}
+      <MoveDrawer isOpen={moving} onClose={() => setMoving(false)} />
     </section>
+  );
+}
+
+/** That the book is in no good place, with the two things to do about it. */
+function BadPlace(props: { where: BookWhereaboutsView; onMove: () => void }) {
+  const engine = useEngine();
+  const queryClient = useQueryClient();
+  const problems = useProblems();
+  const t = useT();
+  const keep = useMutation({
+    mutationFn: () => engine.keepBookHere(),
+    onSuccess: () => {
+      const stays: BookWhereaboutsView = { ...props.where, stays: true };
+      queryClient.setQueryData(keys.whereabouts, stays);
+    },
+    onError: problems.report,
+  });
+  return (
+    <li className="attention-place">
+      <Icon name="warning" />
+      <span id="attention-place">{whereaboutsLine(t, props.where.place)}</span>
+      <span className="attention-place-ways">
+        <button
+          type="button"
+          className="btn"
+          aria-describedby="attention-place"
+          onClick={props.onMove}
+        >
+          {t("whereabouts.move")}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          aria-describedby="attention-place"
+          {...oneAtATime(keep.isPending, () => keep.mutate())}
+        >
+          {t("whereabouts.keep")}
+        </button>
+      </span>
+    </li>
   );
 }
 

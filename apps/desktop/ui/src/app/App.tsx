@@ -47,7 +47,6 @@ function Root() {
   const engine = useEngine();
   const queryClient = useQueryClient();
   const t = useT();
-  const [router] = useState(createAppRouter);
 
   const session = useQuery({ queryKey: keys.session, queryFn: () => engine.session() });
 
@@ -78,6 +77,15 @@ function Root() {
       }),
     [engine, queryClient],
   );
+
+  // With no book open, there is no page of one either. The next book begins at its Overview, and not
+  // at an account, say, that only the one before it had.
+  const isClosed = session.data?.book === null;
+  useEffect(() => {
+    if (isClosed) {
+      window.history.replaceState(null, "", "#/");
+    }
+  }, [isClosed]);
 
   if (session.isPending) {
     return (
@@ -116,5 +124,11 @@ function Root() {
   if (session.data.book === null) {
     return <WelcomeScreen trouble={session.data.trouble} />;
   }
+  return <Book />;
+}
+
+/** The screens of a book. Each book that is opened has them from the beginning. */
+function Book() {
+  const [router] = useState(createAppRouter);
   return <RouterProvider router={router} />;
 }

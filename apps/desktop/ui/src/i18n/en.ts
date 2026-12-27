@@ -1639,6 +1639,8 @@ export const english = {
   "welcome.open": "Open a book",
   "welcome.new": "Start a new book",
   "welcome.bringBack": "Bring back a book from a copy",
+  "welcome.recent": "Opened lately",
+  "welcome.recent.away": "The disk it is on is not connected.",
 
   "newBook.title": "Start a new book",
   "newBook.name": "Name",
@@ -1659,8 +1661,7 @@ export const english = {
   "newBook.accounts.business.list":
     "See the {count, plural, one {# account} other {# accounts}} for a small business",
   "newBook.accounts.change": "They can all be renamed, moved, added to or deleted afterwards.",
-  "newBook.where": "Next you choose where to keep it. A folder with the book’s name is made there.",
-  "newBook.create": "Choose a folder and create",
+  "newBook.create": "Create the book",
   "newBook.cancel": "Cancel",
   "newBook.close": "Close",
 
@@ -1673,6 +1674,64 @@ export const english = {
   "about.source": "Its source code is at {address}.",
   "about.licence": "The licence in full",
   "about.close": "Close",
+
+  // Where a book is to go: a new one, or one that is moved.
+  "where.title": "Where to keep it",
+  "where.hint": "The book gets a folder of its own there.",
+  "where.looking": "Looking for a good place",
+  "where.none": "Choose a place for it on this computer.",
+  "where.choose": "Choose a place",
+  "where.another": "Choose another place",
+  "where.window": "Choose where to keep the book",
+  "where.synced":
+    "{service, select, none {This folder is kept in the cloud} other {{service} keeps this folder in the cloud}}, which can damage a book in use. A folder that is only on this computer is safer. To have copies in the cloud, choose a second place for them in Settings afterwards.",
+
+  // Making a book from a GnuCash file that was chosen.
+  "importBook.window": "Choose a GnuCash file",
+  "importBook.file": "GnuCash file",
+  "importBook.file.hint": "It is only read, and stays as it is.",
+  "importBook.another": "Choose another file",
+  "importBook.start": "Import it",
+  "importBook.cancel": "Cancel",
+  "importBook.close": "Close",
+
+  // A book that is in no good place, and moving one.
+  "whereabouts.synced":
+    "{service, select, none {This book is in a folder that is kept in the cloud} other {This book is in a folder that {service} keeps in the cloud}}, where it can be damaged.",
+  "whereabouts.network": "This book is on a network, where it can be damaged.",
+  "whereabouts.reserved": "This book is in a folder that is deleted if Grev is uninstalled.",
+  "whereabouts.move": "Move it",
+  "whereabouts.keep": "Keep it here",
+  "move.title": "Move this book",
+  "move.hint":
+    "The book goes to a new folder, with its documents and its copies. Grev opens and checks it there before it lets go of the old one. Nothing is deleted.",
+  "move.from": "Where it is now",
+  "move.start": "Move it",
+  "move.files": "Copying its files",
+  "move.size": "{done} of {all}",
+  "move.last": "Opening and checking it in its new place",
+  "move.stop": "Stop",
+  "move.stopping": "Stopping",
+  "move.stopped": "The move was stopped. The book is where it was.",
+  "move.cancel": "Cancel",
+  "move.close": "Close",
+  "moved.title": "The book has moved",
+  "moved.done": "The book is open in its new folder, and everything in it was checked.",
+  "moved.damaged":
+    "{count, plural, one {# document was damaged before the move, and came as it was.} other {# documents were damaged before the move, and came as they were.}}",
+  "moved.missing":
+    "{count, plural, one {# document’s file was missing before the move.} other {The files of # documents were missing before the move.}}",
+  "moved.faults.see": "Check the book to see which",
+  "moved.old": "The old folder",
+  "moved.old.renamed":
+    "It has another name now, so that nobody opens the old book by mistake. Nothing in it was deleted. Once you have seen that everything is in the new one, you can delete it yourself.",
+  "moved.old.shared":
+    "It holds more than the book, so it keeps its name. The old book’s own file has another name now, so that nobody opens it by mistake. Nothing was deleted.",
+  "moved.old.held":
+    "Another program has it open, so it keeps its name. The old book’s own file has another name now, so that nobody opens it by mistake. Nothing was deleted.",
+  "moved.old.as_it_was":
+    "Another program has the old book open, so it keeps its name for now. Grev tries again by itself. Until then, do not use the book there: what you enter in it would not be in the new one.",
+  "moved.close": "Close",
 
   // A book that should have opened and did not.
   "trouble.title": "“{name}” did not open",
@@ -1713,7 +1772,7 @@ export const english = {
   "backups.goBack": "Go back to an earlier copy",
   // Why a copy could not be made, in the middle of a sentence.
   "backup.why":
-    "{reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} missing {the folder is not there} other {something unexpected got in the way}}",
+    "{reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} in_cloud {a file is only in the cloud and could not be fetched} missing {the folder is not there} other {something unexpected got in the way}}",
 
   // One copy.
   "copy.reason":
@@ -1735,7 +1794,7 @@ export const english = {
   "place.reached": "Everything was there on {when}.",
   "place.trouble": "The last try did not work: {why}.",
   "place.why":
-    "{reason, select, full {there is no room left} denied {Grev is not allowed to write there} damaged {a copy of the book could not be read} in_use {another program is using a file there} missing {the folder is not there, as when a disk is not connected} other {something unexpected got in the way}}",
+    "{reason, select, full {there is no room left} denied {Grev is not allowed to write there} damaged {a copy of the book could not be read} in_use {another program is using a file there} in_cloud {a file there is only in the cloud and could not be fetched} missing {the folder is not there, as when a disk is not connected} other {something unexpected got in the way}}",
   "place.bringing": "Copying there now. The first time can take a while.",
   "place.bring": "Copy there now",
   "place.tryAgain": "Try again",
@@ -1760,10 +1819,8 @@ export const english = {
 
   // Bringing a book back from a copy.
   "bringBack.window": "Choose the folder that holds the copies",
-  "bringBack.where": "Choose where the book goes",
   "bringBack.found": "Found in {folder}",
-  "bringBack.hint":
-    "Choose a copy, and then where the book is to go. It gets a new folder there, named after it. The copies stay as they are.",
+  "bringBack.hint": "Choose the copy to make the book from. The copies stay as they are.",
   "bringBack.book":
     "{count, plural, =0 {{name}} one {{name}, with # document} other {{name}, with # documents}}",
   "bringBack.none": "There are no copies of a book in {folder}",
@@ -1771,7 +1828,7 @@ export const english = {
     "Look in the folder that was chosen as the second place for the copies. It has a folder named after your book in it.",
   "bringBack.going": "Bringing back the book",
   "bringBack.documents": "Bringing back its documents",
-  "bringBack.choose": "Choose where it goes",
+  "bringBack.start": "Bring it back",
   "bringBack.look": "Look in another folder",
   "bringBack.cancel": "Cancel",
   "bringBack.close": "Close",
@@ -1802,6 +1859,7 @@ export const english = {
   "thisBook.folder": "Folder",
   "thisBook.size": "Size",
   "thisBook.documents": "Documents",
+  "thisBook.move": "Move it to another folder",
   "thisBook.documents.value":
     "{count, plural, =0 {None} one {# file, taking {size}} other {# files, taking {size}}}",
   "check.hint":
@@ -1978,20 +2036,27 @@ export const english = {
   "error.store.newer_schema":
     "This book was last used by a newer version of the app. Update the app to open it.",
   "error.store.io":
-    "{reason, select, full {The disk is full.} denied {Grev is not allowed to use {file}.} missing {{file} is not there.} other {{file} could not be read or written.}}",
+    "{reason, select, full {The disk is full.} denied {Grev is not allowed to use {file}.} missing {{file} is not there.} in_cloud {{file} is only in the cloud and could not be fetched. Check that this computer is online, then try again.} other {{file} could not be read or written.}}",
   "error.store.database":
     "{reason, select, full {The disk is full, so nothing was saved.} denied {Grev is not allowed to write in the book’s folder.} other {The book’s file could not be read or written.}}",
   "error.store.corrupt": "The book holds something that Grev cannot read.",
   "error.book.in_use": "Another program has this book open. Close it there, then try again.",
   "error.book.damaged": "The book’s file is damaged and cannot be read.",
   "error.backup.failed":
-    "No copy of the book could be made in {folder}: {reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} missing {the folder is not there} other {something unexpected got in the way}}.",
+    "No copy of the book could be made in {folder}: {reason, select, full {the disk is full} denied {Grev is not allowed to write there} damaged {the book’s own file is damaged} in_use {another program is using the file} in_cloud {a file is only in the cloud and could not be fetched} missing {the folder is not there} other {something unexpected got in the way}}.",
   "error.backup.unreadable": "That copy cannot be read, so it was not used. Choose another one.",
   "error.backup.place":
     "{reason, select, inside {{folder} is inside the book’s own folder, so it would be no second place. Choose one elsewhere.} missing {{folder} is not there.} full {There is no room left in {folder}.} denied {Grev is not allowed to write in {folder}.} other {Copies cannot be kept in {folder}.}}",
   "error.backup.not_found": "That copy is no longer there.",
   "error.backup.only_copies":
     "{folder} holds copies of a book, not a book. To use them, choose “Bring back a book from a copy”.",
+  "error.place.network":
+    "{folder} is on a network, where a book can be damaged. Choose a folder on this computer.",
+  "error.place.reserved":
+    "{folder} is deleted if Grev is uninstalled, so a book is not safe there. Choose another folder.",
+  "error.place.not_chosen": "{folder} is not a place that was chosen. Choose one again.",
+  "error.move.failed":
+    "{reason, select, inside {{folder} is inside the book’s own folder. Choose one outside it.} here {The book is in {folder} already. Choose another folder.} full {There is not enough room in {folder}. The book is where it was.} denied {Grev is not allowed to read the book’s files, or to write in {folder}. The book is where it was.} missing {{folder} cannot be reached. If it is on a disk that is not connected, connect that first.} in_use {Another program is using the book’s files, so the book is where it was. Close that program, then try again.} damaged {The book’s own file is damaged, so the book was not moved. Go back to an earlier copy first.} in_cloud {A file of the book is only in the cloud and could not be fetched, so the book is where it was. Check that this computer is online, then try again.} other {The book could not be moved to {folder}. It is where it was.}}",
   "error.settings.not_kept": "That could not be remembered on this computer: {why}",
   "error.check.stopped": "The check was stopped before it was finished.",
   "error.shell.stopped": "That stopped before it was finished. Try again.",

@@ -6,9 +6,10 @@
 //! answering while documents are read, and whoever opened the book hears as each one is done.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::convert::Infallible;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -57,6 +58,8 @@ enum Wake {
 pub(crate) struct ReadingQueue {
     wake: Sender<Wake>,
     progress: Arc<Mutex<Progress>>,
+    /// Nothing comes of this but its end, when the thread has ended and let go of the cache.
+    at_work: Receiver<Infallible>,
 }
 
 impl ReadingQueue {
@@ -67,13 +70,27 @@ impl ReadingQueue {
         told: Box<dyn Fn(&str) + Send>,
     ) -> Self {
         let (wake, woken) = mpsc::channel();
+        let (working, at_work) = mpsc::channel();
         let progress = Arc::new(Mutex::new(Progress::default()));
         let shared = Arc::clone(&progress);
         std::thread::Builder::new()
             .name("grev-reading".to_owned())
-            .spawn(move || work(reader, &originals, cache, &shared, &woken, &*told))
+            .spawn(move || {
+                work(reader, &originals, cache, &shared, &woken, &*told);
+                drop(working);
+            })
             .expect("a thread can always be started");
-        Self { wake, progress }
+        Self {
+            wake,
+            progress,
+            at_work,
+        }
+    }
+
+    /// Whether the thread, which was told to end, has done so and let go of the cache by the time
+    /// `limit` is over. It finishes the file it is reading first.
+    pub(crate) fn has_ended_in(&self, limit: Duration) -> bool {
+        self.at_work.recv_timeout(limit) == Err(RecvTimeoutError::Disconnected)
     }
 
     /// Adds originals to read, by hash and type, leaving out any already waiting.
@@ -252,6 +269,13 @@ impl App {
         let documents = self.documents_newest_first()?;
         self.queue_unread(&documents);
         Ok(())
+    }
+
+    /// Stops reading in the background, once the document being read is done.
+    pub(crate) fn stop_reading(&mut self) -> Option<ReadingQueue> {
+        let queue = self.reading.take()?;
+        let _ = queue.wake.send(Wake::Stop);
+        Some(queue)
     }
 
     /// Reads documents now, before returning: for the command line, which has no time to wait

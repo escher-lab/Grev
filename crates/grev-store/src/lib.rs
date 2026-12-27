@@ -23,6 +23,7 @@ mod error;
 mod invoices;
 mod jobs;
 mod keeping;
+mod moving;
 mod open_items;
 mod originals;
 mod particulars;
@@ -65,6 +66,7 @@ pub use invoices::{
 };
 pub use jobs::JobRow;
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
+pub use moving::{Moving, OldFolder, finish_move, moved_from};
 pub use open_items::{PostedRow, RolePart};
 pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
 pub use prices::{LatestPrice, PriceRow};

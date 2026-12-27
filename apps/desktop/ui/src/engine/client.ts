@@ -16,6 +16,7 @@ import type {
   BookCheckView,
   BookPlaceView,
   BookView,
+  BookWhereaboutsView,
   BringBackRequest,
   BroughtBackView,
   BudgetQuery,
@@ -54,6 +55,7 @@ import type {
   GoneBackView,
   HistoryView,
   HoldingsView,
+  ImportFileView,
   ImportOutcome,
   InboxLineView,
   InboxQuery,
@@ -79,6 +81,7 @@ import type {
   LooseOriginalsView,
   LotsQuery,
   LotsView,
+  MovedBookView,
   NewBookRequest,
   OpenItemsQuery,
   OpenItemsView,
@@ -90,6 +93,7 @@ import type {
   PaymentsView,
   PerformanceQuery,
   PerformanceView,
+  PlaceView,
   PreviewStatement,
   PriceFetchPlan,
   PriceFetchQuery,
@@ -100,6 +104,7 @@ import type {
   PricePreview,
   Progress,
   Query,
+  RecentBookView,
   ReconcileQuery,
   ReconcileView,
   ReconciliationReportQuery,
@@ -194,12 +199,6 @@ export function isErrorReport(value: unknown): value is ErrorReport {
 /** How calls reach the engine. */
 export interface Transport {
   /**
-   * Whether this transport can open, create and close books. The desktop app can. The
-   * development server is started with one book and serves only that.
-   */
-  readonly canChooseBook: boolean;
-
-  /**
    * Whether the window itself grows with the text size that is kept. The desktop app's does. A
    * browser enlarges its pages by itself, with the same keys.
    */
@@ -211,10 +210,46 @@ export interface Transport {
   charts(): Promise<ChartChoice[]>;
   /** Lets the person pick a book to open. Resolves unchanged if they cancel. */
   openBook(): Promise<Session>;
-  /** Lets the person pick where a new book goes, then creates it. */
-  createBook(request: NewBookRequest): Promise<Session>;
-  /** Lets the person pick a GnuCash file and where the new book goes, then imports it. */
-  importBook(): Promise<ImportOutcome>;
+  /** The books opened on this computer lately, the latest first. */
+  recentBooks(): Promise<RecentBookView[]>;
+  /** Opens one of those, by its key. If it does not open, the session says why. */
+  openRecentBook(key: string): Promise<Session>;
+
+  /**
+   * The folder that a new book goes in, or the open one if it is to be moved, unless the person
+   * chooses another. Null if it cannot go there: then they have to choose.
+   */
+  booksPlace(moving: boolean): Promise<PlaceView | null>;
+  /**
+   * Lets the person choose that folder, in a window called `title` that opens at `from`. Resolves
+   * with null if they choose none, and is refused if the book cannot go there.
+   */
+  chooseBooksPlace(title: string, moving: boolean, from: string | null): Promise<PlaceView | null>;
+  /** Makes a book in a folder of its own in `folder`, which is one of these two, and opens it. */
+  createBook(request: NewBookRequest, folder: string): Promise<Session>;
+  /** Lets the person choose a GnuCash file, in a window called `title`. Null if they choose none. */
+  chooseImportFile(title: string): Promise<ImportFileView | null>;
+  /** Makes a book from that file, in a folder of its own in `folder`, and opens it. */
+  importBook(file: string, folder: string): Promise<ImportOutcome>;
+
+  /** Whether the open book is in a good place. */
+  whereabouts(): Promise<BookWhereaboutsView>;
+  /** Has the open book stay where it is, although that is no good place for it. */
+  keepBookHere(): Promise<void>;
+  /**
+   * Moves the open book to a folder of its own in `folder`, which was suggested or chosen for that.
+   * It is closed for a moment at the end, so nothing is to be asked of it until this answers.
+   * Resolves with null if `stopMove` ended it.
+   */
+  moveBook(folder: string): Promise<MovedBookView | null>;
+  /** Ends the move that is under way, unless it has come to the book itself. */
+  stopMove(): Promise<void>;
+  /**
+   * Calls `listener` as the book is moved, with how many kilobytes are done. All of them are once
+   * it has come to the book itself, which is then seen through.
+   */
+  onMovingBook(listener: (progress: Progress) => void): () => void;
+
   /** Closes the open book, or puts away what is said of one that did not open. */
   closeBook(): Promise<Session>;
   /** Tries once more to open the book that did not. */
@@ -351,12 +386,8 @@ export interface Transport {
    * called `title`. Resolves with null if they choose none.
    */
   findBackups(folder: string | null, title: string): Promise<FoundBackups | null>;
-  /**
-   * Makes a book from a copy and opens it. It goes into a new folder in the one the person
-   * chooses in a window called `title`. If they choose none, the answer names no folder, and
-   * nothing has changed.
-   */
-  bringBackBook(request: BringBackRequest, title: string): Promise<BroughtBackView>;
+  /** Makes a book from a copy, in a folder of its own in `folder`, as for a new one, and opens it. */
+  bringBackBook(request: BringBackRequest, folder: string): Promise<BroughtBackView>;
   /** Calls `listener` as a book is brought back, with how many of its documents are done. */
   onBringingBack(listener: (progress: Progress) => void): () => void;
 
@@ -394,10 +425,6 @@ export class Engine {
     this.#transport = transport;
   }
 
-  get canChooseBook(): boolean {
-    return this.#transport.canChooseBook;
-  }
-
   get enlargesPage(): boolean {
     return this.#transport.enlargesPage;
   }
@@ -418,12 +445,52 @@ export class Engine {
     return this.#transport.openBook();
   }
 
-  createBook(request: NewBookRequest): Promise<Session> {
-    return this.#transport.createBook(request);
+  recentBooks(): Promise<RecentBookView[]> {
+    return this.#transport.recentBooks();
   }
 
-  importBook(): Promise<ImportOutcome> {
-    return this.#transport.importBook();
+  openRecentBook(key: string): Promise<Session> {
+    return this.#transport.openRecentBook(key);
+  }
+
+  booksPlace(moving: boolean): Promise<PlaceView | null> {
+    return this.#transport.booksPlace(moving);
+  }
+
+  chooseBooksPlace(title: string, moving: boolean, from: string | null): Promise<PlaceView | null> {
+    return this.#transport.chooseBooksPlace(title, moving, from);
+  }
+
+  createBook(request: NewBookRequest, folder: string): Promise<Session> {
+    return this.#transport.createBook(request, folder);
+  }
+
+  chooseImportFile(title: string): Promise<ImportFileView | null> {
+    return this.#transport.chooseImportFile(title);
+  }
+
+  importBook(file: string, folder: string): Promise<ImportOutcome> {
+    return this.#transport.importBook(file, folder);
+  }
+
+  whereabouts(): Promise<BookWhereaboutsView> {
+    return this.#transport.whereabouts();
+  }
+
+  keepBookHere(): Promise<void> {
+    return this.#transport.keepBookHere();
+  }
+
+  moveBook(folder: string): Promise<MovedBookView | null> {
+    return this.#transport.moveBook(folder);
+  }
+
+  stopMove(): Promise<void> {
+    return this.#transport.stopMove();
+  }
+
+  onMovingBook(listener: (progress: Progress) => void): () => void {
+    return this.#transport.onMovingBook(listener);
   }
 
   closeBook(): Promise<Session> {
@@ -520,8 +587,8 @@ export class Engine {
     return this.#transport.findBackups(folder, title);
   }
 
-  bringBackBook(request: BringBackRequest, title: string): Promise<BroughtBackView> {
-    return this.#transport.bringBackBook(request, title);
+  bringBackBook(request: BringBackRequest, folder: string): Promise<BroughtBackView> {
+    return this.#transport.bringBackBook(request, folder);
   }
 
   onBringingBack(listener: (progress: Progress) => void): () => void {

@@ -57,10 +57,23 @@ pub enum AppError {
         folder: String,
         reason: &'static str,
     },
+    /// `reason` is as [`StoreError::hindrance`] has it, or `inside` for a folder that is the
+    /// book's own, or `here` for the one that the book is in already.
+    #[error("the book could not be moved to `{folder}`: {reason}")]
+    MoveFailed {
+        folder: String,
+        reason: &'static str,
+    },
     #[error("there is no copy called `{name}`")]
     BackupNotFound { name: String },
     #[error("`{folder}` holds copies of a book, and is no book itself")]
     OnlyCopies { folder: String },
+    #[error("`{folder}` is on a network, where a book cannot be kept")]
+    PlaceNetwork { folder: String },
+    #[error("`{folder}` is cleared when the app is removed, so no book can be kept in it")]
+    PlaceReserved { folder: String },
+    #[error("nobody chose `{folder}` since the app was started")]
+    PlaceNotChosen { folder: String },
     #[error("the settings kept on this computer could not be written: {why}")]
     SettingsNotKept { why: String },
     #[error("the book's check was stopped before it was done")]
@@ -912,8 +925,12 @@ impl ErrorCode for AppError {
             AppError::MissingBook => "book.missing",
             AppError::NoBookOpen => "shell.no_book",
             AppError::BackupPlace { .. } => "backup.place",
+            AppError::MoveFailed { .. } => "move.failed",
             AppError::BackupNotFound { .. } => "backup.not_found",
             AppError::OnlyCopies { .. } => "backup.only_copies",
+            AppError::PlaceNetwork { .. } => "place.network",
+            AppError::PlaceReserved { .. } => "place.reserved",
+            AppError::PlaceNotChosen { .. } => "place.not_chosen",
             AppError::SettingsNotKept { .. } => "settings.not_kept",
             AppError::Stopped => "check.stopped",
             AppError::UnknownChart { .. } => "book.unknown_chart",
@@ -1133,6 +1150,14 @@ impl ErrorCode for AppError {
 }
 
 impl AppError {
+    /// What stood in the way, as [`StoreError::hindrance`] has it.
+    pub(crate) fn hindrance(&self) -> &'static str {
+        match self {
+            AppError::Store(error) => error.hindrance(),
+            _ => "other",
+        }
+    }
+
     /// The cache beside the book could not be used.
     pub(crate) fn cache(error: rusqlite::Error) -> Self {
         AppError::Cache {
@@ -1155,11 +1180,14 @@ impl AppError {
     fn details(&self) -> BTreeMap<String, String> {
         let pairs: Vec<(&str, String)> = match self {
             AppError::Store(error) => store_details(error),
-            AppError::BackupPlace { folder, reason } => {
+            AppError::BackupPlace { folder, reason } | AppError::MoveFailed { folder, reason } => {
                 vec![("folder", folder.clone()), ("reason", (*reason).to_owned())]
             }
             AppError::BackupNotFound { name } => vec![("name", name.clone())],
-            AppError::OnlyCopies { folder } => vec![("folder", folder.clone())],
+            AppError::OnlyCopies { folder }
+            | AppError::PlaceNetwork { folder }
+            | AppError::PlaceReserved { folder }
+            | AppError::PlaceNotChosen { folder } => vec![("folder", folder.clone())],
             AppError::SettingsNotKept { why } => vec![("why", why.clone())],
             AppError::UnknownCurrency { code }
             | AppError::CommodityNotFound { code }

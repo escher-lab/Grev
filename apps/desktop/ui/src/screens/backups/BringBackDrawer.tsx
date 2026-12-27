@@ -1,6 +1,6 @@
-// Making a book from a copy, as after a computer was lost: the books whose copies were found in the
-// folder that was chosen, each with its copies, and then where the book is to go. The copies are
-// only read.
+// Making a book from a copy, as after a computer was lost: where the book is to go, and the books
+// whose copies were found in the folder that was chosen, each with its copies. The copies are only
+// read.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
@@ -11,6 +11,7 @@ import { oneAtATime } from "../../components/oneAtATime";
 import { ProgressBar } from "../../components/ProgressBar";
 import type { BackupView, FoundBackups, FoundBook, Progress } from "../../engine";
 import { describeError, useT } from "../../i18n";
+import { PlaceForBook, useWhereItGoes } from "../places/WhereItGoes";
 import { CopyChoices } from "./CopyChoices";
 import type { Returned } from "./ReturnedDrawer";
 import { canChoose } from "./words";
@@ -80,19 +81,17 @@ function BringBack(props: {
   const { found } = props;
   const [chosen, setChosen] = useState(() => firstChoice(found.books));
   const [progress, setProgress] = useState<Progress | null>(null);
+  const where = useWhereItGoes(true);
+  const { place } = where;
 
   const bring = useMutation({
-    mutationFn: ({ book, copy }: Chosen) =>
-      engine.bringBackBook({ folder: book.folder, name: copy.name }, t("bringBack.where")),
+    mutationFn: ({ book, copy, to }: Chosen & { to: string }) =>
+      engine.bringBackBook({ folder: book.folder, name: copy.name }, to),
     onMutate: () => {
       setProgress(null);
       props.onBusy(true);
     },
     onSuccess: ({ session, ...came }, { book, copy }) => {
-      // Where no folder was chosen for the book, nothing has changed.
-      if (came.folder === null) {
-        return;
-      }
       const returned: Returned = { way: "brought", name: book.name, copy, ...came };
       queryClient.setQueryData(keys.returned, returned);
       queryClient.removeQueries({ queryKey: keys.book });
@@ -103,7 +102,7 @@ function BringBack(props: {
   });
   const bringing = bring.isPending;
   useEffect(() => (bringing ? engine.onBringingBack(setProgress) : undefined), [engine, bringing]);
-  const busy = bringing || props.isLooking;
+  const busy = bringing || props.isLooking || where.isChoosing;
   const failure = bring.error ?? props.failure;
 
   return (
@@ -142,6 +141,8 @@ function BringBack(props: {
                 {t("bringBack.look")}
               </button>
             </div>
+            {/* Before the copies, as there may be many, and a warning is to be seen. */}
+            <PlaceForBook where={where} isBusy={bringing || props.isLooking} />
             <p>{t("bringBack.hint")}</p>
             {found.books.map((book) => (
               <CopyChoices
@@ -174,10 +175,14 @@ function BringBack(props: {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={chosen === undefined}
-            {...oneAtATime(busy, () => chosen && bring.mutate(chosen))}
+            disabled={chosen === undefined || place === null}
+            {...oneAtATime(busy, () => {
+              if (chosen && place) {
+                bring.mutate({ ...chosen, to: place.folder });
+              }
+            })}
           >
-            {t("bringBack.choose")}
+            {t("bringBack.start")}
           </button>
         ) : (
           <button

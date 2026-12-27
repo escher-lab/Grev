@@ -36,24 +36,24 @@ use crate::unfinished::{clear_unfinished, unfinished};
 pub const COPIES_DIR: &str = "backups";
 
 /// The list a folder of copies keeps of what each holds, so that showing them opens none.
-const LIST_FILE: &str = "copies.json";
+pub(crate) const LIST_FILE: &str = "copies.json";
 
 /// A book on its way in: whole and checked, but not in its place yet.
-const INCOMING_FILE: &str = "book.db.incoming";
+pub(crate) const INCOMING_FILE: &str = "book.db.incoming";
 
-/// The note kept in a book's folder while it is taken back to a copy.
-const NOTE_FILE: &str = "going-back.json";
+/// The note kept in a book's folder while it is taken back to a copy, or moved to another folder.
+pub(crate) const NOTE_FILE: &str = "going-back.json";
 
 /// How the folder begins that a damaged book's files are moved to.
-const ASIDE: &str = "set-aside-";
+pub(crate) const ASIDE: &str = "set-aside-";
 
 /// What SQLite may keep beside a database, by how the names end. A log belongs to the very file
 /// it was written for: beside any other it would damage it.
-const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
+pub(crate) const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// Told the name of each step once it is done. Tests stop there, as a power cut would, or have
 /// the next one fail, as on a full disk.
-type Told<'a> = &'a mut dyn FnMut(&'static str) -> Result<(), StoreError>;
+pub(crate) type Told<'a> = &'a mut dyn FnMut(&'static str) -> Result<(), StoreError>;
 
 // ---------------------------------------------------------------------------------------
 // What a copy is
@@ -407,7 +407,7 @@ impl Copies {
             path: source.clone(),
             what,
         };
-        let brought = copy_file(&source, &partial).and_then(|()| {
+        let brought = copy_file(&source, &partial).and_then(|_| {
             let (conn, facts) =
                 open_copy(&partial).map_err(|error| unreadable(error.to_string()))?;
             match damage(&conn, "quick_check") {
@@ -589,7 +589,7 @@ fn write_out(conn: &Connection, partial: &Path, told: Told<'_>) -> Result<CopyFa
 }
 
 /// Opens a copy, only to read it, and reads what it holds. Refused without a book's mark.
-fn open_copy(path: &Path) -> Result<(Connection, CopyFacts), StoreError> {
+pub(crate) fn open_copy(path: &Path) -> Result<(Connection, CopyFacts), StoreError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -795,7 +795,7 @@ fn before_of(dir: &Path, goes: Goes) -> BookBefore {
 }
 
 /// Brings a copy into a book's folder, whole and checked, ready to be put in the book's place.
-fn bring_in(copy: &Path, dir: &Path, told: Told<'_>) -> Result<CopyFacts, StoreError> {
+pub(crate) fn bring_in(copy: &Path, dir: &Path, told: Told<'_>) -> Result<CopyFacts, StoreError> {
     let unreadable = |what: String| StoreError::CopyUnreadable {
         path: copy.to_owned(),
         what,
@@ -830,7 +830,7 @@ fn bring_in(copy: &Path, dir: &Path, told: Told<'_>) -> Result<CopyFacts, StoreE
 }
 
 /// What is in a book's place.
-enum Present {
+pub(crate) enum Present {
     Whole(CopyFacts),
     /// Something is there that cannot be read as a whole book.
     Damaged,
@@ -840,7 +840,7 @@ enum Present {
 /// Checks the book and folds its log into its file, so that the file is the whole book and
 /// nothing is left beside it. Refused while anything else has the book open. A damaged book is
 /// left as it is.
-fn fold_in(dir: &Path) -> Result<Present, StoreError> {
+pub(crate) fn fold_in(dir: &Path) -> Result<Present, StoreError> {
     let file = dir.join(Store::DATABASE_FILE);
     if !file.is_file() {
         return Ok(Present::Missing);
@@ -952,16 +952,17 @@ fn in_the_way(dir: &Path, error: io::Error) -> StoreError {
 // After a stop
 // ---------------------------------------------------------------------------------------
 
-/// The note a book's folder holds while it is taken back to a copy. It is locked while that goes
-/// on, so a note that can be locked was left by a program that was stopped.
-struct Note {
+/// The note a book's folder holds while it is taken back to a copy, or moved away. It is locked
+/// while that goes on, so a note that can be locked was left by a program that was stopped. No
+/// program opens a book with such a note, so that it cannot change meanwhile.
+pub(crate) struct Note {
     path: PathBuf,
     file: File,
     goes: Option<Goes>,
 }
 
 impl Note {
-    fn begin(dir: &Path) -> Result<Self, StoreError> {
+    pub(crate) fn begin(dir: &Path) -> Result<Self, StoreError> {
         let path = dir.join(NOTE_FILE);
         let file = OpenOptions::new()
             .read(true)
@@ -1030,12 +1031,12 @@ impl Note {
         Ok(())
     }
 
-    fn end(self) {
+    pub(crate) fn end(self) {
         let _ = fs::remove_file(&self.path);
     }
 }
 
-/// Whether a book is being taken back to a copy now, or was when that was stopped.
+/// Whether a book is being taken back to a copy or moved away now, or was when that was stopped.
 pub(crate) fn under_way(dir: &Path) -> bool {
     dir.join(NOTE_FILE).exists()
 }
@@ -1207,7 +1208,7 @@ fn documents_named(conn: &Connection) -> Result<Vec<NamedDocument>, StoreError> 
 // Files
 // ---------------------------------------------------------------------------------------
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StoreError {
+pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StoreError {
     let path = path.to_owned();
     move |source| StoreError::Io { path, source }
 }
@@ -1221,7 +1222,7 @@ fn flush(path: &Path) -> Result<(), StoreError> {
         .map_err(io_error(path))
 }
 
-fn remove_if_there(path: &Path) -> Result<(), StoreError> {
+pub(crate) fn remove_if_there(path: &Path) -> Result<(), StoreError> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(path)(error)),
         _ => Ok(()),
@@ -1229,7 +1230,8 @@ fn remove_if_there(path: &Path) -> Result<(), StoreError> {
 }
 
 /// Copies a file, sees the copy onto the disk, and reads it back to be sure that it is the same.
-fn copy_file(from: &Path, to: &Path) -> Result<(), StoreError> {
+/// Returns the hash of its content.
+pub(crate) fn copy_file(from: &Path, to: &Path) -> Result<blake3::Hash, StoreError> {
     let mut source = File::open(from).map_err(io_error(from))?;
     let mut target = File::create(to).map_err(io_error(to))?;
     let mut hasher = blake3::Hasher::new();
@@ -1254,17 +1256,18 @@ fn copy_file(from: &Path, to: &Path) -> Result<(), StoreError> {
         }
         written.update(&block[..read]);
     }
-    if written.finalize() != hasher.finalize() {
+    let hash = hasher.finalize();
+    if written.finalize() != hash {
         return Err(io_error(to)(io::Error::other(
             "what was written is not what was read",
         )));
     }
-    Ok(())
+    Ok(hash)
 }
 
 /// Moves a file. A program that looks at every new file, such as a virus scanner, may have it
 /// open for a moment, so on Windows a refusal is only believed after two seconds.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     let mut waits = 20;
     loop {
         match fs::rename(from, to) {
@@ -1284,7 +1287,7 @@ fn is_held(error: &io::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::env;
     use std::io::{BufRead, BufReader};
     use std::process::{Child, ChildStdin, Command, Stdio, exit};
@@ -1302,7 +1305,7 @@ mod tests {
     const STOPPED: i32 = 41;
     const DONE: i32 = 42;
 
-    fn at(second: i64) -> Timestamp {
+    pub(crate) fn at(second: i64) -> Timestamp {
         Timestamp::from_second(1_790_000_000 + second).unwrap()
     }
 
@@ -1320,7 +1323,7 @@ mod tests {
     }
 
     /// Records one more change in a book: a share called after its number.
-    fn add(store: &mut Store, tick: u128) {
+    pub(crate) fn add(store: &mut Store, tick: u128) {
         let share = Commodity::new(
             CommodityId::from_uuid(Uuid::from_u128(tick)),
             CommodityKind::Security,
@@ -1361,7 +1364,7 @@ mod tests {
     }
 
     /// The contents of a book in a folder, or of a copy, opened as a book of its own.
-    fn digest(dir: &Path) -> String {
+    pub(crate) fn digest(dir: &Path) -> String {
         let store = Store::open(dir, at(9_000)).unwrap();
         assert_eq!(store.verify().unwrap(), []);
         store.content_digest().unwrap()
@@ -1374,7 +1377,7 @@ mod tests {
     }
 
     /// Every file under a folder, by its path within it, with its content.
-    fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    pub(crate) fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         let mut found = BTreeMap::new();
         let mut folders = vec![dir.to_owned()];
         while let Some(folder) = folders.pop() {
@@ -1393,12 +1396,12 @@ mod tests {
 
     /// A book taken back in the tests: with a copy of it as it once was, and changes since that
     /// are still in its log, as they are when the power goes.
-    struct Household {
-        dir: tempfile::TempDir,
+    pub(crate) struct Household {
+        pub(crate) dir: tempfile::TempDir,
         copy: CopyName,
         /// What it held when it was copied, and what it holds now.
         then: String,
-        now: String,
+        pub(crate) now: String,
     }
 
     /// The same, as the content of its files by name.
@@ -1409,7 +1412,7 @@ mod tests {
         now: String,
     }
 
-    fn household() -> Household {
+    pub(crate) fn household() -> Household {
         // Made once, and written out anew for every test that takes it apart.
         static MADE: LazyLock<Made> = LazyLock::new(make_household);
         let Made {
@@ -1511,6 +1514,9 @@ mod tests {
                 book_from_copy_in_steps(&latest, &originals, &dir, &mut |_, _| (), &mut told)
                     .unwrap();
             }
+            "move" => {
+                crate::moving::tests::move_in_steps(&from, &dir, &mut told).unwrap();
+            }
             "hold" => {
                 let _store = Store::open(&dir, at(100)).unwrap();
                 told("it is open").unwrap();
@@ -1537,7 +1543,7 @@ mod tests {
 
     /// Has another process play a part and end after its `stop`th step. The step's name, or
     /// nothing where the part has no more.
-    fn stopped(part: &str, dir: &Path, from: &Path, stop: usize) -> Option<String> {
+    pub(crate) fn stopped(part: &str, dir: &Path, from: &Path, stop: usize) -> Option<String> {
         let output = other_process(part, dir, from, stop).output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout).into_owned();
         match output.status.code() {
@@ -1557,14 +1563,14 @@ mod tests {
     }
 
     /// Another process that plays a part up to its `stop`th step and stays there.
-    struct Waiting {
+    pub(crate) struct Waiting {
         child: Child,
         stdin: Option<ChildStdin>,
-        step: String,
+        pub(crate) step: String,
     }
 
-    fn waiting(part: &str, dir: &Path, stop: usize) -> Option<Waiting> {
-        let mut child = other_process(part, dir, dir, stop)
+    pub(crate) fn waiting(part: &str, dir: &Path, from: &Path, stop: usize) -> Option<Waiting> {
+        let mut child = other_process(part, dir, from, stop)
             .env("GREV_TEST_WAITS", "yes")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1587,7 +1593,7 @@ mod tests {
 
     impl Waiting {
         /// Lets it go on, to the end of its part.
-        fn go_on(mut self) {
+        pub(crate) fn go_on(mut self) {
             drop(self.stdin.take());
             assert_eq!(self.child.wait().unwrap().code(), Some(DONE));
         }
@@ -1739,7 +1745,7 @@ mod tests {
 
     /// Damages a book so that nothing in it can be read, or so that it still opens and its log
     /// is sound, but most of its pages are gone.
-    fn damage_book(dir: &Path, beyond_reading: bool) {
+    pub(crate) fn damage_book(dir: &Path, beyond_reading: bool) {
         let file = dir.join("book.db");
         if beyond_reading {
             ruin(&file, 0..4096);
@@ -1814,7 +1820,7 @@ mod tests {
     }
 
     /// What a full disk gives, whichever step it is met at.
-    fn full(path: &Path) -> StoreError {
+    pub(crate) fn full(path: &Path) -> StoreError {
         io_error(path)(io::Error::from(io::ErrorKind::StorageFull))
     }
 
@@ -1921,7 +1927,7 @@ mod tests {
     fn a_book_another_program_has_open_is_not_taken_back() {
         let book = household();
         let dir = book.dir.path();
-        let other = waiting("hold", dir, 1).unwrap();
+        let other = waiting("hold", dir, dir, 1).unwrap();
 
         let refused = go_back(dir, book.copy, at(100)).unwrap_err();
         assert!(matches!(refused, StoreError::InUse { .. }), "{refused}");
@@ -1942,7 +1948,7 @@ mod tests {
             stop += 1;
             let book = household();
             let dir = book.dir.path();
-            let Some(other) = waiting("go back", dir, stop) else {
+            let Some(other) = waiting("go back", dir, dir, stop) else {
                 break;
             };
             let step = other.step.clone();

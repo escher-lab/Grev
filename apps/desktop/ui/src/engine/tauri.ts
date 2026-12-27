@@ -20,6 +20,9 @@ const BACKUPS_CHANGED = "backups-changed";
 const BRINGING_BACK = "bringing-back";
 const CHECK_PROGRESS = "check-progress";
 
+/** The event the shell sends to every window as the book is moved: how many kilobytes are done. */
+const MOVING_BOOK = "moving-book";
+
 export function tauriTransport(): Transport {
   async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
     try {
@@ -31,14 +34,22 @@ export function tauriTransport(): Transport {
   }
 
   return {
-    canChooseBook: true,
     enlargesPage: true,
     session: () => call("session"),
     currencies: () => call("currencies"),
     charts: () => call("charts"),
     openBook: () => call("open_book"),
-    createBook: (request) => call("create_book", { request }),
-    importBook: () => call("import_book"),
+    recentBooks: () => call("recent_books"),
+    openRecentBook: (key) => call("open_recent_book", { key }),
+    booksPlace: (moving) => call("books_place", { moving }),
+    chooseBooksPlace: (title, moving, from) => call("choose_books_place", { title, moving, from }),
+    createBook: (request, folder) => call("create_book", { request, folder }),
+    chooseImportFile: (title) => call("choose_import_file", { title }),
+    importBook: (file, folder) => call("import_book", { file, folder }),
+    whereabouts: () => call("book_whereabouts"),
+    keepBookHere: () => call("keep_book_here"),
+    moveBook: (folder) => call("move_book", { folder }),
+    stopMove: () => call("stop_move"),
     closeBook: () => call("close_book"),
     retryBook: () => call("retry_book"),
     dispatch: (command) => call("dispatch", { command }),
@@ -67,7 +78,7 @@ export function tauriTransport(): Transport {
     leaveSecondPlace: () => call("leave_second_place"),
     bringToSecondPlace: () => call("bring_to_second_place"),
     findBackups: (folder, title) => call("find_backups", { folder, title }),
-    bringBackBook: (request, title) => call("bring_back_book", { request, title }),
+    bringBackBook: (request, folder) => call("bring_back_book", { request, folder }),
     bookPlace: () => call("book_place"),
     checkBook: () => call("check_book"),
     stopCheck: () => call("stop_check"),
@@ -92,6 +103,10 @@ export function tauriTransport(): Transport {
 
     onCheckProgress(listener) {
       return subscribe<Progress>(CHECK_PROGRESS, listener);
+    },
+
+    onMovingBook(listener) {
+      return subscribe<Progress>(MOVING_BOOK, listener);
     },
   };
 }

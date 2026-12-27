@@ -1,5 +1,6 @@
-// The first screen as a person meets it, with a stand-in for the engine, where something has gone
-// wrong: a book that does not open, and a book that is brought back from a copy.
+// The first screen as a person meets it, with a stand-in for the engine: the books opened lately,
+// where a new book and one from GnuCash go, a book that does not open, and one that is brought back
+// from a copy.
 
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,9 +8,10 @@ import { describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { type BackupOptions, bookCopy, FOUND, TROUBLE } from "../../test/fakeBackups";
 import { fakeEngine } from "../../test/fakeEngine";
+import { GNUCASH_FILE, type PlaceOptions, RECENT, SYNCED } from "../../test/fakePlaces";
 
-async function openWelcome(backups: BackupOptions = {}) {
-  const fake = fakeEngine({ open: false, backups });
+async function openWelcome(backups: BackupOptions = {}, places: PlaceOptions = {}) {
+  const fake = fakeEngine({ open: false, backups, places });
   const user = userEvent.setup();
   render(<App engine={fake.engine} />);
   await screen.findByRole("button", { name: "Bring back a book from a copy" });
@@ -17,6 +19,212 @@ async function openWelcome(backups: BackupOptions = {}) {
 }
 
 const overview = () => screen.findByRole("heading", { name: "Overview", level: 1 });
+
+/** What the window that asks for a folder is given: its title, whether the book is moved, and where
+ * it opens. */
+const asksForFolder = (from: string | null) => [
+  "chooseBooksPlace",
+  "Choose where to keep the book",
+  false,
+  from,
+];
+
+describe("the books opened lately", () => {
+  const recent = async () => within(await screen.findByRole("region", { name: "Opened lately" }));
+
+  it("are named, with where they are, and one press opens one", async () => {
+    const { user, places } = await openWelcome({}, { recent: RECENT });
+    const books = (await recent()).getAllByRole("button");
+    expect(books.map((book) => book.textContent)).toEqual([
+      "HouseholdC:\\Users\\Sam\\Grev\\Household",
+      "WorkshopE:\\Books\\WorkshopThe disk it is on is not connected.",
+    ]);
+
+    await user.click((await recent()).getByRole("button", { name: /^Household/ }));
+
+    expect(await overview()).toBeVisible();
+    expect(places.asked).toEqual([["openRecentBook", "one"]]);
+  });
+
+  it("are not spoken of where there are none", async () => {
+    await openWelcome();
+
+    expect(screen.queryByText("Opened lately")).not.toBeInTheDocument();
+  });
+
+  it("lead to what to do about one that does not open, which is then named once", async () => {
+    const { user, engine } = await openWelcome({}, { recent: RECENT });
+    const workshop = { ...TROUBLE, name: "Workshop", folder: "E:\\Books\\Workshop", gone: true };
+    engine.openRecentBook = async () => ({ ...(await engine.session()), trouble: workshop });
+
+    await user.click((await recent()).getByRole("button", { name: /^Workshop/ }));
+
+    const trouble = within(await screen.findByRole("region", { name: "“Workshop” did not open" }));
+    expect(trouble.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect((await recent()).getAllByRole("button")).toHaveLength(1);
+  });
+});
+
+describe("where a new book goes", () => {
+  async function start(options: PlaceOptions = {}) {
+    const opened = await openWelcome({}, options);
+    await opened.user.click(screen.getByRole("button", { name: "Start a new book" }));
+    const form = within(await screen.findByRole("dialog", { name: "Start a new book" }));
+    await opened.user.type(form.getByRole("textbox", { name: "Name" }), "Workshop");
+    return {
+      ...opened,
+      form,
+      where: within(form.getByRole("group", { name: "Where to keep it" })),
+    };
+  }
+  const create = { name: "Create the book" };
+
+  it("is shown, and another place can be chosen", async () => {
+    const { user, form, where, places } = await start();
+    expect(await where.findByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+
+    await user.click(where.getByRole("button", { name: "Choose another place" }));
+    expect(await where.findByText("D:\\Accounts")).toBeVisible();
+    expect(where.queryByText("C:\\Users\\Sam\\Grev")).not.toBeInTheDocument();
+    await user.click(form.getByRole("button", create));
+
+    expect(await overview()).toBeVisible();
+    expect(places.asked).toEqual([
+      asksForFolder("C:\\Users\\Sam\\Grev"),
+      ["createBook", expect.objectContaining({ name: "Workshop" }), "D:\\Accounts"],
+    ]);
+  });
+
+  it("is warned about, before anything is made, if a service keeps it in the cloud", async () => {
+    const { user, form, where, places } = await start({ chosen: SYNCED });
+    await where.findByText("C:\\Users\\Sam\\Grev");
+    expect(where.queryByText(/in the cloud/)).not.toBeInTheDocument();
+    await user.click(where.getByRole("button", { name: "Choose another place" }));
+
+    expect(
+      await where.findByText(/^Dropbox keeps this folder in the cloud, which can damage a book/),
+    ).toBeVisible();
+    // It is their book, and theirs to say.
+    expect(places.asked).toHaveLength(1);
+    await user.click(form.getByRole("button", create));
+    expect(await overview()).toBeVisible();
+  });
+
+  it("cannot be on a network: that is said, and the place stays what it was", async () => {
+    const { user, where, places } = await start();
+    await where.findByText("C:\\Users\\Sam\\Grev");
+    const folder = "\\\\server\\books";
+    places.refusals.chooseBooksPlace = {
+      code: "place.network",
+      message: "network",
+      details: { folder },
+    };
+    await user.click(where.getByRole("button", { name: "Choose another place" }));
+
+    expect(await where.findByRole("alert")).toHaveTextContent(
+      `${folder} is on a network, where a book can be damaged. Choose a folder on this computer.`,
+    );
+    expect(where.getByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+  });
+
+  it("stays what it was if no folder is chosen", async () => {
+    const { user, where, places } = await start({ chosen: null });
+    await user.click(await where.findByRole("button", { name: "Choose another place" }));
+
+    await waitFor(() => expect(places.asked).toHaveLength(1));
+    expect(where.getByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+    expect(where.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("has to be chosen where none can be suggested", async () => {
+    const { user, form, where } = await start({ suggested: null });
+    expect(await where.findByText("Choose a place for it on this computer.")).toBeVisible();
+    expect(form.getByRole("button", create)).toBeDisabled();
+
+    await user.click(where.getByRole("button", { name: "Choose a place" }));
+
+    expect(await where.findByText("D:\\Accounts")).toBeVisible();
+    expect(form.getByRole("button", create)).toBeEnabled();
+  });
+
+  it("is spoken of again if the book could not be made there", async () => {
+    const { user, form, where, places } = await start();
+    await where.findByText("C:\\Users\\Sam\\Grev");
+    places.refusals.createBook = {
+      code: "place.reserved",
+      message: "reserved",
+      details: { folder: "C:\\Users\\Sam\\Grev" },
+    };
+    await user.click(form.getByRole("button", create));
+
+    expect(await form.findByRole("alert")).toHaveTextContent(/is deleted if Grev is uninstalled/);
+    expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("Workshop");
+  });
+});
+
+describe("a book from GnuCash", () => {
+  async function choose(options: PlaceOptions = {}) {
+    const opened = await openWelcome({}, options);
+    await opened.user.click(screen.getByRole("button", { name: "Import from GnuCash" }));
+    return opened;
+  }
+  const drawer = async () =>
+    within(await screen.findByRole("dialog", { name: "Import from GnuCash" }));
+
+  it("is made from the file chosen, where it is to go, and says what came across", async () => {
+    const { user, places } = await choose();
+    const form = await drawer();
+    expect(form.getByText("Household.gnucash")).toBeVisible();
+    expect(await form.findByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+
+    await user.click(form.getByRole("button", { name: "Import it" }));
+
+    expect(await screen.findByRole("dialog", { name: /^Imported/ })).toBeVisible();
+    expect(places.asked).toEqual([
+      ["chooseImportFile", "Choose a GnuCash file"],
+      ["importBook", GNUCASH_FILE.path, "C:\\Users\\Sam\\Grev"],
+    ]);
+  });
+
+  it("is not asked about if no file is chosen", async () => {
+    const { places } = await choose({ file: null });
+
+    await waitFor(() => expect(places.asked).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("cannot be left half done, and says why it could not be made", async () => {
+    let finish = () => {};
+    const { user, places } = await choose({
+      holds: {
+        importBook: new Promise((resolve) => {
+          finish = resolve;
+        }),
+      },
+    });
+    const form = await drawer();
+    await form.findByText("C:\\Users\\Sam\\Grev");
+    await user.click(form.getByRole("button", { name: "Import it" }));
+    expect(await form.findByText("Importing. A large book takes a few seconds.")).toBeVisible();
+    await user.keyboard("{Escape}");
+    for (const name of ["Cancel", "Choose another file", "Choose another place"]) {
+      expect(form.getByRole("button", { name })).toBeDisabled();
+    }
+
+    places.refusals.importBook = {
+      code: "store.io",
+      message: "full",
+      details: { file: "C:\\Users\\Sam\\Grev\\Household\\book.db", reason: "full" },
+    };
+    await act(async () => finish());
+    expect(await form.findByRole("alert")).toHaveTextContent("The disk is full.");
+    // Another file starts afresh.
+    await user.click(form.getByRole("button", { name: "Choose another file" }));
+    await waitFor(() => expect(form.queryByRole("alert")).not.toBeInTheDocument());
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
 
 describe("a book that does not open", () => {
   it("is named, with where it is and why, and is tried again", async () => {
@@ -156,21 +364,22 @@ describe("bringing back a book from a copy", () => {
     const copies = within(choice.getByRole("group", { name: "Household, with 2 documents" }));
     expect(copies.getByRole("radio", { name: /^Dec 24, 2026/ })).toBeChecked();
     await user.click(copies.getByRole("radio", { name: /^Dec 20, 2026/ }));
-    await user.click(choice.getByRole("button", { name: "Choose where it goes" }));
+    // It goes where a new book would, and stays there if no other place is chosen.
+    const where = within(choice.getByRole("group", { name: "Where to keep it" }));
+    expect(await where.findByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+    await user.click(where.getByRole("button", { name: "Choose another place" }));
+    expect(await where.findByText("D:\\Accounts")).toBeVisible();
+    await user.click(choice.getByRole("button", { name: "Bring it back" }));
 
     const told = await screen.findByRole("dialog", { name: "“Household” is back" });
     expect(backups.asked).toEqual([
       ["findBackups", null, "Choose the folder that holds the copies"],
-      [
-        "bringBackBook",
-        { folder: "E:\\Copies\\Household", name: "by-hand" },
-        "Choose where the book goes",
-      ],
+      ["bringBackBook", { folder: "E:\\Copies\\Household", name: "by-hand" }, "D:\\Accounts"],
     ]);
     expect(
       within(told).getByText(/^The book is as it was on Dec 20, 2026.*, with 2 transactions\.$/),
     ).toBeVisible();
-    expect(within(told).getByText("C:\\Books\\Household")).toBeVisible();
+    expect(within(told).getByText("D:\\Accounts\\Household")).toBeVisible();
     expect(within(told).getByText("2 documents came with it.")).toBeVisible();
     const missing = within(
       within(told).getByRole("region", { name: "2 documents’ files are missing" }),
@@ -220,7 +429,8 @@ describe("bringing back a book from a copy", () => {
       },
     });
     const choice = await drawer();
-    await user.click(choice.getByRole("button", { name: "Choose where it goes" }));
+    await choice.findByText("C:\\Users\\Sam\\Grev");
+    await user.click(choice.getByRole("button", { name: "Bring it back" }));
     expect(
       await choice.findByRole("progressbar", { name: "Bringing back the book" }),
     ).toBeVisible();
@@ -235,16 +445,11 @@ describe("bringing back a book from a copy", () => {
     expect(await screen.findByRole("dialog", { name: "“Household” is back" })).toBeVisible();
   });
 
-  it("changes nothing if no place is chosen for the book", async () => {
-    const { user, backups } = await look({ choosesNone: true });
+  it("changes nothing until it is asked to", async () => {
+    const { user, backups } = await look();
     const choice = await drawer();
-    await user.click(choice.getByRole("button", { name: "Choose where it goes" }));
-
-    await waitFor(() => expect(backups.asked).toHaveLength(2));
-    await waitFor(() =>
-      expect(choice.getByRole("button", { name: "Choose where it goes" })).toBeEnabled(),
-    );
     await user.click(choice.getByRole("button", { name: "Cancel" }));
+    expect(backups.asked).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Open a book" })).toBeVisible();
   });
@@ -253,7 +458,8 @@ describe("bringing back a book from a copy", () => {
     const { user, backups } = await look({ found: { folder: "E:\\Photos", books: [] } });
     const choice = await drawer();
     expect(choice.getByText("There are no copies of a book in E:\\Photos")).toBeVisible();
-    expect(choice.queryByRole("button", { name: "Choose where it goes" })).not.toBeInTheDocument();
+    expect(choice.queryByRole("button", { name: "Bring it back" })).not.toBeInTheDocument();
+    expect(choice.queryByText("Where to keep it")).not.toBeInTheDocument();
 
     await user.click(choice.getByRole("button", { name: "Look in another folder" }));
     await waitFor(() => expect(backups.asked).toHaveLength(2));
@@ -275,7 +481,8 @@ describe("bringing back a book from a copy", () => {
       message: "unreadable",
       details: { file: "E:\\Copies\\Household\\backups\\x.db", reason: "damaged" },
     };
-    await user.click(choice.getByRole("button", { name: "Choose where it goes" }));
+    await choice.findByText("C:\\Users\\Sam\\Grev");
+    await user.click(choice.getByRole("button", { name: "Bring it back" }));
 
     expect(await choice.findByRole("alert")).toHaveTextContent(
       "That copy cannot be read, so it was not used. Choose another one.",

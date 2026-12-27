@@ -566,6 +566,9 @@ describe("importing from GnuCash", () => {
     render(<App engine={fake.engine} />);
 
     await user.click(await screen.findByRole("button", { name: "Import from GnuCash" }));
+    const form = within(await screen.findByRole("dialog", { name: "Import from GnuCash" }));
+    await form.findByText("C:\\Users\\Sam\\Grev");
+    await user.click(form.getByRole("button", { name: "Import it" }));
 
     const report = await screen.findByRole("dialog", { name: "Imported household.gnucash" });
     expect(within(report).getByText("9 accounts and 3 transactions came across.")).toBeVisible();

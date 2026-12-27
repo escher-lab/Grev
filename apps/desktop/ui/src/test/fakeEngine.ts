@@ -27,7 +27,6 @@ import type {
   HistoryView,
   ImportOutcome,
   InvoiceFormat,
-  NewBookRequest,
   Outcome,
   Query,
   ReconcileState,
@@ -53,6 +52,7 @@ import { fakeDocuments } from "./fakeDocuments";
 import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
 import { fakeInvestmentReports } from "./fakeInvestmentReports";
+import { type FakePlaces, fakePlaces, type PlaceOptions } from "./fakePlaces";
 import { fakeReports } from "./fakeReports";
 import { fakeSchedules } from "./fakeSchedules";
 import { fakeTrades } from "./fakeTrades";
@@ -616,14 +616,14 @@ export interface FakeEngine {
   savedTemplates: SavedTemplateFile[];
   /** Every statement or reminder saved as a letter, oldest first. */
   letters: SavedLetter[];
-  /** Every request to create a book. */
-  created: NewBookRequest[];
   /** Tells the interface the book has changed, as the real engine does. */
   announceChange: () => void;
   /** Says that a document's original has been read, as the reading queue does. */
   announceRead: (hash: string) => void;
   /** The book's copies, their second place, a check of the book, and the text size. */
   backups: FakeBackups;
+  /** Where books are and are to go, and those opened lately. */
+  places: FakePlaces;
   /** The EODHD key saved through the stand-in desktop app, if any. */
   priceKey: () => string | null;
 }
@@ -634,10 +634,11 @@ export const SCANS_FOLDER = "C:\\Users\\Sam\\Scans";
 export function fakeEngine(
   options: {
     open?: boolean;
-    canChooseBook?: boolean;
     /** What there is to say of the book's copies, of a check of it, and of a book that did
      * not open. */
     backups?: BackupOptions;
+    /** What there is to say of where books are and are to go, and of those opened lately. */
+    places?: PlaceOptions;
     /** How many dates of automatic schedules are due when the book opens. */
     dueOnOpen?: number;
     /** Whether the book has its budget for 2026. */
@@ -820,7 +821,6 @@ export function fakeEngine(
   let dueOnOpen = options.dueOnOpen ?? 0;
   const dispatched: Command[] = [];
   const queried: Query[] = [];
-  const created: NewBookRequest[] = [];
   const saved: SavedFile[] = [];
   const savedInvoices: SavedInvoiceFile[] = [];
   const savedTemplates: SavedTemplateFile[] = [];
@@ -833,6 +833,13 @@ export function fakeEngine(
     open: () => {
       book = BOOK;
     },
+  });
+  const places = fakePlaces(options.places ?? {}, {
+    session: () => session(),
+    open: (name = BOOK.name) => {
+      book = { ...BOOK, name };
+    },
+    imported: IMPORTED,
   });
   const session = (): Session => ({
     book: book && {
@@ -976,7 +983,7 @@ export function fakeEngine(
   const transport: Transport = {
     ...fetchTransport,
     ...backups.calls,
-    canChooseBook: options.canChooseBook ?? true,
+    ...places.calls,
     watchedFolder: async () => watched,
     watchFolder: async () => {
       watched = SCANS_FOLDER;
@@ -1039,15 +1046,6 @@ export function fakeEngine(
     openBook: async () => {
       book = BOOK;
       return session();
-    },
-    createBook: async (request) => {
-      created.push(request);
-      book = { ...BOOK, name: request.name };
-      return session();
-    },
-    importBook: async () => {
-      book = BOOK;
-      return { session: session(), report: IMPORTED };
     },
     closeBook: async () => {
       book = null;
@@ -1423,9 +1421,9 @@ export function fakeEngine(
     savedInvoices,
     savedTemplates,
     letters,
-    created,
     announceChange,
     backups,
+    places,
     priceKey: fetching.key,
     announceRead: (hash) => {
       for (const listener of readers) {

@@ -222,7 +222,7 @@ describe("with no book open", () => {
   });
 
   it("starts a new book from a name, a currency and the accounts to begin with", async () => {
-    const { user, created } = await openApp({ open: false });
+    const { user, places } = await openApp({ open: false });
 
     await user.click(await screen.findByRole("button", { name: "Start a new book" }));
     const dialog = await screen.findByRole("dialog", { name: "Start a new book" });
@@ -235,10 +235,18 @@ describe("with no book open", () => {
     await user.click(within(dialog).getByRole("radio", { name: /^For a small business/ }));
     await user.click(await within(dialog).findByText("See the 2 accounts for a small business"));
     expect(within(dialog).getByText("Accounts receivable")).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Choose a folder and create" }));
+    // It goes where books are kept, unless another place is chosen for it.
+    expect(await within(dialog).findByText("C:\\Users\\Sam\\Grev")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Create the book" }));
 
     await waitFor(() =>
-      expect(created).toEqual([{ name: "Workshop", currency: "GBP", chart: "business" }]),
+      expect(places.asked).toEqual([
+        [
+          "createBook",
+          { name: "Workshop", currency: "GBP", chart: "business" },
+          "C:\\Users\\Sam\\Grev",
+        ],
+      ]),
     );
     expect(await screen.findByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Accounts" }));
@@ -246,16 +254,20 @@ describe("with no book open", () => {
   });
 
   it("starts a new book with no accounts where none are wanted", async () => {
-    const { user, created } = await openApp({ open: false });
+    const { user, places } = await openApp({ open: false });
 
     await user.click(await screen.findByRole("button", { name: "Start a new book" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Start a new book" }));
     await user.type(dialog.getByRole("textbox", { name: "Name" }), "Workshop");
     await user.click(dialog.getByRole("radio", { name: /^No accounts yet/ }));
     expect(dialog.queryByText(/^See the/)).not.toBeInTheDocument();
-    await user.click(dialog.getByRole("button", { name: "Choose a folder and create" }));
+    await user.click(dialog.getByRole("button", { name: "Create the book" }));
 
-    await waitFor(() => expect(created).toEqual([{ name: "Workshop", currency: "USD" }]));
+    await waitFor(() =>
+      expect(places.asked).toEqual([
+        ["createBook", { name: "Workshop", currency: "USD" }, "C:\\Users\\Sam\\Grev"],
+      ]),
+    );
   });
 
   it("says which version it is and under which licence, with the licence in full", async () => {

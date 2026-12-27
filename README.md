@@ -33,7 +33,8 @@ each account's register: enter and change transactions in place, split them acro
 accounts, autocomplete from earlier ones, filter and search, mark them cleared, delete
 them, undo and redo anything, and see the history of every transaction and of the whole
 book. A book is copied by itself on each day it changes, can be taken back to a copy, or
-made again from one if the computer is lost, and is checked from the app. Bank statements
+made again from one if the computer is lost, and is checked from the app. It can be moved to
+another folder, and Grev warns about places where a book could be damaged. Bank statements
 come into one inbox, where each line waits with a proposal of where it goes; accounts are
 reconciled against statements; transactions that repeat are entered from schedules; and
 budgets set what you plan against what you do. Receipts, invoices and statements are kept
@@ -352,10 +353,11 @@ cargo run -p grev-cli -- serve ./my-book --watch ./scans
 
 A book opens on its Overview. Four figures lead: net worth, and how it has moved since the
 financial year began; income and spending this month, against last month; and, when a budget
-covers today, what is left to spend. Then what needs attention: lines waiting in the inbox,
+covers today, what is left to spend. Then what needs attention: a book that is
+[in a place where it can be damaged](#where-a-book-is-kept), lines waiting in the inbox,
 documents to review, schedules due, the accounts a budget plans for that are over their
 plan, and [copies](#backups) that for a week could not be made, or brought to their second
-place, each a link to where it is dealt with. Then the last year in charts: net worth at the
+place, each with a way to deal with it. Then the last year in charts: net worth at the
 end of each month, income and spending month by month, and this month's spending by
 category, the largest eight and the rest together. Months are calendar months, this one so
 far, whatever day the financial year starts on.
@@ -367,6 +369,40 @@ Each chart's figures can be shown as a table instead. Figures come from the stat
 figures, so they agree with them: accounts in other currencies, and investments, count in the
 book's currency as the statements convert them, and one with no rate is left out and said to
 be.
+
+## Where a book is kept
+
+A book is a folder, with everything of it inside: `book.db`, its documents, its copies, and what was
+read of the documents. New books go into `Grev` in your home folder, each into a folder named after
+it, and so do books imported or brought back from a copy. The form shows where, with "Choose another
+place".
+
+Not every place is safe for a book that is in use:
+
+- **A folder kept in the cloud** gets a warning before anything is made there, as a file that is
+  copied while it is being written can be damaged. Grev asks Windows which folders those are, and
+  looks for those of OneDrive, Dropbox and Google Drive itself. A folder that neither finds gets no
+  warning.
+- **A folder on a network** is refused, as SQLite cannot keep a book safe there. So are the folders
+  that hold the app's own settings, which uninstalling it can delete.
+
+If a book is in such a place already, the Overview says so, with "Move it" and "Keep it here".
+Keeping it there is remembered, and Settings goes on saying what is wrong with the place.
+
+**Moving a book** can be done from Settings as well. Its documents and copies are copied first, each
+document checked by its hash, while the book stays in use. Then the book itself goes, and is opened
+and checked in its new place. Only after that does the old folder get another name, such as
+`Household (moved to Grev)`, with a note inside of where the book went. Nothing is deleted. The old
+folder is yours to delete once you have seen that everything is in the new one; if it is kept in the
+cloud, it stays there until you do. The book keeps its settings and its second place.
+
+A move can be stopped until it comes to the book itself. Stopped at any point, as by a power cut,
+the old book or the new one is whole. If it is the old one, moving it again goes on from there. If
+another program has the old folder open, the new book is good all the same: the app says so, and
+gives the old folder its name later.
+
+The first screen lists up to five **books opened lately**, and says when the disk one is on is not
+connected.
 
 ## Backups
 
@@ -407,9 +443,9 @@ taken back to one of its copies, or brought back from its second place.
 ## Settings
 
 The More menu at the end of the bar holds the settings, "About Grev" and "Close book". The settings
-are one page: the copies and their second place; where the book is, how much room it takes, and a
-check of it; the text size; and links to the settings that are kept with what they are about: the
-watched folder, prices, investments and business details.
+are one page: the copies and their second place; where the book is, how much room it takes, a way
+to move it, and a check of it; the text size; and links to the settings that are kept with what they
+are about: the watched folder, prices, investments and business details.
 
 "Check this book" does what `verify --originals` does, and Grev can be used meanwhile. It says in
 plain words what is wrong, where, and what to do about it.
@@ -1179,6 +1215,26 @@ upgrade adds about 1.05 s to it. Opening this book takes 8 ms longer than before
 42 ms in all. Saving and the register take as long as they did, timed in turn with the build from
 before.
 
+### Moving a book
+
+On the same book, without documents, from one folder to another on the same disk, over the
+development server with `tools/perf/measure-move.mjs`, measured for milestone 7:
+
+| What                                                | Measured     |
+| --------------------------------------------------- | ------------ |
+| A move, until the book is open in its new place     | 5.1 to 5.3 s |
+| A save while the book is moved, the middle one      | 3 ms         |
+| A save or a page that comes as the book itself goes | up to 3.5 s  |
+| Whether the book is in a good place, asked first    | 76 ms        |
+| The same again, or where a new book goes            | 7 to 12 ms   |
+| The books opened lately                             | 0.6 to 2 ms  |
+
+Each file beside the book is written through to the disk and read back, so many small ones take
+longer: in the desktop app a book of 423 MB, with 1,000 documents and 2,000 files of what was read
+of them, took 19 s. Starting, saving and the register take as long as they did, timed in turn with
+the build from before. `grev new` takes 65 ms longer, 145 ms in all, as it asks Windows about the
+folder.
+
 ### Everyday money
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
@@ -1555,7 +1611,8 @@ cargo run -p grev-cli -- restore ./brought-back --from ./second-place/Household
 
 `backup` makes a copy now, and `--to` names the second place from then on. `restore` takes a book
 back to one of the copies that `backups` lists. With `--from` it makes a new book from the latest
-copy in a folder, or from the one named.
+copy in a folder, or from the one named. Like the app, `new`, `import` and `restore --from` refuse
+[a place on a network](#where-a-book-is-kept) and warn about one that is kept in the cloud.
 
 Statements, the inbox, reconciliation, schedules and budgets:
 
@@ -1584,8 +1641,10 @@ cargo run -p grev-cli -- serve ./my-book
 pnpm --filter @grev/ui dev
 ```
 
-`serve` has no window to choose a folder in. `--pick` names one to answer with instead, and given
-several times, one after the other. It makes no copies by itself.
+`serve` has no window to choose a folder or a file in. `--pick` names one to answer with instead,
+and given several times, one after the other. It makes no copies by itself. New books go into `Grev`
+in your home folder, as they do in the app. To try things out, have `GREV_HOME` name another folder
+for them.
 
 After changing a type in `crates/grev-app/src/api.rs`, regenerate the interface's copy:
 
@@ -1950,8 +2009,8 @@ letter kept with the book, unless `--preview` says only to write it. Undo asks, 
 ### Notes
 
 - **Keep books off cloud-synced folders.** A file-sync tool can corrupt a database that is
-  being written. The app does not yet warn about this. A copy is finished once it has its name, so
-  such a folder does well as the [second place](#backups).
+  being written. The app [warns about those it knows of](#where-a-book-is-kept). A copy is finished
+  once it has its name, so such a folder does well as the [second place](#backups).
 - **Build output.** If this repository sits in a synced folder, point Cargo's output
   elsewhere with a `.cargo/config.toml` (ignored by git) containing
   `[build] target-dir = "<a folder outside the synced one>"`.

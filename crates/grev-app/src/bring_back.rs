@@ -10,6 +10,7 @@ use grev_store::{COPIES_DIR, Copies, CopyName, Originals, Store, StoreError, boo
 use crate::api::{FoundBackups, FoundBook, MissingDocument};
 use crate::backups::copy_view;
 use crate::error::AppError;
+use crate::place::refuse_unsafe;
 use crate::settings::folder_names;
 
 /// Where a book's documents are, inside its own folder and inside one in a second place.
@@ -122,12 +123,13 @@ pub struct BroughtBackBook {
 }
 
 /// Where a book brought back from the copy called `name` in `folder` is to go, inside `parent`: a
-/// new folder named after the book.
+/// new folder named after the book. Refused where no book can be kept.
 pub fn place_to_bring_back_to(
     folder: &Path,
     name: &str,
     parent: &Path,
 ) -> Result<PathBuf, AppError> {
+    refuse_unsafe(parent)?;
     let copies = Source::at(folder).copies;
     let copy = find(&copies, name)?;
     let book_name = copies

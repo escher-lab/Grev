@@ -1,5 +1,5 @@
-// The form for a new book: its name, its currency, and the accounts it begins with. Where it is
-// kept is chosen next, in the system's own folder picker.
+// The form for a new book: its name, where it is kept, its currency, and the accounts it begins with.
+// The place comes early, as there may be a warning about it that is to be seen in a low window too.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type CSSProperties, type FormEvent, useId, useState } from "react";
@@ -10,6 +10,7 @@ import type { ChartChoice, NewBookRequest } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { currencyName, likelyCurrency } from "../../format/currency";
 import { describeError, useT } from "../../i18n";
+import { PlaceForBook, useWhereItGoes } from "../places/WhereItGoes";
 
 /** The charts the engine has words here for, and beginning with none. */
 const BEGINNINGS = ["household", "business", "none"] as const;
@@ -38,27 +39,34 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
     queryFn: () => engine.charts(),
     enabled: isOpen,
   });
+  const where = useWhereItGoes(isOpen);
+  const { place } = where;
   const chart = charts.data?.find((one) => one.id === beginning);
   const choices = currencies.data ?? [];
   const currency = chosenCurrency ?? likelyCurrency(locale, choices);
 
   const create = useMutation({
-    mutationFn: (request: NewBookRequest) => engine.createBook(request),
+    mutationFn: (wanted: { request: NewBookRequest; folder: string }) =>
+      engine.createBook(wanted.request, wanted.folder),
     onSuccess: (session) => {
-      // No book means the reader closed the folder picker. Leave the form as it is.
-      if (session.book !== null) {
-        queryClient.setQueryData(keys.session, session);
-        onClose();
-      }
+      queryClient.setQueryData(keys.session, session);
+      onClose();
     },
   });
+  const busy = create.isPending || where.isChoosing;
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy || place === null) {
+      return;
+    }
     create.mutate({
-      name: name.trim(),
-      currency,
-      ...(beginning === "none" ? {} : { chart: beginning }),
+      request: {
+        name: name.trim(),
+        currency,
+        ...(beginning === "none" ? {} : { chart: beginning }),
+      },
+      folder: place.folder,
     });
   }
 
@@ -108,6 +116,8 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
               </span>
             </div>
 
+            <PlaceForBook where={where} isBusy={create.isPending} />
+
             <div className="field">
               <label htmlFor={currencyId}>{t("newBook.currency")}</label>
               <select
@@ -147,8 +157,6 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
               {chart && beginning !== "none" && <ChartList chart={chart} of={beginning} />}
             </fieldset>
 
-            <p className="field-hint">{t("newBook.where")}</p>
-
             {create.isError && (
               <div className="banner banner-negative" role="alert">
                 <Icon name="error" />
@@ -162,7 +170,8 @@ export function NewBookDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: (
               type="submit"
               form={formId}
               className="btn btn-primary"
-              disabled={create.isPending || choices.length === 0}
+              aria-disabled={busy || undefined}
+              disabled={choices.length === 0 || place === null}
             >
               {t("newBook.create")}
             </button>

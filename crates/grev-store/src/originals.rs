@@ -57,6 +57,15 @@ fn is_hash(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Whether a path within a book's folder is an original's, which is named by its hash.
+pub(crate) fn is_original(path: &Path) -> bool {
+    path.starts_with(DOCUMENTS_DIR)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str()?.split_once('.'))
+            .is_some_and(|(hash, _extension)| is_hash(hash))
+}
+
 /// What is where an original should be.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Found {

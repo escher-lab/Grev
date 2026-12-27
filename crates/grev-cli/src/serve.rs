@@ -10,8 +10,9 @@
 //! It fetches prices only from recorded responses (`--fetch-fixtures`), never from the
 //! services themselves, and keeps the key it is given in memory, never in the keychain.
 //!
-//! Where the desktop app would ask the person for a folder, this server takes the next of
-//! those it was started with (`--pick`). It makes no copies of the book by itself.
+//! Where the desktop app would ask the person for a file or a folder, this server takes the next
+//! of those it was started with (`--pick`). New books go where the desktop app puts them, so set
+//! `GREV_HOME` to have them go elsewhere. It makes no copies of a book by itself.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -27,14 +28,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use grev_app::api::{
-    Answer, BackupsView, BookCheckView, BookPlaceView, BringBackRequest, BroughtBackView,
-    ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
-    FetchSettingsView, FoundBackups, GoneBackView, InterfaceSettings, Outcome, PriceFetchQuery,
-    Query, Session, SymbolFound,
+    Answer, BackupsView, BookCheckView, BookPlaceView, BookWhereaboutsView, BringBackRequest,
+    BroughtBackView, ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
+    FetchSettingsView, FoundBackups, GoneBackView, ImportFileView, ImportOutcome,
+    InterfaceSettings, MovedBookView, NewBookRequest, Outcome, PlaceView, PriceFetchQuery, Query,
+    RecentBookView, Session, SymbolFound,
 };
 use grev_app::{
-    App, AppError, Backups, CopyReason, FolderWatch, Identity, Moment, OpenBook, find_backups,
-    keep_text_size, known_charts, known_currencies, paced, text_size,
+    App, AppError, Backups, Chosen, CopyReason, FolderWatch, Identity, Moment, MoveSteps, OpenBook,
+    books_dir, find_backups, keep_text_size, known_charts, known_currencies, paced, text_size,
 };
 use grev_docs::helper::ReadFiles;
 use grev_fetch::{InMemory, Keychain, Recorded};
@@ -61,14 +63,17 @@ pub struct Start<'a> {
     pub watch: Option<&'a Path>,
     /// Recorded responses to answer from where prices are fetched.
     pub fetch_fixtures: Option<&'a Path>,
-    /// The folders that a person would choose in the desktop app, in turn. The last of them is
-    /// chosen again and again.
+    /// The files and folders that a person would choose in the desktop app, in turn. The last of
+    /// them is chosen again and again.
     pub pick: &'a [PathBuf],
 }
 
-/// What the server holds: the one book it was started with, open or in trouble.
+/// What the server holds: the book that is open or in trouble, which is the one it was started
+/// with until another is opened.
 struct Served {
     open: OpenBook,
+    /// What was chosen already, and where new books go otherwise.
+    chosen: Chosen,
     config_dir: PathBuf,
     reader: MakeReader,
     /// Every change to the book, every document read, and how far something long has got, as an
@@ -171,8 +176,8 @@ impl Served {
         Ok((fetching, self.open.key().ok_or(AppError::NoBookOpen)?))
     }
 
-    /// The folder that a person would have chosen in the desktop app. None if they would have
-    /// closed the window without choosing.
+    /// The file or folder that a person would have chosen in the desktop app. None if they would
+    /// have closed the window without choosing.
     fn pick(&self) -> Option<PathBuf> {
         let mut picks = held(&self.picks);
         if picks.len() > 1 {
@@ -207,6 +212,7 @@ pub fn serve(
     };
     let served = Arc::new(Served {
         open: OpenBook::new(config_dir.clone(), identity),
+        chosen: Chosen::new(books_dir()),
         config_dir,
         reader: start.reader,
         changes: broadcast::channel(64).0,
@@ -252,8 +258,19 @@ pub fn serve(
     };
     let router = Router::new()
         .route("/api/session", get(session_view))
+        .route("/api/open", post(open))
         .route("/api/close", post(close))
         .route("/api/retry", post(retry))
+        .route("/api/recent", get(recent).post(open_recent))
+        .route("/api/new", post(create))
+        .route("/api/new/place", post(books_place))
+        .route("/api/new/choose", post(choose_books_place))
+        .route("/api/import", post(import))
+        .route("/api/import/file", post(choose_import_file))
+        .route("/api/move", post(move_book))
+        .route("/api/move/stop", post(stop_move))
+        .route("/api/whereabouts", get(whereabouts))
+        .route("/api/whereabouts/stay", post(have_stay))
         .route("/api/currencies", get(currencies))
         .route("/api/charts", get(charts))
         .route("/api/watch", get(watched))
@@ -323,14 +340,20 @@ async fn away<T: Send + 'static>(
         .map(Json)
 }
 
-/// The one book this server was started with. Unlike the desktop app, it cannot open or
-/// create another, but for one brought back from a copy.
 async fn session_view(State(served): Shared) -> Reply<Json<Session>> {
     Ok(Json(served.open.session()?))
 }
 
-/// Closes the book, so that the screen without one can be seen. The interface offers this in
-/// the desktop app only.
+async fn open(State(served): Shared) -> Reply<Json<Session>> {
+    away(served, |served| {
+        Ok(match served.pick() {
+            Some(dir) => served.open.open(&dir, &|app| served.make_ready(app))?,
+            None => served.open.session()?,
+        })
+    })
+    .await
+}
+
 async fn close(State(served): Shared) -> Reply<Json<Session>> {
     away(served, |served| {
         served.open.close();
@@ -373,8 +396,8 @@ async fn query(State(served): Shared, Json(query): Json<Query>) -> Reply<Json<An
 }
 
 /// A stream of events: `changed` for every command that alters the book, `read` for every
-/// document read, and `check` and `bringing` for how far a check, or bringing back a book, has
-/// got.
+/// document read, and `check`, `bringing` and `moving` for how far a check, or bringing back or
+/// moving a book, has got.
 async fn events(
     State(served): Shared,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<>> {
@@ -483,6 +506,141 @@ async fn search_symbols(
     grev_fetch::find_symbols(&given.words, &fetching.keychain, &fetching.transport)
         .map(Json)
         .map_err(Refused)
+}
+
+// ---------------------------------------------------------------------------------------
+// Where books are
+// ---------------------------------------------------------------------------------------
+
+/// A book opened lately, by its key.
+#[derive(serde::Deserialize)]
+struct KeyOfBook {
+    key: String,
+}
+
+async fn recent(State(served): Shared) -> Reply<Json<Vec<RecentBookView>>> {
+    away(served, |served| Ok(served.open.recent())).await
+}
+
+async fn open_recent(State(served): Shared, Json(given): Json<KeyOfBook>) -> Reply<Json<Session>> {
+    away(served, move |served| {
+        Ok(served
+            .open
+            .open_recent(&given.key, &|app| served.make_ready(app))?)
+    })
+    .await
+}
+
+/// Whether the place is for the open book, which is to be moved, or for a new one.
+#[derive(serde::Deserialize)]
+struct PlaceWanted {
+    moving: bool,
+}
+
+async fn books_place(
+    State(served): Shared,
+    Json(wanted): Json<PlaceWanted>,
+) -> Reply<Json<Option<PlaceView>>> {
+    away(served, move |served| {
+        let judge = |folder: &Path| served.open.judge_place(wanted.moving, folder);
+        Ok(served.chosen.suggested(judge))
+    })
+    .await
+}
+
+async fn choose_books_place(
+    State(served): Shared,
+    Json(wanted): Json<PlaceWanted>,
+) -> Reply<Json<Option<PlaceView>>> {
+    away(served, move |served| {
+        let judge = |folder: &Path| served.open.judge_place(wanted.moving, folder);
+        Ok(match served.pick() {
+            Some(folder) => Some(served.chosen.place(&folder, judge)?),
+            None => None,
+        })
+    })
+    .await
+}
+
+/// A new book, and the folder it goes in.
+#[derive(serde::Deserialize)]
+struct NewBookGiven {
+    request: NewBookRequest,
+    folder: String,
+}
+
+async fn create(State(served): Shared, Json(given): Json<NewBookGiven>) -> Reply<Json<Session>> {
+    away(served, move |served| {
+        let parent = served.chosen.find(&given.folder)?;
+        Ok(served
+            .open
+            .create(&given.request, &parent, &|app| served.make_ready(app))?)
+    })
+    .await
+}
+
+async fn choose_import_file(State(served): Shared) -> Json<Option<ImportFileView>> {
+    Json(served.pick().map(|file| {
+        served.chosen.note(&file);
+        ImportFileView::of(&file)
+    }))
+}
+
+/// A file to make a book from, and the folder that one goes in.
+#[derive(serde::Deserialize)]
+struct ImportGiven {
+    file: String,
+    folder: String,
+}
+
+async fn import(
+    State(served): Shared,
+    Json(given): Json<ImportGiven>,
+) -> Reply<Json<ImportOutcome>> {
+    away(served, move |served| {
+        let file = served.chosen.find(&given.file)?;
+        let parent = served.chosen.find(&given.folder)?;
+        Ok(served
+            .open
+            .import(&file, &parent, &|app| served.make_ready(app))?)
+    })
+    .await
+}
+
+/// A folder that was chosen or suggested before.
+#[derive(serde::Deserialize)]
+struct PlaceGiven {
+    folder: String,
+}
+
+async fn move_book(
+    State(served): Shared,
+    Json(given): Json<PlaceGiven>,
+) -> Reply<Json<Option<MovedBookView>>> {
+    away(served, move |served| {
+        let parent = served.chosen.find(&given.folder)?;
+        let steps = MoveSteps {
+            went: &mut paced(|progress| served.tell("moving", &progress)),
+            // This server keeps no note of the book to open next time.
+            switch: &|_| Ok(()),
+            prepare: &|app| served.make_ready(app),
+        };
+        Ok(served.open.move_book(&parent, steps)?)
+    })
+    .await
+}
+
+async fn stop_move(State(served): Shared) -> Json<()> {
+    served.open.stop_move();
+    Json(())
+}
+
+async fn whereabouts(State(served): Shared) -> Reply<Json<BookWhereaboutsView>> {
+    away(served, |served| Ok(served.open.whereabouts()?)).await
+}
+
+async fn have_stay(State(served): Shared) -> Reply<Json<()>> {
+    away(served, |served| Ok(served.open.have_stay()?)).await
 }
 
 // ---------------------------------------------------------------------------------------
@@ -613,23 +771,24 @@ async fn find(
     .await
 }
 
+/// The copy to make a book from, and the folder that one goes in.
+#[derive(serde::Deserialize)]
+struct BringBackGiven {
+    request: BringBackRequest,
+    folder: String,
+}
+
 async fn bring_back(
     State(served): Shared,
-    Json(wanted): Json<BringBackRequest>,
+    Json(given): Json<BringBackGiven>,
 ) -> Reply<Json<BroughtBackView>> {
     away(served, move |served| {
-        let Some(parent) = served.pick() else {
-            return Ok(BroughtBackView {
-                session: served.open.session()?,
-                folder: None,
-                documents: 0,
-                missing: Vec::new(),
-            });
-        };
+        let parent = served.chosen.find(&given.folder)?;
         let mut went = paced(|progress| served.tell("bringing", &progress));
+        let prepare = |app: &mut App| served.make_ready(app);
         Ok(served
             .open
-            .bring_back(&wanted, &parent, &mut went, &|app| served.make_ready(app))?)
+            .bring_back(&given.request, &parent, &mut went, &prepare)?)
     })
     .await
 }

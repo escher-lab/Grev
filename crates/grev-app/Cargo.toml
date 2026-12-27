@@ -29,6 +29,10 @@ thiserror = { workspace = true }
 ts-rs = { workspace = true }
 uuid = { workspace = true }
 
+# Windows' own list of the folders that services keep in the cloud, and what a disk is called.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Storage", "Storage_Provider", "Storage_Search"] }
+
 [dev-dependencies]
 proptest = { workspace = true }
 # The documented views are read as another program reads them.

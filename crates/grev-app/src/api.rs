@@ -13,6 +13,7 @@
 //! The TypeScript definitions of these types are generated; edit them here.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -1566,6 +1567,90 @@ pub struct BookPlaceView {
     pub documents_kilobytes: u32,
 }
 
+/// What a folder is like as a place for a book.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    Fine,
+    /// A service keeps it in the cloud, and a book in use can come apart there.
+    Synced,
+    /// It is on a network, where a book does not work.
+    Network,
+    /// It is the app's own, and is cleared when the app is removed.
+    Reserved,
+}
+
+/// A folder as a place for a book.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceView {
+    pub folder: String,
+    pub kind: PlaceKind,
+    /// The service that keeps it in the cloud, by the name people know it by. `null` if it is not
+    /// synced, or if that is not known.
+    pub service: Option<String>,
+}
+
+/// Whether the open book is in a good place.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BookWhereaboutsView {
+    pub place: PlaceView,
+    /// Whether somebody said that it is to stay there all the same.
+    pub stays: bool,
+}
+
+/// A book that somebody opened on this computer lately.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentBookView {
+    /// What it is asked for by.
+    pub key: String,
+    pub name: String,
+    pub folder: String,
+    /// Whether the disk it was on is not there now.
+    pub away: bool,
+}
+
+/// The open book after it was moved to another folder.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedBookView {
+    pub session: Session,
+    /// Where it is now.
+    pub folder: String,
+    /// How many of its documents came with it. Each was checked by its hash.
+    pub documents: u32,
+    /// How many could not, as their files were missing before.
+    pub missing: u32,
+    /// How many of those that came were damaged before. They are as they were.
+    pub damaged: u32,
+    pub old: OldFolderView,
+}
+
+/// What became of the folder that a book was moved from. Nothing in it was deleted.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OldFolderView {
+    pub kind: OldFolderKind,
+    /// The folder, or the book's file in it, by the name it has now.
+    pub path: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OldFolderKind {
+    /// The folder has a new name, which says where the book went.
+    Renamed,
+    /// There is more in the folder than the book, so it kept its name. The book's file has a new
+    /// one.
+    Shared,
+    /// Something had the folder open, so it kept its name. The book's file has a new one.
+    Held,
+    /// Something had the book's file open too. Both get their new name later.
+    AsItWas,
+}
+
 // ---------------------------------------------------------------------------------------
 // Copies of a book
 // ---------------------------------------------------------------------------------------
@@ -1720,9 +1805,8 @@ pub struct BringBackRequest {
 #[serde(rename_all = "camelCase")]
 pub struct BroughtBackView {
     pub session: Session,
-    /// The folder the book is in now, and how many documents came with it. `null` when the
-    /// person closed the folder picker without choosing.
-    pub folder: Option<String>,
+    /// The folder the book is in now, and how many documents came with it.
+    pub folder: String,
     pub documents: u32,
     /// The documents it names whose files were not there.
     pub missing: Vec<MissingDocument>,
@@ -1866,13 +1950,31 @@ pub struct ImportNote {
     pub detail: String,
 }
 
+/// A file that somebody chose to make a book from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFileView {
+    /// What it is asked for by.
+    pub path: String,
+    pub name: String,
+}
+
+impl ImportFileView {
+    pub fn of(file: &Path) -> Self {
+        let name = file.file_name().unwrap_or_default();
+        Self {
+            path: file.display().to_string(),
+            name: name.to_string_lossy().into_owned(),
+        }
+    }
+}
+
 /// The book an import made, now open, and the import's report.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportOutcome {
     pub session: Session,
-    /// `null` when the person closed the file or folder picker without choosing.
-    pub report: Option<ImportReport>,
+    pub report: ImportReport,
 }
 
 // ---------------------------------------------------------------------------------------

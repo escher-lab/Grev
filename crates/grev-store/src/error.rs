@@ -72,6 +72,7 @@ impl StoreError {
                 Some(Sqlite::PermissionDenied | Sqlite::ReadOnly | Sqlite::CannotOpen) => "denied",
                 _ => "other",
             },
+            StoreError::Io { source, .. } if is_in_cloud(source) => "in_cloud",
             StoreError::Io { source, .. } => match source.kind() {
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "full",
                 io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => "denied",
@@ -84,6 +85,16 @@ impl StoreError {
             _ => "other",
         }
     }
+}
+
+/// Whether a file is only in the cloud, and could not be fetched: these are Windows' numbers for
+/// what can go wrong with that, from a service that is not running to no connection.
+fn is_in_cloud(error: &io::Error) -> bool {
+    cfg!(windows)
+        && matches!(
+            error.raw_os_error(),
+            Some(358 | 362..=366 | 374..=383 | 386..=398 | 404 | 426 | 434 | 475)
+        )
 }
 
 impl ErrorCode for StoreError {
