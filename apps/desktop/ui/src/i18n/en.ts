@@ -656,6 +656,7 @@ export const english = {
   "schedules.invoice": "Invoice to {name}",
   "schedules.invoice.issues": "Each one issued",
   "schedules.invoice.drafts": "Each one left as a draft",
+  "schedules.invoice.makes": "The first makes an account: {account}",
   "schedules.openTemplate": "Open the repeating invoice “{description}”",
   "schedules.invoicesIssued":
     "{count, plural, one {Issued # repeating invoice} other {Issued # repeating invoices}}",
@@ -3718,6 +3719,7 @@ export const english = {
   "businessReport.statementSide.sales": "Sales to them",
   "businessReport.statementSide.purchases": "Purchases from them",
   "businessReport.filter.taxCode": "Taxed under {code}",
+  "businessReport.filter.noTaxCode": "Under no tax code",
   "businessReport.filter.jurisdiction": "Taxed by {name}",
   "businessReport.filter.job": "For the job {name}",
   "businessReport.filter.remove": "Remove the choice: {filter}",
@@ -3825,6 +3827,8 @@ export const english = {
     "{count, plural, one {One document in another currency is} other {# documents in other currencies are}} left out.",
   "businessReport.note.byTaxCode":
     "Taxed and tax are each document’s part under {code}, dated by its tax point.",
+  "businessReport.note.noTaxCode":
+    "Not taxed is the part of each document that has no tax code, dated by its tax point.",
   "businessReport.note.byJurisdiction":
     "Taxed and tax are each document’s part taxed by {name}, dated by its tax point.",
   "businessReport.note.untaxed":
@@ -4027,6 +4031,7 @@ export const english = {
     "Tax code {code} cannot go on an e-invoice: {why, select, category {it has no e-invoice category. Give it one in the tax code} rate {its rate does not fit its e-invoice category} other {a supply outside VAT cannot share a document with taxed ones}}.",
   "error.einvoice.read_back_differs":
     "The {format, select, xrechnung {XRechnung} other {Factur-X}} Grev wrote did not read back as the document says ({field}), so nothing was saved.",
+  "einvoice.field.two_decimal_currency": "a currency with at most two decimal places",
   "einvoice.field.seller_name": "your business’s name",
   "einvoice.field.seller_country": "your business’s country",
   "einvoice.field.seller_city": "your business’s town",
@@ -4224,6 +4229,14 @@ export const english = {
   "invoice.orderRef": "Their order",
   "invoice.buyerRef": "Reference they ask for",
   "invoice.theirNumber": "Their number for it",
+  "invoice.currency": "Currency",
+  "invoice.currency.book": "In this book",
+  "invoice.currency.others": "Other currencies",
+  "invoice.currency.credit": "That of {number}, which it credits.",
+  "invoice.currency.asTyped":
+    "The prices stay as they are typed, now in {currency}. Nothing is converted.",
+  "invoice.currency.costs":
+    "{count, plural, one {A line charges on a cost in {was}, which cannot go on a document in {currency}. It comes off when you save, and the cost waits to be charged on again.} other {# lines charge on costs in {was}, which cannot go on a document in {currency}. They come off when you save, and the costs wait to be charged on again.}}",
   "invoice.pricesIncludeTax": "Prices include tax",
   "invoice.lines": "Lines",
   "invoice.lines.hint":
@@ -4241,6 +4254,7 @@ export const english = {
   "invoice.line.actions": "Actions",
   "invoice.line.noTax": "No tax",
   "invoice.line.unsaved": "Worked out when the draft is saved",
+  "invoice.line.comesOff": "Comes off when you save",
   "invoice.line.remove": "Remove line {line}",
   "invoice.line.add": "Add a line",
   "invoice.totals": "Totals",
@@ -4252,6 +4266,12 @@ export const english = {
   "invoice.rounding": "Rounding",
   "invoice.total": "Total",
   "invoice.open": "Still open",
+  "invoice.countryVat": "VAT in {currency}",
+  "invoice.countryVat.at": "VAT in {currency}, at {from} 1 = {to} {rate}",
+  "invoice.countryVat.leftOut":
+    "{why, select, kept_in_another {This VAT is due in {currency}, but the book keeps it in {keptIn}, so the document does not state it in {currency}.} posted_together {This VAT is due in {currency}, but the book posts it together with something else. There is no figure for it alone, so the document does not state it in {currency}.} other {Grev cannot tell which country this VAT is due in, so the document states it in {own} alone. Say where the business is, or give its VAT number, in the business’s details.}}",
+  "invoice.countryVat.byHand":
+    "Before you issue it, you can write the amount yourself under “Printed on it”.",
   "invoice.notes": "Printed on it",
   "invoice.notes.hint": "Words the customer or supplier reads.",
   "invoice.memo": "Kept beside it",
@@ -4364,6 +4384,7 @@ export const english = {
   "costs.none": "No costs are waiting to be charged on to {name}.",
   "costs.elsewhere":
     "{count, plural, one {# cost waiting to be charged on is in another currency. It can go only on an invoice in that currency.} other {# costs waiting to be charged on are in other currencies. Each can go only on an invoice in its own currency.}}",
+  "costs.unsaved": "Save the draft to see which costs can be charged on in {currency}.",
   "costs.working": "Finding the costs",
   "costs.go": "{count, plural, =0 {Add costs} one {Add # cost} other {Add # costs}}",
   "costs.added":
@@ -4571,6 +4592,8 @@ export const english = {
   "rate.invalid": "Type a rate above nought, such as 0.92.",
   "owed.makes":
     "Nothing has been owed in {currency} before, so this makes an account for it: {account}.",
+  "owed.makes.first":
+    "Nothing has been owed in {currency} before, so the first invoice issued makes an account for it: {account}.",
   "paymentDrawer.number": "Number",
   "paymentDrawer.number.hint": "A cheque number or the bank’s reference.",
   "paymentDrawer.description": "Description",

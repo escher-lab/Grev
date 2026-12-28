@@ -3,7 +3,8 @@
 // will post, and anything that would stop it, so that no number goes to a document that cannot
 // be posted. A quote posts nothing, so only its number, dates and total are shown. A document in
 // another currency than an account it posts to goes at a rate: the price list's on its date, or
-// one typed here, with what each figure then comes to in the account's own currency.
+// one typed here, with what each figure then comes to in the account's own currency, and its VAT
+// in that of the country it is due in, or why the document will not state that.
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -15,6 +16,7 @@ import type { CommodityView, IssuePreview, PostingLine } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { entryText, formatDate, rateFrom } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
+import { vatLeftOutWords } from "./countryVat";
 import { DrawerHead, NewAccountNote, ProblemNote, SideDrawer } from "./parts";
 
 export function IssueDrawer(props: {
@@ -83,6 +85,7 @@ function IssueForm(props: {
   }
   const rateUnread = rateText !== null && rateFrom(rateText, locale) === null;
   const quote = view?.kind === "quote";
+  const vat = view?.countryVat ?? null;
   const title = t(quote ? "issue.title.quote" : props.sales ? "issue.title" : "issue.title.enter");
 
   function typeRate(text: string) {
@@ -162,6 +165,14 @@ function IssueForm(props: {
                   <dd>
                     <Figure amount={view.total} commodity={view.currency} withSymbol />
                   </dd>
+                  {vat?.type === "stated" && (
+                    <>
+                      <dt>{t("invoice.countryVat", { currency: vat.currency.code })}</dt>
+                      <dd>
+                        <Figure amount={vat.amount} commodity={vat.currency} withSymbol />
+                      </dd>
+                    </>
+                  )}
                 </dl>
               </>
             )}
@@ -185,6 +196,12 @@ function IssueForm(props: {
                         date: formatDate(view.datedBefore.date, locale),
                       })}
                     </span>
+                  </div>
+                )}
+                {vat?.type === "leftOut" && (
+                  <div className="banner banner-warning" role="status">
+                    <Icon name="warning" />
+                    <span>{vatLeftOutWords(t, vat, view.currency.code, true)}</span>
                   </div>
                 )}
                 {view.makes && <NewAccountNote account={view.makes} />}

@@ -71,6 +71,8 @@
     "period_from": "From {date}",
     "period_until": "Until {date}",
     "tax_on": "{tax} on {base}",
+    "country_vat": "VAT in {currency}, at {one} = {rate}",
+    "country_vat_no_rate": "VAT in {currency}",
     "pay_by": "Please pay {amount} by {date}.",
     "pay_now": "Please pay {amount} on receipt.",
     "pay_discount": "Or pay by {date} and take {percent} off: {amount}.",

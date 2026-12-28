@@ -191,7 +191,8 @@ export function fakeBusinessReports(
     const byTax =
       query.taxCode !== undefined ||
       query.jurisdiction !== undefined ||
-      query.untaxed !== undefined;
+      query.untaxed !== undefined ||
+      query.noTaxCode;
     let rows = [
       row(first, bakery, "328.64", "21.36", "100.00"),
       row(cafes, cafe, "80.00", "0.00", "0.00"),
@@ -211,6 +212,9 @@ export function fakeBusinessReports(
         (one) =>
           one.contact.id === cafe.id && untaxed.type === "exemption" && untaxed.reason === "resale",
       );
+    } else if (query.noTaxCode) {
+      // What is under no code is taxed nothing, whichever side it is on.
+      rows = rows.filter((one) => Number(one.tax) === 0);
     } else if (byTax) {
       rows = rows.filter((one) => Number(one.tax) > 0);
     }
@@ -433,6 +437,7 @@ export function fakeBusinessReports(
       jurisdiction:
         query.jurisdiction === state.id ? state : query.jurisdiction === city.id ? city : null,
       untaxed: query.untaxed?.type === "code" ? null : (query.untaxed ?? null),
+      noTaxCode: query.noTaxCode,
       job: query.job === job.id ? job : null,
       body: body(query, to),
     };

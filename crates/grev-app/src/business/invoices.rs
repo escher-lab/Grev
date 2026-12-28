@@ -17,7 +17,7 @@ use grev_domain::{
 };
 use grev_store::{
     BusinessRow, InvoiceLineRow, InvoiceRow, InvoiceTaxRow, JobRow, ListedInvoice, PartyRow,
-    TaxCodeRow, TaxRateRow, TaxRateValueRow,
+    ScheduleRow, TaxCodeRow, TaxRateRow, TaxRateValueRow,
 };
 
 use super::jobs::job_link;
@@ -26,10 +26,10 @@ use super::{percent_or_zero, percent_text, tidy};
 use crate::accounts::AccountIndex;
 use crate::actions::parse_date;
 use crate::api::{
-    CommodityView, ContactLink, ContactSummary, CostLink, CostToCharge, Created, InvoiceKind,
-    InvoiceLineInput, InvoiceLink, InvoicePage, InvoicePageLine, InvoicePageTax, InvoiceRef,
-    InvoiceSentView, InvoiceSide, InvoiceState, InvoiceSummary, InvoiceTaxCodeView, InvoiceTiles,
-    InvoicesQuery, InvoicesView, SaveInvoice,
+    CommodityView, ContactLink, ContactSummary, CostLink, CostToCharge, CountryVat, Created,
+    InvoiceKind, InvoiceLineInput, InvoiceLink, InvoicePage, InvoicePageLine, InvoicePageTax,
+    InvoiceRef, InvoiceSentView, InvoiceSide, InvoiceState, InvoiceSummary, InvoiceTaxCodeView,
+    InvoiceTiles, InvoicesQuery, InvoicesView, SaveInvoice,
 };
 use crate::app::{App, Done, commands};
 use crate::documents::summary as summary_of_document;
@@ -458,18 +458,29 @@ impl App {
         // credits, or it could not be set against it, and a new one gives its prices as that
         // does. Anything else goes by what is usual for the contact.
         let own = existing.as_ref().filter(|found| found.party == party.id);
-        let currency = match &request.currency {
-            Some(code) if !code.trim().is_empty() => {
-                self.find_commodity(code.trim())?
-                    .ok_or_else(|| AppError::CommodityNotFound {
-                        code: code.trim().to_owned(),
-                    })?
-                    .id
+        let (currency, new_currency) = match request.currency.as_deref().map(str::trim) {
+            Some(code) if !code.is_empty() => {
+                let (found, new) = self.currency_or_new(code)?;
+                (found.id, new.then_some(found))
             }
-            _ => (credits.as_ref().or(own))
-                .map(|found| found.currency)
-                .or(party.currency)
-                .unwrap_or(book.base_currency),
+            _ => (
+                (credits.as_ref().or(own))
+                    .map(|found| found.currency)
+                    .or(party.currency)
+                    .unwrap_or(book.base_currency),
+                None,
+            ),
+        };
+        // A template's schedule is in its currency.
+        let schedule = match existing.as_ref().and_then(|found| found.schedule) {
+            Some(id) if kind == InvoiceKind::Template => read
+                .schedule(id)?
+                .filter(|schedule| schedule.currency != currency)
+                .map(|schedule| ScheduleRow {
+                    currency,
+                    ..schedule
+                }),
+            _ => None,
         };
         let prices_include_tax = request
             .prices_include_tax
@@ -482,7 +493,10 @@ impl App {
             || InvoiceId::from_uuid(self.environment.new_uuid()),
             |found| found.id,
         );
-        let scale = index.commodity(currency)?.scale;
+        let scale = match &new_currency {
+            Some(new) => new.scale,
+            None => index.commodity(currency)?.scale,
+        };
         let job = match (&credits, &existing, request.job.trim()) {
             // A new credit is for the job of what it credits, open or closed, so that the job's
             // income is what was invoiced less what was credited.
@@ -575,6 +589,12 @@ impl App {
         let new = self.change(commands::INVOICE_SAVE, &party.name);
         let fresh = existing.is_none();
         let committed = self.store.write(&new, |writer| {
+            if let Some(currency) = &new_currency {
+                writer.insert_commodity(currency)?;
+            }
+            if let Some(schedule) = &schedule {
+                writer.update_schedule(schedule)?;
+            }
             if fresh {
                 writer.insert_invoice(&row)?;
             } else {
@@ -1753,26 +1773,34 @@ impl App {
             (invoice.net, invoice.tax, invoice.rounding, invoice.total)
         };
         let now = self.environment.now();
-        let problems = if state == InvoiceState::Draft {
-            let planned = match kind {
-                InvoiceKind::Quote => self.plan_quote(&invoice, &lines, now).map(|_| ()),
-                // A template's problems are those the invoices it makes would have.
-                InvoiceKind::Template => {
-                    let probe = InvoiceRow {
-                        kind: InvoiceKind::Invoice.code().to_owned(),
-                        ..invoice.clone()
-                    };
-                    self.plan_issue(&probe, &lines, None, now).map(|_| ())
-                }
-                _ => self.plan_issue(&invoice, &lines, None, now).map(|_| ()),
-            };
-            match planned {
-                Ok(()) => Vec::new(),
-                Err(error) => vec![error.report()],
-            }
+        let mut problems = Vec::new();
+        let mut country_vat = None;
+        if state != InvoiceState::Draft {
+            country_vat = self.posted_country_vat(&index, &invoice)?;
+        } else if kind == InvoiceKind::Quote {
+            problems.extend(self.plan_quote(&invoice, &lines, now).err());
         } else {
-            Vec::new()
-        };
+            // A template's problems are those the invoices it makes would have, and it leaves out
+            // what they would. What they would give is at the rate of each one's own date.
+            let template = kind == InvoiceKind::Template;
+            let probe = InvoiceRow {
+                kind: if template {
+                    InvoiceKind::Invoice.code().to_owned()
+                } else {
+                    invoice.kind.clone()
+                },
+                ..invoice.clone()
+            };
+            match self.plan_issue(&probe, &lines, None, now) {
+                Ok(plan) => {
+                    country_vat = self
+                        .planned_country_vat(&index, &plan)?
+                        .filter(|vat| !template || matches!(vat, CountryVat::LeftOut(_)));
+                }
+                Err(error) => problems.push(error),
+            }
+        }
+        let problems = problems.iter().map(AppError::report).collect();
         let open = if state == InvoiceState::Draft || !kind.posts() {
             0
         } else {
@@ -1808,6 +1836,11 @@ impl App {
             } else {
                 (0, 0)
             };
+        let makes = if state == InvoiceState::Draft && kind != InvoiceKind::Quote {
+            self.owed_account_to_make(&index, kind.account_role(), &currency, party.id)?
+        } else {
+            None
+        };
         let settled_by = match (invoice.txn, invoice.account) {
             (Some(txn), Some(account)) if state != InvoiceState::Draft => {
                 let book = self.open_book()?;
@@ -1847,6 +1880,7 @@ impl App {
             memo: invoice.memo.clone(),
             lines: line_views,
             taxes,
+            country_vat,
             net: money(net, scale),
             tax: money(tax, scale),
             rounding: money(rounding, scale),
@@ -1885,6 +1919,7 @@ impl App {
                 .collect::<Result<_, _>>()?,
             document_format: crate::api::DocumentFormat::from_code(&party.document_format),
             created_at: invoice.created_at.to_string(),
+            makes,
             issued_at: invoice.issued_at.map(|at| at.to_string()),
             problems,
             job: job_of(invoice.job),

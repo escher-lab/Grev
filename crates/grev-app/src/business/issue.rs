@@ -1217,6 +1217,7 @@ impl App {
             posting: Vec::new(),
             dated_before: None,
             rate: None,
+            country_vat: None,
             problem,
         };
         if state_of(&invoice)? != InvoiceState::Draft {
@@ -1271,6 +1272,7 @@ impl App {
             }),
             None => None,
         };
+        let country_vat = self.planned_country_vat(&index, &plan)?;
         Ok(IssuePreview {
             id: invoice.id.to_string(),
             kind,
@@ -1287,6 +1289,7 @@ impl App {
             posting,
             dated_before,
             rate: plan.rate.map(|price| price.to_decimal(0, 10)),
+            country_vat,
             problem: None,
         })
     }

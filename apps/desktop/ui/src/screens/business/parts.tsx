@@ -91,14 +91,20 @@ export function ProblemNote(props: { problem: unknown }) {
   );
 }
 
-/** The account that will be made for what is owed in a currency the book has none for yet. */
-export function NewAccountNote(props: { account: AccountRef }) {
+/** The account that will be made for what is owed in a currency the book has none for yet: by
+ * what is about to be done, or by the first invoice issued of those that repeat. */
+export function NewAccountNote(props: { account: AccountRef; byTheFirst?: boolean }) {
   const t = useT();
   const { account } = props;
   return (
     <p className="banner" role="note">
       <Icon name="plus" />
-      <span>{t("owed.makes", { currency: account.commodity.code, account: account.path })}</span>
+      <span>
+        {t(props.byTheFirst ? "owed.makes.first" : "owed.makes", {
+          currency: account.commodity.code,
+          account: account.path,
+        })}
+      </span>
     </p>
   );
 }

@@ -2045,6 +2045,141 @@ fn the_first_bill_and_payment_in_a_currency_say_which_account_they_make() {
     assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
 }
 
+/// A German studio's work for a customer who pays in dollars, from the draft to the reports.
+#[test]
+fn an_invoice_in_another_currency_gives_its_vat_in_the_country_s() {
+    let sandbox = Sandbox::new();
+    let book = sandbox.book();
+    let customer = "Kunde am Hafen GmbH (erfunden)";
+    sandbox.ok(&["new", &book, "--name", "Studio", "--currency", "EUR"]);
+    sandbox.ok(&[
+        "business",
+        &book,
+        "--name",
+        "Lindenhof Gestaltung GmbH (erfunden)",
+        "--country",
+        "DE",
+        "--vat-id",
+        "DE000000001",
+        "--receivable",
+        "Assets:Forderungen",
+        "--payable",
+        "Liabilities:Verbindlichkeiten",
+    ]);
+    sandbox.ok(&[
+        "tax-pack",
+        &book,
+        "de",
+        "--sales-account",
+        "Liabilities:Umsatzsteuer",
+        "--purchases-account",
+        "Assets:Vorsteuer",
+    ]);
+    sandbox.ok(&["contact", &book, "--add", customer]);
+    let written = sandbox.ok(&[
+        "invoice",
+        &book,
+        "--new",
+        "--to",
+        customer,
+        "--date",
+        "2026-11-20",
+        "--currency",
+        "USD",
+        "--line",
+        "Gestaltung;1;1000;Income:Other income;DE19",
+        "--line",
+        "Porto;1;8.50;Income:Other income",
+    ]);
+    let id = written
+        .split("Its id is ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("no id in {written}"));
+
+    // 19% of 1,000 dollars, at the rate given.
+    let said = "VAT in EUR 175.26, at 1 USD = 0.9224 EUR";
+    let previewed = sandbox.ok(&["invoice", &book, "--preview", id, "--rate", "0.9224"]);
+    assert_eq!(line_for(&previewed, "VAT in"), said, "{previewed}");
+    sandbox.ok(&["invoice", &book, "--issue", id, "--rate", "0.9224"]);
+    let shown = sandbox.ok(&["invoice", &book, "--show", "INV-2026-0001"]);
+    assert_eq!(line_for(&shown, "VAT in"), said, "{shown}");
+    assert!(shown.contains("Total 1198.50 USD"), "{shown}");
+
+    // The postage has no tax code, and the journal of that lists its part of the invoice.
+    let journal = sandbox.ok(&[
+        "report",
+        &book,
+        "invoice-journal",
+        "--no-tax-code",
+        "--from",
+        "2026-01-01",
+        "--to",
+        "2026-12-31",
+    ]);
+    assert!(journal.contains("Under no tax code"), "{journal}");
+    // That part is not taxed, so there is no tax to show.
+    let heads: Vec<&str> = line_for(&journal, "Tax point")
+        .split("  ")
+        .map(str::trim)
+        .filter(|head| !head.is_empty())
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            "Tax point",
+            "Number",
+            "What",
+            "Contact",
+            "Not taxed",
+            "Document total"
+        ],
+        "{journal}"
+    );
+    assert!(
+        journal.contains("Not taxed is the part of each document that has no tax code"),
+        "{journal}"
+    );
+    assert!(
+        line_for(&journal, "2026-11-20").contains("8.50"),
+        "{journal}"
+    );
+
+    // One that repeats in francs, in which nothing has been owed, says what its first will make;
+    // each left as a draft says so only when it is issued.
+    let repeats = |customer: &str, more: &[&str]| {
+        sandbox.ok(&["contact", &book, "--add", customer]);
+        let asked = [
+            "invoice",
+            &book,
+            "--new",
+            "--to",
+            customer,
+            "--date",
+            "2026-11-21",
+            "--currency",
+            "CHF",
+            "--line",
+            "Pflege;1;40;Income:Other income",
+            "--repeat",
+            "--starts",
+            "2027-02-01",
+        ];
+        sandbox.ok(&[&asked[..], more].concat());
+        sandbox.ok(&["schedules", &book, "--today", "2026-11-22"])
+    };
+    let makes = "The first invoice makes the account";
+    let listed = repeats("Werkhaus Muster GmbH (erfunden)", &["--draft-each"]);
+    assert!(!listed.contains(makes), "{listed}");
+    let listed = repeats("Seeblick Verlag AG (erfunden)", &[]);
+    assert_eq!(
+        line_for(&listed, makes).trim_start(),
+        "The first invoice makes the account Assets:Forderungen (CHF) for what is owed in CHF."
+    );
+    assert_eq!(listed.matches(makes).count(), 1, "{listed}");
+    assert!(sandbox.ok(&["verify", &book]).contains("healthy"));
+}
+
 #[test]
 fn an_issued_invoice_is_written_as_factur_x_and_xrechnung_says_what_it_still_needs() {
     let sandbox = Sandbox::new();

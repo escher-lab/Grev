@@ -28,6 +28,7 @@ import {
   businessDates,
   businessNotes,
   businessTitle,
+  isUntaxed,
   ratesWords,
   untaxedWords,
 } from "./business";
@@ -100,6 +101,9 @@ export function printedBusiness(
   if (view.untaxed) {
     lines.push(untaxedWords(t, view.untaxed));
   }
+  if (view.noTaxCode) {
+    lines.push(t("businessReport.filter.noTaxCode"));
+  }
   if (view.job) {
     lines.push(t("businessReport.filter.job", { name: `${view.job.number} ${view.job.name}` }));
   }
@@ -139,7 +143,7 @@ export function printedBusiness(
       break;
     case "journal":
       currencies = body.groups.map(codeOf);
-      [columns, rows] = journal(t, body, view.untaxed !== null, locale);
+      [columns, rows] = journal(t, body, isUntaxed(view), locale);
       break;
     default:
       columns = textColumns(t, ["businessReport.column.contact"]);

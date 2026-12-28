@@ -6,6 +6,7 @@
 
 mod bills;
 mod contacts;
+mod country_vat;
 mod details;
 mod einvoice;
 mod imported;

@@ -23,7 +23,7 @@ use super::issue::SideSnapshot;
 use super::print::part_of;
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
-use crate::api::{InvoiceFormat, InvoiceKind, InvoicePrint, InvoiceState};
+use crate::api::{CountryVat, InvoiceFormat, InvoiceKind, InvoicePrint, InvoiceState};
 use crate::app::App;
 use crate::error::AppError;
 
@@ -354,6 +354,17 @@ impl App {
             buyer.vat_id = None;
         }
         let shipped_abroad = used.iter().any(|code| code.row.category.trim() == "K");
+        // In another currency than the country's, its VAT is given in that too, as the paper gives
+        // it: once issued, since it is what was posted.
+        let country_vat = if draft {
+            None
+        } else {
+            self.posted_country_vat(&index, invoice)?
+        };
+        let (tax_currency, tax_in_tax_currency) = match country_vat {
+            Some(CountryVat::Stated(vat)) => (Some(vat.currency.code), Some(vat.amount)),
+            Some(CountryVat::LeftOut(_)) | None => (None, None),
+        };
 
         let model = Invoice {
             syntax: InvoiceSyntax::Cii,
@@ -366,7 +377,7 @@ impl App {
             delivered_on: Some(self.supplied_on(invoice)?.to_string()),
             deliver_to: shipped_abroad.then(|| deliver_to(&theirs, &buyer)),
             currency: Some(currency.code.clone()),
-            tax_currency: None,
+            tax_currency,
             buyer_reference: given(&invoice.buyer_ref),
             order_reference: given(&invoice.order_ref),
             preceding: preceding.as_ref().and_then(|row| given(&row.number)),
@@ -377,7 +388,7 @@ impl App {
             lines_total: Some(money(net, scale)),
             net: Some(money(net, scale)),
             tax: Some(money(tax, scale)),
-            tax_in_tax_currency: None,
+            tax_in_tax_currency,
             gross: Some(money(net + tax, scale)),
             paid: (paid != 0).then(|| money(paid, scale)),
             rounding: (rounding != 0).then(|| money(rounding, scale)),
@@ -708,7 +719,7 @@ fn plain(text: &str) -> String {
 }
 
 /// A side kept with a document.
-fn side(json: &str) -> Result<SideSnapshot, AppError> {
+pub(super) fn side(json: &str) -> Result<SideSnapshot, AppError> {
     serde_json::from_str(json).map_err(|error| {
         AppError::Store(StoreError::Corrupt {
             what: format!("a document's snapshot could not be read: {error}"),

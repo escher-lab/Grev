@@ -30,10 +30,10 @@ use super::issue::SideSnapshot;
 use super::terms::terms_of;
 use crate::accounts::AccountIndex;
 use crate::api::{
-    CommandResult, InvoiceFileQuery, InvoiceFileView, InvoiceFormat, InvoiceKind, InvoicePrint,
-    InvoiceRef, InvoiceSide, InvoiceState, OwnTemplate, PrintedFact, PrintedHeads, PrintedLine,
-    PrintedParty, PrintedTotal, SaveInvoiceFile, SavedInvoiceFile, SetTemplate, TemplateKind,
-    TemplateQuery, TemplateSet, TemplateView,
+    CommandResult, CountryVat, InvoiceFileQuery, InvoiceFileView, InvoiceFormat, InvoiceKind,
+    InvoicePrint, InvoiceRef, InvoiceSide, InvoiceState, OwnTemplate, PrintedFact, PrintedHeads,
+    PrintedLine, PrintedParty, PrintedTotal, SaveInvoiceFile, SavedInvoiceFile, SetTemplate,
+    StatedVat, TemplateKind, TemplateQuery, TemplateSet, TemplateView,
 };
 use crate::app::{App, Done, commands};
 use crate::documents::display_title;
@@ -250,6 +250,11 @@ pub(super) struct Sentences {
     period_from: String,
     period_until: String,
     tax_on: String,
+    /// An invoice's VAT in the currency of the country it is due in, where the invoice is in
+    /// another: at `{one}` of one currency for `{rate}` in the other, and with no rate, for a
+    /// document from GnuCash.
+    country_vat: String,
+    country_vat_no_rate: String,
     pay_by: String,
     pay_now: String,
     pay_discount: String,
@@ -343,6 +348,36 @@ impl WordsPack {
                 ("currency", currency),
             ],
         )
+    }
+
+    /// An invoice's VAT in the currency of the country it is due in, and the rate it was posted
+    /// at.
+    fn country_vat(&self, vat: &StatedVat) -> PrintedTotal {
+        let currency = vat.currency.code.as_str();
+        let money = |figure: &str, currency: &str| {
+            fill(
+                &self.money,
+                &[("amount", &self.decimal(figure)), ("currency", currency)],
+            )
+        };
+        PrintedTotal {
+            label: match &vat.rate {
+                Some(rate) => fill(
+                    &self.sentences.country_vat,
+                    &[
+                        ("currency", currency),
+                        ("one", &money("1", &rate.from)),
+                        ("rate", &money(&rate.rate, &rate.to)),
+                    ],
+                ),
+                None => fill(
+                    &self.sentences.country_vat_no_rate,
+                    &[("currency", currency)],
+                ),
+            },
+            value: money(&vat.amount, currency),
+            strong: false,
+        }
     }
 
     /// A rate as a percentage, such as `19%` or `6,5 %`.
@@ -1009,6 +1044,10 @@ impl App {
                 }
             }
         }
+        // Last, apart from the figures in the document's own currency that add up above it.
+        if let Some(CountryVat::Stated(vat)) = &page.country_vat {
+            totals.push(pack.country_vat(vat));
+        }
 
         let mut notes = Vec::new();
         if invoice.prices_include_tax && tax != 0 {
@@ -1488,6 +1527,7 @@ mod tests {
             assert!(pack.page_places_are_kept(), "{}", pack.language);
             assert!(pack.days_are_kept(), "{}", pack.language);
             assert!(pack.who_owes_is_said(), "{}", pack.language);
+            assert!(pack.country_vat_is_said(), "{}", pack.language);
             assert_eq!(
                 pack.countries.keys().collect::<Vec<_>>(),
                 LOADED[0].countries.keys().collect::<Vec<_>>(),
@@ -1518,6 +1558,52 @@ mod tests {
                     .iter()
                     .all(|sentence| sentence.contains("{name}") && sentence.contains("{amount}"))
         }
+
+        fn country_vat_is_said(&self) -> bool {
+            let said = &self.sentences;
+            ["{currency}", "{one}", "{rate}"]
+                .iter()
+                .all(|place| said.country_vat.contains(place))
+                && said.country_vat_no_rate.contains("{currency}")
+        }
+    }
+
+    #[test]
+    fn vat_in_the_country_s_currency_is_said_with_its_rate() {
+        let mut vat = StatedVat {
+            currency: crate::api::CommodityView {
+                id: String::new(),
+                kind: crate::api::CommodityKind::Currency,
+                code: "EUR".to_owned(),
+                name: "Euro".to_owned(),
+                scale: 2,
+            },
+            amount: "1752.60".to_owned(),
+            rate: Some(crate::api::StatedRate {
+                from: "EUR".to_owned(),
+                to: "USD".to_owned(),
+                rate: "1.0841".to_owned(),
+            }),
+        };
+        let said = |vat: &StatedVat| {
+            ["en", "de"].map(|language| {
+                let line = pack_for(language).country_vat(vat);
+                format!("{}: {}", line.label, line.value)
+            })
+        };
+        assert_eq!(
+            said(&vat),
+            [
+                "VAT in EUR, at EUR 1 = USD 1.0841: EUR 1,752.60",
+                "USt. in EUR, Kurs 1 EUR = 1,0841 USD: 1.752,60 EUR",
+            ]
+        );
+        // A document from GnuCash kept no rate.
+        vat.rate = None;
+        assert_eq!(
+            said(&vat),
+            ["VAT in EUR: EUR 1,752.60", "USt. in EUR: 1.752,60 EUR",]
+        );
     }
 
     #[test]

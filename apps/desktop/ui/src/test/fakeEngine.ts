@@ -41,6 +41,7 @@ import type {
   TransactionView,
   Transport,
   UndoState,
+  VatLeftOut,
 } from "../engine";
 import { Engine } from "../engine";
 import { canonical, toMinor } from "../format/entry";
@@ -55,7 +56,7 @@ import { fakeInvest } from "./fakeInvest";
 import { fakeInvestmentReports } from "./fakeInvestmentReports";
 import { type FakePlaces, fakePlaces, type PlaceOptions } from "./fakePlaces";
 import { fakeReports } from "./fakeReports";
-import { fakeSchedules } from "./fakeSchedules";
+import { fakeSchedules, repeatingInvoice } from "./fakeSchedules";
 import { fakeTrades } from "./fakeTrades";
 
 export const USD: CommodityView = {
@@ -694,6 +695,11 @@ export function fakeEngine(
     draftsInEuros?: boolean;
     /** Whether the bakery usually pays in euros. */
     paysInEuros?: boolean;
+    /** Whether the bakery has a repeating invoice in euros, each one issued at once. */
+    repeatsInEuros?: boolean;
+    /** The VAT in what an invoice in euros comes to, in percent, as though it were due in
+     * dollars; or why the engine gives no figure for it. */
+    vat?: number | VatLeftOut;
     /** Whether the supplier's e-invoice waiting for review is in euros. */
     einvoiceInEuros?: boolean;
     /** Whether an invoice gives the bakery 30.00 back, and a bill gives back 20.00 of Northmill's:
@@ -740,7 +746,10 @@ export function fakeEngine(
       paidBack: options.lineBackInEuros ? owedInEuros : undefined,
     },
   );
-  const schedules = fakeSchedules(refOf, USD);
+  const repeating = options.repeatsInEuros
+    ? repeatingInvoice("doc-repeating", EUR, { ...owedInEuros, id: owedInEuros.path })
+    : undefined;
+  const schedules = fakeSchedules(refOf, USD, repeating);
   const budgets = fakeBudgets(refOf, USD, options.budgets !== false);
   const documents = fakeDocuments(USD, {
     einvoice: options.einvoiceWaiting === true,
@@ -760,6 +769,8 @@ export function fakeEngine(
     jobsIn: options.jobsInEuros ? EUR : undefined,
     draftsIn: options.draftsInEuros ? EUR : undefined,
     usuallyIn: options.paysInEuros ? EUR : undefined,
+    vat: options.vat,
+    repeating,
     belowNothing: options.belowNothing,
     writesOff: options.writesOff,
     refundCharged: options.refundCharged,

@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use grev_app::api::{
     AccountRef, BusinessDetailsInput, Command, CommandResult, ContactInput, CreateAccount,
-    DocumentFormat, EditPayment, Frequency, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef,
-    IssueInvoice, OpenItemsQuery, OverviewQuery, PaymentDraftQuery, PaymentDraftView, PaymentKind,
-    RecordPayment, RepeatInvoice, RepeatView, SaveInvoice, ScheduleDay, ScheduleEntryKind,
-    SetPrice, WeekendRule,
+    DocumentFormat, EditPayment, Frequency, InstallTaxPack, InvoiceKind, InvoiceLineInput,
+    InvoicePage, InvoiceRef, IssueInvoice, OpenItemsQuery, OverviewQuery, PaymentDraftQuery,
+    PaymentDraftView, PaymentKind, RecordPayment, RepeatInvoice, RepeatView, SaveInvoice,
+    ScheduleDay, ScheduleEntryKind, SetPrice, WeekendRule,
 };
 use grev_app::{App, AppError, Environment, Identity, NewBook};
 use grev_domain::ErrorCode;
@@ -290,6 +290,34 @@ fn undone_and_redone(app: &mut App, before: &str) {
     app.dispatch(Command::Redo).unwrap();
     assert_eq!(app.content_digest().unwrap(), after);
     assert!(app.verify_view().unwrap().healthy);
+}
+
+/// Makes an invoice repeat each month from 15 January 2027, issued at once: its schedule and its
+/// template.
+fn repeating(app: &mut App, id: &str) -> (String, String) {
+    let made = dispatch(
+        app,
+        Command::RepeatInvoice(RepeatInvoice {
+            id: id.into(),
+            starts_on: "2027-01-15".into(),
+            repeat: RepeatView {
+                every: Frequency::Monthly,
+                interval: 1,
+                month_day: Some(15),
+                weekend: WeekendRule::Keep,
+                times: None,
+                ends_on: None,
+            },
+            issue: true,
+            entry: ScheduleEntryKind::Automatic,
+            days_ahead: 0,
+            enabled: true,
+        }),
+    );
+    match made.unwrap() {
+        CommandResult::InvoiceRepeated(made) => (made.schedule, made.template),
+        other => panic!("expected a repeating invoice, got {other:?}"),
+    }
 }
 
 fn drawer(app: &App, amount: Option<&str>, owed_account: Option<&str>) -> PaymentDraftView {
@@ -640,26 +668,7 @@ fn invoices_issued_together_share_the_account_they_make() {
     listed(&mut app, "2027-01-02", "1.10");
     for price in ["100", "200"] {
         let id = draft(&mut app, InvoiceKind::Invoice, BINDERY, INCOME, price);
-        dispatch(
-            &mut app,
-            Command::RepeatInvoice(RepeatInvoice {
-                id,
-                starts_on: "2027-01-15".into(),
-                repeat: RepeatView {
-                    every: Frequency::Monthly,
-                    interval: 1,
-                    month_day: Some(15),
-                    weekend: WeekendRule::Keep,
-                    times: None,
-                    ends_on: None,
-                },
-                issue: true,
-                entry: ScheduleEntryKind::Automatic,
-                days_ahead: 0,
-                enabled: true,
-            }),
-        )
-        .unwrap();
+        repeating(&mut app, &id);
     }
     let before = app.content_digest().unwrap();
     let entered = dispatch(
@@ -727,4 +736,166 @@ fn with_no_account_for_what_is_owed_the_business_is_to_name_one_first() {
     let id = draft(&mut app, InvoiceKind::Invoice, BINDERY, INCOME, "100");
     post(&mut app, true, &id, Some("1.10"));
     assert_eq!(kept_in(&app).0, ["Assets:Debtors", "Assets:Debtors (EUR)"]);
+}
+
+fn today() -> ScheduleDay {
+    ScheduleDay {
+        today: Some("2027-01-15".into()),
+    }
+}
+
+/// A draft as its page saves it again: the same in everything but its currency.
+fn again_in(view: &InvoicePage, currency: Option<&str>) -> SaveInvoice {
+    SaveInvoice {
+        id: Some(view.id.clone()),
+        kind: view.kind,
+        contact: view.contact.id.clone(),
+        date: Some(view.date.clone()),
+        supply_date: view.supply_date.clone(),
+        due_date: view.due_typed.clone(),
+        currency: currency.map(Into::into),
+        prices_include_tax: Some(view.prices_include_tax),
+        terms: view.terms.clone(),
+        their_number: view.their_number.clone(),
+        order_ref: view.order_ref.clone(),
+        buyer_ref: view.buyer_ref.clone(),
+        notes: view.notes.clone(),
+        memo: view.memo.clone(),
+        credits: None,
+        lines: view
+            .lines
+            .iter()
+            .map(|line| InvoiceLineInput {
+                id: Some(line.id.clone()),
+                description: line.description.clone(),
+                quantity: line.quantity.clone(),
+                price: line.price.clone(),
+                account: INCOME.into(),
+                ..InvoiceLineInput::default()
+            })
+            .collect(),
+        job: String::new(),
+        costs: Vec::new(),
+    }
+}
+
+#[test]
+fn a_draft_can_be_put_into_a_currency_the_book_has_never_held() {
+    let mut app = studio();
+    let id = draft(&mut app, InvoiceKind::Invoice, BAKERY, INCOME, "99.50");
+    assert_eq!(page(&app, &id).makes, None);
+    let before = app.content_digest().unwrap();
+
+    // What was typed stays as it was typed; its amount is in whole yen, as they are.
+    let request = again_in(&page(&app, &id), Some("jpy"));
+    dispatch(&mut app, Command::SaveInvoice(Box::new(request))).unwrap();
+    let view = page(&app, &id);
+    assert_eq!(
+        (view.currency.code.as_str(), view.currency.scale),
+        ("JPY", 0)
+    );
+    assert_eq!(view.lines[0].price, "99.5");
+    assert_eq!(view.total, "100");
+    // It says which account issuing it would make.
+    let makes = view.makes.expect("an account to make");
+    assert_eq!(makes.path, "Assets:Accounts receivable (JPY)");
+    // One change, that takes the currency back with it.
+    undone_and_redone(&mut app, &before);
+
+    // Saved again without a word of it, it stays in yen.
+    let request = again_in(&page(&app, &id), None);
+    dispatch(&mut app, Command::SaveInvoice(Box::new(request))).unwrap();
+    assert_eq!(page(&app, &id).currency.code, "JPY");
+    // And it goes back to dollars, where there is an account already.
+    let request = again_in(&page(&app, &id), Some("USD"));
+    dispatch(&mut app, Command::SaveInvoice(Box::new(request))).unwrap();
+    let view = page(&app, &id);
+    assert_eq!(
+        (view.currency.code.as_str(), view.total.as_str()),
+        ("USD", "99.50")
+    );
+    assert_eq!(view.makes, None);
+
+    // What is no currency is refused.
+    let request = again_in(&view, Some("ZZZ"));
+    let refused = dispatch(&mut app, Command::SaveInvoice(Box::new(request))).unwrap_err();
+    assert_eq!(refused.code(), "commodity.not_found");
+}
+
+#[test]
+fn a_repeating_invoice_put_into_another_currency_takes_its_schedule_with_it() {
+    let mut app = studio();
+    listed(&mut app, "2027-01-02", "1.10");
+    let id = draft(&mut app, InvoiceKind::Invoice, BAKERY, INCOME, "100");
+    let (schedule, template) = repeating(&mut app, &id);
+    let shown = |app: &App| {
+        let found = app
+            .schedules_view(&today())
+            .unwrap()
+            .schedules
+            .into_iter()
+            .find(|one| one.id == schedule)
+            .unwrap();
+        let invoice = found.invoice.unwrap();
+        (
+            found.currency.code,
+            found.amount,
+            invoice.makes.map(|account| account.path),
+        )
+    };
+    assert_eq!(shown(&app), ("USD".into(), "100.00".into(), None));
+    assert_eq!(page(&app, &template).makes, None);
+    let before = app.content_digest().unwrap();
+
+    let request = again_in(&page(&app, &template), Some("EUR"));
+    dispatch(&mut app, Command::SaveInvoice(Box::new(request))).unwrap();
+    // Both say that the first invoice will make an account, and which.
+    assert_eq!(
+        shown(&app),
+        ("EUR".into(), "100.00".into(), Some(OWED_IN_EUROS.into()))
+    );
+    let view = page(&app, &template);
+    assert_eq!(view.currency.code, "EUR");
+    assert_eq!(view.makes.unwrap().path, OWED_IN_EUROS);
+    undone_and_redone(&mut app, &before);
+
+    // It does, when its day comes, and from then on neither says so.
+    dispatch(&mut app, Command::EnterDueSchedules(today())).unwrap();
+    assert_eq!(kept_in(&app).0, [OWED, OWED_IN_EUROS]);
+    assert_eq!(shown(&app), ("EUR".into(), "100.00".into(), None));
+    assert_eq!(page(&app, &template).makes, None);
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn an_american_sales_tax_is_given_in_the_document_s_currency_alone() {
+    let mut app = studio();
+    dispatch(
+        &mut app,
+        Command::InstallTaxPack(InstallTaxPack {
+            pack: "us".into(),
+            choices: vec!["WA".into()],
+            sales_account: "Liabilities:Sales tax payable".into(),
+            purchases_account: String::new(),
+            account_per_rate: false,
+        }),
+    )
+    .unwrap();
+    let line = InvoiceLineInput {
+        description: "Prints".into(),
+        quantity: "1".into(),
+        price: "100".into(),
+        account: INCOME.into(),
+        tax_code: "WA".into(),
+        ..InvoiceLineInput::default()
+    };
+    let id = draft_of(&mut app, InvoiceKind::Invoice, BINDERY, None, line);
+    let transaction = post(&mut app, true, &id, Some("1.10"));
+    // Posted in dollars, as before, and said nowhere but in the book.
+    let tax = splits(&app, &transaction)
+        .into_iter()
+        .find(|(account, _, _)| account == "Liabilities:Sales tax payable")
+        .unwrap();
+    assert_eq!((tax.1.as_str(), tax.2.as_str()), ("-6.50", "-7.15"));
+    assert_eq!(page(&app, &id).country_vat, None);
 }

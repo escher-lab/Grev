@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use grev_app::api::{
-    AddressInput, BusinessDetailsInput, CancelInvoice, Command, CommandResult, ContactInput,
-    DocumentFormat, EditContact, InstallTaxPack, InvoiceFileQuery, InvoiceFormat, InvoiceKind,
-    InvoiceLineInput, InvoicePrint, InvoiceRef, InvoiceState, IssueInvoice, PaymentKind,
-    PaymentShare, RecordPayment, SaveInvoice, SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SaveTerms,
-    TaxCodeInput, TaxRateInput, TaxRateValueInput, TermsInput, TermsKindView,
+    AccountKind, AddressInput, BusinessDetailsInput, CancelInvoice, Command, CommandResult,
+    ContactInput, CountryVat, CreateAccount, DocumentFormat, EditContact, InstallTaxPack,
+    InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoicePrint,
+    InvoiceRef, InvoiceState, IssueInvoice, PaymentKind, PaymentShare, RecordPayment, SaveInvoice,
+    SaveInvoiceFile, SaveTaxCode, SaveTaxRate, SaveTerms, SetPrice, TaxCodeInput, TaxRateInput,
+    TaxRateValueInput, TermsInput, TermsKindView, VatLeftOut, VatLeftOutWhy,
 };
 use grev_app::{
     App, AppError, Environment, Identity, NewBook, Picture, PrintFailure, PrintReports,
@@ -1069,4 +1070,565 @@ fn every_german_sales_code_is_written_in_its_category_and_reads_back() {
             assert_eq!(invoice.deliver_to, None, "{code}");
         }
     }
+}
+
+const VAT: &str = "Liabilities:VAT payable";
+const OCEAN: &str = "Harbor Lane Prints Inc. (made up)";
+
+/// A made-up studio in a book of the currency given, with the German VAT pack and what it
+/// charges kept where it is told, and three customers: the city, the firm, and one who reads
+/// English.
+fn studio_in(currency: &str, account_per_rate: bool) -> App {
+    let new = NewBook {
+        name: "Studio".into(),
+        currency: currency.into(),
+        chart: Some("household".to_owned()),
+    };
+    let identity = Identity {
+        device_id: "device-a".into(),
+        actor: "tester".into(),
+    };
+    let mut app = App::in_memory(&new, identity, Box::<TestEnvironment>::default()).unwrap();
+    dispatch(&mut app, Command::SetBusinessDetails(details())).unwrap();
+    dispatch(
+        &mut app,
+        Command::InstallTaxPack(InstallTaxPack {
+            pack: "de".into(),
+            choices: Vec::new(),
+            sales_account: VAT.into(),
+            purchases_account: "Assets:Input VAT".into(),
+            account_per_rate,
+        }),
+    )
+    .unwrap();
+    let ocean = ContactInput {
+        address: address("1 Example Pier", "10115", "Berlin", "DE"),
+        email: "bills@example.net".into(),
+        buyer_reference: "HL-7".into(),
+        language: "en".into(),
+        ..contact(OCEAN)
+    };
+    for input in [city(), firm(), ocean] {
+        dispatch(&mut app, Command::CreateContact(input)).unwrap();
+    }
+    app
+}
+
+fn draft_in(currency: &str, contact: &str, lines: Vec<InvoiceLineInput>) -> SaveInvoice {
+    SaveInvoice {
+        currency: Some(currency.into()),
+        // XRechnung asks for it.
+        buyer_ref: "KST-4711".into(),
+        ..draft(contact, lines)
+    }
+}
+
+fn issue_at(app: &mut App, id: &str, rate: &str) -> String {
+    let request = IssueInvoice {
+        id: id.into(),
+        rate: Some(rate.into()),
+    };
+    match dispatch(app, Command::IssueInvoice(request)).unwrap() {
+        CommandResult::InvoiceIssued(issued) => issued.number,
+        other => panic!("expected an issue, got {other:?}"),
+    }
+}
+
+fn page(app: &App, id: &str) -> InvoicePage {
+    app.invoice_view(&InvoiceRef { id: id.into() }).unwrap()
+}
+
+/// Both e-invoices of a document, as Grev reads them back.
+fn both(app: &App, printer: &StandIn, id: &str) -> [Invoice; 2] {
+    let (_, _, xml) = file(app, id, InvoiceFormat::Xrechnung).unwrap();
+    file(app, id, InvoiceFormat::FacturX).unwrap();
+    let attached = printer.attached.lock().unwrap().last().unwrap().1.clone();
+    [read(&xml), read(&attached)]
+}
+
+/// The last of the figures under a document's lines on paper, as `label: value`.
+fn last_figure(app: &App, printer: &StandIn, id: &str) -> String {
+    file(app, id, InvoiceFormat::FacturX).unwrap();
+    let print = printer.attached.lock().unwrap().last().unwrap().0.clone();
+    let last = print.totals.last().unwrap();
+    assert!(!last.strong || last.label == "Total" || last.label.starts_with("Gesamt"));
+    format!("{}: {}", last.label, last.value)
+}
+
+/// What a document posted to the accounts given, in their own currency, as whole cents: what
+/// was charged is above nought.
+fn posted(app: &App, id: &str, accounts: &[&str]) -> i64 {
+    let transaction = page(app, id).transaction.expect("an issued document");
+    app.transaction_view(&transaction)
+        .unwrap()
+        .splits
+        .iter()
+        .filter(|split| accounts.contains(&split.account_path.as_str()))
+        .map(|split| -split.quantity.replace('.', "").parse::<i64>().unwrap())
+        .sum()
+}
+
+/// What an issued document says of its VAT in the country's currency, having checked that its
+/// page, its paper, both its e-invoices and the book give one figure: the currency, the figure,
+/// and what the paper says.
+fn agreed(app: &App, printer: &StandIn, id: &str, accounts: &[&str]) -> (String, String, String) {
+    let view = page(app, id);
+    let Some(CountryVat::Stated(vat)) = view.country_vat else {
+        panic!("expected its VAT to be given, got {:?}", view.country_vat);
+    };
+    let sign = if view.kind == InvoiceKind::CreditNote {
+        -1
+    } else {
+        1
+    };
+    assert_eq!(
+        vat.amount.replace('.', "").parse::<i64>().unwrap(),
+        sign * posted(app, id, accounts),
+        "the page and the book"
+    );
+    for invoice in both(app, printer, id) {
+        assert_eq!(
+            invoice.currency.as_deref(),
+            Some(view.currency.code.as_str())
+        );
+        assert_eq!(
+            invoice.tax_currency.as_deref(),
+            Some(vat.currency.code.as_str())
+        );
+        assert_eq!(
+            invoice.tax_in_tax_currency.as_deref(),
+            Some(vat.amount.as_str())
+        );
+    }
+    (vat.currency.code, vat.amount, last_figure(app, printer, id))
+}
+
+fn agreed_as(code: &str, amount: &str, paper: &str) -> (String, String, String) {
+    (code.to_owned(), amount.to_owned(), paper.to_owned())
+}
+
+/// Checks that a document gives its VAT in no other currency than its own, on its paper or in
+/// either of its e-invoices.
+fn gives_none(app: &App, printer: &StandIn, id: &str) {
+    for invoice in both(app, printer, id) {
+        assert_eq!(invoice.tax_currency, None);
+        assert_eq!(invoice.tax_in_tax_currency, None);
+    }
+    let last = last_figure(app, printer, id);
+    assert!(
+        last.starts_with("Total: ") || last.starts_with("Gesamt"),
+        "{last}"
+    );
+}
+
+fn left_out(why: VatLeftOutWhy, currency: &str, kept_in: &str) -> Option<CountryVat> {
+    Some(CountryVat::LeftOut(VatLeftOut {
+        currency: currency.into(),
+        kept_in: kept_in.into(),
+        why,
+    }))
+}
+
+#[test]
+fn an_invoice_in_another_currency_gives_its_vat_as_it_was_posted() {
+    // At two rates of tax. Each turned into euros by itself would be 58.42 and 2.15, a cent more
+    // than the two together: what the book holds decides, and it depends on where they are kept.
+    let lines = || {
+        vec![
+            line("Entwurf", "1", "333.33", "piece", "DE19"),
+            line("Fachbuch", "1", "33.33", "piece", "DE7"),
+        ]
+    };
+    let mut app = studio_in("EUR", false);
+    let printer = with_printer(&mut app);
+    let id = save(&mut app, draft_in("USD", FIRM, lines()));
+    // With no rate for the day, there is no figure yet, and the page says what is missing.
+    let view = page(&app, &id);
+    assert_eq!(view.country_vat, None);
+    assert_eq!(view.problems.len(), 1);
+
+    // At the rate typed, the drawer that issues it says what the document will.
+    let preview = app
+        .invoice_preview(&IssueInvoice {
+            id: id.clone(),
+            rate: Some("0.9224".into()),
+        })
+        .unwrap();
+    assert_eq!(preview.problem, None);
+    issue_at(&mut app, &id, "0.9224");
+    assert_eq!(page(&app, &id).country_vat, preview.country_vat);
+    assert_eq!(
+        agreed(&app, &printer, &id, &[VAT]),
+        agreed_as(
+            "EUR",
+            "60.56",
+            "USt. in EUR, Kurs 1 USD = 0,9224 EUR: 60,56 EUR"
+        )
+    );
+    // Its other figures are in its own currency, as they were.
+    let [xrechnung, _] = both(&app, &printer, &id);
+    assert_eq!(xrechnung.tax.as_deref(), Some("65.66"));
+    assert_eq!(xrechnung.gross.as_deref(), Some("432.32"));
+
+    // The same with an account for each rate.
+    let mut app = studio_in("EUR", true);
+    let printer = with_printer(&mut app);
+    let id = save(&mut app, draft_in("USD", OCEAN, lines()));
+    issue_at(&mut app, &id, "0.9224");
+    let transaction = page(&app, &id).transaction.unwrap();
+    let accounts: Vec<String> = app
+        .transaction_view(&transaction)
+        .unwrap()
+        .splits
+        .into_iter()
+        .map(|split| split.account_path)
+        .filter(|path| path.starts_with(VAT))
+        .collect();
+    assert_eq!(accounts.len(), 2);
+    let accounts: Vec<&str> = accounts.iter().map(String::as_str).collect();
+    assert_eq!(
+        agreed(&app, &printer, &id, &accounts),
+        agreed_as(
+            "EUR",
+            "60.57",
+            "VAT in EUR, at USD 1 = EUR 0.9224: EUR 60.57"
+        )
+    );
+    assert!(app.verify_view().unwrap().healthy);
+}
+
+#[test]
+fn a_currency_with_three_decimal_places_goes_out_on_paper_alone() {
+    let mut app = studio_in("EUR", false);
+    let printer = with_printer(&mut app);
+    let lines = || vec![line("Entwurf", "1", "37.035", "piece", "DE19")];
+
+    // For a customer who takes e-invoices, the drawer says so and no number is given.
+    let id = save(&mut app, draft_in("KWD", FIRM, lines()));
+    let asked = IssueInvoice {
+        id: id.clone(),
+        rate: Some("2.9876".into()),
+    };
+    let refused = dispatch(&mut app, Command::IssueInvoice(asked.clone())).unwrap_err();
+    assert_eq!(refused.code(), "einvoice.missing");
+    assert_eq!(refused.report().details["fields"], "two_decimal_currency");
+    let preview = app.invoice_preview(&asked).unwrap();
+    assert_eq!(preview.problem, Some(refused.report()));
+    assert_eq!(page(&app, &id).state, InvoiceState::Draft);
+
+    // One who takes PDFs gets theirs, with its VAT in euros to the cent, and it is written
+    // neither way as an e-invoice.
+    let id = save(&mut app, draft_in("KWD", OCEAN, lines()));
+    issue_at(&mut app, &id, "2.9876");
+    let Some(CountryVat::Stated(vat)) = page(&app, &id).country_vat else {
+        panic!("expected its VAT in euros");
+    };
+    // 19% of 37.035 is 7.037 dinars.
+    assert_eq!(vat.amount, "21.02");
+    assert_eq!(posted(&app, &id, &[VAT]), 2102);
+    let (name, _, _) = file(&app, &id, InvoiceFormat::Pdf).unwrap();
+    assert!(name.ends_with(".pdf"), "{name}");
+    for format in [InvoiceFormat::FacturX, InvoiceFormat::Xrechnung] {
+        let refused = file(&app, &id, format).unwrap_err();
+        assert_eq!(refused.code(), "einvoice.missing");
+        assert_eq!(refused.report().details["kept"], "two_decimal_currency");
+    }
+    assert!(printer.attached.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_draft_gives_its_vat_at_the_price_list_s_rate_the_way_round_it_is_listed() {
+    let mut app = studio_in("EUR", false);
+    let printer = with_printer(&mut app);
+    // As the European Central Bank gives it: what one euro is worth.
+    dispatch(
+        &mut app,
+        Command::SetPrice(SetPrice {
+            commodity: "EUR".into(),
+            currency: Some("USD".into()),
+            date: "2027-02-26".into(),
+            price: "1.0841".into(),
+            replaces: None,
+        }),
+    )
+    .unwrap();
+    let id = save(
+        &mut app,
+        draft_in("USD", OCEAN, vec![line("Design", "1", "1000", "", "DE19")]),
+    );
+    let before = page(&app, &id);
+    assert!(before.problems.is_empty());
+    issue(&mut app, &id).unwrap();
+    assert_eq!(page(&app, &id).country_vat, before.country_vat);
+    assert_eq!(
+        agreed(&app, &printer, &id, &[VAT]),
+        agreed_as(
+            "EUR",
+            "175.26",
+            "VAT in EUR, at EUR 1 = USD 1.0841: EUR 175.26"
+        )
+    );
+}
+
+#[test]
+fn credits_and_invoices_below_nothing_give_their_vat_with_the_sign_of_their_figures() {
+    let mut app = studio_in("EUR", false);
+    let printer = with_printer(&mut app);
+    let id = save(
+        &mut app,
+        draft_in(
+            "USD",
+            CITY,
+            vec![line("Entwurf", "1", "500", "piece", "DE19")],
+        ),
+    );
+    issue_at(&mut app, &id, "0.9");
+    let invoiced = agreed(&app, &printer, &id, &[VAT]);
+    assert_eq!(invoiced.1, "85.50");
+
+    // Cancelled, the credit note gives back what the invoice took, and its figures are its own.
+    let credit = match dispatch(
+        &mut app,
+        Command::CancelInvoice(CancelInvoice {
+            id,
+            date: Some("2027-03-05".into()),
+        }),
+    )
+    .unwrap()
+    {
+        CommandResult::InvoiceCancelled(issued) => issued.id,
+        other => panic!("expected a cancellation, got {other:?}"),
+    };
+    assert_eq!(agreed(&app, &printer, &credit, &[VAT]), invoiced);
+
+    // Less a deposit that came to more, an invoice gives VAT back too, and says so.
+    let id = save(
+        &mut app,
+        draft_in(
+            "USD",
+            CITY,
+            vec![
+                line("Entwurf", "1", "100", "piece", "DE19"),
+                line("Anzahlung", "-1", "600", "piece", "DE19"),
+            ],
+        ),
+    );
+    issue_at(&mut app, &id, "0.9");
+    assert_eq!(
+        agreed(&app, &printer, &id, &[VAT]),
+        agreed_as(
+            "EUR",
+            "-85.50",
+            "USt. in EUR, Kurs 1 USD = 0,9 EUR: -85,50 EUR"
+        )
+    );
+}
+
+#[test]
+fn vat_kept_in_another_currency_than_the_country_s_is_left_out() {
+    // A book in dollars that charges German VAT, in an account in dollars: a figure in dollars
+    // is not what the law asks for, and the book has none in euros.
+    let mut app = studio_in("USD", false);
+    let printer = with_printer(&mut app);
+    let work = || vec![line("Entwurf", "1", "1000", "piece", "DE19")];
+    let id = save(&mut app, draft_in("USD", FIRM, work()));
+    let none = left_out(VatLeftOutWhy::KeptInAnother, "EUR", "USD");
+    assert_eq!(page(&app, &id).country_vat, none);
+    issue(&mut app, &id).unwrap();
+    assert_eq!(page(&app, &id).country_vat, none);
+    gives_none(&app, &printer, &id);
+
+    // In pounds it is the same: the dollars the book keeps are not given in their place.
+    let id = save(&mut app, draft_in("GBP", FIRM, work()));
+    issue_at(&mut app, &id, "1.25");
+    assert_eq!(page(&app, &id).country_vat, none);
+    gives_none(&app, &printer, &id);
+
+    // Invoiced in euros, its VAT is in euros already.
+    let id = save(&mut app, draft_in("EUR", FIRM, work()));
+    issue_at(&mut app, &id, "1.1");
+    assert_eq!(page(&app, &id).country_vat, None);
+    gives_none(&app, &printer, &id);
+
+    // One that keeps its German VAT in euros has the figure, whatever else it is in.
+    let mut app = studio_in("USD", false);
+    let printer = with_printer(&mut app);
+    dispatch(
+        &mut app,
+        Command::CreateAccount(CreateAccount {
+            name: "German VAT".into(),
+            parent: Some("Liabilities".into()),
+            kind: Some(AccountKind::Liability),
+            commodity: Some("EUR".into()),
+            ..CreateAccount::default()
+        }),
+    )
+    .unwrap();
+    own_rate(&mut app, "DE-EUR", "19", "Liabilities:German VAT");
+    tax_code(&mut app, "DE19-EUR", &["DE-EUR"], "S");
+    let id = save(
+        &mut app,
+        draft_in(
+            "USD",
+            FIRM,
+            vec![line("Entwurf", "1", "1000", "piece", "DE19-EUR")],
+        ),
+    );
+    issue_at(&mut app, &id, "0.9224");
+    assert_eq!(
+        agreed(&app, &printer, &id, &["Liabilities:German VAT"]),
+        agreed_as(
+            "EUR",
+            "175.26",
+            "USt. in EUR, Kurs 1 USD = 0,9224 EUR: 175,26 EUR"
+        )
+    );
+}
+
+/// A rate typed by hand, kept in the account given.
+fn own_rate(app: &mut App, code: &str, percent: &str, account: &str) {
+    dispatch(
+        app,
+        Command::SaveTaxRate(SaveTaxRate {
+            id: None,
+            rate: TaxRateInput {
+                code: code.into(),
+                name: format!("{code} (made up)"),
+                sales_account: account.into(),
+                purchases_account: String::new(),
+                active: true,
+                values: vec![TaxRateValueInput {
+                    id: None,
+                    from: "2020-01-01".into(),
+                    rate: percent.into(),
+                    source: String::new(),
+                }],
+            },
+        }),
+    )
+    .unwrap();
+}
+
+#[test]
+fn vat_posted_together_with_another_tax_is_left_out() {
+    let mut app = studio_in("EUR", false);
+    // A tax that is not VAT, kept in the same account.
+    own_rate(&mut app, "ZZ-CITY", "5", VAT);
+    tax_code(&mut app, "ZZ-STAY", &["ZZ-CITY"], "");
+    let id = save(
+        &mut app,
+        draft_in(
+            "USD",
+            OCEAN,
+            vec![
+                line("Room", "1", "100", "", "DE19"),
+                line("Room", "1", "100", "", "ZZ-STAY"),
+            ],
+        ),
+    );
+    issue_at(&mut app, &id, "0.9");
+    assert_eq!(
+        page(&app, &id).country_vat,
+        left_out(VatLeftOutWhy::PostedTogether, "EUR", "EUR")
+    );
+
+    // One line put on the account itself is another entry there, and does not count.
+    let mut request = draft_in(
+        "USD",
+        OCEAN,
+        vec![
+            line("Room", "1", "100", "", "DE19"),
+            line("A correction", "1", "30", "", ""),
+        ],
+    );
+    request.lines[1].account = VAT.into();
+    let id = save(&mut app, request);
+    issue_at(&mut app, &id, "0.9");
+    let Some(CountryVat::Stated(vat)) = page(&app, &id).country_vat else {
+        panic!("expected its VAT to be given");
+    };
+    assert_eq!(vat.amount, "17.10");
+    assert_eq!(posted(&app, &id, &[VAT]), 1710 + 2700);
+}
+
+#[test]
+fn only_vat_a_document_charges_is_given_in_the_country_s_currency() {
+    let mut app = studio_in("EUR", false);
+    let printer = with_printer(&mut app);
+    // What the buyer owes the tax office is no part of the total, and neither is nothing.
+    for code in ["DE-RC", "DE0"] {
+        let id = save(
+            &mut app,
+            draft_in("USD", FIRM, vec![line("Montage", "1", "900", "", code)]),
+        );
+        issue_at(&mut app, &id, "0.9");
+        assert_eq!(page(&app, &id).country_vat, None, "{code}");
+        gives_none(&app, &printer, &id);
+    }
+    // Neither is a tax that is not VAT, such as an American sales tax.
+    own_rate(&mut app, "ZZ-STATE", "6.5", VAT);
+    tax_code(&mut app, "ZZ-SALES", &["ZZ-STATE"], "");
+    let id = save(
+        &mut app,
+        draft_in(
+            "USD",
+            OCEAN,
+            vec![line("Prints", "1", "900", "", "ZZ-SALES")],
+        ),
+    );
+    issue_at(&mut app, &id, "0.9");
+    assert_eq!(page(&app, &id).country_vat, None);
+
+    // A bill says what its supplier's paper does, and a quote asks for no tax.
+    let mut supplier = contact("Beispiel Papier GmbH (erfunden)");
+    supplier.supplier = true;
+    dispatch(&mut app, Command::CreateContact(supplier)).unwrap();
+    for (kind, to) in [
+        (InvoiceKind::Bill, "Beispiel Papier GmbH (erfunden)"),
+        (InvoiceKind::Quote, FIRM),
+    ] {
+        let mut request = draft_in("USD", to, vec![line("Papier", "1", "50", "", "DE19")]);
+        request.kind = kind;
+        let id = save(&mut app, request);
+        assert_eq!(page(&app, &id).country_vat, None, "{kind:?}");
+    }
+}
+
+#[test]
+fn codes_typed_by_hand_go_by_the_country_the_business_is_in() {
+    let typed = |vat_id: &str, country: &str, book: &str, document: &str| {
+        let mut app = studio_in(book, false);
+        let mut details = details();
+        details.vat_id = vat_id.into();
+        details.address.country = country.into();
+        dispatch(&mut app, Command::SetBusinessDetails(details)).unwrap();
+        own_rate(&mut app, "OWN-S", "20", VAT);
+        tax_code(&mut app, "OWN20", &["OWN-S"], "S");
+        let id = save(
+            &mut app,
+            draft_in(
+                document,
+                OCEAN,
+                vec![line("Prints", "1", "100", "", "OWN20")],
+            ),
+        );
+        issue_at(&mut app, &id, "0.8");
+        match page(&app, &id).country_vat {
+            Some(CountryVat::Stated(vat)) => format!("{} {}", vat.currency.code, vat.amount),
+            Some(CountryVat::LeftOut(vat)) => {
+                format!("{:?} {:?} {}", vat.why, vat.currency, vat.kept_in)
+            }
+            None => String::new(),
+        }
+    };
+    // By its VAT number first, which can be another country's than its address.
+    assert_eq!(typed("GB000000000", "GB", "GBP", "EUR"), "GBP 16.00");
+    assert_eq!(typed("XI000000000", "GB", "GBP", "EUR"), "GBP 16.00");
+    assert_eq!(typed("ATU00000000", "CH", "EUR", "USD"), "EUR 16.00");
+    // Then by its address.
+    assert_eq!(typed("", "cz", "CZK", "EUR"), "CZK 16.00");
+    // A country Grev knows no such rule for asks for nothing.
+    assert_eq!(typed("CHE-000.000.000", "CH", "CHF", "EUR"), "");
+    // With neither, nobody can say in which currency it is due.
+    assert_eq!(typed("", "", "EUR", "USD"), "CountryUnknown \"\" EUR");
 }

@@ -292,6 +292,29 @@ impl App {
         Ok(Some(pattern.format(year, next)))
     }
 
+    /// A currency by its code, for a contact or a document: one the book has, or else one this
+    /// version knows, made ready to add. The second figure says whether it still needs adding.
+    pub(super) fn currency_or_new(&self, code: &str) -> Result<(Commodity, bool), AppError> {
+        let not_found = || AppError::CommodityNotFound {
+            code: code.to_owned(),
+        };
+        match self.commodity_named(code) {
+            Ok(found) if found.kind == CommodityKind::Currency => Ok((found, false)),
+            Ok(_) => Err(not_found()),
+            Err(_) => {
+                let known = known_currency(code).ok_or_else(not_found)?;
+                let currency = Commodity::new(
+                    CommodityId::from_uuid(self.environment.new_uuid()),
+                    CommodityKind::Currency,
+                    known.code,
+                    known.name,
+                    known.scale(),
+                )?;
+                Ok((currency, true))
+            }
+        }
+    }
+
     /// A contact as typed, checked, and with the numbers it lacks given.
     fn party_from(
         &self,
@@ -369,30 +392,13 @@ impl App {
 
         let (currency, new_currency) = match input.currency.trim() {
             "" => (None, None),
-            code => match self.commodity_named(code) {
-                Ok(found) if found.kind == CommodityKind::Currency => {
-                    (Some(found.id).filter(|id| *id != book.base_currency), None)
-                }
-                Ok(_) => {
-                    return Err(AppError::CommodityNotFound {
-                        code: code.to_owned(),
-                    });
-                }
-                Err(_) => {
-                    let known =
-                        known_currency(code).ok_or_else(|| AppError::CommodityNotFound {
-                            code: code.to_owned(),
-                        })?;
-                    let currency = Commodity::new(
-                        CommodityId::from_uuid(self.environment.new_uuid()),
-                        CommodityKind::Currency,
-                        known.code,
-                        known.name,
-                        known.scale(),
-                    )?;
-                    (Some(currency.id), Some(currency))
-                }
-            },
+            code => {
+                let (found, new) = self.currency_or_new(code)?;
+                (
+                    Some(found.id).filter(|id| *id != book.base_currency),
+                    new.then_some(found),
+                )
+            }
         };
         let scale = match (&new_currency, currency) {
             (Some(new), _) => new.scale,

@@ -440,6 +440,28 @@ impl App {
         Ok((new.account.id, Some(new)))
     }
 
+    /// The account for what is owed that something new with a contact would make, where the book
+    /// has none in the currency yet. None too where nothing can be made, since the business has
+    /// still to name the one in the book's own currency.
+    pub(crate) fn owed_account_to_make(
+        &self,
+        index: &AccountIndex,
+        role: &'static str,
+        currency: &Commodity,
+        party: PartyId,
+    ) -> Result<Option<crate::api::AccountRef>, AppError> {
+        match self.owed_account(index, role, currency, Some(party)) {
+            Err(AppError::InvoiceAccount { .. }) => {}
+            found => return found.map(|_| None),
+        }
+        let mut planned = AccountIndex::load(self.store.read())?;
+        match self.owed_account_or_new(&mut planned, role, currency, Some(party), &[]) {
+            Ok((account, _)) => planned.account_ref(account).map(Some),
+            Err(AppError::InvoiceAccount { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The business's details, and what it has set up.
     pub fn business_view(&self) -> Result<BusinessView, AppError> {
         let read = self.store.read();

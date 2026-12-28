@@ -21,9 +21,9 @@ use crate::accounts::AccountIndex;
 use crate::actions::{parse_date, tidy, validate};
 use crate::api::{
     CommandResult, CommodityView, Counted, Created, DueDate, EditSchedule, EnteredSchedules,
-    Frequency, RepeatView, ScheduleDatesQuery, ScheduleDatesView, ScheduleDay, ScheduleEntryKind,
-    ScheduleInput, ScheduleInvoice, ScheduleRef, ScheduleSplitView, ScheduleView, ScheduledDate,
-    ScheduledDates, SchedulesView, WeekendRule,
+    Frequency, InvoiceKind, RepeatView, ScheduleDatesQuery, ScheduleDatesView, ScheduleDay,
+    ScheduleEntryKind, ScheduleInput, ScheduleInvoice, ScheduleRef, ScheduleSplitView,
+    ScheduleView, ScheduledDate, ScheduledDates, SchedulesView, WeekendRule,
 };
 use crate::app::{App, Done, commands};
 use crate::business::{IssuePlan, NewOwed, Taken, Told, write_issue};
@@ -682,6 +682,12 @@ impl App {
                     .map(|party| party.name)
                     .unwrap_or_default(),
                 issues: template.repeat_issues,
+                makes: self.owed_account_to_make(
+                    index,
+                    InvoiceKind::Invoice.account_role(),
+                    index.commodity(template.currency)?,
+                    template.party,
+                )?,
             }),
             None => None,
         };

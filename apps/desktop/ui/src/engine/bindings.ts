@@ -1933,7 +1933,12 @@ template: string, contact: string, contactName: string,
 /**
  * Whether each invoice is issued at once, rather than left as a draft.
  */
-issues: boolean, };
+issues: boolean, 
+/**
+ * The account for what is owed that the first of them to be issued would make, where the
+ * book has none in their currency yet. It has no id, and is named by its path.
+ */
+makes: AccountRef | null, };
 
 export type ScheduleSplitView = { id: string, account: AccountRef, 
 /**
@@ -4426,6 +4431,44 @@ export type InvoicePageTax = { code: string, codeName: string, rateCode: string,
  */
 rate: string, base: string, amount: string, };
 
+export type CountryVat = { "type": "stated" } & StatedVat | { "type": "leftOut" } & VatLeftOut;
+
+export type StatedVat = { currency: CommodityView, 
+/**
+ * All the document's VAT, as decimal text, with the sign its other figures have.
+ */
+amount: string, 
+/**
+ * The rate it was posted at. A document from GnuCash says none.
+ */
+rate: StatedRate | null, };
+
+export type StatedRate = { 
+/**
+ * The code of the currency one of which it is for.
+ */
+from: string, 
+/**
+ * The code of the currency it is in.
+ */
+to: string, 
+/**
+ * As decimal text.
+ */
+rate: string, };
+
+export type VatLeftOut = { 
+/**
+ * The code of that currency; empty where Grev cannot tell the country.
+ */
+currency: string, 
+/**
+ * The code of the currency the book keeps the VAT in.
+ */
+keptIn: string, why: VatLeftOutWhy, };
+
+export type VatLeftOutWhy = "kept_in_another" | "posted_together" | "country_unknown";
+
 export type InvoiceLink = { id: string, kind: InvoiceKind, state: InvoiceState, number: string, date: string, total: string, };
 
 export type InvoiceSentView = { at: string, 
@@ -4460,7 +4503,14 @@ terms: string | null, termsName: string, orderRef: string, buyerRef: string, not
 /**
  * For a draft, the tax as it would be worked out now; once issued, as it was then.
  */
-taxes: Array<InvoicePageTax>, net: string, tax: string, rounding: string, total: string, 
+taxes: Array<InvoicePageTax>, 
+/**
+ * Its VAT in the currency of the country it is due in, where the document is in another and
+ * must give it: as it was posted, or for a draft as it would be now. Of a template only what
+ * leaves it out, since each invoice made from it takes a rate of its own. Nothing where a
+ * draft cannot be issued yet.
+ */
+countryVat: CountryVat | null, net: string, tax: string, rounding: string, total: string, 
 /**
  * What is still open on it, once issued: below nought where it is owed the other way
  * round, as on a document that came to less than nothing.
@@ -4495,6 +4545,12 @@ document: DocumentSummary | null, sends: Array<InvoiceSentView>,
  * What the contact takes their documents as: the format to offer first.
  */
 documentFormat: DocumentFormat, createdAt: string, issuedAt: string | null, 
+/**
+ * For a draft: the account for what is owed that issuing it would make, where the book has
+ * none in its currency yet; for a template, that the first of its invoices would. It has no
+ * id, and is named by its path.
+ */
+makes: AccountRef | null, 
 /**
  * For a draft: whatever would stop it being issued now, such as a line with no price or
  * a rate with no value on its tax point. Empty when it can be.
@@ -4572,6 +4628,11 @@ datedBefore: InvoiceLink | null,
  * posts to, as decimal text.
  */
 rate: string | null, 
+/**
+ * Its VAT at that rate in the currency of the country it is due in, where the document is in
+ * another and must give it.
+ */
+countryVat: CountryVat | null, 
 /**
  * What stops it being issued, if anything.
  */
@@ -6621,6 +6682,12 @@ jurisdiction?: string,
  */
 untaxed?: UntaxedRef, 
 /**
+ * For the journal: only documents with something under no tax code, sales and purchases
+ * alike, and whoever they are with. Each document's net is then what of it is under none,
+ * by tax point.
+ */
+noTaxCode: boolean, 
+/**
  * For the journal: only documents for this job, by id, number or name.
  */
 job?: string, 
@@ -6656,7 +6723,11 @@ jurisdiction: TaxLink | null,
 /**
  * Why no tax was charged on the sales asked for, as understood.
  */
-untaxed: UntaxedReason | null, job: JobLink | null, body: BusinessReportBody, };
+untaxed: UntaxedReason | null, 
+/**
+ * Whether it lists only what is under no tax code.
+ */
+noTaxCode: boolean, job: JobLink | null, body: BusinessReportBody, };
 
 export type BusinessReportBody = { "type": "ageing" } & AgeingView | { "type": "statement" } & StatementReport | { "type": "byContact" } & ByContactReport | { "type": "salesTax" } & SalesTaxReport | { "type": "taxByCode" } & TaxByCodeReport | { "type": "jobProfit" } & JobProfitReport | { "type": "journal" } & JournalReport | { "type": "chooseContact" };
 

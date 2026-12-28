@@ -429,7 +429,7 @@ function State({ t, schedule }: { t: Translate; schedule: ScheduleView }) {
 }
 
 /** Where a schedule's money comes from and goes; or for one that makes invoices, whom they
- * are to, and whether each is issued or left as a draft. */
+ * are to, whether each is issued or left as a draft, and the account the first will make. */
 function WhatItMakes({ t, schedule }: { t: Translate; schedule: ScheduleView }) {
   if (schedule.invoice) {
     return (
@@ -440,6 +440,12 @@ function WhatItMakes({ t, schedule }: { t: Translate; schedule: ScheduleView }) 
         <span className="muted schedule-name">
           {t(schedule.invoice.issues ? "schedules.invoice.issues" : "schedules.invoice.drafts")}
         </span>
+        {/* One left as a draft says so when it is issued. */}
+        {schedule.invoice.issues && schedule.invoice.makes && (
+          <span className="muted schedule-name">
+            {t("schedules.invoice.makes", { account: schedule.invoice.makes.path })}
+          </span>
+        )}
       </>
     );
   }

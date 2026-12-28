@@ -231,6 +231,52 @@ describe("business reports", () => {
     expect(await screen.findByText("Everything up to 12/21/2026")).toBeVisible();
   });
 
+  it("open what is under no tax code, on both sides, as that row adds it up", async () => {
+    const { user, queried, saved } = await openBusinessReport("Tax by code");
+    const table = within(
+      await screen.findByRole("table", { name: "Sales and purchases by tax code" }),
+    );
+    const none = table.getByRole("row", { name: /^No tax code/ });
+    expect(none).toHaveTextContent("80.00");
+    expect(none).toHaveTextContent("120.00");
+    await user.click(within(none).getByRole("link", { name: "No tax code" }));
+
+    // The sale and the bill, each with the part of it that has no code, and no tax to show.
+    const journal = await screen.findByRole("table", { name: "The documents over the dates" });
+    expect(
+      within(journal)
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent),
+    ).toEqual(["Tax point", "Number", "What", "Contact", "Not taxed", "Document total"]);
+    expect(within(journal).getByRole("row", { name: /Invoice/ })).toHaveTextContent("80.00");
+    expect(within(journal).getByRole("row", { name: /Bill/ })).toHaveTextContent("120.00");
+    expect(within(journal).getByRole("row", { name: /^2 documents/ })).toHaveTextContent("200.00");
+    const note =
+      "Not taxed is the part of each document that has no tax code, dated by its tax point.";
+    expect(screen.getByText(note)).toBeVisible();
+    const asked = queried.flatMap((one) => (one.type === "businessReport" ? [one] : []));
+    expect(asked.at(-1)).toMatchObject({ report: "invoice-journal", noTaxCode: true });
+
+    // Its file says so too.
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(await screen.findByRole("menuitem", { name: "PDF document" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const report = saved[0]?.query.report;
+    expect(report?.lines).toContain("Under no tax code");
+    expect(report?.columns.map((column) => column.head)).toEqual([
+      "Tax point",
+      "Number",
+      "What",
+      "Contact",
+      "Not taxed",
+      "Document total",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Remove the choice: Under no tax code" }));
+    await waitFor(() => expect(screen.queryByText("Under no tax code")).toBeNull());
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
   it("make a file in the screen's words, and save by name with their choices", async () => {
     const { user, saved, dispatched } = await openBusinessReport("Receivables ageing");
     await screen.findByRole("table", { name: /^What is owed/ });

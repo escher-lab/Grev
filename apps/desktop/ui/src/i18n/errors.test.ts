@@ -51,6 +51,20 @@ describe("failures in words", () => {
     );
   });
 
+  it("say that a currency with three decimal places does not fit an e-invoice", () => {
+    expect(
+      describeError(
+        t,
+        failure("einvoice.missing", {
+          format: "factur_x",
+          kind: "invoice",
+          fields: "two_decimal_currency",
+          kept: "",
+        }),
+      ),
+    ).toBe("To be sent as Factur-X, it still needs a currency with at most two decimal places.");
+  });
+
   it("say that an issued document keeps what it went out without", () => {
     expect(
       describeError(

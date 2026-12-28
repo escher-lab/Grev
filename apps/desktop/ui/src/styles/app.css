@@ -3803,6 +3803,10 @@ a.ranked-row:hover .ranked-name {
 .invoice-page .invoice-totals .invoice-totals-table tbody tr:hover td {
   background: none;
 }
+/* Why a figure is missing there: words, which wrap before they widen what the figures take. */
+.invoice-totals-note {
+  max-inline-size: 28rem;
+}
 
 .invoice-words {
   display: grid;

@@ -35,9 +35,44 @@ const repeat = (every: Frequency, monthDay: number | null = null): RepeatView =>
   endsOn: null,
 });
 
+/** A repeating invoice to the bakery, as its schedule has it: monthly, each one issued at once.
+ * The first makes the account given for what is owed, where there is none yet. */
+export function repeatingInvoice(
+  template: string,
+  currency: CommodityView,
+  makes: AccountRef | null,
+): ScheduleView {
+  return {
+    id: "schedule-invoice",
+    description: "Harbor Lane Bakery (made up)",
+    number: null,
+    notes: "",
+    currency,
+    splits: [],
+    startsOn: "2027-02-01",
+    repeat: repeat("monthly", 1),
+    next: "2027-02-01",
+    done: 0,
+    timesLeft: null,
+    entry: "ask",
+    daysAhead: 0,
+    enabled: true,
+    amount: "40.00",
+    invoice: {
+      template,
+      contact: "contact-bakery",
+      contactName: "Harbor Lane Bakery (made up)",
+      issues: true,
+      makes,
+    },
+  };
+}
+
 export function fakeSchedules(
   refOf: (path: string) => AccountRef,
   currency: CommodityView,
+  /** One that makes invoices, beside the two that enter transactions. */
+  invoices?: ScheduleView,
 ): FakeSchedules {
   const view = (
     id: string,
@@ -91,6 +126,7 @@ export function fakeSchedules(
       "2026-12-01",
       "automatic",
     ),
+    ...(invoices ? [invoices] : []),
   ];
 
   const due = (schedule: ScheduleView) =>

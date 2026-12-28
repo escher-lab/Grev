@@ -219,6 +219,9 @@ pub(crate) fn printed(view: &BusinessReportView, paper: Paper, made_on: &str) ->
     if let Some(reason) = &view.untaxed {
         lines.push(untaxed_words(reason));
     }
+    if view.no_tax_code {
+        lines.push("Under no tax code".to_owned());
+    }
     if let Some(job) = &view.job {
         lines.push(format!("For the job {}", job_words(job)));
     }
@@ -693,7 +696,7 @@ fn journal(
     // was not, which add up to the row it came from, beside its own total; what was settled is
     // beside the point.
     let by_tax = report.by_tax;
-    let untaxed = view.untaxed.is_some();
+    let untaxed = view.untaxed.is_some() || view.no_tax_code;
     let mut columns = texts(&[
         if by_tax { "Tax point" } else { "Date" },
         "Number",
@@ -764,7 +767,12 @@ fn journal(
         }
         rows.push(row(PrintedRowStyle::Total, 0, cells));
     }
-    if untaxed {
+    if view.no_tax_code {
+        notes.push(
+            "Not taxed is the part of each document that has no tax code, dated by its tax point."
+                .to_owned(),
+        );
+    } else if untaxed {
         notes.push(
             "Not taxed is the part of each document that no tax was charged on for this reason, \
              dated by its tax point."

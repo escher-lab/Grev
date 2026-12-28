@@ -71,6 +71,8 @@
     "period_from": "Ab {date}",
     "period_until": "Bis {date}",
     "tax_on": "{tax} auf {base}",
+    "country_vat": "USt. in {currency}, Kurs {one} = {rate}",
+    "country_vat_no_rate": "USt. in {currency}",
     "pay_by": "Bitte zahlen Sie {amount} bis zum {date}.",
     "pay_now": "Bitte zahlen Sie {amount} sofort nach Erhalt.",
     "pay_discount": "Bei Zahlung bis zum {date} ziehen Sie {percent} Skonto ab und zahlen {amount}.",

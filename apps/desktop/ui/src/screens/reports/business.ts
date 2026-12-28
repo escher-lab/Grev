@@ -73,6 +73,8 @@ export interface BusinessSearch {
   jurisdiction?: string;
   /** For the journal: only what was not taxed, by why, as `untaxedAddress` writes it. */
   untaxed?: string;
+  /** For the journal: only what is under no tax code, sales and purchases alike. */
+  noTaxCode?: 1;
   job?: string;
   /** The saved report shown, by id. */
   saved?: string;
@@ -128,6 +130,7 @@ export function readBusinessSearch(search: Record<string, unknown>): BusinessSea
     ...(taxCode ? { taxCode } : {}),
     ...(jurisdiction ? { jurisdiction } : {}),
     ...(untaxed && untaxedOf(untaxed) ? { untaxed } : {}),
+    ...(flag(search.noTaxCode) ? { noTaxCode: 1 as const } : {}),
     ...(job ? { job } : {}),
     ...(saved ? { saved } : {}),
   };
@@ -153,6 +156,7 @@ export function businessQueryOf(
     ...(search.taxCode ? { taxCode: search.taxCode } : {}),
     ...(search.jurisdiction ? { jurisdiction: search.jurisdiction } : {}),
     ...(untaxed ? { untaxed } : {}),
+    noTaxCode: search.noTaxCode === 1,
     ...(search.job ? { job: search.job } : {}),
     today: day,
   };
@@ -177,6 +181,7 @@ export function businessSearchOf(query: BusinessReportQuery): BusinessSearch {
     ...(query.taxCode ? { taxCode: query.taxCode } : {}),
     ...(query.jurisdiction ? { jurisdiction: query.jurisdiction } : {}),
     ...(query.untaxed ? { untaxed: untaxedAddress(query.untaxed) } : {}),
+    ...(query.noTaxCode ? { noTaxCode: 1 as const } : {}),
     ...(query.job ? { job: query.job } : {}),
   };
 }
@@ -245,6 +250,12 @@ export function untaxedWords(t: Translate, reason: UntaxedReason): string {
   }
 }
 
+/** Whether a journal lists only parts of documents that no tax was charged on: then its figures
+ * are of what was not taxed, and there is no tax to show. */
+export function isUntaxed(view: BusinessReportView): boolean {
+  return view.untaxed !== null || view.noTaxCode;
+}
+
 /** The rates a jurisdiction charged over the dates, as percentages. */
 export function ratesWords(t: Translate, percents: readonly string[], locale: string): string {
   return percents.map((percent) => percentText(t, percent, locale)).join(", ");
@@ -279,6 +290,8 @@ export function businessNotes(t: Translate, view: BusinessReportView, locale: st
       }
       if (body.byTax && view.untaxed) {
         notes.push(t("businessReport.note.untaxed"));
+      } else if (body.byTax && view.noTaxCode) {
+        notes.push(t("businessReport.note.noTaxCode"));
       } else if (body.byTax && view.taxCode) {
         notes.push(t("businessReport.note.byTaxCode", { code: view.taxCode.code }));
       } else if (body.byTax && view.jurisdiction) {

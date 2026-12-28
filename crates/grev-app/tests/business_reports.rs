@@ -981,6 +981,84 @@ fn tax_by_code_counts_each_codes_lines_once_and_what_is_reclaimed() {
 }
 
 #[test]
+fn what_is_under_no_tax_code_opens_the_documents_it_adds_up() {
+    let mut studio = studio();
+    // Bought and sold, given back, and sold to someone exempt: all of it under no code.
+    let under_none = |what: &str, amount: &str, account: &str| {
+        vec![
+            line(what, "1", amount, account, ""),
+            line("Poster", "1", "30", account, "VAT19"),
+        ]
+    };
+    let (sale, _) = posted(
+        &mut studio.app,
+        InvoiceKind::Invoice,
+        FLORIST,
+        "2027-03-10",
+        None,
+        None,
+        under_none("Delivery", "12", INCOME),
+    );
+    posted(
+        &mut studio.app,
+        InvoiceKind::CreditNote,
+        FLORIST,
+        "2027-03-11",
+        None,
+        Some(&sale),
+        vec![line("Delivery", "1", "4", INCOME, "")],
+    );
+    posted(
+        &mut studio.app,
+        InvoiceKind::Bill,
+        PAPER,
+        "2027-03-12",
+        None,
+        None,
+        under_none("Stamps", "25", COSTS),
+    );
+    let BusinessReportBody::TaxByCode(by_code) =
+        report(&studio.app, &query(BusinessReportKind::TaxByCode)).body
+    else {
+        panic!("expected tax by code");
+    };
+    let row = by_code.groups[0]
+        .rows
+        .iter()
+        .find(|row| row.code.is_none())
+        .unwrap();
+    assert_eq!(
+        (row.sales_net.as_str(), row.purchases_net.as_str()),
+        ("13.00", "25.00")
+    );
+
+    // Its journal, of both sides and of each, comes to what the row says.
+    let mut asked = query(BusinessReportKind::InvoiceJournal);
+    asked.no_tax_code = true;
+    for (side, net, documents) in [
+        (None, "38.00", 4),
+        (Some(InvoiceSide::Sales), row.sales_net.as_str(), 3),
+        (Some(InvoiceSide::Purchases), row.purchases_net.as_str(), 1),
+    ] {
+        asked.side = side;
+        assert!(report(&studio.app, &asked).no_tax_code);
+        let listed = journal(&studio.app, &asked);
+        assert!(listed.by_tax);
+        let total = &listed.groups[0].total;
+        assert_eq!(
+            (total.net.as_str(), total.tax.as_str(), total.documents),
+            (net, "0.00", documents),
+            "{side:?}"
+        );
+    }
+    // The sales no tax was charged on leave out what was sold to someone exempt.
+    asked.side = None;
+    asked.no_tax_code = false;
+    asked.untaxed = Some(UntaxedRef::NoCode);
+    assert_eq!(journal(&studio.app, &asked).groups[0].total.net, "5.00");
+}
+
+#[test]
 fn tax_given_back_comes_off_in_its_own_month_at_the_rate_it_was_charged() {
     let mut studio = studio();
     // A town whose rate goes up in February.

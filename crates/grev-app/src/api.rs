@@ -3136,6 +3136,9 @@ pub struct ScheduleInvoice {
     pub contact_name: String,
     /// Whether each invoice is issued at once, rather than left as a draft.
     pub issues: bool,
+    /// The account for what is owed that the first of them to be issued would make, where the
+    /// book has none in their currency yet. It has no id, and is named by its path.
+    pub makes: Option<AccountRef>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -8713,6 +8716,63 @@ pub struct InvoicePageTax {
     pub amount: String,
 }
 
+/// An invoice's VAT in the currency of the country it is due in, where the invoice is in another.
+/// The EU and the United Kingdom ask an invoice to give it. It is what the document posts to the
+/// accounts its VAT is kept in, so the paper, the e-invoice and the book say the same.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CountryVat {
+    /// The document gives it.
+    Stated(StatedVat),
+    /// The book has no figure for it, so the document leaves it out.
+    LeftOut(VatLeftOut),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatedVat {
+    pub currency: CommodityView,
+    /// All the document's VAT, as decimal text, with the sign its other figures have.
+    pub amount: String,
+    /// The rate it was posted at. A document from GnuCash says none.
+    pub rate: Option<StatedRate>,
+}
+
+/// A rate as a document gives it: one of one currency is worth so much of another, whichever way
+/// round loses the fewest places.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatedRate {
+    /// The code of the currency one of which it is for.
+    pub from: String,
+    /// The code of the currency it is in.
+    pub to: String,
+    /// As decimal text.
+    pub rate: String,
+}
+
+/// Why a document leaves out its VAT in the currency of the country it is due in.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VatLeftOut {
+    /// The code of that currency; empty where Grev cannot tell the country.
+    pub currency: String,
+    /// The code of the currency the book keeps the VAT in.
+    pub kept_in: String,
+    pub why: VatLeftOutWhy,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VatLeftOutWhy {
+    /// The book keeps it in another currency.
+    KeptInAnother,
+    /// It is posted together with something else, so the book has no figure for it alone.
+    PostedTogether,
+    /// Grev cannot tell the one country it is due in.
+    CountryUnknown,
+}
+
 /// Another document this one is tied to: the invoice a credit note credits, or a credit note
 /// of an invoice.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
@@ -8770,6 +8830,11 @@ pub struct InvoicePage {
     pub lines: Vec<InvoicePageLine>,
     /// For a draft, the tax as it would be worked out now; once issued, as it was then.
     pub taxes: Vec<InvoicePageTax>,
+    /// Its VAT in the currency of the country it is due in, where the document is in another and
+    /// must give it: as it was posted, or for a draft as it would be now. Of a template only what
+    /// leaves it out, since each invoice made from it takes a rate of its own. Nothing where a
+    /// draft cannot be issued yet.
+    pub country_vat: Option<CountryVat>,
     pub net: String,
     pub tax: String,
     pub rounding: String,
@@ -8795,6 +8860,10 @@ pub struct InvoicePage {
     pub document_format: DocumentFormat,
     pub created_at: String,
     pub issued_at: Option<String>,
+    /// For a draft: the account for what is owed that issuing it would make, where the book has
+    /// none in its currency yet; for a template, that the first of its invoices would. It has no
+    /// id, and is named by its path.
+    pub makes: Option<AccountRef>,
     /// For a draft: whatever would stop it being issued now, such as a line with no price or
     /// a rate with no value on its tax point. Empty when it can be.
     pub problems: Vec<ErrorReport>,
@@ -8853,6 +8922,9 @@ pub struct IssuePreview {
     /// The rate it would be posted at, for a document in another currency than an account it
     /// posts to, as decimal text.
     pub rate: Option<String>,
+    /// Its VAT at that rate in the currency of the country it is due in, where the document is in
+    /// another and must give it.
+    pub country_vat: Option<CountryVat>,
     /// What stops it being issued, if anything.
     pub problem: Option<ErrorReport>,
 }
@@ -10016,6 +10088,11 @@ pub struct BusinessReportQuery {
     #[serde(default)]
     #[ts(optional)]
     pub untaxed: Option<UntaxedRef>,
+    /// For the journal: only documents with something under no tax code, sales and purchases
+    /// alike, and whoever they are with. Each document's net is then what of it is under none,
+    /// by tax point.
+    #[serde(default)]
+    pub no_tax_code: bool,
     /// For the journal: only documents for this job, by id, number or name.
     #[serde(default)]
     #[ts(optional)]
@@ -10059,6 +10136,8 @@ pub struct BusinessReportView {
     pub jurisdiction: Option<TaxLink>,
     /// Why no tax was charged on the sales asked for, as understood.
     pub untaxed: Option<UntaxedReason>,
+    /// Whether it lists only what is under no tax code.
+    pub no_tax_code: bool,
     pub job: Option<JobLink>,
     pub body: BusinessReportBody,
 }

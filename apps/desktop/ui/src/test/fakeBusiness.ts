@@ -16,6 +16,7 @@ import type {
   Outcome,
   Query,
   Reversible,
+  ScheduleView,
   SeriesView,
   TaxCodeInput,
   TaxCodeView,
@@ -24,6 +25,7 @@ import type {
   TaxRateView,
   TermsInput,
   TermsView,
+  VatLeftOut,
 } from "../engine";
 import { type BusinessAtAGlance, fakeInvoices } from "./fakeInvoices";
 
@@ -164,6 +166,10 @@ export function fakeBusiness(
     draftsIn?: CommodityView;
     /** Another currency the bakery usually pays in. */
     usuallyIn?: CommodityView;
+    /** The VAT in what an invoice in another currency comes to, or why it has no figure. */
+    vat?: number | VatLeftOut;
+    /** The schedule of a repeating invoice to the bakery. */
+    repeating?: ScheduleView;
     /** Whether two documents came to less than nothing: an invoice and a bill. */
     belowNothing?: boolean;
     /** Whether the business has said where differences are written off. */
@@ -491,6 +497,8 @@ export function fakeBusiness(
       jobsIn: options.jobsIn,
       draftsIn: options.draftsIn,
       usuallyIn: options.usuallyIn,
+      vat: options.vat,
+      repeating: options.repeating,
       belowNothing: options.belowNothing,
       writesOff: options.writesOff,
       refundCharged: options.refundCharged,

@@ -76,18 +76,19 @@ what they settle, with early-payment discounts, small differences written off an
 currencies; credits are applied; each contact has a page of their own; the inbox proposes a bank
 line as the payment of what a customer owes; and what is open can be aged. Invoices, credit notes
 and expense claims are set as PDFs, in English or German, with the business's logo, and the copy
-sent is kept with the book. Invoices and credit notes can also be sent as e-invoices, Factur-X or
-XRechnung, which the official validators pass, and a supplier's e-invoice is entered as a bill
-line by line. Jobs gather a customer's documents and costs, with what each earned less what it
-cost, and a bill's cost can be charged on to the customer, at cost or with a markup. Quotes are
-issued, accepted or declined, and made into invoices, and an invoice can repeat, issued or left
-as a draft on each of its schedule's dates. A GnuCash book's contacts, documents and payments come
-across as well, each document with the figures GnuCash posted and as much still open. The Reports
-screen gains nine business reports: receivables and payables by age, a contact's statement, sales
-by customer and purchases by supplier, sales tax by jurisdiction, tax by code, job profit and the
-journal of every document, each opening the documents behind its figures. A statement can be sent
-as a letter, and customers with something overdue are sent reminders, a first, a second and a
-final notice, each kept with the book. The Explorer groups by contact.
+sent is kept with the book. An invoice can be in any currency, and gives its VAT in the country's
+own as well. Invoices and credit notes can also be sent as e-invoices, Factur-X or XRechnung, which
+the official validators pass, and a supplier's e-invoice is entered as a bill line by line. Jobs
+gather a customer's documents and costs, with what each earned less what it cost, and a bill's cost
+can be charged on to the customer, at cost or with a markup. Quotes are issued, accepted or
+declined, and made into invoices, and an invoice can repeat, issued or left as a draft on each of
+its schedule's dates. A GnuCash book's contacts, documents and payments come across as well, each
+document with the figures GnuCash posted and as much still open. The Reports screen gains nine
+business reports: receivables and payables by age, a contact's statement, sales by customer and
+purchases by supplier, sales tax by jurisdiction, tax by code, job profit and the journal of every
+document, each opening the documents behind its figures. A statement can be sent as a letter, and
+customers with something overdue are sent reminders, a first, a second and a final notice, each kept
+with the book. The Explorer groups by contact.
 
 ## How it is built
 
@@ -928,11 +929,7 @@ which number it will take and what it will post. The customer's and the business
 kept as they were that day, and neither the document nor its transaction can change again: the
 register shows the transaction read only, with a link to its document, though it can still be
 cleared, matched to a statement and reconciled. Numbers are given only on issue, so drafts leave
-no gaps, and undoing an issue gives its number back. An invoice in another of the book's
-currencies posts to a receivable account in that currency, at the price list's rate on its date or
-one typed. The first invoice, bill or payment in a currency makes the account for it in the same
-step, beside the book's own and named after it, such as `Accounts receivable (EUR)`: the drawer says
-so beforehand, and undoing it takes the account away again.
+no gaps, and undoing an issue gives its number back.
 
 "Credit" writes a draft credit note with the invoice's lines, to change, and "Cancel" issues one
 for all of it and marks the invoice cancelled. Either is set against the invoice when issued, and
@@ -944,6 +941,36 @@ as it was. Its e-invoice still gives the invoice's date of supply, as its paper 
 invoice's does. A date of supply typed on a credit note stands for both. A supplier's credit follows
 its bill in the same way. "Mark as sent" records that a document went out some other way; undoing
 that asks first, since its number has left the building.
+
+**In another currency.** A draft is in its contact's currency, or else the book's, until another is
+chosen on its page: one the book holds, or any other Grev knows, which is then added to the book.
+Its prices stay as they are typed, and nothing is converted. A cost can be charged on only in its
+own currency, so a line that charges one comes off when the draft is saved, as the page says first,
+and the cost waits to be charged on again. A credit keeps the currency of what it credits. Issuing
+posts to a receivable account in the invoice's currency, at the price list's rate on its date or one
+typed. The first invoice, bill or payment in a currency makes the account for it in the same step,
+beside the book's own and named after it, such as `Accounts receivable (EUR)`. The drawer says so
+beforehand, and so do a repeating invoice's page and the Schedules screen; undoing it takes the
+account away again.
+
+**VAT in the country's own currency.** In the EU and the United Kingdom, an invoice in another
+currency must also give its VAT in the currency of the country where the VAT is due. The paper gives
+it under the total, with the rate; an e-invoice gives it as the second total of tax that the
+standard has for it; and the document's page and the drawer show it before it is issued. It is what
+the invoice posts to the accounts its VAT is kept in, so paper, e-invoice and book say the same to
+the cent. Where the book has no such figure the document leaves it out, and the page and the drawer
+say why: the book is kept in another currency than that country's, the VAT is posted together with
+something else, or Grev cannot tell which country it is. Sales tax in the United States has no part
+in this.
+
+The rate is the one the invoice is posted at: the price list's latest on or before its date, or one
+typed when it is issued. The rates Grev fetches are the European Central Bank's. **The law may ask
+for another.** The EU's directive has every country accept the European Central Bank's latest rate
+on the day the tax falls due, but Germany's own law asks for the Finance Ministry's average for the
+month, unless the tax office allows the day's rate; and the United Kingdom asks for the market's
+selling rate, or the one its tax office sets for the period. Such a rate can be typed when the
+invoice is issued, or entered in the price list, where a repeating invoice takes it from. A credit
+note takes the rate of its own date, and one that cancels an invoice the rate of that invoice.
 
 **For less than nothing.** A line's quantity can be less than nought, for a correction or a deposit
 given back, so an invoice or a bill can come to less than nothing. The money is then owed the other
@@ -957,14 +984,15 @@ as a letter names no day to pay it by either.
 **The paper.** "Save as" on a document's page sets an invoice, a credit note or an expense claim
 as a PDF, in the customer's language, English or German, with dates and figures written that
 language's way: the business's logo and details at the head, the customer's address where a
-window envelope shows it (DIN 5008 on A4, a No. 10 envelope on Letter), the lines, tax by rate,
-what has been paid and what is still due, the terms and how to pay, and what each tax code says an
-invoice must carry. Pages say "page 2 of 3" and repeat the lines' headings, and no type is smaller
-than 10 points. An issued document is set as PDF/A-3b, dated by its issue rather than the moment
-it is saved, so its file changes only when what it says does. Its file is kept with the book as
-the copy sent, linked to its transaction, and the document's page says when it went out and opens
-the copy; undoing that asks first, as marking it sent does. A draft's PDF is marked as a draft,
-has no number, and records nothing.
+window envelope shows it (DIN 5008 on A4, a No. 10 envelope on Letter), the lines, tax by rate, the
+VAT in the country's own currency where the invoice is in another, what has been paid and what is
+still due, the terms and how to pay, and what each tax code says an invoice must carry. Pages say
+"page 2 of 3" and repeat the lines' headings, and no type is smaller than 10 points. An issued
+document is set as PDF/A-3b, dated by its issue rather than the moment it is saved, so its file
+changes only when what it says does. Its file is kept with the book as the copy sent, linked to its
+transaction, and the document's page says when it went out and opens the copy; undoing that asks
+first, as marking it sent does. A draft's PDF is marked as a draft, has no number, and records
+nothing.
 
 The Settings tab shows the logo, chosen in the business's details and kept with the book as a
 document, and the template documents are set with: the one Grev comes with, which can be saved
@@ -985,20 +1013,21 @@ What each format needs is checked, and anything missing is named: the business's
 phone, the customer's reference (such as a Leitweg-ID) and electronic address, how to pay, a tax
 code's category or the reason for an exemption. A tax code with no category in e-invoices, such as
 US sales tax, cannot be sent as one, and lines outside the scope of VAT cannot share one with any
-other. For a contact who takes e-invoices this is checked before the number is given, so that no
-number goes to an invoice that cannot be sent. An issued document keeps the details it was issued
-with, so a detail given later reaches only documents issued after it; an invoice issued without
-one is cancelled and issued again to go out this way.
+other. The standard's amounts have two decimal places at most, so an invoice in a currency with
+three, such as the Kuwaiti dinar, goes out as a PDF alone. For a contact who takes e-invoices this
+is checked before the number is given, so that no number goes to an invoice that cannot be sent. An
+issued document keeps the details it was issued with, so a detail given later reaches only documents
+issued after it; an invoice issued without one is cancelled and issued again to go out this way.
 
 Before a file is handed over, Grev reads it back with its own reader, and it must say all it was
-given. Both formats pass the official checks, run on this computer on 46 made-up documents, each
+given. Both formats pass the official checks, run on this computer on 70 made-up documents, each
 written both ways: KoSIT's validator 1.6.3, with the XRechnung 3.0.2 configuration of 31 August
-2026, accepts every XRechnung file and the data in every Factur-X file, and Mustang 2.26.0 finds
+2026, accepts every XRechnung file and the data in every Factur-X file, and Mustang 2.27.0 finds
 every Factur-X file valid, as PDF/A-3b and as EN 16931 data. The documents are for a public body,
 firms and a private customer. They cover every sales code in the German pack and a sale outside the
-scope of VAT, prices including tax, discounts, credit notes, cancellations, part payments, costs
-charged on and another currency, and 22 of them are for less than nothing. Neither validator is
-part of Grev, nor run by it.
+scope of VAT, prices including tax, discounts, credit notes, cancellations, part payments and costs
+charged on, in seven currencies; 17 of them also give their VAT in the country's own, and 24 are for
+less than nothing. Neither validator is part of Grev, nor run by it.
 
 **Bills, supplier credits and expense vouchers.** The Purchases tab keeps them, under tiles for
 what you owe (and what of it is overdue), what falls due within seven days, what was entered this
@@ -1152,11 +1181,14 @@ choices kept in its address, saved by name, and saved as a PDF, an Excel workboo
   listed apart, by why: the customer's exemption, the code's own reason, or no code. Each opens the
   journal of its documents, those with no tax too.
 - **Tax by code:** sales and purchases under each code, net and tax, and what of the purchases'
-  tax is reclaimed: what any return is filled in from, VAT's included.
+  tax is reclaimed: what any return is filled in from, VAT's included. Each code opens the journal
+  of its documents, and so does what has no code. Documents in other currencies have tables of their
+  own; their VAT in the book's currency is in the accounts it is kept in.
 - **Job profit:** each job's income, its costs and the margin, open or closed.
 - **The invoice journal:** every document over dates, with its number, date, contact, net, tax,
-  total, what was settled and what is still open. A rate, a code, a reason for no tax, a contact or
-  a job narrows it, each shown as a choice that can be taken away, and a document opens its page.
+  total, what was settled and what is still open. A rate, a code or the lack of one, a reason for no
+  tax, a contact or a job narrows it, each shown as a choice that can be taken away, and a document
+  opens its page.
 
 **Reminders.** "Send reminders", on receivables ageing, lists each customer with something
 overdue: what, by how many days, when they were last reminded, and which reminder is due next, a
@@ -1410,8 +1442,11 @@ book each opens in 34 to 69 ms (in a browser, against the development server), a
 0.26 s when the whole list came at once.
 
 An invoice's PDF takes 2 to 7 ms and its Factur-X 3 to 6 ms, on the sample book; the first after
-the engine starts takes 21 ms, reading the typefaces. `grev verify` reads the bigger book in
-4.2 to 4.5 s, checking each kept part against the splits it comes from.
+the engine starts takes 21 ms, reading the typefaces. Measured again for milestone 7, in turn with
+the build from before an invoice gave its VAT in a second currency, either takes 4 to 11 ms with
+both builds, most often 5 to 6 and once in a while some 30, in the book's currency or another; the
+first after a start takes 13 to 20 ms. `grev verify` reads the bigger book in 4.2 to 4.5 s, checking
+each kept part against the splits it comes from.
 
 Most of the room a business takes is its change history, which lets each step be undone and shows
 how each record came to be as it is. The sample's ten-year book (`grev sample --spread --business
@@ -1944,6 +1979,7 @@ cargo run -p grev-cli -- series ./my-book
 cargo run -p grev-cli -- series ./my-book --add invoice --name "Invoices" --pattern "{number:6}" --first 42
 cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --date 2027-01-15 --line "Design work;10;85;Income:Services;SEA" --issue
 cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --line "Deliveries;5;40;Income:Services;SEA;for 2027-01-04 to 2027-01-08"
+cargo run -p grev-cli -- invoice ./my-book --new --to "Harbor Lane Bakery" --currency EUR --rate 1.0823 --line "Design work;10;85;Income:Services;SEA" --issue
 cargo run -p grev-cli -- invoice ./my-book --show INV-2027-0001
 cargo run -p grev-cli -- invoice ./my-book --mark-sent INV-2027-0001 --note "By email"
 cargo run -p grev-cli -- invoices ./my-book --state issued --search bakery
@@ -1988,6 +2024,7 @@ cargo run -p grev-cli -- report ./my-book contact-statement --contact "Harbor La
 cargo run -p grev-cli -- report ./my-book sales-tax-by-jurisdiction --period last-quarter --format pdf --out sales-tax.pdf
 cargo run -p grev-cli -- report ./my-book invoice-journal --tax-code SEA --period this-year
 cargo run -p grev-cli -- report ./my-book invoice-journal --not-taxed exempt:resale --period this-year
+cargo run -p grev-cli -- report ./my-book invoice-journal --no-tax-code --period this-year
 cargo run -p grev-cli -- statement-letter ./my-book --contact "Harbor Lane Bakery" --period this-year --out statement.pdf
 cargo run -p grev-cli -- reminders ./my-book
 cargo run -p grev-cli -- remind ./my-book --contact "Harbor Lane Bakery" --out reminder.pdf
@@ -2019,11 +2056,11 @@ one day, `;for 2027-01-04 to 2027-01-08`, `;from 2027-01-04` or `;until 2027-01-
 says them under the line in the same words. `--issue` or `--enter` posts the new draft at once, or the draft whose id it is
 given; `--preview` says what posting a draft would do, `--show` shows a document by its number or
 id, and `--delete` deletes a draft. `--credit-note` writes a credit note, and `bill --credit` a
-supplier's credit. `--prices-include-tax` takes prices as including tax, and `--rate` gives the
-rate for a document in another currency. `credit` writes a credit note of an invoice, or a credit
-of a bill, with its lines, in its currency and at its tax rates, issued at once with `--issue`;
-`cancel` issues one for all of an invoice. `undo` refuses to take back a document marked as sent
-until it is given `--confirm`.
+supplier's credit. `--prices-include-tax` takes prices as including tax, `--currency` gives the
+document's currency where it is not the contact's, and `--rate` the rate it is posted at. `credit`
+writes a credit note of an invoice, or a credit of a bill, with its lines, in its currency and at
+its tax rates, issued at once with `--issue`; `cancel` issues one for all of an invoice. `undo`
+refuses to take back a document marked as sent until it is given `--confirm`.
 
 `pay` records money `--from` a customer or `--to` a supplier or employee, or with `--refund` money
 paid back, through `--account` (the last one used when left out), on `--date`. Each `--for` names
@@ -2071,13 +2108,13 @@ day, `--by-date` to count days since issued, and `--sort` name, total or oldest;
 customer and a supplier; `sales-by-customer`, `purchases-by-supplier`,
 `sales-tax-by-jurisdiction`, `tax-by-code`, `job-profit` and `invoice-journal` over dates, the
 journal narrowed by `--contact`, `--side`, `--tax-code`, `--jurisdiction` (a rate's code),
-`--not-taxed` (sales no tax was charged on, and why: `exempt:resale`, `code:EXEMPT` or `none`) or
-`--job`. Each takes `--format` and `--out` for a file, as the statements do. `statement-letter`
-sets a contact's statement as a letter in their language at `--out`, and records nothing.
-`reminders` lists each customer with something overdue `--on` a day, the reminder due next, and
-those sent; `remind` writes a customer's next reminder at `--out` and records it, with the
-letter kept with the book, unless `--preview` says only to write it. Undo asks, through
-`undo --confirm`, before taking a reminder back.
+`--not-taxed` (sales no tax was charged on, and why: `exempt:resale`, `code:EXEMPT` or `none`),
+`--no-tax-code` (what is under no code, sales and purchases alike) or `--job`. Each takes `--format`
+and `--out` for a file, as the statements do. `statement-letter` sets a contact's statement as a
+letter in their language at `--out`, and records nothing. `reminders` lists each customer with
+something overdue `--on` a day, the reminder due next, and those sent; `remind` writes a customer's
+next reminder at `--out` and records it, with the letter kept with the book, unless `--preview` says
+only to write it. Undo asks, through `undo --confirm`, before taking a reminder back.
 
 ### Notes
 

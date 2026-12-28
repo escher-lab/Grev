@@ -9,11 +9,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use grev_app::App;
 use grev_app::api::{
-    CancelInvoice, Command, CommandResult, CostToCharge, CostsQuery, Frequency, InvoiceFileQuery,
-    InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef, InvoiceSide,
-    InvoiceState, InvoiceSummary, InvoicesQuery, InvoicesView, IssueInvoice, IssuePreview,
-    MarkSent, Outcome, RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile, ScheduleEntryKind,
-    SetTemplate, TemplateFile, TemplateKind, TemplateQuery, TemplateView, WeekendRule,
+    CancelInvoice, Command, CommandResult, CostToCharge, CostsQuery, CountryVat, Frequency,
+    InvoiceFileQuery, InvoiceFormat, InvoiceKind, InvoiceLineInput, InvoicePage, InvoiceRef,
+    InvoiceSide, InvoiceState, InvoiceSummary, InvoicesQuery, InvoicesView, IssueInvoice,
+    IssuePreview, MarkSent, Outcome, RepeatInvoice, RepeatView, SaveInvoice, SaveInvoiceFile,
+    ScheduleEntryKind, SetTemplate, TemplateFile, TemplateKind, TemplateQuery, TemplateView,
+    VatLeftOutWhy, WeekendRule,
 };
 use jiff::tz::TimeZone;
 use serde::Serialize;
@@ -819,6 +820,7 @@ fn render_page(page: &InvoicePage) -> String {
         let _ = writeln!(out, "Rounding {}", page.rounding);
     }
     let _ = writeln!(out, "Total {} {code}", page.total);
+    out.push_str(&country_vat_words(page.country_vat.as_ref()));
     if page.state != InvoiceState::Draft {
         let _ = writeln!(out, "Still open {} {code}", page.open);
     }
@@ -861,6 +863,38 @@ fn render_page(page: &InvoicePage) -> String {
     out
 }
 
+/// What a document says of its VAT in the currency of the country it is due in, or why it says
+/// nothing of it.
+fn country_vat_words(vat: Option<&CountryVat>) -> String {
+    match vat {
+        None => String::new(),
+        Some(CountryVat::Stated(vat)) => {
+            let rate = vat.rate.as_ref().map_or_else(String::new, |rate| {
+                format!(", at 1 {} = {} {}", rate.from, rate.rate, rate.to)
+            });
+            format!(
+                "VAT in {code} {}{rate}\n",
+                vat.amount,
+                code = vat.currency.code
+            )
+        }
+        Some(CountryVat::LeftOut(out)) => match out.why {
+            VatLeftOutWhy::KeptInAnother => format!(
+                "Its VAT is due in {due}, but the book keeps it in {}: the document does not give it in {due}, as the law asks.\n",
+                out.kept_in,
+                due = out.currency
+            ),
+            VatLeftOutWhy::PostedTogether => format!(
+                "Its VAT is posted together with something else, so the book has no figure for it in {due}: the document does not give it in {due}, as the law asks.\n",
+                due = out.currency
+            ),
+            VatLeftOutWhy::CountryUnknown => {
+                "Grev cannot tell which country its VAT is due in, so the document gives it only in its own currency. The business's country or VAT number says which.\n".to_owned()
+            }
+        },
+    }
+}
+
 fn render_preview(preview: &IssuePreview) -> String {
     if let Some(problem) = &preview.problem {
         return format!("It cannot be issued: {}.\n", problem.message);
@@ -892,6 +926,7 @@ fn render_preview(preview: &IssuePreview) -> String {
             account.path, account.commodity.code
         );
     }
+    out.push_str(&country_vat_words(preview.country_vat.as_ref()));
     out
 }
 

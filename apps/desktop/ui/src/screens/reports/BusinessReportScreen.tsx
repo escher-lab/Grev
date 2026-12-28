@@ -42,6 +42,7 @@ import {
   businessTitle,
   isAgeing,
   isBusinessReport,
+  isUntaxed,
   keptBusiness,
   ratesWords,
   sumOf,
@@ -282,6 +283,12 @@ function Controls(props: {
   }
   if (view.untaxed) {
     filters.push({ words: untaxedWords(t, view.untaxed), clear: { untaxed: undefined } });
+  }
+  if (view.noTaxCode) {
+    filters.push({
+      words: t("businessReport.filter.noTaxCode"),
+      clear: { noTaxCode: undefined },
+    });
   }
   if (view.job) {
     filters.push({
@@ -1188,7 +1195,17 @@ function TaxByCodeBody(props: {
                   <tr key={row.code?.id ?? "none"} className="report-row">
                     <th scope="row" className="report-name">
                       {row.code === null ? (
-                        t("businessReport.taxByCode.noCode")
+                        <Link
+                          to="/reports/business/$report"
+                          params={{ report: "invoice-journal" }}
+                          search={{
+                            noTaxCode: 1,
+                            ...(view.from === null ? {} : { from: view.from }),
+                            to: view.to,
+                          }}
+                        >
+                          {t("businessReport.taxByCode.noCode")}
+                        </Link>
                       ) : (
                         <>
                           <Link
@@ -1349,7 +1366,7 @@ function JournalBody(props: {
   // says whose documents these are.
   const named = props.view.contact === null;
   // Opened from what was not taxed, each document shows that part of it, and there is no tax.
-  const untaxed = props.view.untaxed !== null;
+  const untaxed = isUntaxed(props.view);
   const taxed = untaxed ? "businessReport.column.untaxed" : "businessReport.column.taxed";
   const inCode = several ? t("businessReport.currency", { code: first.currency.code }) : undefined;
   const heads: MessageId[] = byTax

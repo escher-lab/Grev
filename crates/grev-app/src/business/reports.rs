@@ -232,6 +232,15 @@ impl Counted {
         shares
     }
 
+    /// What of each document is under no tax code.
+    fn under_no_code(&self) -> HashMap<InvoiceId, Share> {
+        let mut shares: HashMap<InvoiceId, Share> = HashMap::new();
+        for amount in self.amounts.iter().filter(|amount| amount.code.is_none()) {
+            shares.entry(amount.invoice).or_default().net += amount.amount;
+        }
+        shares
+    }
+
     /// What of each sale no tax was charged on, and why, for each code that charged nothing.
     fn untaxed_sales(
         &self,
@@ -313,6 +322,7 @@ impl App {
             tax_code: tax_code.as_ref().map(code_link),
             jurisdiction: jurisdiction.as_ref().map(rate_link),
             untaxed: untaxed.as_ref().map(|(_, shown)| shown.clone()),
+            no_tax_code: query.no_tax_code,
             job: job.as_ref().map(job_link),
             body: BusinessReportBody::ChooseContact,
         };
@@ -413,6 +423,7 @@ impl App {
                         code: tax_code.as_ref().map(|code| code.id),
                         rate: jurisdiction.as_ref().map(|rate| rate.id),
                         untaxed: untaxed.as_ref().map(|(reason, _)| reason),
+                        no_code: query.no_tax_code,
                     },
                     range,
                     &index,
@@ -1079,7 +1090,10 @@ impl App {
             settled: i128,
             open: i128,
         }
-        let by_tax = filters.code.is_some() || filters.rate.is_some() || filters.untaxed.is_some();
+        let by_tax = filters.no_code
+            || filters.code.is_some()
+            || filters.rate.is_some()
+            || filters.untaxed.is_some();
         let dated = if by_tax {
             DatedBy::TaxPoint
         } else {
@@ -1089,6 +1103,7 @@ impl App {
         let (documents, shares) = if by_tax {
             let counted = self.counted(range, dated)?;
             let shares = match filters.untaxed {
+                None if filters.no_code => counted.under_no_code(),
                 None => counted.shares(filters.code, filters.rate),
                 Some(asked) => {
                     let (codes, parties) = self.codes_and_parties()?;
@@ -1203,7 +1218,7 @@ impl App {
 }
 
 /// What the journal lists: documents of one side, with one contact, for one job, taxed under
-/// one code or at one rate, or not taxed for one reason.
+/// one code or at one rate, not taxed for one reason, or under no code.
 struct Filters<'a> {
     side: Option<InvoiceSide>,
     contact: Option<PartyId>,
@@ -1211,6 +1226,7 @@ struct Filters<'a> {
     code: Option<TaxCodeId>,
     rate: Option<TaxRateId>,
     untaxed: Option<&'a Untaxed>,
+    no_code: bool,
 }
 
 /// The side a contact's statement shows unless asked: what they owe, where they are a customer,

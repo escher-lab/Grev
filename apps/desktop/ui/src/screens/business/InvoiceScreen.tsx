@@ -1,10 +1,12 @@
 // One business document on its own page. A draft is written in place, line by line from the
 // keyboard as the register is: Tab between fields, and Enter saves the draft and, on its last
 // line, starts the next. Its totals and its tax by code stand at its foot, as the engine worked
-// them out when it was last saved. An issued document is read only, with what can still be
-// done with it: marked as sent, credited, cancelled, repeated, or for a bill, taken back to a
-// draft. A quote is answered, accepted or declined, and an accepted one made into an invoice. A
-// repeating invoice's template is written as a draft is, with how it repeats beside it.
+// them out when it was last saved. It can be put into another currency: its prices stay as they
+// are typed, and what that takes off it is said before it is saved. An issued document is read
+// only, with what can still be done with it: marked as sent, credited, cancelled, repeated, or
+// for a bill, taken back to a draft. A quote is answered, accepted or declined, and an accepted
+// one made into an invoice. A repeating invoice's template is written as a draft is, with how it
+// repeats beside it.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
@@ -23,6 +25,7 @@ import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type {
+  AccountRef,
   CommodityView,
   CostToCharge,
   InvoiceKind,
@@ -35,19 +38,22 @@ import type {
   ScheduleView,
   SettledView,
 } from "../../engine";
-import { toEngineError } from "../../engine";
+import { EngineError, toEngineError } from "../../engine";
 import { formatDecimal, readerLocale } from "../../format/amount";
+import { currencyName } from "../../format/currency";
 import { dayOf, evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { offeredAccounts } from "../accounts/offered";
 import { useAnnouncement } from "../inbox/InboxFrame";
 import { describeRepeat } from "../schedules/draft";
 import { CostsDrawer } from "./CostsDrawer";
+import { countryVatName, vatLeftOutWords } from "./countryVat";
 import { InvoiceFileMenu, printable } from "./InvoiceFileMenu";
 import { InvoiceStatus, issuedKind, KIND_WORDS, posts, statusOf } from "./InvoiceStatus";
 import { IssueDrawer } from "./IssueDrawer";
 import { ItemLink, itemName } from "./openItems";
 import { PaymentDrawer, type PaymentStart } from "./PaymentDrawer";
+import { NewAccountNote } from "./parts";
 import { RepeatDrawer } from "./RepeatDrawer";
 
 const route = getRouteApi("/business/invoice/$id");
@@ -179,6 +185,7 @@ function versionOf(view: InvoicePage): string {
     view.buyerRef,
     view.notes,
     view.memo,
+    view.currency.code,
     view.pricesIncludeTax,
     view.job,
     view.lines,
@@ -318,6 +325,7 @@ function DraftDocument(props: {
     memo: useId(),
     accounts: useId(),
     job: useId(),
+    currency: useId(),
   };
   const template = view.kind === "template";
   const quote = view.kind === "quote";
@@ -344,6 +352,7 @@ function DraftDocument(props: {
   });
   const codes = useQuery({ queryKey: keys.taxCodes(""), queryFn: () => engine.taxCodes({}) });
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
+  const currencies = useQuery({ queryKey: keys.currencies, queryFn: () => engine.currencies() });
   const [fields, setFields] = useState({
     date: view.date,
     supplyDate: view.supplyDate ?? "",
@@ -356,6 +365,7 @@ function DraftDocument(props: {
     buyerRef: view.buyerRef,
     notes: view.notes,
     memo: view.memo,
+    currency: view.currency.code,
     pricesIncludeTax: view.pricesIncludeTax,
     job: view.job?.id ?? "",
   });
@@ -403,6 +413,34 @@ function DraftDocument(props: {
   const offeredCodes = (codes.data?.codes ?? []).filter(
     (code) => code.code.active && !code.fixed && (sales ? code.code.sales : code.code.purchases),
   );
+  // The currencies to choose from, those the book has first.
+  const inBook = [
+    ...new Map(
+      [
+        ...(accounts.data ? [accounts.data.baseCurrency] : []),
+        view.currency,
+        ...(accounts.data?.accounts ?? []).map((account) => account.commodity),
+      ]
+        .filter((commodity) => commodity.kind === "currency")
+        .map((commodity) => [commodity.code, commodity]),
+    ).values(),
+  ];
+  const otherCurrencies = (currencies.data ?? []).filter(
+    (choice) => !inBook.some((commodity) => commodity.code === choice.code),
+  );
+  // Another currency chosen changes no price. A cost can go only on an invoice in its own, so the
+  // lines that charge one on come off when the draft is saved; until then they stay in sight, and
+  // choosing the old currency again keeps them.
+  const rechosen = fields.currency !== view.currency.code;
+  const comesOff = (line: LineDraft) => rechosen && line.charges !== undefined;
+  const comingOff = lines.filter(comesOff).length;
+  const priced = lines.some((line) => line.price.trim() !== "" && !comesOff(line));
+  // The lines that are sent, each with its place on the page: not a blank one, nor one that
+  // comes off.
+  const sent = [...lines.entries()].filter(
+    ([, line]) =>
+      !comesOff(line) && (line.description.trim() !== "" || line.price.trim() !== "" || line.id),
+  );
   // The contact's jobs, open ones and the one the draft names; a closed one says so.
   const documentJobs = (contactJobs.data?.jobs ?? []).filter(
     (job) => job.open || job.id === fields.job,
@@ -447,13 +485,10 @@ function DraftDocument(props: {
     setDirty(true);
   };
 
-  /** The lines as the engine takes them, or the first that cannot be read. */
+  /** The lines as the engine takes them, or the first that cannot be read, by its place. */
   function inputs(): InvoiceLineInput[] | { line: number; why: string } {
-    const written = lines.filter(
-      (line) => line.description.trim() !== "" || line.price.trim() !== "" || line.id,
-    );
     const result: InvoiceLineInput[] = [];
-    for (const [index, line] of written.entries()) {
+    for (const [index, line] of sent) {
       const quantity = canonicalOf(line.quantity, locale);
       const price = canonicalOf(line.price, locale);
       const discount = canonicalOf(line.discount, locale);
@@ -484,6 +519,15 @@ function DraftDocument(props: {
       });
     }
     return result;
+  }
+
+  /** What the engine says of a line, by that line's place on the page: it counts those sent. */
+  function placed(error: unknown): unknown {
+    const { code, message, details } = toEngineError(error);
+    const place = code === "invoice.line" ? sent[Number(details.line) - 1]?.[0] : undefined;
+    return place === undefined
+      ? error
+      : new EngineError({ code, message, details: { ...details, line: String(place + 1) } });
   }
 
   /** Saves the draft, and goes on to `next` once it is back. */
@@ -532,6 +576,8 @@ function DraftDocument(props: {
         supplyDate: fields.supplyDate === "" ? undefined : fields.supplyDate,
         dueDate: fields.dueDate === "" ? undefined : fields.dueDate,
         terms: fields.terms,
+        // A credit is always in the currency of what it credits.
+        currency: view.credits ? undefined : fields.currency,
         pricesIncludeTax: fields.pricesIncludeTax,
         theirNumber: fields.theirNumber,
         orderRef: fields.orderRef,
@@ -546,7 +592,7 @@ function DraftDocument(props: {
       setDirty(false);
       return null;
     } catch (error) {
-      return error;
+      return placed(error);
     } finally {
       setBusy(false);
     }
@@ -580,7 +626,9 @@ function DraftDocument(props: {
       return;
     }
     event.preventDefault();
-    void save({ line: index + 1 });
+    // Lines above it that come off are gone once it is saved.
+    const above = lines.slice(0, index + 1).filter((line) => !comesOff(line)).length;
+    void save({ line: above });
   };
 
   const scale = view.currency.scale;
@@ -661,7 +709,7 @@ function DraftDocument(props: {
       </div>
 
       {template && view.schedule && (
-        <TemplateFacts schedule={view.schedule} issues={view.repeatIssues} />
+        <TemplateFacts schedule={view.schedule} issues={view.repeatIssues} makes={view.makes} />
       )}
 
       {lack && !dirty && (
@@ -853,7 +901,59 @@ function DraftDocument(props: {
               </select>
             </div>
           )}
+          {view.credits ? (
+            <div className="field">
+              <span className="field-label">{t("invoice.currency")}</span>
+              <span>
+                {view.currency.code} · {currencyName(locale, view.currency)}
+              </span>
+              <span className="field-hint">
+                {t("invoice.currency.credit", { number: view.credits.number })}
+              </span>
+            </div>
+          ) : (
+            <div className="field">
+              <label htmlFor={ids.currency}>{t("invoice.currency")}</label>
+              <select
+                id={ids.currency}
+                aria-describedby={`${ids.currency}-hint`}
+                value={fields.currency}
+                onChange={(event) => change({ currency: event.target.value })}
+              >
+                <optgroup label={t("invoice.currency.book")}>
+                  {inBook.map((commodity) => (
+                    <option key={commodity.code} value={commodity.code}>
+                      {commodity.code} · {currencyName(locale, commodity)}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={t("invoice.currency.others")}>
+                  {otherCurrencies.map((choice) => (
+                    <option key={choice.code} value={choice.code}>
+                      {choice.code} · {currencyName(locale, choice)}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+              {/* There from the start, so that what it comes to say is read out. */}
+              <span id={`${ids.currency}-hint`} className="field-hint" role="status">
+                {rechosen && priced && t("invoice.currency.asTyped", { currency: fields.currency })}
+              </span>
+            </div>
+          )}
         </div>
+        {comingOff > 0 && (
+          <div className="banner banner-warning" role="status">
+            <Icon name="warning" />
+            <span>
+              {t("invoice.currency.costs", {
+                count: comingOff,
+                was: view.currency.code,
+                currency: fields.currency,
+              })}
+            </span>
+          </div>
+        )}
         <label className="check">
           <input
             type="checkbox"
@@ -908,8 +1008,10 @@ function DraftDocument(props: {
                 const saved = line.id
                   ? view.lines.find((candidate) => candidate.id === line.id)
                   : undefined;
+                const off = comesOff(line);
                 const unchanged =
                   saved !== undefined &&
+                  !off &&
                   JSON.stringify(draftOf(saved, scale, locale)) === JSON.stringify(line);
                 return (
                   // A line is a group of rows: its fields, then the days it was for under them.
@@ -923,6 +1025,7 @@ function DraftDocument(props: {
                           type="text"
                           className="invoice-description"
                           aria-label={cell(index, "invoice.line.description")}
+                          disabled={off}
                           value={line.description}
                           onChange={(event) =>
                             changeLine(index, { description: event.target.value })
@@ -934,8 +1037,14 @@ function DraftDocument(props: {
                             line={saved}
                             documentJob={fields.job}
                             inFields={charging}
-                            daysInFields={days}
+                            daysInFields={days && !off}
                           />
+                        )}
+                        {off && (
+                          <span className="status status-warning">
+                            <Icon name="warning" size={18} />
+                            {t("invoice.line.comesOff")}
+                          </span>
                         )}
                       </td>
                       <td className="num">
@@ -946,6 +1055,7 @@ function DraftDocument(props: {
                           aria-label={cell(index, "invoice.line.quantity")}
                           placeholder="1"
                           spellCheck={false}
+                          disabled={off}
                           value={line.quantity}
                           onChange={(event) => changeLine(index, { quantity: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -957,6 +1067,7 @@ function DraftDocument(props: {
                           className="invoice-unit"
                           aria-label={cell(index, "invoice.line.unit")}
                           spellCheck={false}
+                          disabled={off}
                           value={line.unit}
                           onChange={(event) => changeLine(index, { unit: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -969,6 +1080,7 @@ function DraftDocument(props: {
                           className="num invoice-figure"
                           aria-label={cell(index, "invoice.line.price")}
                           spellCheck={false}
+                          disabled={off}
                           value={line.price}
                           onChange={(event) => changeLine(index, { price: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -981,6 +1093,7 @@ function DraftDocument(props: {
                           className="num invoice-percent"
                           aria-label={cell(index, "invoice.line.discount")}
                           spellCheck={false}
+                          disabled={off}
                           value={line.discount}
                           onChange={(event) => changeLine(index, { discount: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -994,6 +1107,7 @@ function DraftDocument(props: {
                           aria-label={cell(index, "invoice.line.account")}
                           autoComplete="off"
                           spellCheck={false}
+                          disabled={off}
                           value={line.account}
                           onChange={(event) => changeLine(index, { account: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -1003,6 +1117,7 @@ function DraftDocument(props: {
                         <select
                           className="invoice-code"
                           aria-label={cell(index, "invoice.line.taxCode")}
+                          disabled={off}
                           value={line.taxCode}
                           onChange={(event) => changeLine(index, { taxCode: event.target.value })}
                           onKeyDown={onLineKey(index)}
@@ -1111,7 +1226,7 @@ function DraftDocument(props: {
                         </button>
                       </td>
                     </tr>
-                    {days && (
+                    {days && !off && (
                       <tr className="invoice-line-days">
                         <td colSpan={columns}>
                           <LineDays
@@ -1140,16 +1255,21 @@ function DraftDocument(props: {
               <Icon name="plus" />
               {t("invoice.line.add")}
             </button>
-            {view.kind === "invoice" && view.costsWaiting > 0 && (
+            {view.kind === "invoice" && view.costsWaiting > 0 && !rechosen && (
               <button type="button" className="btn" onClick={() => setAddingCosts(true)}>
                 <Icon name="job" />
                 {t("invoice.costs", { count: view.costsWaiting })}
               </button>
             )}
           </div>
-          {view.costsElsewhere > 0 && (
-            <p className="muted">{t("costs.elsewhere", { count: view.costsElsewhere })}</p>
-          )}
+          {/* Which costs wait in the currency now chosen is known once the draft is saved in it. */}
+          {rechosen
+            ? view.costsWaiting + view.costsElsewhere > 0 && (
+                <p className="muted">{t("costs.unsaved", { currency: fields.currency })}</p>
+              )
+            : view.costsElsewhere > 0 && (
+                <p className="muted">{t("costs.elsewhere", { count: view.costsElsewhere })}</p>
+              )}
         </section>
 
         <Totals view={view} stale={dirty} scale={scale} />
@@ -1237,7 +1357,12 @@ function DraftDocument(props: {
 }
 
 /** How a repeating invoice repeats: the pattern, the next date, and what each invoice is. */
-function TemplateFacts(props: { schedule: ScheduleView; issues: boolean }) {
+function TemplateFacts(props: {
+  schedule: ScheduleView;
+  issues: boolean;
+  /** The account the first invoice issued would make, if any. */
+  makes: AccountRef | null;
+}) {
   const t = useT();
   const locale = readerLocale();
   const { schedule } = props;
@@ -1263,6 +1388,8 @@ function TemplateFacts(props: { schedule: ScheduleView; issues: boolean }) {
         <dt>{t("template.made")}</dt>
         <dd>{schedule.done.toLocaleString(locale)}</dd>
       </dl>
+      {/* One left as a draft says so when it is issued. */}
+      {props.issues && props.makes && <NewAccountNote account={props.makes} byTheFirst />}
       <p className="field-hint">{t("template.hint")}</p>
     </>
   );
@@ -1449,12 +1576,14 @@ function ProblemShown(props: { problem: unknown }) {
   );
 }
 
-/** The figures at a document's foot: net, tax by part, rounding, total and what is open. */
+/** The figures at a document's foot: net, tax by part, rounding, total and what is open; and
+ * for one in another currency, its VAT in that of the country it is due in. */
 function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
   const t = useT();
   const locale = readerLocale();
   const { view } = props;
   const currency: CommodityView = view.currency;
+  const vat = view.countryVat;
   const rounding = Number(view.rounding) !== 0;
   return (
     <section className="invoice-totals" aria-label={t("invoice.totals")}>
@@ -1510,8 +1639,26 @@ function Totals(props: { view: InvoicePage; stale: boolean; scale: number }) {
               </td>
             </tr>
           )}
+          {vat?.type === "stated" && (
+            <tr>
+              <th scope="row">{countryVatName(t, vat, locale)}</th>
+              <td className="num">
+                <Figure amount={vat.amount} commodity={vat.currency} withSymbol />
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
+      {vat?.type === "leftOut" && (
+        <p className="field-hint invoice-totals-note">
+          {vatLeftOutWords(
+            t,
+            vat,
+            currency.code,
+            view.state === "draft" && view.kind !== "template",
+          )}
+        </p>
+      )}
     </section>
   );
 }

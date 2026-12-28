@@ -553,6 +553,10 @@ enum Commands {
         /// that charges nothing, or none for lines under no tax code.
         #[arg(long, conflicts_with_all = ["tax_code", "jurisdiction"], value_parser = business_reports::untaxed_asked)]
         not_taxed: Option<UntaxedRef>,
+        /// For the invoice journal: only documents with something under no tax code, with that
+        /// part of them, as the row "No tax code" in tax-by-code adds them up.
+        #[arg(long, conflicts_with_all = ["tax_code", "jurisdiction", "not_taxed"])]
+        no_tax_code: bool,
         /// For the invoice journal: only documents for this job, by name, number or id.
         #[arg(long)]
         job: Option<String>,
@@ -2729,6 +2733,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             tax_code,
             jurisdiction,
             not_taxed,
+            no_tax_code,
             job,
             today,
             time,
@@ -2754,6 +2759,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
                     tax_code: tax_code.clone(),
                     jurisdiction: jurisdiction.clone(),
                     untaxed: not_taxed.clone(),
+                    no_tax_code: *no_tax_code,
                     job: job.clone(),
                     today: today.clone(),
                 };
@@ -4282,6 +4288,15 @@ fn render_schedules(view: &SchedulesView) -> String {
             describe_repeat(&schedule.repeat),
             if schedule.enabled { "" } else { "  (off)" }
         );
+        // One left as a draft says so when it is issued.
+        let first = schedule.invoice.as_ref().filter(|invoice| invoice.issues);
+        if let Some(account) = first.and_then(|invoice| invoice.makes.as_ref()) {
+            let _ = writeln!(
+                out,
+                "    The first invoice makes the account {} for what is owed in {}.",
+                account.path, account.commodity.code
+            );
+        }
     }
     if !view.due.is_empty() {
         let _ = writeln!(out, "\nDue:");

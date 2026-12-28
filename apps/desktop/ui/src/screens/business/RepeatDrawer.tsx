@@ -19,7 +19,7 @@ import {
   type ScheduleDraft,
 } from "../schedules/draft";
 import { NextDates, RepeatFields } from "../schedules/RepeatFields";
-import { DrawerHead, ProblemNote, SideDrawer } from "./parts";
+import { DrawerHead, NewAccountNote, ProblemNote, SideDrawer } from "./parts";
 
 /** An invoice repeats; it is not made once at a later date, which a draft dated then does. */
 const REPEATING: readonly Frequency[] = ["daily", "weekly", "monthly", "yearly"];
@@ -149,6 +149,8 @@ function RepeatForm(props: {
             </select>
           </div>
         </div>
+        {/* One left as a draft says so when it is issued. */}
+        {issue && view.makes && <NewAccountNote account={view.makes} byTheFirst />}
         {changing && (
           <label className="check">
             <input

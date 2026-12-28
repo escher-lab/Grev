@@ -332,6 +332,24 @@ fn xrechnung_asks_for_an_account_only_where_money_is_to_be_paid_into_it() {
 }
 
 #[test]
+fn a_currency_with_three_decimal_places_does_not_fit_the_standard() {
+    // A yen has none and a cent two; a dinar's third place counts even where it is nought.
+    for (due, fits) in [("1230", true), ("1230.00", true), ("1230.000", false)] {
+        let mut invoice = xrechnung();
+        invoice.due = text(due);
+        let wanted: &[Need] = if fits {
+            &[]
+        } else {
+            &[Need::TwoDecimalCurrency]
+        };
+        for profile in [Profile::Xrechnung, Profile::FacturX] {
+            assert_eq!(needs(&invoice, profile), wanted, "{due}");
+        }
+    }
+    assert_eq!(Need::TwoDecimalCurrency.code(), "two_decimal_currency");
+}
+
+#[test]
 fn categories_ask_for_the_ids_and_reasons_their_rules_need() {
     let mut note = credit_note();
     note.buyer.vat_id = None;

@@ -46,6 +46,8 @@ impl Profile {
 /// Something an e-invoice needs that the invoice does not give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Need {
+    /// A currency whose amounts the standard can give: two decimal places at most.
+    TwoDecimalCurrency,
     SellerName,
     SellerCountry,
     SellerCity,
@@ -80,6 +82,7 @@ impl Need {
     /// A code for it, such as `seller_phone` or `line_tax:3`.
     pub fn code(&self) -> String {
         let plain = match self {
+            Need::TwoDecimalCurrency => "two_decimal_currency",
             Need::SellerName => "seller_name",
             Need::SellerCountry => "seller_country",
             Need::SellerCity => "seller_city",
@@ -113,9 +116,9 @@ const CHARGED: [&str; 4] = ["S", "Z", "L", "M"];
 /// two, a credit set against what is owed.
 pub const CLEARED: &str = "97";
 
-/// What `invoice` lacks to be written in `profile`, seller first, then buyer, then tax, then
-/// the lines: the rules of EN 16931 on parties and VAT, and for XRechnung Germany's own. An
-/// invoice not yet given its number is not faulted for that.
+/// What `invoice` lacks to be written in `profile`, its currency first, then seller, buyer, tax
+/// and the lines: the rules of EN 16931 on amounts, parties and VAT, and for XRechnung
+/// Germany's own. An invoice not yet given its number is not faulted for that.
 ///
 /// A credit note asks for no money, and neither does an invoice settled between the two, as one
 /// below nothing is: no account is wanted to pay into.
@@ -135,6 +138,22 @@ pub fn needs(invoice: &Invoice, profile: Profile) -> Vec<Need> {
             needs.push(what);
         }
     };
+
+    // The standard's amounts have two decimal places at most (its rules BR-DEC), which leaves no
+    // room for a dinar's three, not even where the third is nought. A document's amounts all
+    // have its currency's places, so its totals speak for them.
+    let too_fine = |amount: &Option<String>| {
+        amount
+            .as_deref()
+            .and_then(|amount| amount.split_once('.'))
+            .is_some_and(|(_, places)| places.len() > 2)
+    };
+    need(
+        [&invoice.net, &invoice.tax, &invoice.gross, &invoice.due]
+            .into_iter()
+            .any(too_fine),
+        Need::TwoDecimalCurrency,
+    );
 
     need(!given(&seller.name), Need::SellerName);
     need(!given(&seller.country), Need::SellerCountry);

@@ -11,6 +11,7 @@ import type {
   ContactPageView,
   ContactSummary,
   CostView,
+  CountryVat,
   DocumentFormat,
   DocumentSummary,
   ErrorReport,
@@ -42,7 +43,9 @@ import type {
   Query,
   RecordPayment,
   Reversible,
+  ScheduleView,
   SettledView,
+  VatLeftOut,
 } from "../engine";
 
 /** What a file of each format is called and served as, as the engine names them. */
@@ -90,6 +93,10 @@ interface Document {
   taxes?: InvoicePageTax[];
   /** The currency it is in, where that is not the book's. */
   currency?: CommodityView;
+  /** The rate it was issued at, where one was typed. */
+  rate?: string;
+  /** For a repeating invoice's template: its schedule, and whether each one is issued at once. */
+  repeats?: { schedule: ScheduleView | null; issues: boolean };
 }
 
 /** A job for a customer or supplier. */
@@ -294,6 +301,11 @@ export function fakeInvoices(
     draftsIn?: CommodityView;
     /** Another currency the bakery usually pays in, which nothing need have been owed in yet. */
     usuallyIn?: CommodityView;
+    /** The VAT in what an invoice in another currency comes to, in percent, as though it were due
+     * in the book's own; or why the engine gives no figure for it. */
+    vat?: number | VatLeftOut;
+    /** The schedule of a repeating invoice to the bakery, each one issued at once. */
+    repeating?: ScheduleView;
     /** Whether two documents came to less than nothing: an invoice that gives the bakery 30.00
      * back, and a bill that gives back 20.00 of Northmill's. Both are past their day. */
     belowNothing?: boolean;
@@ -607,6 +619,28 @@ export function fakeInvoices(
         currency: options.draftsIn,
       });
     }
+  }
+  if (options.seeded && options.repeating?.invoice) {
+    seeds.push({
+      id: options.repeating.invoice.template,
+      kind: "template",
+      state: "draft",
+      contact: "contact-bakery",
+      date: TODAY,
+      dueDate: null,
+      number: "",
+      theirNumber: "",
+      orderRef: "",
+      buyerRef: "",
+      notes: "",
+      memo: "",
+      pricesIncludeTax: false,
+      credits: null,
+      lines: [line("Upkeep", "1", options.repeating.amount)],
+      sends: [],
+      currency: options.repeating.currency,
+      repeats: { schedule: options.repeating, issues: options.repeating.invoice.issues },
+    });
   }
   if (options.seeded && options.belowNothing) {
     const common = {
@@ -1226,6 +1260,7 @@ export function fakeInvoices(
         };
       }),
       taxes: document.taxes ?? [],
+      countryVat: countryVatOf(document, document.rate),
       net: text(netOf(document)),
       tax: text(taxOf(document)),
       rounding: "0.00",
@@ -1239,6 +1274,10 @@ export function fakeInvoices(
       sends: document.sends.map((one) => ({ ...one })),
       documentFormat: options.formatOf?.(document.contact) ?? "pdf",
       createdAt: `${document.date}T09:00:00Z`,
+      makes:
+        document.state === "draft" && document.kind !== "quote"
+          ? makes(sideOf(document.kind), document.currency ?? usd)
+          : null,
       issuedAt: document.state === "draft" ? null : `${document.date}T09:00:00Z`,
       settledBy: document.state === "draft" ? [] : settledFor(`txn-${document.id}`),
       problems:
@@ -1259,8 +1298,8 @@ export function fakeInvoices(
       quote: document.quote ? linkOf(find(document.quote)) : null,
       invoicedBy: documents.filter((one) => one.quote === document.id).map(linkOf),
       expired: expired(document),
-      schedule: null,
-      repeatIssues: false,
+      schedule: document.repeats?.schedule ?? null,
+      repeatIssues: document.repeats?.issues ?? false,
       costsWaiting: costsCounted(document, true),
       costsElsewhere: costsCounted(document, false),
     };
@@ -1373,6 +1412,32 @@ export function fakeInvoices(
   };
   const at = (rate: string | null, figure: number) =>
     rate === null ? figure : Math.round(figure * Number(rate));
+  /** The VAT of an invoice in another currency, in the book's: at a rate typed or the price
+   * list's, or why it is left out. Nothing where there is no rate. */
+  const countryVatOf = (document: Document, typed: string | undefined): CountryVat | null => {
+    const { vat } = options;
+    if (vat === undefined || !document.currency || sideOf(document.kind) !== "sales") {
+      return null;
+    }
+    if (typeof vat !== "number") {
+      return document.kind === "quote" ? null : { type: "leftOut", ...vat };
+    }
+    if (!posts(document.kind) || (!typed && document.date < RATES_FROM)) {
+      return null;
+    }
+    const rate = rateOf(document.currency, usd, document.date, typed, undefined) ?? "1";
+    return {
+      type: "stated",
+      currency: usd,
+      amount: text(at(rate, Math.round((netOf(document) * vat) / 100))),
+      rate: { from: document.currency.code, to: usd.code, rate },
+    };
+  };
+  /** A currency by its code, as a document keeps it: nothing for the book's own. */
+  const currencyNamed = (code: string): CommodityView | undefined =>
+    code === usd.code
+      ? undefined
+      : { id: code.toLowerCase(), kind: "currency", code, name: code, scale: 2 };
   /** The money that is worth so much, and never a cent less. */
   const moneyFor = (rate: string | null, figure: number) => {
     const near = rate === null ? figure : Math.round(figure / Number(rate));
@@ -1949,6 +2014,21 @@ export function fakeInvoices(
               charges: found.line,
             });
           }
+          // As the engine: a credit is in the currency of what it credits, and anything else in
+          // the one asked for, or as it was. A cost goes only on an invoice in its own.
+          const currency = credited
+            ? credited.currency
+            : command.currency
+              ? currencyNamed(command.currency)
+              : command.id
+                ? find(command.id).currency
+                : undefined;
+          for (const [index, given] of lines.entries()) {
+            const bill = given.charges ? billOf(given.charges) : null;
+            if (bill && bill.currency?.id !== currency?.id) {
+              throw failure("invoice.line", { line: String(index + 1), why: "cost" });
+            }
+          }
           const job = command.job === "" ? null : findJob(command.job).id;
           if (command.id) {
             const existing = find(command.id);
@@ -1963,6 +2043,7 @@ export function fakeInvoices(
               buyerRef: command.buyerRef,
               notes: command.notes,
               memo: command.memo,
+              currency,
               pricesIncludeTax: command.pricesIncludeTax ?? existing.pricesIncludeTax,
               lines,
               job,
@@ -1983,9 +2064,8 @@ export function fakeInvoices(
             buyerRef: command.buyerRef,
             notes: command.notes,
             memo: command.memo,
-            // As the engine: a credit is in the currency of what it credits, and gives its
-            // prices as that does.
-            currency: credited?.currency,
+            currency,
+            // As the engine: a credit gives its prices as what it credits does.
             pricesIncludeTax: command.pricesIncludeTax ?? credited?.pricesIncludeTax ?? false,
             credits: credited?.id ?? null,
             lines,
@@ -2014,6 +2094,7 @@ export function fakeInvoices(
             const issued = issue(document, true);
             return { type: "quoteIssued", id: issued.id, number: issued.number };
           }
+          document.rate = command.type === "issueInvoice" ? command.rate : undefined;
           return { type: "invoiceIssued", ...issue(document, true) };
         }
         case "acceptQuote":
@@ -2075,6 +2156,10 @@ export function fakeInvoices(
                   lines: source.lines.map((one) => ({ ...one, id: id("line") })),
                   sends: [],
                 };
+          template.repeats = {
+            schedule: source.repeats?.schedule ?? null,
+            issues: command.issue,
+          };
           if (template !== source) {
             documents.push(template);
           }
@@ -2514,6 +2599,7 @@ export function fakeInvoices(
                 : [],
             datedBefore: null,
             rate,
+            countryVat: stopped ? null : countryVatOf(document, query.rate || undefined),
             problem,
           };
         }
