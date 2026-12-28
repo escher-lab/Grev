@@ -13,16 +13,23 @@
 //! [`InvoicePrint`] and leave as PDF/A-3b, set with the book's own template where it keeps
 //! one. An invoice can also leave as a Factur-X: the same PDF with its data attached. Letters,
 //! statements of account and reminders, come as a [`LetterPrint`] and leave as PDF/A-3b too.
+//!
+//! The lists of a whole book come a row at a time, through [`WriteLists`], and leave as CSV files and
+//! one workbook.
 
 mod csv;
 mod document;
 mod facturx;
+mod lists;
 mod measure;
 mod pdf;
 mod xlsx;
 
+use std::io;
+use std::path::Path;
+
 use grev_app::api::{FileFormat, InvoicePrint, LetterPrint, PrintedReport, TemplateKind};
-use grev_app::{Picture, PrintFailure, PrintReports};
+use grev_app::{Picture, PrintFailure, PrintReports, WriteLists};
 
 pub use document::{INVOICE_TEMPLATE, LETTER_TEMPLATE};
 pub use pdf::TEMPLATE;
@@ -88,5 +95,9 @@ impl PrintReports for Printer {
         match kind {
             TemplateKind::Invoice => Some(INVOICE_TEMPLATE.to_owned()),
         }
+    }
+
+    fn lists(&self, place: &Path) -> io::Result<Box<dyn WriteLists>> {
+        Ok(Box::new(lists::Lists::begin(place)?))
     }
 }

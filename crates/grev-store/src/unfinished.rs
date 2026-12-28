@@ -1,12 +1,19 @@
 //! Files on their way: the name a file has until it is whole, and clearing away what a program that
-//! was stopped has left under such a name.
+//! was stopped has left under such a name. A folder can be on its way too.
 
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::UNIX_EPOCH;
+use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
 
 use jiff::Timestamp;
+
+use crate::copies::{io_error, move_file};
+use crate::error::StoreError;
+use crate::moving::remove_tree;
+use crate::originals::sync_folder;
 
 const A_DAY: i64 = 24 * 60 * 60;
 
@@ -57,9 +64,134 @@ pub(crate) fn clear_unfinished(folder: &Path, now: Timestamp, is_ours: impl Fn(&
     }
 }
 
+/// A new folder on its way, for somebody to find once all is in it. Until then its name says that
+/// it is not whole. Let go of before that, it is taken away again, with what is in it.
+#[derive(Debug)]
+pub struct NewFolder {
+    /// The folder it is made in.
+    within: PathBuf,
+    path: PathBuf,
+    whole: bool,
+}
+
+impl NewFolder {
+    /// Begins one in `within`, a folder that is there. `name` is what it is likely to be called.
+    pub fn begin(within: &Path, name: &str) -> Result<Self, StoreError> {
+        let within = std::path::absolute(within).map_err(io_error(within))?;
+        let path = within.join(unfinished(name));
+        fs::create_dir(&path).map_err(io_error(&within))?;
+        Ok(Self {
+            within,
+            path,
+            whole: false,
+        })
+    }
+
+    /// Where it is for now.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Gives the folder the first of `names` that nothing beside it has, now that it is whole.
+    /// Returns where it is.
+    pub fn finish(mut self, names: impl Iterator<Item = String>) -> Result<PathBuf, StoreError> {
+        // A link that leads nowhere has a name all the same.
+        let is_taken = |path: &Path| fs::symlink_metadata(path).is_ok();
+        for name in names {
+            let to = self.within.join(name);
+            if is_taken(&to) {
+                continue;
+            }
+            // Programs that look at every new file may take a while over so many.
+            let mut tries = 5;
+            loop {
+                match move_file(&self.path, &to) {
+                    Ok(()) => {
+                        self.whole = true;
+                        sync_folder(&self.within);
+                        return Ok(to);
+                    }
+                    // Somebody else was quicker to take the name.
+                    Err(_) if is_taken(&to) => break,
+                    Err(error) if tries > 1 && error.kind() == io::ErrorKind::PermissionDenied => {
+                        tries -= 1;
+                    }
+                    Err(error) => return Err(io_error(&to)(error)),
+                }
+            }
+        }
+        Err(io_error(&self.within)(io::ErrorKind::AlreadyExists.into()))
+    }
+}
+
+impl Drop for NewFolder {
+    fn drop(&mut self) {
+        if self.whole {
+            return;
+        }
+        // What another program has open for a moment cannot be removed until it lets go.
+        for _ in 0..20 {
+            remove_tree(&self.path);
+            if !self.path.exists() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn called(name: &str) -> impl Iterator<Item = String> {
+        std::iter::once(name.to_owned()).chain((2..).map(move |number| format!("{name} {number}")))
+    }
+
+    #[test]
+    fn a_folder_has_its_name_once_it_is_whole_and_takes_nobody_elses() {
+        let place = tempfile::tempdir().unwrap();
+        for taken in ["Lists", "Lists 3"] {
+            fs::create_dir(place.path().join(taken)).unwrap();
+        }
+        for free in ["Lists 2", "Lists 4"] {
+            let folder = NewFolder::begin(place.path(), "Lists").unwrap();
+            assert!(wanted(&folder.path().file_name().unwrap().to_string_lossy()) == Some("Lists"));
+            fs::write(folder.path().join("prices.csv"), "date,price").unwrap();
+            fs::create_dir(folder.path().join("documents")).unwrap();
+            let made = folder.finish(called("Lists")).unwrap();
+            assert_eq!(made, place.path().join(free));
+            assert_eq!(names_in(&made), ["documents", "prices.csv"]);
+        }
+        assert_eq!(
+            names_in(place.path()),
+            ["Lists", "Lists 2", "Lists 3", "Lists 4"]
+        );
+        assert!(names_in(&place.path().join("Lists")).is_empty());
+    }
+
+    #[test]
+    fn a_folder_let_go_of_before_it_is_whole_leaves_nothing() {
+        let place = tempfile::tempdir().unwrap();
+        let folder = NewFolder::begin(place.path(), "Lists").unwrap();
+        fs::create_dir(folder.path().join("documents")).unwrap();
+        fs::write(folder.path().join("documents").join("a.pdf"), "a paper").unwrap();
+        assert_eq!(names_in(place.path()).len(), 1);
+        drop(folder);
+        assert!(names_in(place.path()).is_empty());
+
+        let nowhere = NewFolder::begin(&place.path().join("gone"), "Lists").unwrap_err();
+        assert_eq!(nowhere.hindrance(), "missing");
+    }
 
     #[test]
     fn a_name_on_its_way_is_never_the_same_twice_and_says_what_it_is_to_be() {

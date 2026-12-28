@@ -203,7 +203,10 @@ fn a_new_book_goes_into_a_folder_of_its_own() {
     let gnucash = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../grev-import/tests/fixtures/household.gnucash");
     let brought = open.import(&gnucash, &parent, &|_| {}).unwrap();
-    assert_eq!(path_of(&brought.session), parent.join("household 3"));
+    // On Windows `household` is the folder that is there already. On Linux it is another one.
+    let same = parent.join("HOUSEHOLD").exists();
+    let free = if same { "household 3" } else { "household" };
+    assert_eq!(path_of(&brought.session), parent.join(free));
     assert_eq!(brought.report.transactions, 11);
 
     let refusal = open.create(&wanted("  "), &parent, &|_| {}).unwrap_err();

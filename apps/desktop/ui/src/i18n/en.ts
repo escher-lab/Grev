@@ -1874,6 +1874,27 @@ export const english = {
   "check.found.grave":
     "Something is wrong with this book, as checked on {when}. This is what was found, and what to do about it.",
   "check.found.minor": "The book is whole, but something in it needs a look, as checked on {when}.",
+  // Taking everything out of the book.
+  "takeOut.title": "Take everything out",
+  "takeOut.hint":
+    "This puts all that is in the book in a new folder, for other programs and for reading without Grev: every list, as an Excel workbook and as CSV files, the ledger as plain text, your documents, and a note on what each file holds.",
+  "takeOut.open":
+    "The book stays as it is, and you can go on working meanwhile. Anyone who can open the new folder can read everything in it.",
+  "takeOut.start": "Choose a folder and start",
+  "takeOut.window": "Choose where the new folder goes",
+  "takeOut.stop": "Stop",
+  "takeOut.going": "Taking everything out",
+  "takeOut.stopping": "Stopping",
+  "takeOut.stopped": "That was stopped, and nothing of it was left behind.",
+  "takeOut.percent": "{figure}%",
+  "takeOut.done":
+    "Everything in the book, as it was on {when}, is now in a new folder too: {transactions, plural, one {# transaction} other {# transactions}} and {documents, plural, one {# document} other {# documents}}. The note called “Read me” there says what each file holds.",
+  "takeOut.missing":
+    "{count, plural, one {# document has no file in the book’s own folder, so it is not in the new one.} other {# documents have no file in the book’s own folder, so they are not in the new one.}}",
+  "takeOut.damaged":
+    "{count, plural, one {# document is no longer what it was when it was added, and is in the new folder as it was found.} other {# documents are no longer what they were when they were added, and are in the new folder as they were found.}}",
+  "takeOut.named": "{count, plural, one {The note names it.} other {The note names them.}}",
+  "takeOut.show": "Show the folder",
   "check.report":
     "If the same is found after going back as well, it may be a fault in Grev. Please report it at {address}, without anything private from your book.",
 
@@ -2057,6 +2078,8 @@ export const english = {
   "error.place.not_chosen": "{folder} is not a place that was chosen. Choose one again.",
   "error.move.failed":
     "{reason, select, inside {{folder} is inside the book’s own folder. Choose one outside it.} here {The book is in {folder} already. Choose another folder.} full {There is not enough room in {folder}. The book is where it was.} denied {Grev is not allowed to read the book’s files, or to write in {folder}. The book is where it was.} missing {{folder} cannot be reached. If it is on a disk that is not connected, connect that first.} in_use {Another program is using the book’s files, so the book is where it was. Close that program, then try again.} damaged {The book’s own file is damaged, so the book was not moved. Go back to an earlier copy first.} in_cloud {A file of the book is only in the cloud and could not be fetched, so the book is where it was. Check that this computer is online, then try again.} other {The book could not be moved to {folder}. It is where it was.}}",
+  "error.export.failed":
+    "{reason, select, inside {{folder} is inside the book’s own folder. Choose one outside it.} full {There is not enough room in {folder}, so nothing was taken out.} denied {Grev is not allowed to read the book’s files, or to write in {folder}, so nothing was taken out.} missing {{folder} cannot be reached. If it is on a disk that is not connected, connect that first.} in_use {Another program is using one of the files, so nothing was taken out. Close that program, then try again.} damaged {The book’s own file is damaged, so not everything in it can be read. Go back to an earlier copy first.} in_cloud {A file is only in the cloud and could not be fetched, so nothing was taken out. Check that this computer is online, then try again.} other {Something unexpected got in the way, so nothing was taken out into {folder}.}}",
   "error.settings.not_kept": "That could not be remembered on this computer: {why}",
   "error.check.stopped": "The check was stopped before it was finished.",
   "error.shell.stopped": "That stopped before it was finished. Try again.",
@@ -2222,6 +2245,7 @@ export const english = {
   "error.document.cache":
     "What the book’s documents say could not be looked up. Reading them again makes it afresh.",
   "error.shell.open": "The original could not be opened.",
+  "error.shell.show": "The folder could not be shown. It may have been moved or deleted since.",
   "error.shell.save": "The file could not be saved: {message}",
 
   // Documents: receipts, invoices, statements and other papers kept with the book.

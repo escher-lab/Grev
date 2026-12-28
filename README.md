@@ -14,6 +14,8 @@ please do not trust it with the only copy of anything.
 - **Mistakes can be taken back.** Changes can be undone, and a book keeps the history of every one.
 - **A book is copied by itself,** to a second place too if you choose one, and can be taken back to
   any of its copies.
+- **Everything can be taken out,** as an Excel workbook, CSV files and a plain-text ledger, with your
+  documents, so you are never tied to Grev.
 - **Papers belong to the book.** Receipts, invoices and statements are read on your computer, and
   matched to their transactions.
 - **It is free software,** under the [GNU General Public License](#licence).
@@ -34,10 +36,11 @@ accounts, autocomplete from earlier ones, filter and search, mark them cleared, 
 them, undo and redo anything, and see the history of every transaction and of the whole
 book. A book is copied by itself on each day it changes, can be taken back to a copy, or
 made again from one if the computer is lost, and is checked from the app. It can be moved to
-another folder, and Grev warns about places where a book could be damaged. Bank statements
-come into one inbox, where each line waits with a proposal of where it goes; accounts are
-reconciled against statements; transactions that repeat are entered from schedules; and
-budgets set what you plan against what you do. Receipts, invoices and statements are kept
+another folder, and Grev warns about places where a book could be damaged. Everything in it
+can be taken out for other programs, its documents too. Bank statements come into one inbox,
+where each line waits with a proposal of where it goes; accounts are reconciled against
+statements; transactions that repeat are entered from schedules; and budgets set what you
+plan against what you do. Receipts, invoices and statements are kept
 with the book, unchanged, and read on this computer; what each says is picked out, and it
 is matched to the transaction it belongs to or one is drafted for it, to be reviewed
 beside its page. They are found again by their words, kept for as long as each
@@ -440,12 +443,48 @@ it was copied from has settings of its own.
 **A book that does not open** is named on the first screen, with the reason. It can be tried again,
 taken back to one of its copies, or brought back from its second place.
 
+## Taking everything out
+
+"Take everything out" in Settings puts what is in a book into a new folder, for other programs and
+for reading without Grev. The folder is named after the book and the day, and holds:
+
+- **An Excel workbook,** with a sheet for each list: accounts, currencies and shares, transactions
+  and their splits, prices, budgets, schedules, rules, contacts, invoices and bills with their lines
+  and tax, payments and what they settled, and documents with the transactions they belong to. The
+  first sheet says what each of them holds.
+- **The same lists as CSV files,** in `lists`: UTF-8, commas, plain decimals, and days as YYYY-MM-DD.
+  A list too long for a sheet, which has 1,048,576 rows, is only here, and the workbook says so.
+- **The ledger as plain text,** `ledger.journal`: every account, currency, share, price and
+  transaction, with what is cleared and reconciled, and what each share cost.
+  [hledger](https://hledger.org) reads it. It keeps to what [Ledger](https://ledger-cli.org)
+  understands as well, as far as their manuals agree, but has not been tried there.
+- **Its documents,** in `documents`, each named by its date and who it is from, or else by its title.
+- **A note,** `Read me.txt`, on what each file holds, how to read the figures, what had to be changed,
+  and what is missing.
+
+The book is only read, and stays in use meanwhile. All the files are of one moment, so they agree
+with each other. The folder gets its name once everything is in it: if the work is stopped, or fails,
+nothing of it is left. Only after a power cut can a folder stay behind whose name ends in `.partial`,
+which can be deleted. Nothing that is there already is written over. A second folder of the same day
+gets a number.
+
+Names and descriptions can come from other people's papers. None of them can lead a file out of the
+folder, become a line of its own in the ledger, or be taken for a formula by a spreadsheet.
+
+An account of shares can hold a gain as an amount of money with no shares. A plain-text ledger has no
+way to say that, so there these amounts are in an account of their own, "Gains without shares", and
+every other balance is as it is in the book.
+
+This is no backup. The history of every change, saved reports, the lines of bank statements and the
+settings, among others, are only in the book and in [its copies](#backups), and the note names them
+all. Nor is it encrypted: anyone who can open the new folder can read everything in it.
+
 ## Settings
 
 The More menu at the end of the bar holds the settings, "About Grev" and "Close book". The settings
 are one page: the copies and their second place; where the book is, how much room it takes, a way
-to move it, and a check of it; the text size; and links to the settings that are kept with what they
-are about: the watched folder, prices, investments and business details.
+to move it, and a check of it; taking everything out; the text size; and links to the settings that
+are kept with what they are about: the watched folder, prices, investments and business details.
 
 "Check this book" does what `verify --originals` does, and Grev can be used meanwhile. It says in
 plain words what is wrong, where, and what to do about it.
@@ -1235,6 +1274,30 @@ of them, took 19 s. Starting, saving and the register take as long as they did, 
 the build from before. `grev new` takes 65 ms longer, 145 ms in all, as it asks Windows about the
 folder.
 
+### Taking everything out
+
+On the same book, over the development server with `tools/perf/measure-export.mjs`, measured for
+milestone 7:
+
+| What                                          | Measured     |
+| --------------------------------------------- | ------------ |
+| Everything, until the new folder has its name | 2.3 s        |
+| The same, with saves all the while            | 2.6 to 2.7 s |
+| A save meanwhile                              | 2.5 to 11 ms |
+| A page of the register meanwhile              | 11 to 40 ms  |
+| Stopping it, until nothing of it is left      | 9 to 29 ms   |
+
+That makes 69 MB: 39 MB of lists, and 15 MB each for the workbook and the ledger. With nothing else
+going on, a save takes about 3 ms and a page 11 to 13 ms.
+
+From the command line it takes as long, and at most 104 MB of memory. The business with 99,877
+transactions and the book of 98,606 with investments, both described further down, take 5.2 s and
+3.3 s, and at most 138 MB. When Windows has not read a book lately, as after a restart, the disk
+makes it longer: 3.4 to 7.5 s for the first book, 9 to 13 s for the business and 6.4 to 8.7 s for
+the investments. Each document is written through to the disk, so 1,000 small ones add 3 s.
+Starting, saving and the register take as long as they did, timed in turn with the build from
+before.
+
 ### Everyday money
 
 On a copy of that book with a 10,000-line statement imported and entered, 108,668
@@ -1614,6 +1677,16 @@ back to one of the copies that `backups` lists. With `--from` it makes a new boo
 copy in a folder, or from the one named. Like the app, `new`, `import` and `restore --from` refuse
 [a place on a network](#where-a-book-is-kept) and warn about one that is kept in the cloud.
 
+Everything in a book, for other programs:
+
+```
+cargo run -p grev-cli -- export ./my-book ./somewhere
+```
+
+`export` makes [a new folder](#taking-everything-out) in the one named, which has to be there
+already, and says what it is called. Ended before it is done, as with Ctrl and C, it leaves a folder
+whose name ends in `.partial`, which can be deleted.
+
 Statements, the inbox, reconciliation, schedules and budgets:
 
 ```
@@ -1658,9 +1731,9 @@ against its SHA-256, and is placed beside the built programs. Without them the a
 and says that documents cannot be read. Tests that need them say so and pass, unless
 `GREV_REQUIRE_NATIVE` is set.
 
-One test fills a disk to the last byte, to see that a book and its copies come to no harm. It runs
-only where `GREV_SMALL_DISK` names a folder on a disk of a few megabytes, as in GitHub's checks on
-Linux.
+Two tests fill a disk to the last byte. One sees that a book and its copies come to no harm, the
+other that nothing half done is left when everything is taken out. They run only where
+`GREV_SMALL_DISK` names a folder on a disk of a few megabytes, as in GitHub's checks on Linux.
 
 Documents from a terminal:
 

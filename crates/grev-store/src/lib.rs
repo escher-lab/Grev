@@ -23,6 +23,7 @@ mod error;
 mod invoices;
 mod jobs;
 mod keeping;
+mod lists;
 mod moving;
 mod open_items;
 mod originals;
@@ -56,8 +57,8 @@ pub use copies::{
     LastChange, NamedDocument, book_facts, book_from_copy, go_back, make_copy,
 };
 pub use documents::{
-    DocumentCounts, DocumentKind, DocumentOrigin, DocumentRow, DocumentState, DocumentTarget,
-    WindowEntry,
+    DocumentCounts, DocumentKind, DocumentLink, DocumentOrigin, DocumentRow, DocumentState,
+    DocumentTarget, WindowEntry,
 };
 pub use error::StoreError;
 pub use invoices::{
@@ -66,9 +67,10 @@ pub use invoices::{
 };
 pub use jobs::JobRow;
 pub use keeping::{CountedFrom, LastKnown, RemovedOriginalRow, RetentionRule};
+pub use lists::{BookList, Cell, Column, Holds};
 pub use moving::{Moving, OldFolder, finish_move, moved_from};
 pub use open_items::{PostedRow, RolePart};
-pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, extension_for, hash_of};
+pub use originals::{DOCUMENTS_DIR, Found, OriginalFile, Originals, Taken, extension_for, hash_of};
 pub use prices::{LatestPrice, PriceRow};
 pub use queries::{
     AccountRow, BookRow, HistoryEntry, OtherSplit, Queries, RegisterEntry, StoredTransaction,
@@ -90,4 +92,5 @@ pub use templates::TemplateRow;
 pub use trades::{
     AccountInvesting, BookInvesting, HistorySplit, HistoryTransaction, LotChoiceRow, TradeRow,
 };
+pub use unfinished::NewFolder;
 pub use verify::Problem;

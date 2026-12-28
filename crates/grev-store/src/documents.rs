@@ -17,6 +17,16 @@ use crate::error::StoreError;
 use crate::queries::{Queries, parse};
 use crate::store::Writer;
 
+/// A document that belongs to a transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentLink {
+    pub transaction: TransactionId,
+    /// The transaction's date and description.
+    pub date: Date,
+    pub description: String,
+    pub document: DocumentId,
+}
+
 /// A transaction dated within a document's window, as the document is matched against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowEntry {
@@ -664,6 +674,31 @@ impl Queries<'_> {
             }
         }
         Ok(accounts)
+    }
+
+    /// Every document that belongs to a transaction: the transactions in the register's order, and
+    /// each one's documents in the order they were added.
+    pub fn document_links(&self) -> Result<Vec<DocumentLink>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT t.id, t.post_date, t.description, d.id
+               FROM txn_document l
+               JOIN txn t ON t.id = l.txn_id
+               JOIN document d ON d.id = l.document_id
+              ORDER BY t.post_date, t.entered_at, t.id, d.added_at, d.id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut links = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (transaction, date): (String, String) = (row.get(0)?, row.get(1)?);
+            let document: String = row.get(3)?;
+            links.push(DocumentLink {
+                transaction: parse(&transaction, "transaction id")?,
+                date: parse(&date, "posting date")?,
+                description: row.get(2)?,
+                document: parse(&document, "document id")?,
+            });
+        }
+        Ok(links)
     }
 
     /// How many documents each transaction that has any is linked to.

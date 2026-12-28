@@ -2352,16 +2352,22 @@ dependencies = [
 name = "grev-print"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "comemo",
  "grev-app",
  "grev-docs",
+ "grev-domain",
  "grev-reader",
+ "jiff 1.0.0",
+ "rusqlite",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
+ "tempfile",
  "typst",
  "typst-layout",
  "typst-pdf",
+ "uuid",
  "zip",
 ]
 
@@ -5331,6 +5337,7 @@ version = "0.103.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f4be8452f0aa8f1f8129282e5e1bbf848e9931a9988572bc92e95ef4ab7e163"
 dependencies = [
+ "tempfile",
  "zip",
 ]
 

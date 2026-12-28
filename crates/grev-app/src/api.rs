@@ -1651,6 +1651,24 @@ pub enum OldFolderKind {
     AsItWas,
 }
 
+/// Everything in the open book, taken out of it into a new folder.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedView {
+    /// The new folder.
+    pub folder: String,
+    /// When the book was as it is there.
+    pub at: String,
+    pub transactions: u32,
+    /// How many documents' files are in it.
+    pub documents: u32,
+    /// How many are not, as they were missing from the book's own folder. The note in the new one
+    /// names them.
+    pub missing: u32,
+    /// How many of those in it were damaged before. They are as they were.
+    pub damaged: u32,
+}
+
 // ---------------------------------------------------------------------------------------
 // Copies of a book
 // ---------------------------------------------------------------------------------------

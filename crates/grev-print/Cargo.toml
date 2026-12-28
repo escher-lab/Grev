@@ -15,7 +15,8 @@ grev-app = { workspace = true }
 # release Typst uses.
 comemo = "=0.5.1"
 # Spreadsheet workbooks. MIT or Apache-2.0. Pinned: added for milestone 4.
-rust_xlsxwriter = { version = "=0.103.0", default-features = false }
+# With `constant_memory`, a long sheet waits on the disk until it is saved.
+rust_xlsxwriter = { version = "=0.103.0", default-features = false, features = ["constant_memory"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Sets PDFs. Apache-2.0. Pinned: added for milestone 4.
@@ -24,9 +25,16 @@ typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
 
 [dev-dependencies]
+base64 = "0.23"
 # Write the data a Factur-X carries, and read a Factur-X back through PDFium as Grev reads any
 # PDF it is given.
 grev-docs = { workspace = true }
 grev-reader = { workspace = true }
+# What is taken out of a book is held against the book itself, read as another program reads it.
+grev-domain = { workspace = true }
+jiff = { workspace = true }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+tempfile = { workspace = true }
 # Opens the workbooks the tests write, with the features rust_xlsxwriter already uses.
 zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }

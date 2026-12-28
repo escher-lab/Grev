@@ -51,7 +51,7 @@ impl Desk {
     }
 
     /// Something that the person chose, by what the interface was shown of it.
-    fn chosen(&self, shown: &str) -> Reply<PathBuf> {
+    pub(crate) fn chosen(&self, shown: &str) -> Reply<PathBuf> {
         self.chosen.find(shown).map_err(refusal)
     }
 }

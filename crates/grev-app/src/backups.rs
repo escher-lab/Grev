@@ -72,7 +72,7 @@ impl Moment {
         self.zone.to_datetime(at).date()
     }
 
-    fn today(&self) -> Date {
+    pub(crate) fn today(&self) -> Date {
         self.day(self.at)
     }
 }

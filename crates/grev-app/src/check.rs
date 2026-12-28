@@ -4,72 +4,34 @@
 //! are then read whole, one after the other, with the book let go of.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use grev_store::{Found, Originals, Problem};
 
-use crate::api::{BookCheckView, ProblemExample, ProblemGroup, ProblemView, Progress};
+use crate::api::{BookCheckView, ProblemExample, ProblemGroup, ProblemView};
 use crate::app::App;
 use crate::environment::Identity;
 use crate::error::AppError;
+use crate::work::Work;
 
 /// How many of one kind of problem are told of by name. The rest are counted.
 const MOST_EXAMPLES: usize = 20;
 
-/// How often something long says how far it has got.
-const PACE: Duration = Duration::from_millis(100);
-
-/// Passes on how far something long has got, but no more often than anybody can read it. Its end
-/// is always told.
-pub fn paced(mut tell: impl FnMut(Progress)) -> impl FnMut(u32, u32) {
-    let mut told: Option<Instant> = None;
-    move |done, all| {
-        if done == all || told.is_none_or(|at| at.elapsed() >= PACE) {
-            told = Some(Instant::now());
-            tell(Progress { done, all });
-        }
-    }
-}
-
-/// What stops a statement that is under way.
-type Interrupt = Box<dyn Fn() + Send + Sync>;
-
 /// One checking of a book, which can be stopped from another thread.
 #[derive(Default)]
 pub struct BookCheck {
-    stopped: AtomicBool,
-    interrupt: Mutex<Option<Interrupt>>,
-    /// Held while the check runs.
-    running: Mutex<()>,
+    pub(crate) work: Arc<Work>,
 }
 
 impl BookCheck {
     /// Ends the check soon, wherever it is. It then fails with `check.stopped`.
     pub fn stop(&self) {
-        self.stopped.store(true, Ordering::Relaxed);
-        if let Some(interrupt) = &*self.interrupt() {
-            interrupt();
-        }
+        self.work.stop();
     }
 
     /// Ends the check, and returns once it has let go of the book.
     pub fn stop_and_wait(&self) {
-        self.stop();
-        let _ended = held(&self.running);
-    }
-
-    fn interrupt(&self) -> MutexGuard<'_, Option<Interrupt>> {
-        held(&self.interrupt)
-    }
-
-    fn go_on(&self) -> Result<(), AppError> {
-        if self.stopped.load(Ordering::Relaxed) {
-            Err(AppError::Stopped)
-        } else {
-            Ok(())
-        }
+        self.work.stop_and_wait();
     }
 
     /// Checks the book in `dir`, and every document's file. `went` hears how many of the files
@@ -80,11 +42,7 @@ impl BookCheck {
         identity: &Identity,
         went: &mut dyn FnMut(u32, u32),
     ) -> Result<BookCheckView, AppError> {
-        let _running = held(&self.running);
-        let checked = self.run_through(dir, identity, went);
-        *self.interrupt() = None;
-        // A statement that was stopped fails with an error of its own.
-        checked.map_err(|error| self.go_on().err().unwrap_or(error))
+        self.work.run(|| self.run_through(dir, identity, went))
     }
 
     fn run_through(
@@ -93,21 +51,19 @@ impl BookCheck {
         identity: &Identity,
         went: &mut dyn FnMut(u32, u32),
     ) -> Result<BookCheckView, AppError> {
-        self.go_on()?;
         let app = App::beside(dir, identity.clone())?;
-        *self.interrupt() = Some(Box::new(app.store.interrupter()));
-        self.go_on()?;
+        self.work.reads(&app)?;
         let mut problems = app.verify_view()?.problems;
         let transactions = app.store.read().transaction_count()?;
         let documents = app.store.read().documents()?;
-        *self.interrupt() = None;
+        self.work.has_read();
         // From here on only files are read. Holding on to the book would keep its log growing.
         drop(app);
 
         let originals = Originals::in_book(dir);
         let all = count(documents.len());
         for (done, row) in documents.iter().enumerate() {
-            self.go_on()?;
+            self.work.go_on()?;
             went(count(done), all);
             // Those that are not there, or are of another size, are known by now.
             let is_there = originals.check(&row.hash, &row.media_type, row.size)?;
@@ -168,10 +124,6 @@ fn by_kind(problems: Vec<ProblemView>) -> Vec<ProblemGroup> {
         }
     }
     groups
-}
-
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn count(value: usize) -> u32 {

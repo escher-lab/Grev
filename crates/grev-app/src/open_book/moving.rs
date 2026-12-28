@@ -105,7 +105,7 @@ impl OpenBook {
         steps: &mut MoveSteps<'_>,
     ) -> Result<Option<MovedBookView>, AppError> {
         let from = backups.dir();
-        self.stop_check();
+        self.stop_reading_beside();
         let _quiet = backups.have_quiet()?;
         // Where it was before that. Word of it is in the folder that the book now leaves.
         let _ = finish_move(from);
@@ -151,7 +151,7 @@ impl OpenBook {
         let with_cache = reading.is_none_or(|reading| reading.has_ended_in(PATIENCE));
 
         // From here on whoever asks for the book waits.
-        self.stop_check();
+        self.stop_reading_beside();
         let mut place = self.app();
         if !is_still_open() {
             // It was closed, or another was opened.

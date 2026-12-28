@@ -41,6 +41,7 @@ mod accounts;
 mod backups;
 mod business;
 mod business_reports;
+mod export;
 mod fetch;
 mod invest;
 mod invest_reports;
@@ -204,6 +205,14 @@ enum Commands {
         /// Where to find the copies: a second place, or a book's folder in one.
         #[arg(long, value_name = "FOLDER")]
         from: Option<PathBuf>,
+    },
+    /// Take everything out of the book, for other programs and for reading without this one: its
+    /// lists as an Excel workbook and as CSV files, its ledger as plain text that hledger reads,
+    /// its documents, and a note on what each file holds. The book stays as it is.
+    Export {
+        dir: PathBuf,
+        /// Where the new folder goes. It is named after the book and the day.
+        folder: PathBuf,
     },
     /// Keep files with the book as documents: receipts, invoices, statements. Each is kept
     /// unchanged; a file the book already has is not added again.
@@ -2168,6 +2177,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
         Commands::Restore { dir, copy, from } => {
             backups::restore(dir, json, copy.as_deref(), from.as_deref())?;
         }
+        Commands::Export { dir, folder } => export::export(dir, json, folder)?,
         Commands::AddDocument {
             dir,
             files,

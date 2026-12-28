@@ -29,16 +29,27 @@ export function httpTransport(base = "/api"): Transport {
     throw await refusal(response);
   }
 
+  // All who listen share one stream of events. A browser holds only six connections to a server at
+  // once: with a stream each, nothing would be left for a request, such as one to stop.
+  let stream: EventSource | null = null;
+  let listeners = 0;
+
   /** Listens for one of the server's events. Returns a function that stops listening. */
   function listen<Payload>(name: string, listener: (payload: Payload) => void): () => void {
-    const source = new EventSource(`${base}/events`);
+    stream ??= new EventSource(`${base}/events`);
+    const shared = stream;
+    listeners += 1;
     const onMessage = (event: MessageEvent<string>) => {
       listener(JSON.parse(event.data) as Payload);
     };
-    source.addEventListener(name, onMessage);
+    shared.addEventListener(name, onMessage);
     return () => {
-      source.removeEventListener(name, onMessage);
-      source.close();
+      shared.removeEventListener(name, onMessage);
+      listeners -= 1;
+      if (listeners === 0) {
+        shared.close();
+        stream = null;
+      }
     };
   }
 
@@ -88,6 +99,10 @@ export function httpTransport(base = "/api"): Transport {
     bookPlace: () => call("/place"),
     checkBook: () => call("/check", {}),
     stopCheck: () => call("/check/stop", {}),
+    chooseExportPlace: () => call("/export/choose", {}),
+    takeOut: (folder) => call("/export", { folder }),
+    stopExport: () => call("/export/stop", {}),
+    showExport: (folder) => call("/export/show", { folder }),
     interfaceSettings: () => call("/interface"),
     saveTextSize: (textSize) => call("/interface", { textSize }),
 
@@ -96,6 +111,7 @@ export function httpTransport(base = "/api"): Transport {
     onBringingBack: (listener) => listen<Progress>("bringing", listener),
     onCheckProgress: (listener) => listen<Progress>("check", listener),
     onMovingBook: (listener) => listen<Progress>("moving", listener),
+    onExportProgress: (listener) => listen<Progress>("export", listener),
   };
 }
 

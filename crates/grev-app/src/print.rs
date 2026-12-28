@@ -7,6 +7,8 @@
 //! command line and the desktop app give it: setting PDFs takes a typesetter many times the
 //! size of the engine, kept out of it as the document reader is.
 
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -18,6 +20,7 @@ use crate::api::{
 };
 use crate::app::App;
 use crate::error::AppError;
+use crate::export::WriteLists;
 
 /// The most rows a PDF is set with: some hundred pages. A spreadsheet or CSV file takes any
 /// number.
@@ -68,6 +71,13 @@ pub trait PrintReports: Send + Sync {
     fn template(&self, kind: TemplateKind) -> Option<String> {
         let _ = kind;
         None
+    }
+
+    /// What writes the lists of a whole book. `place` is a folder on the disk they go to, for what
+    /// has to wait there. A printer that writes no lists refuses.
+    fn lists(&self, place: &Path) -> io::Result<Box<dyn WriteLists>> {
+        let _ = place;
+        Err(io::Error::other("lists cannot be written here"))
     }
 }
 

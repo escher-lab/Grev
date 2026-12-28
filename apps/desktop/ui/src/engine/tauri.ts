@@ -23,6 +23,10 @@ const CHECK_PROGRESS = "check-progress";
 /** The event the shell sends to every window as the book is moved: how many kilobytes are done. */
 const MOVING_BOOK = "moving-book";
 
+/** The event the shell sends to every window as everything is taken out of the book: how much of the
+ * work is done. */
+const TAKING_OUT = "taking-out";
+
 export function tauriTransport(): Transport {
   async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
     try {
@@ -82,6 +86,10 @@ export function tauriTransport(): Transport {
     bookPlace: () => call("book_place"),
     checkBook: () => call("check_book"),
     stopCheck: () => call("stop_check"),
+    chooseExportPlace: (title) => call("choose_export_place", { title }),
+    takeOut: (folder) => call("take_out", { folder }),
+    stopExport: () => call("stop_export"),
+    showExport: (folder) => call("show_export", { folder }),
     interfaceSettings: () => call("interface_settings"),
     saveTextSize: (textSize) => call("save_text_size", { textSize }),
 
@@ -107,6 +115,10 @@ export function tauriTransport(): Transport {
 
     onMovingBook(listener) {
       return subscribe<Progress>(MOVING_BOOK, listener);
+    },
+
+    onExportProgress(listener) {
+      return subscribe<Progress>(TAKING_OUT, listener);
     },
   };
 }

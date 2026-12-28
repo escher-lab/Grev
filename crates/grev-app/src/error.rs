@@ -64,6 +64,13 @@ pub enum AppError {
         folder: String,
         reason: &'static str,
     },
+    /// `reason` is as [`StoreError::hindrance`] has it, or `inside` for a folder that is the
+    /// book's own.
+    #[error("the book could not be taken out into `{folder}`: {reason}")]
+    ExportFailed {
+        folder: String,
+        reason: &'static str,
+    },
     #[error("there is no copy called `{name}`")]
     BackupNotFound { name: String },
     #[error("`{folder}` holds copies of a book, and is no book itself")]
@@ -926,6 +933,7 @@ impl ErrorCode for AppError {
             AppError::NoBookOpen => "shell.no_book",
             AppError::BackupPlace { .. } => "backup.place",
             AppError::MoveFailed { .. } => "move.failed",
+            AppError::ExportFailed { .. } => "export.failed",
             AppError::BackupNotFound { .. } => "backup.not_found",
             AppError::OnlyCopies { .. } => "backup.only_copies",
             AppError::PlaceNetwork { .. } => "place.network",
@@ -1180,7 +1188,9 @@ impl AppError {
     fn details(&self) -> BTreeMap<String, String> {
         let pairs: Vec<(&str, String)> = match self {
             AppError::Store(error) => store_details(error),
-            AppError::BackupPlace { folder, reason } | AppError::MoveFailed { folder, reason } => {
+            AppError::BackupPlace { folder, reason }
+            | AppError::MoveFailed { folder, reason }
+            | AppError::ExportFailed { folder, reason } => {
                 vec![("folder", folder.clone()), ("reason", (*reason).to_owned())]
             }
             AppError::BackupNotFound { name } => vec![("name", name.clone())],

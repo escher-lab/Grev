@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
 
+use crate::copies::copy_file;
 use crate::error::StoreError;
 use crate::unfinished::{clear_unfinished, unfinished};
 
@@ -73,6 +74,17 @@ pub enum Found {
     Missing,
     /// A file is there, but not of the size the record gives.
     OtherSize(u64),
+}
+
+/// What became of an original that was to be copied out of the book.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Taken {
+    /// It is what it was when it was added.
+    Whole,
+    /// It is no longer what its hash says, and was copied as it is.
+    Damaged,
+    /// It is not there, or cannot be read.
+    Missing,
 }
 
 /// An original as found in the documents folder.
@@ -219,6 +231,41 @@ impl Originals {
                     id: hash.to_owned(),
                 }),
             (Originals::Folder(_), None) => unreachable!("a folder always gives a path"),
+        }
+    }
+
+    /// Copies an original to `to`, a new file, for somebody to have outside the book. The copy can
+    /// be written to like any other file. Whatever is at `to` already stays, and is an error.
+    pub fn take_out(&self, hash: &str, media_type: &str, to: &Path) -> Result<Taken, StoreError> {
+        if fs::symlink_metadata(to).is_ok() {
+            return Err(StoreError::Io {
+                path: to.to_owned(),
+                source: io::ErrorKind::AlreadyExists.into(),
+            });
+        }
+        let from = match (self, self.path(hash, media_type)?) {
+            (Originals::Folder(_), Some(from)) => from,
+            _ => {
+                let bytes = self.read(hash, media_type)?;
+                return fs::write(to, bytes)
+                    .map(|()| Taken::Whole)
+                    .map_err(|source| StoreError::Io {
+                        path: to.to_owned(),
+                        source,
+                    });
+            }
+        };
+        if !from.is_file() {
+            return Ok(Taken::Missing);
+        }
+        match copy_file(&from, to) {
+            Ok(found) if found.to_hex().as_str() == hash => Ok(Taken::Whole),
+            Ok(_) => Ok(Taken::Damaged),
+            Err(StoreError::Io { path, .. }) if path == from => {
+                let _ = fs::remove_file(to);
+                Ok(Taken::Missing)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -533,6 +580,40 @@ mod tests {
         // Keeping the original again puts it back.
         originals.keep(&hash, "image/gif", content).unwrap();
         assert_eq!(originals.rehash(&hash, "image/gif").unwrap(), Some(true));
+    }
+
+    #[test]
+    fn a_copy_for_outside_the_book_is_a_file_like_any_other_and_replaces_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let originals = Originals::in_book(&dir.path().join("book"));
+        let content = b"%PDF-1.4 a receipt".as_slice();
+        let hash = hash_of(content);
+        let to = dir.path().join("receipt.pdf");
+        let take_out = || originals.take_out(&hash, "application/pdf", &to);
+        assert_eq!(take_out().unwrap(), Taken::Missing);
+        assert!(!to.exists());
+
+        originals.keep(&hash, "application/pdf", content).unwrap();
+        assert_eq!(take_out().unwrap(), Taken::Whole);
+        assert_eq!(fs::read(&to).unwrap(), content);
+
+        // It can be written to, unlike the original, and what is there is never written over.
+        fs::write(&to, "somebody's own").unwrap();
+        let error = take_out().unwrap_err();
+        assert!(
+            matches!(&error, StoreError::Io { path, source }
+                if *path == to && source.kind() == io::ErrorKind::AlreadyExists),
+            "{error}"
+        );
+        assert_eq!(fs::read(&to).unwrap(), b"somebody's own");
+
+        // One that is no longer what it was is still copied, as it is.
+        fs::remove_file(&to).unwrap();
+        let kept = originals.path(&hash, "application/pdf").unwrap().unwrap();
+        fs::remove_file(&kept).unwrap();
+        fs::write(&kept, "half of it").unwrap();
+        assert_eq!(take_out().unwrap(), Taken::Damaged);
+        assert_eq!(fs::read(&to).unwrap(), b"half of it");
     }
 
     #[test]

@@ -18,7 +18,7 @@ use jiff::Timestamp;
 
 use crate::api::{
     BookCheckView, BookTrouble, BookWhereaboutsView, BringBackRequest, BroughtBackView,
-    GoneBackView, ImportOutcome, NewBookRequest, PlaceView, RecentBookView, Session,
+    ExportedView, GoneBackView, ImportOutcome, NewBookRequest, PlaceView, RecentBookView, Session,
 };
 use crate::app::{App, NewBook};
 use crate::backups::{
@@ -28,8 +28,10 @@ use crate::bring_back::{bring_back, place_to_bring_back_to};
 use crate::check::BookCheck;
 use crate::environment::Identity;
 use crate::error::AppError;
+use crate::export::{Export, TakeOut};
 use crate::place::{new_folder, place_of, refuse_unsafe};
 use crate::settings::{self, Opening};
+use crate::work::UnderWay;
 
 pub use moving::MoveSteps;
 
@@ -37,13 +39,14 @@ pub use moving::MoveSteps;
 /// starting to read its documents.
 pub type Prepare<'a> = &'a dyn Fn(&mut App);
 
-/// The book a program has open, if any, with its copies and the check that is under way.
+/// The book a program has open, if any, with its copies and what is under way beside it.
 pub struct OpenBook {
     config_dir: PathBuf,
     identity: Identity,
     app: Mutex<Option<App>>,
     backups: Mutex<Option<Arc<Backups>>>,
-    checking: Mutex<Option<Arc<BookCheck>>>,
+    checking: UnderWay,
+    exporting: UnderWay,
     /// Set to end the move that is under way.
     moving: Mutex<Option<Arc<AtomicBool>>>,
     /// The book that should have opened and did not, and where it is.
@@ -57,7 +60,8 @@ impl OpenBook {
             identity,
             app: Mutex::new(None),
             backups: Mutex::new(None),
-            checking: Mutex::new(None),
+            checking: UnderWay::default(),
+            exporting: UnderWay::default(),
             moving: Mutex::new(None),
             trouble: Mutex::new(None),
         }
@@ -145,7 +149,7 @@ impl OpenBook {
     /// Ends what is under way with the open book, which is about to go.
     fn let_go(&self) {
         self.stop_move();
-        self.stop_check();
+        self.stop_reading_beside();
         if let Some(backups) = self.backups() {
             backups.close();
         }
@@ -278,7 +282,7 @@ impl OpenBook {
             .backups()
             .or_else(in_trouble)
             .ok_or(AppError::NoBookOpen)?;
-        self.stop_check();
+        self.stop_reading_beside();
 
         // Held from when the book is closed until it is open again.
         let mut place = None;
@@ -360,29 +364,56 @@ impl OpenBook {
     /// documents' files are done, and of how many. A check that is under way already is stopped.
     pub fn check(&self, went: &mut dyn FnMut(u32, u32)) -> Result<BookCheckView, AppError> {
         let dir = self.dir().ok_or(AppError::NoBookOpen)?;
-        let check = Arc::new(BookCheck::default());
-        let before = held(&self.checking).replace(Arc::clone(&check));
-        if let Some(before) = before {
-            before.stop();
-        }
-        let checked = check.run(&dir, &self.identity, went);
-        let mut checking = held(&self.checking);
-        if checking
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, &check))
-        {
-            *checking = None;
-        }
-        checked
+        let check = BookCheck::default();
+        self.checking
+            .take_up(&check.work, || check.run(&dir, &self.identity, went))
     }
 
     /// Stops the check that is under way, if there is one, and waits until it has let go of the
     /// book.
     pub fn stop_check(&self) {
-        let check = held(&self.checking).take();
-        if let Some(check) = check {
-            check.stop_and_wait();
-        }
+        self.checking.stop();
+    }
+
+    /// Takes everything out of the open book, into a new folder in `into`, beside whatever else is
+    /// done with the book. `went` hears how much of the work is done, and of how much. None if
+    /// [`OpenBook::stop_export`] ended it. What was being taken out already is stopped.
+    pub fn take_out(
+        &self,
+        into: &Path,
+        went: &mut (dyn FnMut(u32, u32) + Send),
+    ) -> Result<Option<ExportedView>, AppError> {
+        let export = Export::default();
+        // It is under way from here on, so that it can be stopped while it still waits for whoever
+        // is using the book.
+        self.exporting.take_up(&export.work, || {
+            let printer = match &*self.app() {
+                Some(app) => app.printer.clone().ok_or(AppError::PrinterMissing)?,
+                None => return Err(AppError::NoBookOpen),
+            };
+            let dir = self.dir().ok_or(AppError::NoBookOpen)?;
+            let wanted = TakeOut {
+                book: &dir,
+                identity: &self.identity,
+                printer: &*printer,
+                into,
+                now: &Moment::now(),
+            };
+            export.run(&wanted, went)
+        })
+    }
+
+    /// Stops the taking out that is under way, and waits until nothing is left of it. False if there
+    /// is none.
+    pub fn stop_export(&self) -> bool {
+        self.exporting.stop()
+    }
+
+    /// Ends what reads the book beside the app. It must before the book's files are moved, or
+    /// others take their place.
+    fn stop_reading_beside(&self) {
+        self.stop_check();
+        self.stop_export();
     }
 }
 

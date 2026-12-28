@@ -1,6 +1,6 @@
-// The settings: the book's copies and where else they go, the book itself and a check of it, how
-// large everything on the screen is, and the way to the settings that are kept with what they are
-// about.
+// The settings: the book's copies and where else they go, the book itself and a check of it, taking
+// everything out of it, how large everything on the screen is, and the way to the settings that are
+// kept with what they are about.
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -20,6 +20,7 @@ import { MoveDrawer } from "../places/MoveDrawer";
 import { whereaboutsLine } from "../places/words";
 import { BackupsSections } from "./BackupsSections";
 import { CheckBook } from "./CheckBook";
+import { TakeOut } from "./TakeOut";
 
 export function AppSettingsScreen() {
   const engine = useEngine();
@@ -40,6 +41,7 @@ export function AppSettingsScreen() {
         </div>
         <BackupsSections onGoBack={() => setGoingBack(true)} />
         <ThisBook onGoBack={() => setGoingBack(true)} />
+        <TakeOut />
         <TextSize />
         <Elsewhere />
       </div>

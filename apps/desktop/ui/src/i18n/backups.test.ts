@@ -1,5 +1,5 @@
-// Every way that keeping, copying, moving and opening a book can fail has words of its own, whatever
-// got in the way. The codes and the reasons are read from the engine, so that a new one without words
+// Every way that keeping, copying, moving, opening and taking out a book can fail has words of its
+// own, whatever got in the way. The codes and the reasons are read from the engine, so that a new one without words
 // fails here.
 
 import { describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ const failure = (code: string, details: Record<string, string> = {}) =>
 
 const codes = [storeErrors, appErrors].flatMap((source) =>
   Array.from(
-    source.matchAll(/=>\s*"((?:backup|book|check|move|place|settings|store)\.[a-z_]+)"/g),
+    source.matchAll(/=>\s*"((?:backup|book|check|export|move|place|settings|store)\.[a-z_]+)"/g),
     (found) => found[1] ?? "",
   ),
 );
@@ -38,6 +38,7 @@ describe("failures to keep a book, in words", () => {
         "settings.not_kept",
         "place.network",
         "move.failed",
+        "export.failed",
       ]),
     );
     expect(new Set(reasons)).toEqual(

@@ -325,13 +325,19 @@ fn nearest_size(percent: u32) -> u32 {
 /// fine on one system should not stop the book being copied to another. Whatever the
 /// book is called, this is safe everywhere.
 pub fn folder_name(book_name: &str) -> String {
+    safe_name(book_name).unwrap_or_else(|| "Book".to_owned())
+}
+
+/// Words as the name of a file or folder, the same on every system. None if nothing is left of
+/// them, or a name that Windows keeps for itself.
+pub(crate) fn safe_name(words: &str) -> Option<String> {
     const FORBIDDEN: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
     const RESERVED: &[&str] = &[
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
 
-    let replaced: String = book_name
+    let replaced: String = words
         .chars()
         .map(|c| {
             if FORBIDDEN.contains(&c) || c.is_control() {
@@ -345,15 +351,10 @@ pub fn folder_name(book_name: &str) -> String {
     let tidy = tidy.trim_end_matches(['.', ' ']).trim_start_matches(' ');
 
     let stem = tidy.split('.').next().unwrap_or_default();
-    if tidy.is_empty()
-        || RESERVED
-            .iter()
-            .any(|reserved| reserved.eq_ignore_ascii_case(stem))
-    {
-        "Book".to_owned()
-    } else {
-        tidy.to_owned()
-    }
+    let is_reserved = RESERVED
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(stem));
+    (!tidy.is_empty() && !is_reserved).then(|| tidy.to_owned())
 }
 
 /// The names a folder for a book can have, in the order they are tried: `Household`, then

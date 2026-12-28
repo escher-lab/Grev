@@ -2157,9 +2157,10 @@ input[type="month"] {
 .settings-said {
   align-self: center;
 }
-/* Where something will be said is there from the start, and takes no room until it is. */
+/* Where something will be said is there from the start, and takes no room until it is: out of the
+ * grid, as a row of it would still have its gap. */
 .settings-page [role="status"]:empty {
-  margin-block-start: calc(-1 * var(--space-3));
+  position: absolute;
 }
 .settings-facts {
   display: grid;
@@ -2185,7 +2186,8 @@ button.report-link {
 button.report-link:hover {
   background: var(--raised);
 }
-.check-book {
+.check-book,
+.taken-out {
   display: grid;
   gap: var(--space-3);
 }

@@ -104,6 +104,7 @@ pub fn typescript_bindings() -> String {
         api::MovedBookView,
         api::OldFolderView,
         api::OldFolderKind,
+        api::ExportedView,
         api::BackupReason,
         api::BackupView,
         api::BackupsView,

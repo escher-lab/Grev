@@ -25,6 +25,7 @@ mod document_proposals;
 mod documents;
 mod environment;
 mod error;
+mod export;
 mod filter;
 mod history;
 mod import;
@@ -51,6 +52,7 @@ mod schedules;
 mod settings;
 mod statements;
 mod watch;
+mod work;
 
 pub mod api;
 
@@ -59,10 +61,11 @@ pub use backups::{Backups, GoneBack, Moment, book_trouble, has_book_or_copies, i
 pub use bindings::typescript_bindings;
 pub use bring_back::{BroughtBackBook, bring_back, find_backups, place_to_bring_back_to};
 pub use chart::known_charts;
-pub use check::{BookCheck, paced};
+pub use check::BookCheck;
 pub use environment::{Environment, Identity, SystemEnvironment};
 pub use error::AppError;
-pub use grev_store::CopyReason;
+pub use export::{AboutList, AboutLists, Export, ListFacts, ListHead, TakeOut, WriteLists};
+pub use grev_store::{Cell, Column, CopyReason, Holds};
 pub use open_book::{MoveSteps, OpenBook, Prepare};
 pub use place::{BOOKS_DIR_VARIABLE, Chosen, books_dir, new_folder, place_of, refuse_unsafe};
 pub use print::{MOST_PRINTED_ROWS, Picture, PrintFailure, PrintReports};
@@ -73,3 +76,4 @@ pub use sample_spread::SpreadSpec;
 pub use sample_statement::{SampleFormat, SampleStatement, StatementSpec};
 pub use settings::{TEXT_SIZES, book_key, folder_name, keep_text_size, key_of_place, text_size};
 pub use watch::{Deliver, FolderWatch, FoundFile};
+pub use work::paced;

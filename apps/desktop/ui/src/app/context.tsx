@@ -202,6 +202,8 @@ export const keys = {
   recentBooks: ["recentBooks"],
   /** What the latest check of the open book found. Asked for only by hand. */
   check: ["book", "check"],
+  /** What came of taking everything out of the open book the last time. */
+  takenOut: ["book", "takenOut"],
   /** What came of taking a book back to a copy, or of bringing one back, told once it is open. */
   returned: ["returned"],
   /** How the interface looks on this computer. */

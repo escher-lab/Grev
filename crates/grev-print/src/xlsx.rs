@@ -139,7 +139,7 @@ fn build(report: &PrintedReport) -> Result<Vec<u8>, XlsxError> {
     workbook.save_to_buffer()
 }
 
-fn column(index: usize) -> u16 {
+pub(crate) fn column(index: usize) -> u16 {
     u16::try_from(index).unwrap_or(u16::MAX)
 }
 
@@ -160,7 +160,7 @@ fn sheet_name(title: &str) -> String {
 
 /// A figure's number format: grouped thousands, the currency's decimal places, its code
 /// where it is not the report's own, and a negative figure red and in brackets.
-fn number_format(places: u8, unit: Option<&str>) -> String {
+pub(crate) fn number_format(places: u8, unit: Option<&str>) -> String {
     let digits = if places == 0 {
         "#,##0".to_owned()
     } else {
@@ -217,12 +217,12 @@ struct Look {
 
 /// Each look's format, made once.
 #[derive(Default)]
-struct Formats {
+pub(crate) struct Formats {
     made: HashMap<Look, Format>,
 }
 
 impl Formats {
-    fn base() -> Format {
+    pub(crate) fn base() -> Format {
         Format::new().set_font_size(SIZE)
     }
 
@@ -230,11 +230,11 @@ impl Formats {
         Self::base()
     }
 
-    fn title(&self) -> Format {
+    pub(crate) fn title(&self) -> Format {
         Self::base().set_bold().set_font_size(16)
     }
 
-    fn muted(&self) -> Format {
+    pub(crate) fn muted(&self) -> Format {
         Self::base().set_font_color(Color::RGB(0x004f_4f4a))
     }
 
@@ -246,7 +246,7 @@ impl Formats {
         Self::base().set_bold().set_align(FormatAlign::Center)
     }
 
-    fn head(&self, right: bool) -> Format {
+    pub(crate) fn head(&self, right: bool) -> Format {
         let format = Self::base()
             .set_bold()
             .set_border_bottom(FormatBorder::Medium);

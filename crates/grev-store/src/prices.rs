@@ -149,6 +149,21 @@ impl Writer<'_> {
 }
 
 impl Queries<'_> {
+    /// Every price the book holds, by the days they are for. Of several for one day the strongest
+    /// comes last.
+    pub fn all_prices(&self) -> Result<Vec<PriceRow>, StoreError> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT {PRICE_COLUMNS} FROM price
+              ORDER BY date, commodity_id, currency_id, {SOURCE_RANK} DESC, source"
+        ))?;
+        let mut rows = statement.query([])?;
+        let mut prices = Vec::new();
+        while let Some(row) = rows.next()? {
+            prices.push(read_price(row)?);
+        }
+        Ok(prices)
+    }
+
     pub fn price(&self, id: PriceId) -> Result<Option<PriceRow>, StoreError> {
         let sql = format!("SELECT {PRICE_COLUMNS} FROM price WHERE id = ?1");
         self.conn

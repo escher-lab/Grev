@@ -48,6 +48,7 @@ import type {
   ErrorReport,
   ExploreQuery,
   ExploreView,
+  ExportedView,
   FetchReport,
   FetchSettings,
   FetchSettingsView,
@@ -400,6 +401,23 @@ export interface Transport {
   /** Calls `listener` as a book is checked, with how many of its documents are done. */
   onCheckProgress(listener: (progress: Progress) => void): () => void;
 
+  /**
+   * Lets the person choose, in a window called `title`, the folder that a new one with everything in
+   * the open book is to go in. Null if they choose none.
+   */
+  chooseExportPlace(title: string): Promise<string | null>;
+  /**
+   * Takes everything out of the open book, into a new folder in that one, beside whatever else is
+   * done with the book. Resolves with null if `stopExport` ended it, or the book was closed.
+   */
+  takeOut(folder: string): Promise<ExportedView | null>;
+  /** Ends the taking out that is under way. Resolves once nothing is left of it. */
+  stopExport(): Promise<void>;
+  /** Calls `listener` as everything is taken out, with how much of the work is done. */
+  onExportProgress(listener: (progress: Progress) => void): () => void;
+  /** Shows the folder that `takeOut` made in the system's own window. */
+  showExport(folder: string): Promise<void>;
+
   /** How the interface looks on this computer. */
   interfaceSettings(): Promise<InterfaceSettings>;
   /** Keeps how large everything is to be, in per cent, and has the window grow where it can. */
@@ -609,6 +627,26 @@ export class Engine {
 
   onCheckProgress(listener: (progress: Progress) => void): () => void {
     return this.#transport.onCheckProgress(listener);
+  }
+
+  chooseExportPlace(title: string): Promise<string | null> {
+    return this.#transport.chooseExportPlace(title);
+  }
+
+  takeOut(folder: string): Promise<ExportedView | null> {
+    return this.#transport.takeOut(folder);
+  }
+
+  stopExport(): Promise<void> {
+    return this.#transport.stopExport();
+  }
+
+  onExportProgress(listener: (progress: Progress) => void): () => void {
+    return this.#transport.onExportProgress(listener);
+  }
+
+  showExport(folder: string): Promise<void> {
+    return this.#transport.showExport(folder);
   }
 
   interfaceSettings(): Promise<InterfaceSettings> {

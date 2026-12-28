@@ -29,8 +29,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use grev_app::api::{
     Answer, BackupsView, BookCheckView, BookPlaceView, BookWhereaboutsView, BringBackRequest,
-    BroughtBackView, ChartChoice, Command, CurrencyChoice, ErrorReport, FetchReport, FetchSettings,
-    FetchSettingsView, FoundBackups, GoneBackView, ImportFileView, ImportOutcome,
+    BroughtBackView, ChartChoice, Command, CurrencyChoice, ErrorReport, ExportedView, FetchReport,
+    FetchSettings, FetchSettingsView, FoundBackups, GoneBackView, ImportFileView, ImportOutcome,
     InterfaceSettings, MovedBookView, NewBookRequest, Outcome, PlaceView, PriceFetchQuery, Query,
     RecentBookView, Session, SymbolFound,
 };
@@ -286,6 +286,10 @@ pub fn serve(
         .route("/api/place", get(book_place))
         .route("/api/check", post(check_book))
         .route("/api/check/stop", post(stop_check))
+        .route("/api/export", post(take_out))
+        .route("/api/export/choose", post(choose_export_place))
+        .route("/api/export/stop", post(stop_export))
+        .route("/api/export/show", post(show_export))
         .route(
             "/api/interface",
             get(interface_settings).post(save_text_size),
@@ -396,8 +400,8 @@ async fn query(State(served): Shared, Json(query): Json<Query>) -> Reply<Json<An
 }
 
 /// A stream of events: `changed` for every command that alters the book, `read` for every
-/// document read, and `check`, `bringing` and `moving` for how far a check, or bringing back or
-/// moving a book, has got.
+/// document read, and `check`, `export`, `bringing` and `moving` for how far a check, or taking
+/// everything out of a book, bringing one back or moving it, has got.
 async fn events(
     State(served): Shared,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<>> {
@@ -644,7 +648,7 @@ async fn have_stay(State(served): Shared) -> Reply<Json<()>> {
 }
 
 // ---------------------------------------------------------------------------------------
-// Settings, and a check of the book
+// Settings, a check of the book, and taking everything out of it
 // ---------------------------------------------------------------------------------------
 
 async fn book_place(State(served): Shared) -> Reply<Json<Option<BookPlaceView>>> {
@@ -665,6 +669,43 @@ async fn stop_check(State(served): Shared) -> Reply<Json<()>> {
         Ok(())
     })
     .await
+}
+
+async fn choose_export_place(State(served): Shared) -> Json<Option<String>> {
+    Json(served.pick().map(|folder| {
+        served.chosen.note(&folder);
+        folder.display().to_string()
+    }))
+}
+
+async fn take_out(
+    State(served): Shared,
+    Json(given): Json<PlaceGiven>,
+) -> Reply<Json<Option<ExportedView>>> {
+    away(served, move |served| {
+        let into = served.chosen.find(&given.folder)?;
+        let mut went = paced(|progress| served.tell("export", &progress));
+        let taken = served.open.take_out(&into, &mut went)?;
+        if let Some(taken) = &taken {
+            served.chosen.note(Path::new(&taken.folder));
+        }
+        Ok(taken)
+    })
+    .await
+}
+
+async fn stop_export(State(served): Shared) -> Reply<Json<()>> {
+    away(served, |served| {
+        served.open.stop_export();
+        Ok(())
+    })
+    .await
+}
+
+/// Where the desktop app would show a folder, this only sees that it is one to be shown.
+async fn show_export(State(served): Shared, Json(given): Json<PlaceGiven>) -> Reply<Json<()>> {
+    served.chosen.find(&given.folder)?;
+    Ok(Json(()))
 }
 
 async fn interface_settings(State(served): Shared) -> Json<InterfaceSettings> {

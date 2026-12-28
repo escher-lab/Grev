@@ -49,6 +49,7 @@ import { fakeBudgets } from "./fakeBudgets";
 import { fakeBusiness } from "./fakeBusiness";
 import { fakeBusinessReports } from "./fakeBusinessReports";
 import { fakeDocuments } from "./fakeDocuments";
+import { type ExportOptions, type FakeExport, fakeExport } from "./fakeExport";
 import { fakeInbox } from "./fakeInbox";
 import { fakeInvest } from "./fakeInvest";
 import { fakeInvestmentReports } from "./fakeInvestmentReports";
@@ -624,6 +625,8 @@ export interface FakeEngine {
   backups: FakeBackups;
   /** Where books are and are to go, and those opened lately. */
   places: FakePlaces;
+  /** Taking everything out of the book. */
+  taking: FakeExport;
   /** The EODHD key saved through the stand-in desktop app, if any. */
   priceKey: () => string | null;
 }
@@ -639,6 +642,8 @@ export function fakeEngine(
     backups?: BackupOptions;
     /** What there is to say of where books are and are to go, and of those opened lately. */
     places?: PlaceOptions;
+    /** What there is to say of taking everything out of the book. */
+    taking?: ExportOptions;
     /** How many dates of automatic schedules are due when the book opens. */
     dueOnOpen?: number;
     /** Whether the book has its budget for 2026. */
@@ -841,6 +846,7 @@ export function fakeEngine(
     },
     imported: IMPORTED,
   });
+  const taking = fakeExport(options.taking ?? {});
   const session = (): Session => ({
     book: book && {
       ...book,
@@ -984,6 +990,7 @@ export function fakeEngine(
     ...fetchTransport,
     ...backups.calls,
     ...places.calls,
+    ...taking.calls,
     watchedFolder: async () => watched,
     watchFolder: async () => {
       watched = SCANS_FOLDER;
@@ -1424,6 +1431,7 @@ export function fakeEngine(
     announceChange,
     backups,
     places,
+    taking,
     priceKey: fetching.key,
     announceRead: (hash) => {
       for (const listener of readers) {

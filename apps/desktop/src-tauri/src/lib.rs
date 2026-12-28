@@ -35,11 +35,12 @@ use grev_app::{
 };
 use grev_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 mod backups;
+mod export;
 mod places;
 mod settings;
 
@@ -1032,11 +1033,23 @@ pub fn run() {
             settings::book_place,
             settings::check_book,
             settings::stop_check,
+            export::choose_export_place,
+            export::take_out,
+            export::stop_export,
+            export::show_export,
             settings::interface_settings,
             settings::save_text_size
         ])
-        .run(tauri::generate_context!())
-        .expect("the desktop shell could not start");
+        .build(tauri::generate_context!())
+        .expect("the desktop shell could not start")
+        .run(|app, event| {
+            // What is being taken out as the app is closed would be left half done.
+            if let RunEvent::Exit = event
+                && let Some(desk) = app.try_state::<Desk>()
+            {
+                desk.open.stop_export();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1528,6 +1541,34 @@ mod tests {
         assert_eq!(desk.open.dir(), Some(second.join("Household")));
         assert_eq!(desk.watched(), Some(scans.path().display().to_string()));
         assert_eq!(documents(&desk), file);
+    }
+
+    #[test]
+    fn everything_is_taken_out_into_a_folder_that_can_be_asked_for_from_then_on() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut desk = Desk::new(settings.path().to_owned(), identity());
+        assert_eq!(
+            desk.take_out(out.path(), &mut |_, _| {}).unwrap_err().code,
+            "shell.no_book"
+        );
+        desk.printer = Some(Arc::new(grev_print::Printer::new()));
+        desk.create(&request("Household"), books.path()).unwrap();
+
+        let mut last = (0, 0);
+        let taken = desk
+            .take_out(out.path(), &mut |done, all| last = (done, all))
+            .unwrap()
+            .unwrap();
+
+        assert!(last.0 == last.1 && last.1 > 0);
+        let folder = desk.chosen(&taken.folder).unwrap();
+        assert_eq!(folder.parent(), Some(out.path()));
+        assert!(folder.join("Household.xlsx").is_file());
+        // The folder it is in was not chosen here, so it cannot be asked for.
+        let error = desk.chosen(&out.path().display().to_string()).unwrap_err();
+        assert_eq!(error.code, "place.not_chosen");
     }
 
     /// Sets each document and letter as a few bytes naming it.

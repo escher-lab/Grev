@@ -808,6 +808,29 @@ path: string, };
 
 export type OldFolderKind = "renamed" | "shared" | "held" | "as_it_was";
 
+export type ExportedView = { 
+/**
+ * The new folder.
+ */
+folder: string, 
+/**
+ * When the book was as it is there.
+ */
+at: string, transactions: number, 
+/**
+ * How many documents' files are in it.
+ */
+documents: number, 
+/**
+ * How many are not, as they were missing from the book's own folder. The note in the new one
+ * names them.
+ */
+missing: number, 
+/**
+ * How many of those in it were damaged before. They are as they were.
+ */
+damaged: number, };
+
 export type BackupReason = "daily" | "upgrade" | "asked" | "going_back";
 
 export type BackupView = { 

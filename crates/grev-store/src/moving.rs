@@ -746,7 +746,7 @@ fn remove_empty(folders: &[PathBuf]) {
 }
 
 /// Removes a folder with all that is in it, and follows no links out of it.
-fn remove_tree(dir: &Path) {
+pub(crate) fn remove_tree(dir: &Path) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {

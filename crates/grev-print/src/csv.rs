@@ -5,6 +5,8 @@
 //! also says how far down the tree it is. The title, the lines under it and the notes are
 //! left out, so every line has the same columns.
 
+use std::borrow::Cow;
+
 use grev_app::api::{PrintedCell, PrintedReport, PrintedRowStyle};
 
 pub(crate) fn write(report: &PrintedReport) -> Vec<u8> {
@@ -24,14 +26,14 @@ pub(crate) fn write(report: &PrintedReport) -> Vec<u8> {
             let name = row.cells.first().map_or("", |cell| cell.text.as_str());
             line(
                 &mut out,
-                std::iter::once(text_field(name).as_str()).chain(std::iter::repeat_n(
-                    "",
+                std::iter::once(text_field(name)).chain(std::iter::repeat_n(
+                    Cow::Borrowed(""),
                     report.columns.len().saturating_sub(1),
                 )),
             );
             continue;
         }
-        let fields: Vec<String> = row
+        let fields: Vec<Cow<'_, str>> = row
             .cells
             .iter()
             .enumerate()
@@ -40,35 +42,36 @@ pub(crate) fn write(report: &PrintedReport) -> Vec<u8> {
                 _ => field(cell),
             })
             .collect();
-        line(&mut out, fields.iter().map(String::as_str));
+        line(&mut out, fields.iter());
     }
     out.into_bytes()
 }
 
 /// A cell as data: a figure's amount, a day's date, or the words.
-fn field(cell: &PrintedCell) -> String {
+fn field(cell: &PrintedCell) -> Cow<'_, str> {
     if let Some(amount) = &cell.amount {
-        amount.value.clone()
+        Cow::Borrowed(&amount.value)
     } else if let Some(date) = &cell.date {
-        date.clone()
+        Cow::Borrowed(date)
     } else {
         text_field(&cell.text)
     }
 }
 
 /// Words, kept from being taken for a formula by a spreadsheet that opens the file.
-fn text_field(text: &str) -> String {
+pub(crate) fn text_field(text: &str) -> Cow<'_, str> {
     if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{text}")
+        Cow::Owned(format!("'{text}"))
     } else {
-        text.to_owned()
+        Cow::Borrowed(text)
     }
 }
 
 /// One line, each field quoted where it holds a comma, a quote, a line break or space at
 /// either end, and the line ended as RFC 4180 ends it.
-fn line<'a>(out: &mut String, fields: impl Iterator<Item = &'a str>) {
+pub(crate) fn line(out: &mut String, fields: impl Iterator<Item = impl AsRef<str>>) {
     for (index, field) in fields.enumerate() {
+        let field = field.as_ref();
         if index > 0 {
             out.push(',');
         }

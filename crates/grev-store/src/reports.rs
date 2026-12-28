@@ -186,6 +186,28 @@ impl Queries<'_> {
         first.map(|text| parse(&text, "posting date")).transpose()
     }
 
+    /// The date of the last transaction, if there is any.
+    pub fn last_post_date(&self) -> Result<Option<Date>, StoreError> {
+        let last: Option<String> =
+            self.conn
+                .query_row("SELECT MAX(post_date) FROM txn", [], |row| row.get(0))?;
+        last.map(|text| parse(&text, "posting date")).transpose()
+    }
+
+    /// Whether any split carries a value and nothing of what its account holds, as a gain does that
+    /// is kept in an account of shares.
+    pub fn has_gains_without_shares(&self) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM split s
+                              JOIN txn t ON t.id = s.txn_id
+                              JOIN account a ON a.id = s.account_id
+                             WHERE s.quantity = 0 AND s.value <> 0
+                               AND a.commodity_id <> t.currency_id)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Every transaction dated up to `to`, and from `from` if given, with its splits, in the
     /// order registers list them. Without `words`, the words of each are left empty: a
     /// report whose filter has no words to look for does not need them, and reads half as much.

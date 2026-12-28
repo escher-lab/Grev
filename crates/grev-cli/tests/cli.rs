@@ -559,6 +559,61 @@ fn a_book_is_brought_back_from_its_second_place_and_a_damaged_one_from_its_own()
 }
 
 #[test]
+fn everything_in_a_book_is_taken_out_into_a_new_folder() {
+    let sandbox = Sandbox::with_two_transactions();
+    let book = sandbox.book();
+    let receipt = sandbox.path("receipt.pdf");
+    std::fs::write(&receipt, "%PDF-1.4 made up").unwrap();
+    sandbox.ok(&["add-document", &book, &receipt]);
+    let out = sandbox.path("out");
+    let refused = |into: &str| {
+        let output = sandbox.run(&["export", &book, into]);
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(refused(&out).starts_with("error[export.failed]:"));
+    std::fs::create_dir(&out).unwrap();
+
+    let view: serde_json::Value =
+        serde_json::from_str(&sandbox.ok(&["--json", "export", &book, &out])).unwrap();
+    assert_eq!(
+        (&view["transactions"], &view["documents"]),
+        (&2.into(), &1.into())
+    );
+    let folder = Path::new(view["folder"].as_str().unwrap());
+    assert_eq!(folder.parent(), Some(Path::new(&out)));
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Household.xlsx",
+            "Read me.txt",
+            "documents",
+            "ledger.journal",
+            "lists"
+        ]
+    );
+    let ledger = std::fs::read_to_string(folder.join("ledger.journal")).unwrap();
+    assert!(ledger.contains("2026-11-14 Weekly shop"), "{ledger}");
+
+    // The next one goes beside it, and says what is missing by then.
+    std::fs::remove_dir_all(Path::new(&book).join("documents")).unwrap();
+    let said = sandbox.ok(&["export", &book, &out]);
+    assert!(
+        said.starts_with(&format!("Took everything out into {out}"))
+            && said.contains(" 2: 2 transactions, with 0 document(s).\n")
+            && said.contains("\n1 document(s) had no file in the book's folder"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+    assert!(refused(&book).ends_with(": inside\n"));
+}
+
+#[test]
 fn a_book_made_in_a_folder_kept_in_the_cloud_comes_with_a_warning() {
     let mut sandbox = Sandbox::new();
     sandbox.cloud = Some(sandbox.path("cloud"));
