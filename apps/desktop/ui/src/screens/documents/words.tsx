@@ -4,6 +4,7 @@
 import { Icon, type IconName } from "../../components/Icon";
 import type {
   DocumentKind,
+  DocumentReadingView,
   DocumentState,
   FieldName,
   ReadingStatus,
@@ -99,6 +100,12 @@ export const FIELD_LABELS: Record<FieldName, MessageId> = {
   total: "document.field.total",
   tax: "document.field.tax",
 };
+
+/** Whether a document has not been read because none can be: the reading helper, which strangers'
+ * files are kept to, could not be locked in. */
+export function readingOff(reading: DocumentReadingView): boolean {
+  return reading.status === "not_read" && reading.code === "reader.not_locked";
+}
 
 /** Why a document could not be read, in words. */
 export function readingReason(t: Translate, code: string | null): string {

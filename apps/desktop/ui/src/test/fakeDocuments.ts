@@ -235,8 +235,11 @@ export function fakeDocuments(
     einvoice?: boolean;
     /** The currency that e-invoice is in, where that is not the book's. */
     einvoiceIn?: CommodityView;
+    /** Why no document can be read from now on, where the reading helper cannot be locked in. */
+    readingOff?: string;
   } = {},
 ) {
+  const why = options.readingOff;
   let documents = options.einvoice ? [...seed(), supplierEinvoice()] : seed();
   let added = 0;
   const rules = new Map<DocumentKind, { years: number; countedFrom: CountedFrom }>([
@@ -540,11 +543,11 @@ export function fakeDocuments(
                 notes: "",
                 addedAt: "2026-11-19T09:00:00Z",
                 transactions: command.link?.type === "transaction" ? [command.link.id] : [],
-                reading: "waiting",
-                code: null,
                 pages: [],
                 invoice: null,
-                review: "reading",
+                ...(why
+                  ? { reading: "not_read", code: "reader.not_locked", review: "needs_details" }
+                  : { reading: "waiting", code: null, review: "reading" }),
               },
               ...documents,
             ];
@@ -709,6 +712,13 @@ export function fakeDocuments(
           return { type: "sureMatchesLinked", count };
         }
         case "readAgain": {
+          if (why) {
+            throw {
+              code: "reader.not_locked",
+              message: "no document can be read",
+              details: { why },
+            };
+          }
           for (const id of command.ids) {
             Object.assign(find(id), { reading: "waiting", code: null });
           }
@@ -748,10 +758,11 @@ export function fakeDocuments(
             superseded: 0,
             ignored: [],
             reading: {
-              on: true,
+              on: !why,
               waiting: documents.filter(
                 (document) => document.reading === "waiting" || document.reading === "reading",
               ).length,
+              whyNot: why ?? null,
             },
             review: counts(),
           };

@@ -4,6 +4,10 @@
 //! it read through [`ReadFiles`] (in the program, the reading helper), and keeps what was found
 //! in the cache beside the book. The book itself is never written, so the screens go on
 //! answering while documents are read, and whoever opened the book hears as each one is done.
+//!
+//! The helper may turn out to be unable to read anything here, when it cannot be locked in. The
+//! screens then say so, and why. Documents wait unread, and can be filled in by hand. Each new
+//! one has it tried again.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
@@ -14,7 +18,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use grev_docs::cache::{Cache, Known, Stored};
-use grev_docs::helper::{ReadFiles, Request};
+use grev_docs::helper::{ReadFiles, Refusal, Request};
 use grev_docs::reading::{PictureFormat, Reading, TextSource, codes};
 use grev_store::{DocumentRow, Originals};
 
@@ -40,6 +44,10 @@ pub(crate) struct Progress {
     waiting: VecDeque<(String, String)>,
     queued: HashSet<String>,
     current: Option<String>,
+    /// What stands in the way, where nothing can be read. What waits stays until it can be.
+    off: Option<String>,
+    /// Whether it has been tried, or is about to be, if anything can be read.
+    tried: bool,
     /// Counts each change to what is queued or read, so that what was worked out from the
     /// readings is known to be out of date.
     generation: u64,
@@ -47,6 +55,37 @@ pub(crate) struct Progress {
 
 fn lock(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
     progress.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The next original to read, by hash and type. It keeps its place until it has been.
+fn next(progress: &Mutex<Progress>) -> Option<(String, String)> {
+    let mut progress = lock(progress);
+    let next = progress.waiting.front().cloned();
+    progress.current = next.as_ref().map(|(hash, _)| hash.clone());
+    next
+}
+
+/// Notes that the original that was next has been read.
+fn done(progress: &Mutex<Progress>) {
+    let mut progress = lock(progress);
+    if let Some((hash, _)) = progress.waiting.pop_front() {
+        progress.queued.remove(&hash);
+    }
+    progress.current = None;
+    progress.generation += 1;
+}
+
+/// Notes what stands in the way of reading anything, if something does. Answers whether that is
+/// other than it was.
+fn turned(progress: &Mutex<Progress>, off: Option<String>) -> bool {
+    let mut progress = lock(progress);
+    let other = progress.off != off;
+    if other {
+        progress.off = off;
+        progress.current = None;
+        progress.generation += 1;
+    }
+    other
 }
 
 enum Wake {
@@ -105,16 +144,25 @@ impl ReadingQueue {
         }
         if added {
             progress.generation += 1;
+            progress.tried = true;
         }
         drop(progress);
         if added {
-            let _ = self.wake.send(Wake::Work);
+            self.try_again();
         }
     }
 
+    /// Has the thread see whether anything can be read, and read what waits if so.
+    fn try_again(&self) {
+        let _ = self.wake.send(Wake::Work);
+    }
+
+    /// How far reading an original has got, where it is under way.
     fn status_of(&self, hash: &str) -> Option<ReadingStatus> {
         let progress = lock(&self.progress);
-        if progress.current.as_deref() == Some(hash) {
+        if progress.off.is_some() {
+            None
+        } else if progress.current.as_deref() == Some(hash) {
             Some(ReadingStatus::Reading)
         } else if progress.queued.contains(hash) {
             Some(ReadingStatus::Waiting)
@@ -123,8 +171,25 @@ impl ReadingQueue {
         }
     }
 
-    fn waiting(&self) -> u32 {
-        u32::try_from(lock(&self.progress).queued.len()).unwrap_or(u32::MAX)
+    /// What stands in the way, where nothing can be read.
+    fn off(&self) -> Option<String> {
+        lock(&self.progress).off.clone()
+    }
+
+    /// How reading stands. The first time that anybody asks, it is tried whether anything can be
+    /// read, so that the screens soon say if it cannot, even with nothing to read yet.
+    fn progress(&self) -> ReadingProgress {
+        let mut progress = lock(&self.progress);
+        if !std::mem::replace(&mut progress.tried, true) {
+            self.try_again();
+        }
+        let on = progress.off.is_none();
+        let waiting = if on { progress.queued.len() } else { 0 };
+        ReadingProgress {
+            on,
+            waiting: u32::try_from(waiting).unwrap_or(u32::MAX),
+            why_not: progress.off.clone(),
+        }
     }
 
     /// A count that changes whenever a document is queued or read.
@@ -148,48 +213,46 @@ fn work(
     woken: &Receiver<Wake>,
     told: &dyn Fn(&str),
 ) {
-    loop {
-        let next = {
-            let mut progress = lock(progress);
-            let next = progress.waiting.pop_front();
-            progress.current = next.as_ref().map(|(hash, _)| hash.clone());
-            next
-        };
-        let Some((hash, media_type)) = next else {
-            reader.rest();
-            match woken.recv() {
-                Ok(Wake::Work) => continue,
-                Ok(Wake::Stop) | Err(_) => return,
-            }
-        };
-        read_one(&mut *reader, originals, &mut cache, &hash, &media_type);
-        {
-            let mut progress = lock(progress);
-            progress.queued.remove(&hash);
-            progress.current = None;
-            progress.generation += 1;
+    // Says whether files can be read, telling of it when that changes.
+    let can_read = |seen: Result<(), Refusal>| {
+        let off = seen.err().map(|refusal| refusal.detail.unwrap_or_default());
+        let on = off.is_none();
+        if turned(progress, off) {
+            told("");
         }
-        told(&hash);
-        while let Ok(wake) = woken.try_recv() {
-            if matches!(wake, Wake::Stop) {
+        on
+    };
+    while let Ok(Wake::Work) = woken.recv() {
+        let mut on = can_read(reader.check());
+        while on && let Some((hash, media_type)) = next(progress) {
+            match read_one(&mut *reader, originals, &mut cache, &hash, &media_type) {
+                Ok(()) => {
+                    done(progress);
+                    told(&hash);
+                }
+                Err(refusal) => on = can_read(Err(refusal)),
+            }
+            if woken.try_iter().any(|wake| matches!(wake, Wake::Stop)) {
                 reader.rest();
                 return;
             }
         }
+        reader.rest();
     }
 }
 
 /// Reads one original and keeps what was found, or why nothing was. An original missing from
-/// the documents folder is left alone: `grev verify` reports it.
+/// the documents folder is left alone: `grev verify` reports it. An error means that no file at
+/// all can be read, which says nothing about this one, so nothing is kept.
 pub(crate) fn read_one(
     reader: &mut dyn ReadFiles,
     originals: &Originals,
     cache: &mut Cache,
     hash: &str,
     media_type: &str,
-) {
+) -> Result<(), Refusal> {
     let Ok(bytes) = originals.read(hash, media_type) else {
-        return;
+        return Ok(());
     };
     let started = Instant::now();
     let outcome = reader.read(
@@ -207,10 +270,12 @@ pub(crate) fn read_one(
         Ok((reading, pictures)) => {
             cache.save_read(hash, &reading, &pictures, &searchable(&reading), &now, took)
         }
+        Err(refusal) if refusal.code == codes::NOT_LOCKED => return Err(refusal),
         Err(refusal) => {
             cache.save_failed(hash, &refusal.code, refusal.detail.as_deref(), &now, took)
         }
     };
+    Ok(())
 }
 
 /// The words a reading is found by: its pages' text, and an e-invoice's own words.
@@ -254,7 +319,8 @@ pub(crate) fn ten_thousandths(share: f32) -> u32 {
 
 impl App {
     /// Starts reading the book's documents in the background with `reader`, telling `told` the
-    /// hash of each original as it is read. Documents not read yet are queued at once.
+    /// hash of each original as it is read, and nothing (an empty text) when it turns out that no
+    /// file can be read, or that they can be after all. Documents not read yet are queued at once.
     pub fn start_reading(
         &mut self,
         reader: Box<dyn ReadFiles>,
@@ -286,15 +352,15 @@ impl App {
             rows.push(self.document_row(id)?);
         }
         let originals = self.store.originals();
-        self.with_cache(|cache| {
-            for row in rows.iter().filter(|row| readable(&row.media_type)) {
-                read_one(reader, originals, cache, &row.hash, &row.media_type);
-            }
-            Ok(())
+        let read = self.with_cache(|cache| {
+            Ok(rows
+                .iter()
+                .filter(|row| readable(&row.media_type))
+                .try_for_each(|row| read_one(reader, originals, cache, &row.hash, &row.media_type)))
         })?;
         self.read_here.set(self.read_here.get() + 1);
         reader.rest();
-        Ok(())
+        read.map_err(AppError::not_locked)
     }
 
     /// A count that changes whenever a document is queued, read or forgotten, here or in the
@@ -337,6 +403,14 @@ impl App {
         for id in &request.ids {
             rows.push(self.document_row(id)?);
         }
+        // Where nothing can be read, what was read before is kept. It is tried once more, as
+        // whatever stands in the way may be gone the next time this is asked for.
+        if let Some(queue) = &self.reading
+            && let Some(why) = queue.off()
+        {
+            queue.try_again();
+            return Err(AppError::ReaderNotLocked { why });
+        }
         let readable: Vec<&DocumentRow> = rows
             .iter()
             .filter(|row| readable(&row.media_type))
@@ -359,12 +433,16 @@ impl App {
         ))
     }
 
-    /// Whether documents are being read, and how many wait.
+    /// Whether documents are being read, how many wait, and why none can be.
     pub(crate) fn reading_progress(&self) -> ReadingProgress {
-        ReadingProgress {
-            on: self.reading.is_some(),
-            waiting: self.reading.as_ref().map_or(0, ReadingQueue::waiting),
-        }
+        let nothing_reads = ReadingProgress {
+            on: false,
+            waiting: 0,
+            why_not: None,
+        };
+        self.reading
+            .as_ref()
+            .map_or(nothing_reads, ReadingQueue::progress)
     }
 
     /// How far reading each of these documents has got.
@@ -423,9 +501,11 @@ impl App {
             });
         let status = self.status(row, known.as_ref());
         let Some(stored) = stored else {
+            let off = self.reading.as_ref().and_then(ReadingQueue::off);
+            let not_locked = status == ReadingStatus::NotRead && off.is_some();
             return DocumentReadingView {
                 status,
-                code: None,
+                code: not_locked.then(|| codes::NOT_LOCKED.to_owned()),
                 page_count: 0,
                 pages: Vec::new(),
                 engine: None,

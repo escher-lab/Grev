@@ -6,8 +6,9 @@
 //! every window when the book has changed and when a document has been read.
 //!
 //! Documents are read by this same program, started again with `--read-documents` as the
-//! reading helper: see `main.rs`. A folder can be watched for new documents for each book;
-//! which folder is a setting of this computer, kept with the shell's other settings.
+//! reading helper, which is locked in: see `main.rs` and `grev-reader`. A folder can be watched
+//! for new documents for each book; which folder is a setting of this computer, kept with the
+//! shell's other settings.
 //!
 //! Prices are fetched from the internet here too, never by the engine, and only for a book
 //! whose person turned fetching on. The EODHD key is kept in the system's keychain.
@@ -47,7 +48,8 @@ mod settings;
 /// The event sent to every window after a command alters the book.
 const BOOK_CHANGED: &str = "book-changed";
 
-/// The event sent to every window as each document is read, with its original's hash.
+/// The event sent to every window as each document is read, with its original's hash; or with
+/// none, when it turns out that no document can be read, or that they can be after all.
 const DOCUMENTS_READ: &str = "documents-read";
 
 /// What the desk does to a book it opens so that its documents are read.

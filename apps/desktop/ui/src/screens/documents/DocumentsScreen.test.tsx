@@ -496,6 +496,95 @@ describe("what reading found", () => {
   });
 });
 
+describe("where the reading helper cannot be locked in", () => {
+  const WHY = "Windows would not let pdfium.dll be read inside the lock: Access is denied";
+
+  it("says that reading is off, and why, wherever documents are listed", async () => {
+    const { user } = await openDocuments({ readingOff: WHY });
+
+    const says = await screen.findByText("Reading is off");
+    const banner = says.closest(".banner") as HTMLElement;
+    expect(banner).toHaveTextContent(/Documents are still kept, and you can fill in what they say/);
+    expect(banner).toHaveTextContent(`What went wrong: ${WHY}. Grev tries again`);
+    await user.click(screen.getByRole("link", { name: "All documents" }));
+    expect(await rowFor("corner-grocer.pdf")).toBeVisible();
+    expect(screen.getByText("Reading is off")).toBeVisible();
+    // How long documents are kept has nothing to do with it.
+    await user.click(screen.getByRole("link", { name: "Keeping" }));
+    expect(
+      await screen.findByRole("heading", { name: "How long each kind is kept" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Reading is off")).toBeNull();
+  });
+
+  it("keeps a document, opens its original, and enters what is filled in by hand", async () => {
+    const { user, dispatched, opened } = await openDocuments({ readingOff: WHY });
+
+    await user.upload(fileField(), new File(["%PDF-1.4 one"], "one.pdf"));
+    expect(await screen.findByText("Kept 1 document.")).toBeVisible();
+    const line = await lineFor("one.pdf");
+    expect(within(line).getByText("Needs details")).toBeVisible();
+    await user.click(line);
+    const page = screen.getByRole("region", { name: "The document" });
+    expect(
+      await within(page).findByText(
+        "Reading is off, so its page cannot be shown here. Open the original to see what it says.",
+      ),
+    ).toBeVisible();
+    await user.click(within(page).getByRole("button", { name: "Open original" }));
+    await waitFor(() => expect(opened).toEqual(["new-document-1"]));
+
+    const proposal = await screen.findByRole("form", { name: "one.pdf" });
+    expect(within(proposal).getByText("Still to give: the date, the total.")).toBeVisible();
+    fireEvent.change(within(proposal).getByLabelText("Date on it"), {
+      target: { value: "2026-11-18" },
+    });
+    await user.type(within(proposal).getByLabelText("Total (USD)"), "12.5");
+    await user.type(within(proposal).getByRole("combobox", { name: "Paid from" }), "Checking");
+    await user.keyboard("{Enter}");
+    await user.type(within(proposal).getByRole("combobox", { name: "Spent on" }), "Groceries");
+    await user.keyboard("{Enter}");
+    await user.click(within(proposal).getByRole("button", { name: "Enter and link" }));
+    await waitFor(() =>
+      expect(dispatched).toContainEqual(
+        expect.objectContaining({
+          type: "confirmDocument",
+          id: "new-document-1",
+          action: expect.objectContaining({ type: "enter", date: "2026-11-18", amount: "12.50" }),
+        }),
+      ),
+    );
+  });
+
+  it("says so of a document that has not been read, and of one asked to be read again", async () => {
+    const { user } = await openDocuments({ readingOff: WHY }, 1);
+    await user.click(screen.getByRole("link", { name: "All documents" }));
+
+    await user.click(await rowFor("scan-1.pdf"));
+    await user.keyboard("{Enter}");
+    const scan = await screen.findByRole("dialog", { name: "scan-1.pdf" });
+    expect(
+      within(scan).getByText(
+        "It has not been read, as reading is off. Fill in what it says below.",
+      ),
+    ).toBeVisible();
+    expect(within(scan).queryByRole("button", { name: "Read again" })).toBeNull();
+    await user.click(within(scan).getByRole("button", { name: "Close" }));
+
+    await user.click(await rowFor("corner-grocer.pdf"));
+    await user.keyboard("{Enter}");
+    const receipt = await screen.findByRole("dialog", { name: "corner-grocer.pdf" });
+    await user.click(within(receipt).getByRole("button", { name: "Read again" }));
+    expect(
+      await screen.findByText(
+        `Nothing can be read, because the helper that reads documents could not be locked in: ${WHY}.`,
+      ),
+    ).toBeInTheDocument();
+    // What was read before is still there.
+    expect(within(receipt).getByText("Page 1 of 1")).toBeVisible();
+  });
+});
+
 describe("a transaction's documents", () => {
   it("lists the receipt kept with it and links one waiting for review", async () => {
     const fake = fakeEngine();

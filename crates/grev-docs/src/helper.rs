@@ -2,9 +2,10 @@
 //! and output.
 //!
 //! Every message is a frame: its length as four bytes, least significant first, then that many
-//! bytes. A request is a frame of JSON followed by a frame holding the file to read. The helper
-//! answers with frames of JSON: progress as it reads each page, then either the reading,
-//! followed by one frame for each picture it made, or why the file could not be read.
+//! bytes. The helper first says that it is locked in and ready, before it is given anything. A
+//! request is a frame of JSON followed by a frame holding the file to read. The helper answers
+//! with frames of JSON: progress as it reads each page, then either the reading, followed by one
+//! frame for each picture it made, or why the file could not be read.
 
 use std::io::{self, Read, Write};
 
@@ -29,6 +30,8 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {
+    /// The helper runs inside its lock, and can be given files.
+    Ready,
     /// A page has been read, so the clock for this file starts again.
     Progress { page: u32, pages: u32 },
     /// The file has been read. A frame for each of the reading's pictures follows, in order.
@@ -62,8 +65,14 @@ impl Refusal {
 /// Something that reads files, a file at a time: the reading helper, or a stand-in for it in
 /// tests. The engine reads through this, so that it never links the reading code itself.
 pub trait ReadFiles: Send {
+    /// Sees whether files can be read at all. If not, the code is
+    /// [`NOT_LOCKED`](crate::reading::codes::NOT_LOCKED), and the detail says why.
+    fn check(&mut self) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     /// Reads one file, giving what reading found and the pictures it made, in the order the
-    /// reading lists them.
+    /// reading lists them. It too refuses with that code when files cannot be read at all.
     fn read(&mut self, request: &Request, bytes: &[u8])
     -> Result<(Reading, Vec<Vec<u8>>), Refusal>;
 

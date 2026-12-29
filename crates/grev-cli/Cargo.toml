@@ -39,3 +39,7 @@ tokio-stream = { workspace = true, optional = true }
 [dev-dependencies]
 pdfium-render = { version = "=0.9.5", default-features = false, features = ["image_025", "pdfium_8125", "thread_safe"] }
 tempfile = { workspace = true }
+
+# Windows' own encoder, which makes a photo as an iPhone keeps one.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "=0.62.2", features = ["Foundation", "Graphics_Imaging", "Storage_Streams"] }

@@ -1,15 +1,17 @@
 //! Reading documents in the background, with a stand-in for the reading helper: the queue, what
-//! the screens are told and can ask, reading again, and files with nothing to read.
+//! the screens are told and can ask, reading again, files with nothing to read, and a helper
+//! that cannot be locked in, so that nothing is read.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use grev_app::api::{
-    AddDocuments, AddedDocuments, Command, CommandResult, DocumentFile, DocumentIds,
-    DocumentOrigin, DocumentsQuery, PageSource, ReadingStatus,
+    AddDocuments, AddedDocuments, Command, CommandResult, ConfirmAction, ConfirmDocument,
+    ConfirmedFields, DocumentFile, DocumentIds, DocumentKind, DocumentOrigin, DocumentState,
+    DocumentsQuery, EnterDraft, PageSource, ReadingProgress, ReadingStatus, ReviewStatus,
 };
 use grev_app::{App, AppError, Environment, Identity, NewBook};
 use grev_docs::helper::{ReadFiles, Refusal, Request};
@@ -147,20 +149,62 @@ impl ReadFiles for Stand {
     }
 }
 
-/// Starts reading with the stand-in, and gives a way to wait for each document read.
-fn start(app: &mut App) -> (mpsc::Receiver<String>, std::sync::Arc<AtomicU64>) {
+/// A stand-in for a helper that can be locked in only for as many files as are `left`.
+#[derive(Clone, Default)]
+struct Unlocked {
+    left: Arc<AtomicU64>,
+    read: Arc<AtomicU64>,
+}
+
+impl ReadFiles for Unlocked {
+    fn check(&mut self) -> Result<(), Refusal> {
+        if self.left.load(Ordering::Relaxed) > 0 {
+            return Ok(());
+        }
+        let why = "made to refuse";
+        Err(Refusal::new(codes::NOT_LOCKED, Some(why.into())))
+    }
+
+    fn read(
+        &mut self,
+        request: &Request,
+        bytes: &[u8],
+    ) -> Result<(Reading, Vec<Vec<u8>>), Refusal> {
+        self.check()?;
+        self.left.fetch_sub(1, Ordering::Relaxed);
+        let read = Arc::clone(&self.read);
+        Stand { read }.read(request, bytes)
+    }
+}
+
+/// Starts reading with a stand-in, and gives a way to wait for each document read.
+fn start_with(app: &mut App, reader: impl ReadFiles + 'static) -> mpsc::Receiver<String> {
     let (told, hear) = mpsc::channel();
-    let read = std::sync::Arc::new(AtomicU64::new(0));
     app.start_reading(
-        Box::new(Stand {
-            read: std::sync::Arc::clone(&read),
-        }),
+        Box::new(reader),
         Box::new(move |hash: &str| {
             let _ = told.send(hash.to_owned());
         }),
     )
     .unwrap();
+    hear
+}
+
+fn start(app: &mut App) -> (mpsc::Receiver<String>, Arc<AtomicU64>) {
+    let read = Arc::new(AtomicU64::new(0));
+    let hear = start_with(
+        app,
+        Stand {
+            read: Arc::clone(&read),
+        },
+    );
     (hear, read)
+}
+
+/// Waits until it turns out that no document can be read, or that they can be after all.
+fn wait_for_turn(hear: &mpsc::Receiver<String>) {
+    let told = hear.recv_timeout(Duration::from_secs(10));
+    assert_eq!(told.as_deref(), Ok(""), "no document was read");
 }
 
 fn wait_for(hear: &mpsc::Receiver<String>, count: usize) {
@@ -338,10 +382,10 @@ fn documents_not_yet_read_are_queued_when_reading_starts() {
 fn reading_now_is_done_before_it_returns() {
     let mut app = book();
     let added = add(&mut app, &[("receipt.pdf", PDF), ("photo.png", PNG)]);
-    let read = std::sync::Arc::new(AtomicU64::new(0));
+    let read = Arc::new(AtomicU64::new(0));
     app.read_now(
         &mut Stand {
-            read: std::sync::Arc::clone(&read),
+            read: Arc::clone(&read),
         },
         &added.added,
     )
@@ -356,6 +400,155 @@ fn reading_now_is_done_before_it_returns() {
             ("receipt.pdf".to_owned(), ReadingStatus::Read),
         ]
     );
+}
+
+/// What the screens hear of reading where the helper cannot be locked in.
+fn off() -> ReadingProgress {
+    ReadingProgress {
+        on: false,
+        waiting: 0,
+        why_not: Some("made to refuse".into()),
+    }
+}
+
+#[test]
+fn where_nothing_can_be_read_documents_are_kept_and_filled_in_by_hand() {
+    let mut app = book();
+    let helper = Unlocked::default();
+    let hear = start_with(&mut app, helper.clone());
+    let added = add(&mut app, &[("receipt.pdf", PDF)]);
+    wait_for_turn(&hear);
+
+    let id = &added.added[0];
+    let list = app.documents_view(&all()).unwrap();
+    assert_eq!(list.reading, off());
+    assert_eq!(list.rows[0].reading, ReadingStatus::NotRead);
+    assert_eq!(list.rows[0].review, Some(ReviewStatus::NeedsDetails));
+    let view = app.document_view(id).unwrap();
+    assert!(view.original_present);
+    assert_eq!(view.reading.code.as_deref(), Some(codes::NOT_LOCKED));
+
+    let outcome = app
+        .dispatch(Command::ConfirmDocument(ConfirmDocument {
+            id: id.clone(),
+            fields: ConfirmedFields {
+                kind: DocumentKind::Receipt,
+                issued_on: Some("2026-12-01".into()),
+                due_on: None,
+                supplier: "Corner Grocer".into(),
+                number: None,
+                currency: None,
+                total: Some("84.12".into()),
+                tax: None,
+            },
+            action: ConfirmAction::Enter(EnterDraft {
+                date: "2026-12-01".into(),
+                description: "Corner Grocer".into(),
+                amount: "84.12".into(),
+                paid_from: "Assets:Checking".into(),
+                other: "Expenses:Groceries".into(),
+                incoming: false,
+            }),
+        }))
+        .unwrap();
+    assert!(matches!(
+        outcome.result,
+        CommandResult::DocumentConfirmed(confirmed) if confirmed.transaction.is_some()
+    ));
+    let view = app.document_view(id).unwrap();
+    assert_eq!(view.state, DocumentState::Filed);
+    assert_eq!(view.total.as_deref(), Some("84.12"));
+    assert_eq!(helper.read.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn whether_anything_can_be_read_is_known_with_nothing_to_read() {
+    let mut app = book();
+    let hear = start_with(&mut app, Unlocked::default());
+    // It is tried when somebody first asks.
+    assert!(app.documents_view(&all()).unwrap().reading.on);
+    wait_for_turn(&hear);
+    assert_eq!(app.documents_view(&all()).unwrap().reading, off());
+}
+
+#[test]
+fn documents_that_wait_for_the_lock_are_read_once_there_is_one() {
+    let mut app = book();
+    let helper = Unlocked::default();
+    // It holds for the first of two documents, and not for the second.
+    helper.left.store(1, Ordering::Relaxed);
+    let files: [(&str, &[u8]); 2] = [("receipt.pdf", PDF), ("invoice.xml", b"<Invoice/>")];
+    add(&mut app, &files);
+    let hear = start_with(&mut app, helper.clone());
+    wait_for(&hear, 1);
+    wait_for_turn(&hear);
+    let mut found: Vec<ReadingStatus> = statuses(&app).into_iter().map(|row| row.1).collect();
+    found.sort_by_key(|status| *status == ReadingStatus::NotRead);
+    assert_eq!(found, [ReadingStatus::Read, ReadingStatus::NotRead]);
+
+    // A new document has it tried again, and the one that waited is read first.
+    helper.left.store(9, Ordering::Relaxed);
+    add(&mut app, &[("photo.pdf", b"%PDF-1.4\n% another\n")]);
+    wait_for_turn(&hear);
+    wait_for(&hear, 2);
+    assert!(
+        statuses(&app)
+            .iter()
+            .all(|(_, status)| *status == ReadingStatus::Read)
+    );
+    let reading = app.documents_view(&all()).unwrap().reading;
+    assert_eq!((reading.on, reading.why_not), (true, None));
+    assert_eq!(helper.read.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn what_was_read_before_is_kept_where_it_cannot_be_read_again() {
+    let mut app = book();
+    let added = add(&mut app, &[("receipt.pdf", PDF)]);
+    let read = Arc::new(AtomicU64::new(0));
+    app.read_now(&mut Stand { read }, &added.added).unwrap();
+    let helper = Unlocked::default();
+    let hear = start_with(&mut app, helper.clone());
+    assert!(app.documents_view(&all()).unwrap().reading.on);
+    wait_for_turn(&hear);
+
+    let again = Command::ReadAgain(DocumentIds { ids: added.added });
+    let refused = app.dispatch(again.clone()).unwrap_err();
+    assert_eq!(refused.code(), "reader.not_locked");
+    assert_eq!(refused.report().details["why"], "made to refuse");
+    assert_eq!(statuses(&app)[0].1, ReadingStatus::Read);
+
+    // Asking has it tried once more, so that it can be done as soon as there is a lock.
+    helper.left.store(9, Ordering::Relaxed);
+    let mut tries = 0;
+    while app.dispatch(again.clone()).is_err() {
+        tries += 1;
+        assert!(tries < 1000, "it is never tried again");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_for_turn(&hear);
+    wait_for(&hear, 1);
+    assert_eq!(helper.read.load(Ordering::Relaxed), 1);
+    assert_eq!(statuses(&app)[0].1, ReadingStatus::Read);
+}
+
+#[test]
+fn reading_now_says_when_nothing_can_be_read() {
+    let mut app = book();
+    let added = add(&mut app, &[("receipt.pdf", PDF), ("statement.ofx", OFX)]);
+    let refused = app
+        .read_now(&mut Unlocked::default(), &added.added)
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "no document can be read, as the reading helper cannot be locked in: made to refuse"
+    );
+    // That says nothing about the document, so it is not kept as unreadable.
+    let found = statuses(&app);
+    assert!(found.contains(&("receipt.pdf".to_owned(), ReadingStatus::NotRead)));
+    // With nothing to read, there is nothing to refuse.
+    let statement = &added.added[1..];
+    assert!(app.read_now(&mut Unlocked::default(), statement).is_ok());
 }
 
 #[test]

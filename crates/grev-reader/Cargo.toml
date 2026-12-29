@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 grev-docs = { workspace = true }
+grev-sandbox = { workspace = true }
 # Decodes the pictures a book keeps, and encodes the pages and thumbnails made from them.
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 # PDFium, loaded at run time from a library beside the program. Its interface is that of
@@ -34,8 +35,13 @@ tiff = "=0.11.3"
 # so that the trial can be run again: `--features windows-ocr` on the ocr-trial example.
 windows-ocr = ["windows/Globalization", "windows/Media_Ocr"]
 
-# Windows' own decoder, for photos in the HEIF format; and a job object, so that the reading
-# helper ends when the program that started it does, with its counters of the helper's memory.
+# Windows' own decoder, for photos in the HEIF format.
 [target.'cfg(windows)'.dependencies]
-win32job = "=2.1.0"
 windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Graphics_Imaging", "Storage_Streams"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Says how much memory the text recognition trial took.
+[target.'cfg(windows)'.dev-dependencies]
+win32job = "=2.1.0"

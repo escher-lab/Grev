@@ -267,7 +267,8 @@ export interface Transport {
 
   /**
    * Calls `listener` with the hash of each document's original as it is read in the
-   * background. Returns a function that stops listening. A transport that reads nothing
+   * background, and with an empty one when it turns out that none can be read, or that they
+   * can be after all. Returns a function that stops listening. A transport that reads nothing
    * may leave it out.
    */
   onRead?(listener: (hash: string) => void): () => void;

@@ -3385,7 +3385,6 @@ The Rust crates Grev depends on directly, outside the project itself:
 | typst-pdf           | 0.15.1  | Apache-2.0                                              |
 | ureq                | 3.5.2   | MIT OR Apache-2.0                                       |
 | uuid                | 1.29.2  | Apache-2.0 OR MIT                                       |
-| win32job            | 2.1.0   | MIT OR Apache-2.0                                       |
 | windows             | 0.62.2  | MIT OR Apache-2.0                                       |
 | zip                 | 9.8.1   | MIT                                                     |
 

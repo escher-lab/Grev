@@ -292,6 +292,8 @@ pub enum AppError {
     PageNotFound,
     #[error("the cache of what documents say could not be opened: {detail}")]
     Cache { detail: String },
+    #[error("no document can be read, as the reading helper cannot be locked in: {why}")]
+    ReaderNotLocked { why: String },
     #[error("`{account}` holds another commodity than the document's currency")]
     DocumentOtherCommodity { account: String },
     #[error("a transaction for a document needs two different accounts")]
@@ -1022,6 +1024,7 @@ impl ErrorCode for AppError {
             AppError::OriginalMissing { .. } => "document.original_missing",
             AppError::PageNotFound => "document.page_not_found",
             AppError::Cache { .. } => "document.cache",
+            AppError::ReaderNotLocked { .. } => grev_docs::reading::codes::NOT_LOCKED,
             AppError::DocumentOtherCommodity { .. } => "document.other_commodity",
             AppError::DocumentSameAccount => "document.same_account",
             AppError::DocumentAmountRequired => "document.amount_required",
@@ -1173,6 +1176,14 @@ impl AppError {
         }
     }
 
+    /// That no document can be read at all, from what [`grev_docs::helper::ReadFiles::check`]
+    /// answers then.
+    pub fn not_locked(refusal: grev_docs::helper::Refusal) -> Self {
+        AppError::ReaderNotLocked {
+            why: refusal.detail.unwrap_or_default(),
+        }
+    }
+
     /// The error as it crosses to the interface: a code to translate, the particulars to
     /// put into the translated sentence, and English to fall back on.
     pub fn report(&self) -> ErrorReport {
@@ -1198,7 +1209,9 @@ impl AppError {
             | AppError::PlaceNetwork { folder }
             | AppError::PlaceReserved { folder }
             | AppError::PlaceNotChosen { folder } => vec![("folder", folder.clone())],
-            AppError::SettingsNotKept { why } => vec![("why", why.clone())],
+            AppError::SettingsNotKept { why } | AppError::ReaderNotLocked { why } => {
+                vec![("why", why.clone())]
+            }
             AppError::UnknownCurrency { code }
             | AppError::CommodityNotFound { code }
             | AppError::CommodityAmbiguous { code } => vec![("code", code.clone())],

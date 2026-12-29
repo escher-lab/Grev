@@ -24,6 +24,9 @@ pub mod codes {
     pub const TOO_DEMANDING: &str = "document.too_demanding";
     /// The helper stopped without saying why.
     pub const HELPER_FAILED: &str = "document.helper_failed";
+    /// The helper could not be locked in, so nothing is read. This is about the computer and
+    /// not the document, so it is never kept as what became of one.
+    pub const NOT_LOCKED: &str = "reader.not_locked";
     /// A HEIC photo, which needs Windows' HEIF extension to be read.
     pub const NEEDS_HEIF: &str = "document.needs_heif";
     /// A kind of file that has no text to read, such as a CSV statement.

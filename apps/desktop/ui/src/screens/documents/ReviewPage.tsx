@@ -4,11 +4,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
-import { keys, useEngine } from "../../app/context";
+import { keys, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { DocumentReadingView, FieldName, FieldPlace } from "../../engine";
 import { useT } from "../../i18n";
-import { readingReason } from "./words";
+import { readingOff, readingReason } from "./words";
 
 /** How far the page can be zoomed, as shares of the column's width. */
 export const ZOOMS: readonly number[] = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
@@ -31,6 +31,7 @@ export function ReviewPage(props: {
 }) {
   const t = useT();
   const engine = useEngine();
+  const problems = useProblems();
   const { id, page, reading } = props;
   const count = reading?.pages.length ?? 0;
   const drawn = useQuery({
@@ -58,12 +59,25 @@ export function ReviewPage(props: {
         {t("review.page.reading")}
       </p>
     );
-  } else if (reading.status === "failed") {
+  } else if (reading.status === "failed" || readingOff(reading)) {
+    // What it says is filled in by hand, from the original.
     body = (
-      <p className="status status-warning review-page-note">
-        <Icon name="warning" size={18} />
-        {t("document.reading.failed", { why: readingReason(t, reading.code) })}
-      </p>
+      <div className="review-page-unread">
+        <p className="status status-warning review-page-note">
+          <Icon name="warning" size={18} />
+          {reading.status === "failed"
+            ? t("document.reading.failed", { why: readingReason(t, reading.code) })
+            : t("review.page.off")}
+        </p>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void engine.openOriginal(id).catch(problems.report)}
+        >
+          <Icon name="openOutside" />
+          {t("document.openOriginal")}
+        </button>
+      </div>
     );
   } else if (count === 0) {
     body = (

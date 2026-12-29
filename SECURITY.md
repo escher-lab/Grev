@@ -24,8 +24,22 @@ system's keychain except to go to the service it belongs to.
 
 ## What is known already
 
-- Documents are read in a helper process of their own, but that helper is not locked in yet. It has
-  the same rights as the app. Locking it in is planned before the first release.
+- Documents are read in a helper process of their own, which is locked in: on Windows it runs in an
+  AppContainer that has been granted nothing, and in a job with limits of its own. A document that
+  took the helper over could open none of your files, reach no network, start no other program, and
+  use neither your other windows nor the clipboard. It could still see what is on the screen, and
+  perhaps which keys are pressed, though it has nowhere to send that. It could read what Windows
+  lets every program in such a container read: Windows' own files, the programs installed for
+  everyone and some of your settings. It could write in a folder that Windows keeps for the helper
+  alone, and put up a window of its own. And it could have Grev show something false for itself, or
+  for the documents read right after it.
+- The lock is only as strong as Windows. It is Windows' firewall service that keeps the helper off
+  the network, so where somebody has turned that service off, the helper may be able to reach it.
+- Where the lock cannot be made, no document is read. Grev has a lock only for Windows so far, so on
+  other systems documents are only kept.
+- Only the reading of documents is locked in. "Open original" hands a document to the program that
+  Windows opens such files with. Bank statements, price lists, tax rates and GnuCash books are read
+  by the app itself.
 - Neither a book nor a copy of it is encrypted, nor is what is taken out of it. Anyone who can open
   its folder, the second place that was chosen for its copies, or the folder that everything was
   taken out to, can read it.

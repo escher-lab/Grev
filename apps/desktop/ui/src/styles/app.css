@@ -1608,6 +1608,17 @@ input[type="month"] {
 .reading-progress:empty {
   display: none;
 }
+/* That nothing can be read, and why. These are sentences to be read, so they are set as text is. */
+.reading-off {
+  font-size: var(--text-base);
+}
+.reading-off > div {
+  display: grid;
+  gap: var(--space-1);
+}
+.reading-off p {
+  margin: 0;
+}
 
 /* While files are held over the screen, the whole of it says where they will go. */
 .documents-drop {
@@ -1908,6 +1919,17 @@ input[type="month"] {
 }
 .review-page-note {
   margin: 0;
+}
+/* Why there is no page, with a way to look at the document all the same. */
+.review-page-unread {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+}
+/* Why a document has not been read says what to do next, so it is set as text is. */
+.review-page-unread .status,
+.document-reading > .status-warning {
+  font-size: var(--text-base);
 }
 .review-page-tools {
   flex: none;

@@ -432,6 +432,26 @@ function DocumentsHead(props: {
           {t("documents.tab.keeping")}
         </Link>
       </nav>
+      {props.tab !== "keeping" && props.reading?.whyNot && (
+        <ReadingOff why={props.reading.whyNot} />
+      )}
     </>
+  );
+}
+
+/** Says that no document can be read, why, and what can be done all the same. */
+function ReadingOff({ why }: { why: string }) {
+  const t = useT();
+  return (
+    <div className="banner banner-warning reading-off" role="status">
+      <Icon name="warning" />
+      <div>
+        <p>
+          <strong>{t("documents.readingOff.title")}</strong>
+        </p>
+        <p>{t("documents.readingOff.body")}</p>
+        <p>{t("documents.readingOff.why", { why })}</p>
+      </div>
+    </div>
   );
 }

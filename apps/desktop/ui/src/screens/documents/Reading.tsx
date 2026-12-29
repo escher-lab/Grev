@@ -16,7 +16,7 @@ import type {
 import { formatDecimal, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
-import { readingReason } from "./words";
+import { readingOff, readingReason } from "./words";
 
 /** A document's thumbnail once it has been read, and until then the mark of a document. */
 export function Thumbnail({ row }: { row: DocumentRowView }) {
@@ -137,7 +137,14 @@ function ReadingState({ reading, t }: { reading: DocumentReadingView; t: Transla
         </p>
       );
     case "not_read":
-      return <p className="muted">{t("document.reading.notRead")}</p>;
+      return readingOff(reading) ? (
+        <p className="status status-warning">
+          <Icon name="warning" size={18} />
+          {t("document.reading.off")}
+        </p>
+      ) : (
+        <p className="muted">{t("document.reading.notRead")}</p>
+      );
     case "nothing_to_read":
       return <p className="muted">{t("document.reading.nothingToRead")}</p>;
     case "read":

@@ -16,6 +16,7 @@ grev-business = { path = "crates/grev-business" }
 grev-docs = { path = "crates/grev-docs" }
 grev-print = { path = "crates/grev-print" }
 grev-reader = { path = "crates/grev-reader" }
+grev-sandbox = { path = "crates/grev-sandbox" }
 grev-import = { path = "crates/grev-import" }
 grev-invest = { path = "crates/grev-invest" }
 grev-fetch = { path = "crates/grev-fetch" }
@@ -36,6 +37,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 ts-rs = "12"
 uuid = { version = "1", features = ["serde", "v7"] }
 
+# Only `grev-sandbox`, which locks the document reader in, has some, and sets its own lints.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

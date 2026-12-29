@@ -1,19 +1,25 @@
-//! The program's side of the reading helper: starting it, giving it files, and stopping it when
-//! it takes too long, holds too much memory or fails. One helper reads a batch of files, then
-//! goes, so that its memory goes back to the system.
+//! The program's side of the reading helper: starting it inside its lock, giving it files, and
+//! stopping it when it takes too long, holds too much memory or fails. One helper reads a batch
+//! of files, then goes, so that its memory goes back to the system.
 //!
 //! A file that makes the helper fail is answered as unreadable, with a code, and the next file
-//! is read by a new helper. On Windows the helper runs in a job object that ends it if this
-//! program ends first; on every system it ends when its input does.
+//! is read by a new helper. If the helper cannot be locked in, there is none, and nothing is
+//! read: the answer is then [`codes::NOT_LOCKED`], with what stood in the way. The helper ends
+//! when its input does, and with this program however that ends.
 
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, PipeWriter};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use grev_docs::helper::{self, Answer, ReadFiles, Refusal, Request};
 use grev_docs::reading::{Reading, codes};
+use grev_sandbox::{Locked, Start};
+
+/// The name Windows knows the helper's container by. Windows keeps a list of these, so whatever
+/// takes the program off a computer has to take this one off the list: see
+/// [`grev_sandbox::forget`].
+const CONTAINER: &str = "io.github.escher-lab.grev.reader";
 
 /// What the helper may take before it is stopped.
 #[derive(Clone, Copy, Debug)]
@@ -22,8 +28,7 @@ pub struct Limits {
     pub first_page: Duration,
     /// How long each later page may take.
     pub each_page: Duration,
-    /// The most memory the helper may hold, in bytes. Where the system cannot say how much a
-    /// process holds, only the time limits apply.
+    /// The most memory the helper may hold, in bytes.
     pub memory: u64,
 }
 
@@ -37,15 +42,17 @@ impl Default for Limits {
     }
 }
 
+/// How long the helper may take to say that it is there. It loads nothing before it does.
+const TO_START: Duration = Duration::from_secs(60);
+
 /// How often the helper's memory is looked at while it reads.
 const WATCH: Duration = Duration::from_millis(50);
 
+/// A helper at work. It ends when this is dropped.
 struct Running {
-    child: Child,
-    input: ChildStdin,
+    locked: Locked,
+    input: PipeWriter,
     frames: Receiver<io::Result<Option<Vec<u8>>>>,
-    #[cfg(windows)]
-    _job: Option<win32job::Job>,
 }
 
 /// Reads files through a helper process: `program` started with `arguments`.
@@ -71,39 +78,25 @@ impl HelperReader {
         self
     }
 
-    fn start(&self) -> io::Result<Running> {
-        let mut command = Command::new(&self.program);
-        command
-            .args(&self.arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            // The helper talks through its pipes, so it never needs a console window.
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn()?;
-        #[cfg(windows)]
-        let job = {
-            use std::os::windows::io::AsRawHandle;
-            let mut info = win32job::ExtendedLimitInfo::new();
-            info.limit_kill_on_job_close();
-            // Without the job, the helper still ends when its input does.
-            win32job::Job::create_with_limit_info(&info)
-                .ok()
-                .filter(|job| job.assign_process(child.as_raw_handle() as isize).is_ok())
-        };
-        let output = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("no output"))?;
-        let input = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("no input"))?;
+    /// Starts a helper inside the lock, and waits for it to say that it is. If it does not, the
+    /// answer is what went wrong.
+    fn start(&mut self) -> Result<(), String> {
+        let variables: Vec<_> = crate::named_folder()
+            .map(|folder| (crate::NATIVE_DIR, folder.into_os_string()))
+            .into_iter()
+            .collect();
+        let (locked, input, output) = grev_sandbox::start(&Start {
+            container: CONTAINER,
+            program: &self.program,
+            arguments: &self.arguments,
+            variables: &variables,
+            may_read: &crate::native_files(&crate::folders_of(Some(&self.program))),
+            // A helper that holds too much is stopped at the next look. This is for one that
+            // takes far more than that before anybody has looked.
+            most_memory: self.limits.memory.saturating_mul(2),
+        })
+        .map_err(|error| error.to_string())?;
+
         let (sender, frames) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
             let mut output = BufReader::new(output);
@@ -115,45 +108,58 @@ impl HelperReader {
                 }
             }
         });
-        Ok(Running {
-            child,
+        self.running = Some(Running {
+            locked,
             input,
             frames,
-            #[cfg(windows)]
-            _job: job,
-        })
-    }
+        });
 
-    /// Ends the helper at once.
-    fn stop(&mut self) {
-        if let Some(mut running) = self.running.take() {
-            let _ = running.child.kill();
-            let _ = running.child.wait();
+        match self.next_answer(Instant::now() + TO_START) {
+            Ok(Answer::Ready) => Ok(()),
+            Ok(Answer::Refused { detail, .. }) | Err(Refusal { detail, .. }) => {
+                Err(detail.unwrap_or_else(|| "the reading helper did not answer".to_owned()))
+            }
+            Ok(_) => Err("the reading helper did not say that it is locked in".to_owned()),
         }
     }
 
-    /// Why the helper went: it crashed, or was stopped from outside.
-    fn gone(&mut self) -> Refusal {
-        let status = self
-            .running
-            .as_mut()
-            .and_then(|running| running.child.try_wait().ok().flatten());
-        Refusal::new(
-            codes::HELPER_FAILED,
-            Some(match status {
-                Some(status) => format!("the reading helper stopped: {status}"),
-                None => "the reading helper stopped answering".to_owned(),
-            }),
-        )
+    /// That the helper has held more memory than it may, if it has.
+    fn too_much(&self) -> Option<Refusal> {
+        let held = self.running.as_ref()?.locked.most_held();
+        (held > self.limits.memory).then(|| {
+            Refusal::new(
+                codes::TOO_DEMANDING,
+                Some(format!("the reading helper held {} MB", held >> 20)),
+            )
+        })
+    }
+
+    /// Why the helper went: it was refused more memory, it crashed, or it was stopped from
+    /// outside.
+    fn gone(&self) -> Refusal {
+        self.too_much().unwrap_or_else(|| {
+            // Its output ends a moment before it does itself.
+            let ended = self
+                .running
+                .as_ref()
+                .and_then(|running| running.locked.ended_within(Duration::from_secs(1)));
+            Refusal::new(
+                codes::HELPER_FAILED,
+                Some(match ended {
+                    Some(status) => format!("the reading helper stopped: {status}"),
+                    None => "the reading helper stopped answering".to_owned(),
+                }),
+            )
+        })
     }
 
     /// The helper's next frame, watching the clock and the helper's memory while it comes.
-    fn next_frame(&mut self, deadline: Instant) -> Result<Vec<u8>, Refusal> {
+    fn next_frame(&self, deadline: Instant) -> Result<Vec<u8>, Refusal> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| Refusal::new(codes::HELPER_FAILED, None))?;
         loop {
-            let running = self
-                .running
-                .as_mut()
-                .ok_or_else(|| Refusal::new(codes::HELPER_FAILED, None))?;
             let now = Instant::now();
             if now >= deadline {
                 return Err(Refusal::new(codes::TIMED_OUT, None));
@@ -161,22 +167,24 @@ impl HelperReader {
             match running.frames.recv_timeout((deadline - now).min(WATCH)) {
                 Ok(Ok(Some(frame))) => return Ok(frame),
                 Ok(Ok(None) | Err(_)) | Err(RecvTimeoutError::Disconnected) => {
-                    // Let the process finish going, so that its exit is known.
-                    std::thread::sleep(Duration::from_millis(20));
                     return Err(self.gone());
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if let Some(held) = memory_of(&running.child)
-                        && held > self.limits.memory
-                    {
-                        return Err(Refusal::new(
-                            codes::TOO_DEMANDING,
-                            Some(format!("the reading helper held {} MB", held >> 20)),
-                        ));
+                    if let Some(refusal) = self.too_much() {
+                        return Err(refusal);
                     }
                 }
             }
         }
+    }
+
+    fn next_answer(&self, deadline: Instant) -> Result<Answer, Refusal> {
+        serde_json::from_slice(&self.next_frame(deadline)?).map_err(|error| {
+            Refusal::new(
+                codes::HELPER_FAILED,
+                Some(format!("the reading helper said: {error}")),
+            )
+        })
     }
 
     fn exchange(
@@ -195,14 +203,9 @@ impl HelperReader {
         }
         let mut deadline = Instant::now() + self.limits.first_page;
         loop {
-            let frame = self.next_frame(deadline)?;
-            let answer: Answer = serde_json::from_slice(&frame).map_err(|error| {
-                Refusal::new(
-                    codes::HELPER_FAILED,
-                    Some(format!("the reading helper said: {error}")),
-                )
-            })?;
-            match answer {
+            match self.next_answer(deadline)? {
+                // It says this once, before it is given anything.
+                Answer::Ready => {}
                 Answer::Progress { .. } => deadline = Instant::now() + self.limits.each_page,
                 Answer::Refused { code, detail } => return Err(Refusal { code, detail }),
                 Answer::Read { reading } => {
@@ -218,71 +221,39 @@ impl HelperReader {
 }
 
 impl ReadFiles for HelperReader {
+    fn check(&mut self) -> Result<(), Refusal> {
+        if self.running.is_some() {
+            return Ok(());
+        }
+        self.start().map_err(|why| {
+            self.running = None;
+            Refusal::new(codes::NOT_LOCKED, Some(why))
+        })
+    }
+
     fn read(
         &mut self,
         request: &Request,
         bytes: &[u8],
     ) -> Result<(Reading, Vec<Vec<u8>>), Refusal> {
-        if self.running.is_none() {
-            let started = self.start().map_err(|error| {
-                Refusal::new(
-                    codes::HELPER_FAILED,
-                    Some(format!("the reading helper could not start: {error}")),
-                )
-            })?;
-            self.running = Some(started);
-        }
+        self.check()?;
         let outcome = self.exchange(request, bytes);
-        if let Err(refusal) = &outcome
-            && [codes::TIMED_OUT, codes::TOO_DEMANDING, codes::HELPER_FAILED]
-                .contains(&refusal.code.as_str())
-        {
-            // A helper that failed one file is not trusted with the next.
-            self.stop();
+        let failed = matches!(&outcome, Err(refusal)
+            if [codes::TIMED_OUT, codes::TOO_DEMANDING, codes::HELPER_FAILED]
+                .contains(&refusal.code.as_str()));
+        // A helper that failed one file is not trusted with the next. Nor does the next one pay
+        // for what this one took: the most a helper has held is counted from its start.
+        if failed || self.too_much().is_some() {
+            self.running = None;
         }
         outcome
     }
 
     fn rest(&mut self) {
-        if let Some(mut running) = self.running.take() {
+        if let Some(Running { locked, input, .. }) = self.running.take() {
             // The end of its input tells the helper to go; it is made to if it does not.
-            drop(running.input);
-            let waited = Instant::now();
-            while waited.elapsed() < Duration::from_secs(2) {
-                if let Ok(Some(_)) = running.child.try_wait() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let _ = running.child.kill();
-            let _ = running.child.wait();
+            drop(input);
+            let _ = locked.ended_within(Duration::from_secs(2));
         }
     }
-}
-
-impl Drop for HelperReader {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// How much memory a process holds, in bytes, where the system says.
-#[cfg(windows)]
-fn memory_of(child: &Child) -> Option<u64> {
-    use std::os::windows::io::AsRawHandle;
-    win32job::utils::get_process_memory_info(child.as_raw_handle() as isize)
-        .ok()
-        .map(|counters| counters.private_usage as u64)
-}
-
-#[cfg(target_os = "linux")]
-fn memory_of(child: &Child) -> Option<u64> {
-    let pages = std::fs::read_to_string(format!("/proc/{}/statm", child.id())).ok()?;
-    let resident: u64 = pages.split_whitespace().nth(1)?.parse().ok()?;
-    Some(resident * 4096)
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn memory_of(_child: &Child) -> Option<u64> {
-    None
 }

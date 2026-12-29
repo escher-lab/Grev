@@ -38,7 +38,8 @@ use grev_app::{
     App, AppError, Backups, Chosen, CopyReason, FolderWatch, Identity, Moment, MoveSteps, OpenBook,
     books_dir, find_backups, keep_text_size, known_charts, known_currencies, paced, text_size,
 };
-use grev_docs::helper::ReadFiles;
+use grev_docs::helper::{self, ReadFiles, Refusal};
+use grev_docs::reading::{Reading, codes};
 use grev_fetch::{InMemory, Keychain, Recorded};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -54,6 +55,26 @@ const BODY_LIMIT: usize = 48 * 1024 * 1024;
 
 /// Makes what reads documents, once for each time the book is opened.
 pub type MakeReader = Box<dyn Fn() -> Option<Box<dyn ReadFiles>> + Send + Sync>;
+
+/// Stands in for a reading helper that cannot be locked in (`--reading-off`).
+pub struct ReadsNothing;
+
+impl ReadsNothing {
+    fn refusal() -> Refusal {
+        let why = "this server was started with --reading-off";
+        Refusal::new(codes::NOT_LOCKED, Some(why.to_owned()))
+    }
+}
+
+impl ReadFiles for ReadsNothing {
+    fn check(&mut self) -> Result<(), Refusal> {
+        Err(Self::refusal())
+    }
+
+    fn read(&mut self, _: &helper::Request, _: &[u8]) -> Result<(Reading, Vec<Vec<u8>>), Refusal> {
+        Err(Self::refusal())
+    }
+}
 
 /// What the server is started with, besides the book.
 pub struct Start<'a> {
@@ -144,7 +165,8 @@ impl Served {
     }
 
     /// Gives a book that is being opened what makes reports into files, as the desktop app does,
-    /// and starts reading its documents: the screens hear as each is done.
+    /// and starts reading its documents: the screens hear as each is done, and with no hash when
+    /// it turns out that none can be read.
     fn make_ready(&self, app: &mut App) {
         app.set_printer(Arc::new(grev_print::Printer::new()));
         let changes = self.changes.clone();

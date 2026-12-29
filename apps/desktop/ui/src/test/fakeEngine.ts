@@ -618,6 +618,8 @@ export interface FakeEngine {
   savedTemplates: SavedTemplateFile[];
   /** Every statement or reminder saved as a letter, oldest first. */
   letters: SavedLetter[];
+  /** The documents whose originals were opened in another app, by id, oldest first. */
+  opened: string[];
   /** Tells the interface the book has changed, as the real engine does. */
   announceChange: () => void;
   /** Says that a document's original has been read, as the reading queue does. */
@@ -669,6 +671,8 @@ export function fakeEngine(
     bakeryTakes?: DocumentFormat;
     /** Whether a supplier's e-invoice also waits for review. */
     einvoiceWaiting?: boolean;
+    /** Why no document can be read from now on, where the reading helper cannot be locked in. */
+    readingOff?: string;
     /** Whether the bakery has a job, with a cost from Northmill waiting to be charged on, and an
      * issued quote. */
     jobs?: boolean;
@@ -754,6 +758,7 @@ export function fakeEngine(
   const documents = fakeDocuments(USD, {
     einvoice: options.einvoiceWaiting === true,
     einvoiceIn: options.einvoiceInEuros ? EUR : undefined,
+    readingOff: options.readingOff,
   });
   const invest = fakeInvest(USD, EUR);
   const business = fakeBusiness(USD, {
@@ -841,6 +846,7 @@ export function fakeEngine(
   const savedInvoices: SavedInvoiceFile[] = [];
   const savedTemplates: SavedTemplateFile[] = [];
   const letters: SavedLetter[] = [];
+  const opened: string[] = [];
   const listeners = new Set<(change: BookChanged) => void>();
   const readers = new Set<(hash: string) => void>();
   let watched: string | null = null;
@@ -1009,6 +1015,9 @@ export function fakeEngine(
     },
     stopWatching: async () => {
       watched = null;
+    },
+    openOriginal: async (id) => {
+      opened.push(id);
     },
     saveReportFile: async (query, name, label) => {
       saved.push({ query, name, label });
@@ -1439,6 +1448,7 @@ export function fakeEngine(
     savedInvoices,
     savedTemplates,
     letters,
+    opened,
     announceChange,
     backups,
     places,

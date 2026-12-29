@@ -32,6 +32,7 @@ use grev_app::{
     App, AppError, DocumentsSpec, Identity, NewBook, SampleFormat, SampleSpec, SpreadSpec,
     StatementSpec, refuse_unsafe, typescript_bindings,
 };
+use grev_docs::helper::ReadFiles;
 use grev_domain::ErrorCode;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -1679,6 +1680,10 @@ enum Commands {
         /// Given several times, they are taken in turn, and the last one again after that.
         #[arg(long, value_name = "PATH")]
         pick: Vec<PathBuf>,
+        /// Read no document, as where the reading helper cannot be locked in, to see what the
+        /// screens say then.
+        #[arg(long)]
+        reading_off: bool,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
     /// output. The program starts it itself; a person has no need to.
@@ -2212,11 +2217,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             }))?;
             print(json, &outcome, || render_outcome(&outcome));
             if *wait && let CommandResult::DocumentsAdded(added) = &outcome.result {
-                read_now(&app, &added.added)?;
+                read_now(&app, &mut reading_helper()?, &added.added)?;
             }
         }
         Commands::ReadDocumentsAgain { dir, ids } => {
             let mut app = open(dir)?;
+            // What was read before is given up only for something that can be read again.
+            let mut helper = reading_helper()?;
+            helper.check().map_err(AppError::not_locked)?;
             let ids = if ids.is_empty() {
                 app.documents_view(&DocumentsQuery {
                     filter: String::new(),
@@ -2236,7 +2244,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             };
             let outcome = app.dispatch(Command::ReadAgain(DocumentIds { ids: ids.clone() }))?;
             print(json, &outcome, || render_outcome(&outcome));
-            read_now(&app, &ids)?;
+            read_now(&app, &mut helper, &ids)?;
         }
         Commands::Documents {
             dir,
@@ -3889,10 +3897,15 @@ Worked out in {:.1} ms.",
             watch,
             fetch_fixtures,
             pick,
+            reading_off,
         } => {
             let start = serve::Start {
                 port: *port,
-                reader: Box::new(|| Some(Box::new(reading_helper().ok()?))),
+                reader: if *reading_off {
+                    Box::new(|| Some(Box::new(serve::ReadsNothing)))
+                } else {
+                    Box::new(|| Some(Box::new(reading_helper().ok()?)))
+                },
                 watch: watch.as_deref(),
                 fetch_fixtures: fetch_fixtures.as_deref(),
                 pick,
@@ -3929,9 +3942,8 @@ pub(crate) fn reading_helper() -> Result<grev_reader::HelperReader, Failure> {
 }
 
 /// Reads documents before returning, and says how each went.
-fn read_now(app: &App, ids: &[String]) -> Result<(), Failure> {
-    let mut helper = reading_helper()?;
-    app.read_now(&mut helper, ids)?;
+fn read_now(app: &App, reader: &mut dyn ReadFiles, ids: &[String]) -> Result<(), Failure> {
+    app.read_now(reader, ids)?;
     for id in ids {
         let view = app.document_view(id)?;
         let title = if view.title.is_empty() {

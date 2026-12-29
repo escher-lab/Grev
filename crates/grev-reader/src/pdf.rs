@@ -22,12 +22,17 @@ const LARGEST_ATTACHMENT: usize = 8 * 1024 * 1024;
 
 static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
 
+/// PDFium's file, in the folder of native files.
+pub(crate) fn library() -> PathBuf {
+    Pdfium::pdfium_platform_library_name().into()
+}
+
 /// PDFium, loaded the first time it is needed from the first of `folders` that holds it.
 pub fn pdfium(folders: &[PathBuf]) -> Result<&'static Pdfium, Failure> {
     let loaded = PDFIUM.get_or_init(|| {
         let mut looked = Vec::new();
         for folder in folders {
-            let path = Pdfium::pdfium_platform_library_name_at_path(folder);
+            let path = folder.join(library());
             if path.is_file() {
                 return Pdfium::bind_to_library(&path)
                     .map(Pdfium::new)

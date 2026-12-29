@@ -6484,6 +6484,9 @@ pub enum ReviewStatus {
 pub struct ReadingProgress {
     pub on: bool,
     pub waiting: u32,
+    /// What stands in the way, in English, where none can be read because the reading helper
+    /// cannot be locked in. This is known a moment after it is first asked for.
+    pub why_not: Option<String>,
 }
 
 /// How far reading a document has got.
@@ -6589,7 +6592,8 @@ pub struct DocumentView {
 #[serde(rename_all = "camelCase")]
 pub struct DocumentReadingView {
     pub status: ReadingStatus,
-    /// Why it could not be read, as a code.
+    /// Why it could not be read, as a code; or `reader.not_locked`, where it has not been read
+    /// because nothing can be.
     pub code: Option<String>,
     /// How many pages the document has. A long one has only its first pages read.
     pub page_count: u32,

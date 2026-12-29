@@ -101,6 +101,7 @@ with the book. The Explorer groups by contact.
 | Import              | `crates/grev-import`     | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
 | Documents           | `crates/grev-docs`       | What a file is, what reading it found, e-invoices read exactly and written, and the cache of it all. No native code  |
 | Reading             | `crates/grev-reader`     | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
+| Lock                | `crates/grev-sandbox`    | Locks that helper in, away from your files and the network. The only crate that may use `unsafe` code                |
 | Store               | `crates/grev-store`      | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
 | Business            | `crates/grev-business`   | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
 | Domain              | `crates/grev-domain`     | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
@@ -254,8 +255,16 @@ Reading runs in a helper process, the program started again with a hidden argume
 given a file's bytes and answers with what it found; it never sees a path and never opens
 the book. A file that makes it crash, hang (no page in 30 s) or hold more than 1 GiB fails
 on its own, as "Could not be read" with the reason, and the next file is read by a new
-helper. The helper is not yet a sandbox: running it with lowered rights comes before the
-first release.
+helper.
+
+The helper is locked in, because documents come from strangers and large native libraries read
+them. On Windows it runs in an AppContainer that has been granted nothing, and in a job with limits
+of its own: from inside it can open none of your files, reach no network, start no other program,
+and use neither your other windows nor the clipboard. Grev lets it read only what reading needs,
+which is PDFium and the text recognition models. Where the lock cannot be made, nothing is read
+outside it. Documents are still kept and can be filled in by hand, and the Documents screen says
+that reading is off, and why. Grev has no such lock for other systems yet, so there reading is off.
+[The security page](SECURITY.md#what-is-known-already) says what the lock does not do.
 
 ### Text recognition
 
@@ -1752,7 +1761,8 @@ pnpm --filter @grev/ui dev
 `serve` has no window to choose a folder or a file in. `--pick` names one to answer with instead,
 and given several times, one after the other. It makes no copies by itself. New books go into `Grev`
 in your home folder, as they do in the app. To try things out, have `GREV_HOME` name another folder
-for them.
+for them. With `--reading-off` it reads no document, to show what the screens say where the reading
+helper cannot be locked in.
 
 After changing a type in `crates/grev-app/src/api.rs`, regenerate the interface's copy:
 
@@ -1764,7 +1774,8 @@ cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts
 (chromium/8125) and PaddleOCR's two models. Each comes from a pinned release, is checked
 against its SHA-256, and is placed beside the built programs. Without them the app works,
 and says that documents cannot be read. Tests that need them say so and pass, unless
-`GREV_REQUIRE_NATIVE` is set.
+`GREV_REQUIRE_NATIVE` is set. Those that run the reading helper do so only on Windows, which has
+the lock for it.
 
 Two tests fill a disk to the last byte. One sees that a book and its copies come to no harm, the
 other that nothing half done is left when everything is taken out. They run only where

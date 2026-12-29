@@ -3063,13 +3063,19 @@ export type DocumentHistoryEntry = { changeSet: ChangeSetView, actor: string, ch
 
 export type DocumentChange = { "type": "added" } | { "type": "deleted" } | { "type": "field" } & FieldChange;
 
-export type ReadingProgress = { on: boolean, waiting: number, };
+export type ReadingProgress = { on: boolean, waiting: number, 
+/**
+ * What stands in the way, in English, where none can be read because the reading helper
+ * cannot be locked in. This is known a moment after it is first asked for.
+ */
+whyNot: string | null, };
 
 export type ReadingStatus = "waiting" | "reading" | "read" | "failed" | "nothing_to_read" | "not_read";
 
 export type DocumentReadingView = { status: ReadingStatus, 
 /**
- * Why it could not be read, as a code.
+ * Why it could not be read, as a code; or `reader.not_locked`, where it has not been read
+ * because nothing can be.
  */
 code: string | null, 
 /**

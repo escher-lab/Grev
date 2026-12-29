@@ -1,16 +1,20 @@
-//! The reading helper, as the program runs it: `grev read-documents`, given files one at a
-//! time, stopped when it takes too long, holds too much memory or fails, and started afresh
-//! for the next file.
+//! The reading helper, as the program runs it: `grev read-documents` inside its lock, given
+//! files one at a time, stopped when it takes too long, holds too much memory or fails, and
+//! started afresh for the next file. There is a lock only for Windows yet, and without one
+//! nothing is read: see `reading_off.rs`. What the lock keeps out is tried in `grev-sandbox`.
 //!
 //! These need PDFium and the text recognition models beside the built program, which
 //! `node tools/native/fetch.mjs` puts there. Without them a test says so and passes, unless
 //! GREV_REQUIRE_NATIVE is set, as it is on CI.
+
+#![cfg(windows)]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use grev_docs::helper::{ReadFiles, Request};
 use grev_docs::reading::{PictureFormat, TextSource, codes};
+use grev_reader::read::Reader;
 use grev_reader::samples::{self, Kind, Locale, Look};
 use grev_reader::{HelperReader, Limits};
 
@@ -18,12 +22,17 @@ fn program() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_grev"))
 }
 
-/// Whether the native files are beside the program.
-fn native() -> bool {
-    let folder = program()
+/// The folder the program is in, and the native files with it.
+fn folder() -> PathBuf {
+    program()
         .parent()
         .map(Path::to_path_buf)
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// Whether the native files are beside the program.
+fn native() -> bool {
+    let folder = folder();
     let present = pdfium_render::prelude::Pdfium::pdfium_platform_library_name_at_path(&folder)
         .is_file()
         && folder.join("ocr").join("paddle-det.onnx").is_file();
@@ -51,11 +60,7 @@ fn request(media_type: &str) -> Request {
 
 /// A made-up document's file with the given extension, and what it says.
 fn sample(locale: Locale, kind: Kind, look: Look, extension: &str) -> (Vec<u8>, samples::Truth) {
-    let folder = program()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let pdfium = grev_reader::pdf::pdfium(&[folder]).unwrap();
+    let pdfium = grev_reader::pdf::pdfium(&[folder()]).unwrap();
     let made = samples::sample(pdfium, locale, kind, look, 42).unwrap();
     let file = made
         .files
@@ -121,6 +126,62 @@ fn a_photo_is_read_by_text_recognition() {
     assert!(text.contains(&truth.facts.total_text), "{text}");
     assert!(text.contains(&truth.facts.supplier), "{text}");
     assert_eq!(pictures.len(), 2);
+}
+
+/// A photo as an iPhone keeps it, made from a JPEG by Windows' own encoder. Not every Windows
+/// has one, and one that has none has no way to read such a photo either.
+fn heic_of(jpeg: &[u8]) -> windows::core::Result<Vec<u8>> {
+    use windows::Graphics::Imaging::{BitmapDecoder, BitmapEncoder};
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(jpeg)?;
+    writer.StoreAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let picture = decoder.GetSoftwareBitmapAsync()?.join()?;
+
+    let made = InMemoryRandomAccessStream::new()?;
+    let encoder = BitmapEncoder::CreateAsync(BitmapEncoder::HeifEncoderId()?, &made)?.join()?;
+    encoder.SetSoftwareBitmap(&picture)?;
+    encoder.FlushAsync()?.join()?;
+    made.Seek(0)?;
+    let size = made.Size()? as u32;
+    let reader = DataReader::CreateDataReader(&made)?;
+    reader.LoadAsync(size)?.join()?;
+    let mut bytes = vec![0; size as usize];
+    reader.ReadBytes(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[test]
+fn what_is_read_inside_the_lock_is_what_is_read_outside_it() {
+    if !native() {
+        return;
+    }
+    let (pdf, _) = sample(Locale::FrFr, Kind::Invoice, Look::Clean, "pdf");
+    let (xml, _) = sample(Locale::DeDe, Kind::EInvoice, Look::Clean, "xml");
+    let (photo, truth) = sample(Locale::EnGb, Kind::Receipt, Look::Photographed, "jpg");
+    let mut files = vec![("application/pdf", pdf), ("application/xml", xml)];
+    match heic_of(&photo) {
+        Ok(heic) => files.push(("image/heic", heic)),
+        Err(error) => eprintln!("Windows makes no HEIC photo here, so none is read: {error}"),
+    }
+    files.push(("image/jpeg", photo));
+
+    let mut inside = helper(Limits::default());
+    let mut outside = Reader::new(vec![folder()]);
+    for (media_type, file) in files {
+        let read = inside.read(&request(media_type), &file).unwrap();
+        if media_type.starts_with("image/") {
+            let text = read.0.text();
+            assert!(text.contains(&truth.facts.total_text), "{text}");
+        }
+        let same = read == outside.read(media_type, &file, &mut |_, _| {}).unwrap();
+        assert!(same, "{media_type}");
+    }
 }
 
 #[test]
@@ -201,7 +262,6 @@ fn a_file_that_takes_too_long_is_stopped() {
     assert!(reader.read(&request("application/xml"), &xml).is_ok());
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_file_that_eats_memory_is_stopped() {
     if !native() {

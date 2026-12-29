@@ -2258,6 +2258,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-stream",
+ "windows",
 ]
 
 [[package]]
@@ -2376,6 +2377,7 @@ name = "grev-reader"
 version = "0.1.0"
 dependencies = [
  "grev-docs",
+ "grev-sandbox",
  "image",
  "imageproc",
  "jiff 1.0.0",
@@ -2385,8 +2387,18 @@ dependencies = [
  "rten-tensor",
  "serde",
  "serde_json",
+ "tempfile",
  "tiff",
  "win32job",
+ "windows",
+]
+
+[[package]]
+name = "grev-sandbox"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
  "windows",
 ]
 

@@ -2082,6 +2082,8 @@ export const english = {
   "error.export.failed":
     "{reason, select, inside {{folder} is inside the book’s own folder. Choose one outside it.} full {There is not enough room in {folder}, so nothing was taken out.} denied {Grev is not allowed to read the book’s files, or to write in {folder}, so nothing was taken out.} missing {{folder} cannot be reached. If it is on a disk that is not connected, connect that first.} in_use {Another program is using one of the files, so nothing was taken out. Close that program, then try again.} damaged {The book’s own file is damaged, so not everything in it can be read. Go back to an earlier copy first.} in_cloud {A file is only in the cloud and could not be fetched, so nothing was taken out. Check that this computer is online, then try again.} other {Something unexpected got in the way, so nothing was taken out into {folder}.}}",
   "error.settings.not_kept": "That could not be remembered on this computer: {why}",
+  "error.reader.not_locked":
+    "Nothing can be read, because the helper that reads documents could not be locked in: {why}.",
   "error.check.stopped": "The check was stopped before it was finished.",
   "error.shell.stopped": "That stopped before it was finished. Try again.",
   "error.book.name_required": "Give the book a name.",
@@ -2306,6 +2308,11 @@ export const english = {
   "documents.reading.waiting": "Waiting to be read",
   "documents.reading.reading": "Reading",
   "documents.reading.failed": "Not read",
+  "documents.readingOff.title": "Reading is off",
+  "documents.readingOff.body":
+    "Grev only reads a document in a helper that is locked away from your files and the internet, and that helper could not be locked in. Documents are still kept, and you can fill in what they say by hand.",
+  "documents.readingOff.why":
+    "What went wrong: {why}. Grev tries again with each document added, and each time it starts.",
   "documents.notLinked": "Not linked",
   "documents.open": "Open",
 
@@ -2434,6 +2441,8 @@ export const english = {
   "review.page.reading": "Being read. Its page shows here once it has been read.",
   "review.page.invoice": "This e-invoice has no pages. Its own data is beside it.",
   "review.page.none": "There is no page to show.",
+  "review.page.off":
+    "Reading is off, so its page cannot be shown here. Open the original to see what it says.",
   "review.page.zoomIn": "Zoom in",
   "review.page.zoomOut": "Zoom out",
   "review.page.zoom": "{percent}%",
@@ -2606,6 +2615,7 @@ export const english = {
   "document.reading.waiting": "Waiting its turn to be read.",
   "document.reading.reading": "Being read now.",
   "document.reading.notRead": "Not read yet.",
+  "document.reading.off": "It has not been read, as reading is off. Fill in what it says below.",
   "document.reading.nothingToRead": "This kind of file has no text to read.",
   "document.reading.failed": "It could not be read: {why}",
   "document.reading.why.document.reader_missing":
