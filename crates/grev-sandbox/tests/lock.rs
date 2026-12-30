@@ -688,8 +688,11 @@ fn a_file_open_to_everyone_stays_so() {
 #[test]
 fn if_a_file_cannot_be_lent_nothing_starts_and_it_says_which() {
     let (_folder, _, lent) = made_up();
-    // Not even its owner may change who may do what with it.
+    // Not even its owner may change who may do what with it. Some folders pass their rights on to a
+    // new file, and in others it gets rights of its own: those go first, and then the folder's.
+    icacls(&lent, &["/reset"]);
     icacls(&lent, &["/inheritance:r", "/grant:r", "*S-1-3-4:(RX)"]);
+    assert_eq!(rights(&lent), (true, vec!["A;;0x1200a9;;;OW)".to_owned()]));
     let container = Container::of("refused");
     match container.start("leave", std::slice::from_ref(&lent), PLENTY) {
         Err(NotLocked::Reading { file, error }) => {

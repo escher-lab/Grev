@@ -27,14 +27,29 @@ fn program() -> &'static str {
 /// owner, can let anything else read.
 #[cfg(windows)]
 fn keep_from_locking(folder: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// The right to change who may do what with a file.
+    const WRITE_DAC: u32 = 0x0004_0000;
+
     let library = folder.join("pdfium.dll");
     fs::write(&library, "no library at all").unwrap();
-    let changed = Command::new("icacls")
-        .arg(&library)
-        .args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RX)"])
-        .output()
-        .unwrap();
-    assert!(changed.status.success(), "{changed:?}");
+    // Some folders pass their rights on to a new file, and in others it gets rights of its own:
+    // those go first, and then the folder's.
+    let steps: [&[&str]; 2] = [
+        &["/reset"],
+        &["/inheritance:r", "/grant:r", "*S-1-3-4:(RX)"],
+    ];
+    for step in steps {
+        let changed = Command::new("icacls")
+            .arg(&library)
+            .args(step)
+            .output()
+            .unwrap();
+        assert!(changed.status.success(), "{changed:?}");
+    }
+    let opened = fs::File::options().access_mode(WRITE_DAC).open(&library);
+    assert!(opened.is_err(), "its rights can still be changed");
 }
 
 #[cfg(not(windows))]
