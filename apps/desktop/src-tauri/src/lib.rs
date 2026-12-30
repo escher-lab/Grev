@@ -1237,15 +1237,16 @@ mod tests {
     fn a_grev_with_settings_of_its_own_never_meets_the_window_of_another() {
         let configured = include_str!("../tauri.conf.json");
         let name_in = |folder: &str| {
+            let folder = env::temp_dir().join(folder);
             let mut config: Config = serde_json::from_str(configured).unwrap();
-            let pages = stand_apart(&mut config, Path::new(folder));
-            assert_eq!(pages, Path::new(folder).join("pages"));
+            let pages = stand_apart(&mut config, &folder);
+            assert_eq!(pages, folder.join("pages"));
             config.identifier
         };
-        let (one, other) = (name_in("C:\\Trial one"), name_in("C:\\Trial two"));
+        let (one, other) = (name_in("Trial one"), name_in("Trial two"));
         assert!(one.starts_with(&format!("{}.", Identity::APP_ID)), "{one}");
         assert_ne!(one, other);
-        assert_eq!(one, name_in("C:\\Trial one"));
+        assert_eq!(one, name_in("Trial one"));
     }
 
     #[test]

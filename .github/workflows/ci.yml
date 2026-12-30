@@ -170,7 +170,8 @@ jobs:
           retention-days: 1
 
   # What a person does with the installer, on a Windows that has never seen Grev: install it, make a
-  # book, have documents read, update, and remove it. The book has to be there after all of it.
+  # book, have documents read, update, and remove it. The book has to be there after all of it. The
+  # person is no administrator, though everything else on these computers runs as one.
   trial:
     name: Trial on a clean Windows
     if: github.event_name == 'push'
@@ -193,7 +194,8 @@ jobs:
           name: older-version-for-the-trial
           path: trial
       - name: Trial
-        run: node tools/trial/installed.mjs trial
+        shell: powershell
+        run: tools/trial/person.ps1 trial
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

@@ -1,8 +1,9 @@
 // The trial of the installer: what a person does with Grev from the day it is installed to the day
-// it is removed. ci.yml runs it on one of GitHub's computers, which has never seen Grev and is
-// thrown away afterwards. It runs nowhere else, as it clears Grev's settings.
+// it is removed. ci.yml has it done on one of GitHub's computers, which has never seen Grev and is
+// thrown away afterwards, by somebody who is no administrator: person.ps1 makes that person. It runs
+// nowhere else, as it clears Grev's settings.
 //
-//   node tools/trial/installed.mjs <folder>
+//   powershell -File tools/trial/person.ps1 <folder>
 //
 // The folder holds the installer that is tried, and what older.mjs made: an older version, which is
 // installed first, and a right and a wrong signature for the update from it. Pictures go to
@@ -32,6 +33,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** Where Grev's pages are worked through. */
 const PAGES = 9333;
 const APP = "io.github.escher-lab.grev";
+/** Who goes through all of it, as person.ps1 names them. */
+const PERSON = "Sam Quill";
 const BOOK = "Household";
 
 // ---------------------------------------------------------------------------------------
@@ -54,15 +57,20 @@ export function sure(isSo, what) {
   saw(what);
 }
 
-/** Goes on in any case, so that one run shows all that is wrong. The trial fails at its end then. */
-export function check(isSo, what) {
+/**
+ * Goes on in any case, so that one run shows all that is wrong. The trial fails at its end then.
+ * `found` is what there was instead, if that helps to see why.
+ */
+export function check(isSo, what, found) {
   if (!isSo) {
     wrong.push(what);
   }
-  saw(isSo ? what : `NOT SO: ${what}`);
+  saw(isSo ? what : `NOT SO: ${what}${found === undefined ? "" : ` There was: ${found}.`}`);
 }
 
 const inTime = (ended, ms) => Promise.race([ended, sleep(ms).then(() => "no end")]);
+/** Which code a program ended with, Windows tells only whoever started it. */
+const UNKNOWN = "an end, with a code that is not known";
 
 const hashOf = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
@@ -147,7 +155,10 @@ export class Grev {
 
   /** Goes on with the Grev that the installer has started. */
   async takeUp() {
-    const found = await until("Grev, open", () => windowOf(this.exe), 90_000).catch(() => "");
+    const found = await until("Grev, open", () => windowOf(this.exe), 90_000).catch((error) => {
+      saw(error.message);
+      return "";
+    });
     check(found !== "", "The installer starts Grev when it is done.");
     if (found === "") {
       await this.open();
@@ -155,7 +166,8 @@ export class Grev {
     }
     const pid = Number(found);
     this.openedAt = Date.now();
-    this.running = { pid, ended: until("its end", () => !isThere(pid), 3_600_000) };
+    const ended = until("its end", () => !isThere(pid), 3_600_000).then(() => UNKNOWN);
+    this.running = { pid, ended };
     try {
       this.page = await connect(PAGES, 20_000);
     } catch {
@@ -329,7 +341,7 @@ export async function takesTheRight(grev, served, version) {
   await page.sees("How it is installed");
   await page.button("Install");
   const code = await inTime(grev.running.ended, 90_000);
-  sure(code === 0, "An update with the right signature closes Grev.");
+  sure([0, UNKNOWN].includes(code), "An update with the right signature closes Grev.");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -341,7 +353,8 @@ export async function startsOnce(grev) {
   const state = () => atWindow("state", { Title: "Grev" });
   atWindow("minimise", { Title: "Grev" });
   const second = start(grev.exe, { env: grev.env });
-  check((await inTime(second.ended, 30_000)) === 0, "Started a second time, Grev ends by itself.");
+  const code = await inTime(second.ended, 30_000);
+  check(code === 0, "Started a second time, Grev ends by itself.", code);
   await until("Grev's window, not minimised", () => state() !== "minimised");
   await until("it in front", () => state() === "in front", 10_000).catch(() => {});
   const now = state();
@@ -497,7 +510,8 @@ async function installByHand(installer, pictures) {
       last.includes("CheckBox On: Put a shortcut on the desktop"),
     "Its last page offers to start Grev, and a shortcut on the desktop.",
   );
-  check((await inTime(setup.ended, 60_000)) === 0, "The installer ends without a fault.");
+  const code = await inTime(setup.ended, 60_000);
+  check(code === 0, "The installer ends without a fault.", code);
 }
 
 const installQuietly = (installer) =>
@@ -534,6 +548,11 @@ async function main(folder) {
     "installer's own notes",
   ];
 
+  mkdirSync(tmpdir(), { recursive: true });
+  sure(
+    !run("whoami", "/groups").stdout.includes("S-1-5-32-544"),
+    `${PERSON}, who does all of this, is no administrator.`,
+  );
   await leaves("Before it is installed,", []);
   sure(!existsSync(books), "There are no books either.");
   check(
@@ -584,7 +603,8 @@ async function main(folder) {
   await keepsAKey(grev);
   await leaves("After it was used,", [...installed, "reader's container", ...used, notes]);
 
-  check((await startsOnce(grev)) === "in front", "So it came forward.");
+  const state = await startsOnce(grev);
+  check(state === "in front", "So it came forward.", state);
   await findsItWhole(grev);
   await grev.picture("settings");
   await grev.page.button("Copy details for a report");
@@ -628,9 +648,9 @@ function tell(kind, words) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , given] = process.argv;
-  if (process.env.GITHUB_ACTIONS !== "true" || process.platform !== "win32" || !given) {
+  if (userInfo().username !== PERSON || !given) {
     throw new Error(
-      "This removes Grev and clears its settings. It is for GitHub's computers only.",
+      "This removes Grev and clears its settings. It is for person.ps1, on GitHub's computers only.",
     );
   }
   const folder = resolve(given);
@@ -638,10 +658,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     tell("notice", await main(folder));
     process.exit(0);
   } catch (error) {
-    atWindow("screen", { File: join(folder, "pictures", "as-it-stopped.png") });
     const log = join(places().settings, "log.txt");
-    const words = existsSync(log) ? readFileSync(log, "utf8") : "There is none.";
-    tell("error", `${error.message}\n\nBefore that:\n${seen.join("\n")}\n\nThe log:\n${words}`);
+    const parts = {
+      "Before that": () => seen.join("\n"),
+      "The log": () => (existsSync(log) ? readFileSync(log, "utf8") : "There is none."),
+      "On the screen": () => {
+        atWindow("screen", { File: join(folder, "pictures", "as-it-stopped.png") });
+        return atWindow("windows");
+      },
+    };
+    const said = Object.entries(parts).map(([title, ask]) => {
+      try {
+        return `${title}:\n${ask()}`;
+      } catch (reason) {
+        return `${title}: not to be had, as ${reason.message}`;
+      }
+    });
+    tell("error", [error.message, ...said].join("\n\n"));
     process.exit(1);
   }
 }

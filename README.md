@@ -1727,8 +1727,9 @@ pnpm --filter @grev/desktop installer
 
 It is built in `target/desktop`, away from the command line: Windows does not tell the desktop app's
 `Grev.exe` from the command line's `grev.exe`. GitHub builds one from each upload as well, and
-`tools/trial/installed.mjs` tries it there on a Windows that has never seen Grev: it installs an older
-version, makes a book, has documents read, updates, and removes Grev again.
+`tools/trial/installed.mjs` tries it there on a Windows that has never seen Grev: somebody who is no
+administrator installs an older version, makes a book, has documents read, updates, and removes Grev
+again.
 
 From a terminal, without the app:
 

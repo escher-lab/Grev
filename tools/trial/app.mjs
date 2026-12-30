@@ -10,8 +10,9 @@ export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Asks again and again until there is an answer, and gives it. */
 export async function until(what, ask, ms = 30_000) {
   const end = Date.now() + ms;
-  let why = "";
+  let why;
   do {
+    why = "";
     try {
       const found = await ask();
       if (found) {

@@ -7,11 +7,12 @@
 #   powershell -File window.ps1 -Do tick -Title "Grev Uninstall" -Name "Clear Grev's settings"
 #   powershell -File window.ps1 -Do picture -Title "Grev Setup" -File welcome.png
 #   powershell -File window.ps1 -Do draw -File receipt.jpg -Name "one line|the next"
+#   powershell -File window.ps1 -Do windows
 #
 # It waits for the window, and for what is to be pressed in it, for as many seconds as it is told.
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('read', 'press', 'tick', 'picture', 'minimise', 'state', 'draw', 'screen')]
+    [ValidateSet('read', 'press', 'tick', 'picture', 'minimise', 'state', 'draw', 'screen', 'windows')]
     [string]$Do,
     [string]$Title,
     [string]$Name,
@@ -27,6 +28,8 @@ Add-Type -Namespace Trial -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr window);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr window);
 [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint how);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr canvas, uint how);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Place place);
@@ -80,6 +83,21 @@ foreach ($time in 1, 2) {
 
 $properties = [Windows.Automation.AutomationElement]
 $everything = [Windows.Automation.Condition]::TrueCondition
+
+# Which windows there are, and what the small ones say. This is for a trial that has stopped.
+if ($Do -eq 'windows') {
+    foreach ($each in $properties::RootElement.FindAll('Children', $everything)) {
+        $of = (Get-Process -Id $each.Current.ProcessId -ErrorAction SilentlyContinue).Name
+        "${of}: '$($each.Current.Name)' ($($each.Current.ClassName))"
+        if ($each.Current.ClassName -eq '#32770') {
+            foreach ($part in $each.FindAll('Descendants', $everything)) {
+                if ($part.Current.Name) { "    $($part.Current.Name)" }
+            }
+        }
+    }
+    exit
+}
+
 # An installer puts a space behind its title on some of its pages.
 $window = Wait-For "The window '$Title'" {
     $properties::RootElement.FindAll('Children', $everything) |
@@ -90,18 +108,21 @@ $handle = [IntPtr]$window.Current.NativeWindowHandle
 
 function Get-Kind($Part) { $Part.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '' }
 
-# Tells what is in the window of one kind, such as a button, and has a name that begins like this. It
-# is told by one of Windows' own messages, which reaches it whether or not the window is in front.
-function Send-Message([string]$Kind, [uint32]$What, [int]$With) {
+# What is in the window of one kind, such as a button, and has a name that begins like this.
+function Find-Part([string]$Kind) {
     $part = Wait-For "'$Name' in '$Title'" {
         $window.FindAll('Descendants', $everything) |
             Where-Object { $_.Current.Name.StartsWith($Name) -and $_.Current.IsEnabled } |
             Where-Object { (Get-Kind $_) -eq $Kind -and $_.Current.NativeWindowHandle -ne 0 } |
             Select-Object -First 1
     }
-    $own = [IntPtr]$part.Current.NativeWindowHandle
-    if (-not [Trial.Native]::PostMessageW($own, $What, [IntPtr]$With, [IntPtr]::Zero)) {
-        throw "'$Name' in '$Title' could not be told."
+    [IntPtr]$part.Current.NativeWindowHandle
+}
+
+# One of Windows' own messages reaches a window whether or not that is in front.
+function Send-Message([IntPtr]$To, [uint32]$What, [int]$One, [IntPtr]$Other) {
+    if (-not [Trial.Native]::PostMessageW($To, $What, [IntPtr]$One, $Other)) {
+        throw "'$Title' could not be told of '$Name'."
     }
 }
 
@@ -122,10 +143,14 @@ switch ($Do) {
         }
     }
     'press' {
-        Send-Message 'Button' 0xF5 0 # BM_CLICK
+        # This is what a button tells the window around it when somebody clicks it (WM_COMMAND). To
+        # have the button itself clicked (BM_CLICK) does nothing on an installer's last page, unless
+        # that is in front.
+        $button = Find-Part 'Button'
+        Send-Message ([Trial.Native]::GetParent($button)) 0x111 ([Trial.Native]::GetDlgCtrlID($button)) $button
     }
     'tick' {
-        Send-Message 'CheckBox' 0xF1 1 # BM_SETCHECK, to BST_CHECKED
+        Send-Message (Find-Part 'CheckBox') 0xF1 1 ([IntPtr]::Zero) # BM_SETCHECK, to BST_CHECKED
     }
     'picture' {
         $place = New-Object Trial.Native+Place
