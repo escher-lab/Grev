@@ -119,6 +119,8 @@ pub fn typescript_bindings() -> String {
         api::BroughtBackView,
         api::BookTrouble,
         api::InterfaceSettings,
+        api::UpdatesView,
+        api::UpdateOffer,
         api::Session,
         api::NewBookRequest,
         api::CurrencyChoice,

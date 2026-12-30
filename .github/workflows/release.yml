@@ -1,0 +1,99 @@
+name: Release
+
+# A tag such as v0.1.0 makes a release of that version. It is built and tried like every upload,
+# and then waits for a yes in the repository's settings before it is given the key that updates are
+# signed with. What comes of it is a draft, which nobody sees until it is published by hand.
+#
+# A tag such as v0.1.0-try.1 does all of that as a trial. Its draft says so, and is to be deleted.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# What others made is named by its exact commit, as in ci.yml.
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      trial: ${{ steps.check.outputs.trial }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tag, the version and the words about it have to agree before anything is built.
+      - id: check
+        run: node tools/release/release.mjs check "$GITHUB_REF_NAME"
+
+  checks:
+    name: Checks
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    name: Draft
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    # Its settings on GitHub say who has to say yes before this begins, and it alone has the key.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TRIAL: ${{ needs.version.outputs.trial }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The very file that was tried on a clean Windows, not another one built the same way.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-for-trying
+          path: release
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # Only the program that signs, which is Tauri's.
+      - run: pnpm install --frozen-lockfile --filter @grev/desktop
+
+      # Nothing else in this run is given the key.
+      - name: Signature
+        run: pnpm --filter @grev/desktop exec tauri signer sign --app-version "$VERSION" "$GITHUB_WORKSPACE/release/Grev_${VERSION}_x64-setup.exe"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Proof of where it was built
+        id: proof
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/Grev_${{ env.VERSION }}_x64-setup.exe
+
+      # This checks the signature first, as installed copies do.
+      - name: Checksum, update file and page
+        run: node tools/release/release.mjs make release
+        env:
+          PROOF: ${{ steps.proof.outputs.attestation-url }}
+
+      # Every file has to be in the draft: once it is published, nothing can be added to it.
+      - name: Draft
+        run: |
+          name="Grev $VERSION"
+          if [ "$TRIAL" = true ]; then name="Only a trial, to be deleted: $GITHUB_REF_NAME"; fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --prerelease="$TRIAL" \
+            --title "$name" --notes-file release/page.md \
+            "release/Grev_${VERSION}_x64-setup.exe" \
+            "release/Grev_${VERSION}_x64-setup.exe.sha256" \
+            release/latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}

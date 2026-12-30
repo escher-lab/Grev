@@ -6,6 +6,8 @@ on:
   pull_request:
   # By hand, from the Actions page: the engine's tests on a Mac, and nothing else.
   workflow_dispatch:
+  # A release has to pass all of this first, and is made of the installer that was tried here.
+  workflow_call:
 
 # Nothing here needs to change the repository, so nothing here may.
 permissions:
@@ -85,13 +87,14 @@ jobs:
           GREV_REQUIRE_NATIVE: "1"
           # The next step reads what this one says.
           CARGO_TERM_COLOR: never
-      # GitHub shows its logs only to people who have signed in. This note is there for everyone.
+      # GitHub shows its logs only to people who have signed in. This note is there for everyone. One
+      # note holds 64 KB.
       - name: Name what failed
         if: ${{ !cancelled() && steps.tests.outcome == 'failure' }}
         continue-on-error: true
         shell: bash
         run: |
-          failed=$(grep -a -E -A 6 '^(---- |error)' tests.log | head -80 || true)
+          failed=$(grep -a -E -A 12 '^(---- |error)' tests.log | cut -c1-300 | head -c 40000 || true)
           failed=${failed//\%/%25}; failed=${failed//$'\r'/}; failed=${failed//$'\n'/%0A}
           echo "::${{ runner.os == 'Windows' && 'error' || 'warning' }} title=What failed on ${{ runner.os }}::$failed"
 
@@ -143,6 +146,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Native files
         run: node tools/native/fetch.mjs
+      # The installer carries the licences of everything in it, and so they have to be up to date.
+      - name: Notices
+        run: node tools/notices/write.mjs --check
+      - name: The tools for a release
+        run: node --test tools/release/
       - name: Installer
         run: pnpm --filter @grev/desktop installer
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,4 +158,46 @@ jobs:
           name: installer-for-trying
           path: target/desktop/release/bundle/nsis/*.exe
           if-no-files-found: error
+          # A release may wait this long for its yes.
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 30 || 7 }}
+      - name: An older version, to update from
+        run: node tools/trial/older.mjs target/trial
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older-version-for-the-trial
+          path: target/trial
+          if-no-files-found: error
+          retention-days: 1
+
+  # What a person does with the installer, on a Windows that has never seen Grev: install it, make a
+  # book, have documents read, update, and remove it. The book has to be there after all of it.
+  trial:
+    name: Trial on a clean Windows
+    if: github.event_name == 'push'
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-for-trying
+          path: trial
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older-version-for-the-trial
+          path: trial
+      - name: Trial
+        run: node tools/trial/installed.mjs trial
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-of-the-trial
+          path: trial/pictures
+          if-no-files-found: ignore
           retention-days: 7

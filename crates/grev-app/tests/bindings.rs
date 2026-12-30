@@ -3,6 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+use grev_app::api::{Command, Query};
+use strum::VariantNames;
+
 /// Set this to write the file instead of checking it.
 const UPDATE: &str = "GREV_UPDATE_BINDINGS";
 
@@ -27,4 +30,15 @@ fn the_checked_in_typescript_bindings_are_up_to_date() {
          cargo run -p grev-cli -- bindings --out apps/desktop/ui/src/engine/bindings.ts\n",
         file.display()
     );
+}
+
+#[test]
+fn each_command_and_query_is_called_what_its_json_says() {
+    let bindings = grev_app::typescript_bindings();
+    assert_eq!(Command::Undo.name(), "undo");
+    assert_eq!(Query::Verify.name(), "verify");
+    for name in Command::VARIANTS.iter().chain(Query::VARIANTS) {
+        let written = format!("\"type\": \"{name}\"");
+        assert!(bindings.contains(&written), "{name}");
+    }
 }

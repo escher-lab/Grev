@@ -1684,6 +1684,11 @@ enum Commands {
         /// screens say then.
         #[arg(long)]
         reading_off: bool,
+        /// Offer the new version of Grev that this file tells of, as a release's `latest.json`
+        /// does, to see what the screens say of one. `"fails"` in it says what goes wrong:
+        /// offline, missing or refused. Nothing is looked for or installed.
+        #[arg(long, value_name = "FILE")]
+        update: Option<PathBuf>,
     },
     /// The reading helper: reads the files given on standard input and answers on standard
     /// output. The program starts it itself; a person has no need to.
@@ -3898,6 +3903,7 @@ Worked out in {:.1} ms.",
             fetch_fixtures,
             pick,
             reading_off,
+            update,
         } => {
             let start = serve::Start {
                 port: *port,
@@ -3909,6 +3915,7 @@ Worked out in {:.1} ms.",
                 watch: watch.as_deref(),
                 fetch_fixtures: fetch_fixtures.as_deref(),
                 pick,
+                update: update.as_deref(),
             };
             serve::serve(dir, identity()?, config_dir()?, start)?;
         }

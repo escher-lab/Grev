@@ -288,9 +288,10 @@ describe("with no book open", () => {
     const title = { name: "15. Disclaimer of Warranty.", level: 4 };
     expect(within(licence).getByRole("heading", title)).toBeVisible();
 
-    // Long, so it can be reached and scrolled by keyboard alone.
-    await user.tab();
-    await user.tab();
+    // Long, so it can be reached and scrolled by keyboard alone, after the parts folded away above it.
+    for (let stops = 0; stops < 20 && document.activeElement !== licence; stops += 1) {
+      await user.tab();
+    }
     expect(licence).toHaveFocus();
 
     await user.keyboard("{Escape}");

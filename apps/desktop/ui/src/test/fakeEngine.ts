@@ -58,6 +58,7 @@ import { type FakePlaces, fakePlaces, type PlaceOptions } from "./fakePlaces";
 import { fakeReports } from "./fakeReports";
 import { fakeSchedules, repeatingInvoice } from "./fakeSchedules";
 import { fakeTrades } from "./fakeTrades";
+import { type FakeUpdates, fakeUpdates, type UpdateOptions } from "./fakeUpdates";
 
 export const USD: CommodityView = {
   id: "usd",
@@ -630,6 +631,8 @@ export interface FakeEngine {
   places: FakePlaces;
   /** Taking everything out of the book. */
   taking: FakeExport;
+  /** New versions of Grev, and the details for a report. */
+  updates: FakeUpdates;
   /** The EODHD key saved through the stand-in desktop app, if any. */
   priceKey: () => string | null;
 }
@@ -647,6 +650,8 @@ export function fakeEngine(
     places?: PlaceOptions;
     /** What there is to say of taking everything out of the book. */
     taking?: ExportOptions;
+    /** What there is to say of new versions. */
+    updates?: UpdateOptions;
     /** How many dates of automatic schedules are due when the book opens. */
     dueOnOpen?: number;
     /** Whether the book has its budget for 2026. */
@@ -864,6 +869,7 @@ export function fakeEngine(
     imported: IMPORTED,
   });
   const taking = fakeExport(options.taking ?? {});
+  const updates = fakeUpdates(options.updates ?? {});
   const session = (): Session => ({
     book: book && {
       ...book,
@@ -1008,6 +1014,7 @@ export function fakeEngine(
     ...backups.calls,
     ...places.calls,
     ...taking.calls,
+    ...updates.calls,
     watchedFolder: async () => watched,
     watchFolder: async () => {
       watched = SCANS_FOLDER;
@@ -1453,6 +1460,7 @@ export function fakeEngine(
     backups,
     places,
     taking,
+    updates,
     priceKey: fetching.key,
     announceRead: (hash) => {
       for (const listener of readers) {

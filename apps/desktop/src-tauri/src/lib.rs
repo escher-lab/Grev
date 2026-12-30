@@ -18,11 +18,20 @@
 //!
 //! The person chooses files and folders in the system's own windows, which the shell opens. The
 //! interface is shown what they chose, and can name nothing else as a place for a book.
+//!
+//! New versions are looked for only once the person has said that they may be: see `updates`. What
+//! goes wrong is written down on this computer, in codes and numbers: see `log`.
+//!
+//! There is one Grev for each folder of settings. A second start brings the first one's window
+//! forward and ends.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::error::Error;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{env, fs, io};
 
 use grev_app::api::{
     Answer, ChartChoice, Command, CommandResult, CurrencyChoice, ErrorReport, FetchReport,
@@ -32,18 +41,28 @@ use grev_app::api::{
 };
 use grev_app::{
     App, AppError, Chosen, Deliver, FolderWatch, FoundFile, Identity, OpenBook, Prepare,
-    PrintReports, books_dir, folder_name, known_charts, known_currencies,
+    PrintReports, ReadingNews, Updates, Version, Word, books_dir, folder_name, known_charts,
+    known_currencies, number_in,
 };
 use grev_fetch::{InMemory, Keychain, Transport};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Config, Emitter, Manager, RunEvent, State, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use cannot_start::Cause;
+
 mod backups;
+mod cannot_start;
 mod export;
+mod log;
 mod places;
 mod settings;
+mod updates;
+#[cfg(windows)]
+mod web_view;
+
+pub use updates::OnGitHub;
 
 /// The event sent to every window after a command alters the book.
 const BOOK_CHANGED: &str = "book-changed";
@@ -99,6 +118,8 @@ struct Desk {
     fetch_on_open: Option<OnOpen>,
     /// Sees to the copies of a book that was there before. Tests of the desk go without.
     tend_on_open: Option<OnOpen>,
+    /// What is known of new versions of Grev. Tests of the desk go without.
+    updates: Option<Updates>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,6 +144,7 @@ impl Desk {
             last_fetch: Mutex::new(None),
             fetch_on_open: None,
             tend_on_open: None,
+            updates: None,
         }
     }
 
@@ -156,8 +178,12 @@ impl Desk {
     /// it is kept, and fetches its prices if they are due.
     fn once_open(&self) {
         let (Some(key), Some(dir)) = (self.open.key(), self.open.dir()) else {
+            if let Some(why) = self.open.why_not_open() {
+                log::note("book.not_opened", &why);
+            }
             return;
         };
+        log::note("book.opened", &[]);
         // A folder that has gone, or cannot be watched now, is left for the person to choose
         // again.
         if let Some(folder) = self.watched_folders().remove(&key) {
@@ -244,6 +270,26 @@ impl Desk {
         drop(watch);
     }
 
+    /// Has the open book do what a screen asks of it.
+    fn dispatch(&self, command: Command) -> Reply<Outcome> {
+        let name = command.name();
+        self.book()
+            .as_mut()
+            .ok_or_else(no_book_open)?
+            .dispatch(command)
+            .map_err(|error| refusal_of(error, Some(name)))
+    }
+
+    /// Asks the open book for what a screen shows.
+    fn query(&self, query: Query) -> Reply<Answer> {
+        let name = query.name();
+        self.book()
+            .as_ref()
+            .ok_or_else(no_book_open)?
+            .query(query)
+            .map_err(|error| refusal_of(error, Some(name)))
+    }
+
     /// The folder watched for the open book, if any.
     fn watched(&self) -> Option<String> {
         self.watching
@@ -292,6 +338,9 @@ impl Desk {
     /// Closes the book, or puts away what was said of one that did not open. Neither is opened
     /// next time.
     fn close(&self) -> Reply<Session> {
+        if self.open.key().is_some() {
+            log::note("book.closed", &[]);
+        }
         self.stop_watching();
         self.open.close();
         let _ = self.remember(None);
@@ -375,14 +424,14 @@ impl Desk {
     fn save_price_key(&self, key: &str) -> Reply<FetchSettingsView> {
         self.keychain
             .save(key)
-            .map_err(|error| grev_fetch::keychain_refusal(&error))?;
+            .map_err(|error| not_fetched(grev_fetch::keychain_refusal(&error)))?;
         self.fetch_view()
     }
 
     fn forget_price_key(&self) -> Reply<FetchSettingsView> {
         self.keychain
             .forget()
-            .map_err(|error| grev_fetch::keychain_refusal(&error))?;
+            .map_err(|error| not_fetched(grev_fetch::keychain_refusal(&error)))?;
         self.fetch_view()
     }
 
@@ -422,7 +471,11 @@ impl Desk {
                 told(&outcome);
                 Ok(())
             },
-        )?;
+        )
+        .map_err(not_fetched)?;
+        for problem in &report.problems {
+            log::note_fetching(&problem.code);
+        }
         // The prices are stored; failing to note the day only means asking again.
         let _ = grev_fetch::settings::note_fetched(&self.config_dir, &key, &report.day);
         *self
@@ -445,6 +498,7 @@ impl Desk {
     fn search_symbols(&self, words: &str) -> Reply<Vec<SymbolFound>> {
         let transport = self.transport()?;
         grev_fetch::find_symbols(words, self.keychain.as_ref(), transport.as_ref())
+            .map_err(not_fetched)
     }
 }
 
@@ -481,16 +535,37 @@ fn tell(windows: &AppHandle, outcome: &Outcome) {
 
 /// The engine's refusal, as the interface receives it.
 fn refusal(error: AppError) -> ErrorReport {
+    refusal_of(error, None)
+}
+
+/// The same for one of the engine's own commands or queries, which `name` is the name of.
+fn refusal_of(error: AppError, name: Option<&'static str>) -> ErrorReport {
+    // That no book is open, or that somebody stopped something, is nothing that went wrong.
+    if !matches!(error, AppError::NoBookOpen | AppError::Stopped) {
+        let mut words = error.words();
+        words.extend(name.map(Word::Own));
+        log::note("refused", &words);
+    }
     error.report()
 }
 
 /// A failure of the shell's own, in the same form as the engine's.
-fn shell_failure(code: &str, message: impl std::fmt::Display) -> ErrorReport {
+fn shell_failure(code: &'static str, message: impl std::fmt::Display) -> ErrorReport {
+    let message = message.to_string();
+    let mut words = vec![Word::Own(code)];
+    words.extend(number_in(&message).map(Word::Number));
+    log::note("failed", &words);
     ErrorReport {
         code: code.to_owned(),
-        message: message.to_string(),
+        message,
         details: Default::default(),
     }
+}
+
+/// Why no prices were fetched, as the interface receives it.
+fn not_fetched(report: ErrorReport) -> ErrorReport {
+    log::note_fetching(&report.code);
+    report
 }
 
 fn no_book_open() -> ErrorReport {
@@ -812,12 +887,7 @@ async fn retry_book(app: AppHandle) -> Reply<Session> {
 
 #[tauri::command]
 fn dispatch(app: AppHandle, desk: State<'_, Desk>, command: Command) -> Reply<Outcome> {
-    let outcome = desk
-        .book()
-        .as_mut()
-        .ok_or_else(no_book_open)?
-        .dispatch(command)
-        .map_err(refusal)?;
+    let outcome = desk.dispatch(command)?;
     if let Some(changed) = outcome.changed() {
         // Every window showing the book asks again for what it shows.
         let _ = app.emit(BOOK_CHANGED, changed);
@@ -827,11 +897,7 @@ fn dispatch(app: AppHandle, desk: State<'_, Desk>, command: Command) -> Reply<Ou
 
 #[tauri::command]
 fn query(desk: State<'_, Desk>, query: Query) -> Reply<Answer> {
-    desk.book()
-        .as_ref()
-        .ok_or_else(no_book_open)?
-        .query(query)
-        .map_err(refusal)
+    desk.query(query)
 }
 
 /// The folder watched for the open book's new documents, if any.
@@ -921,18 +987,78 @@ async fn search_symbols(app: AppHandle, words: String) -> Reply<Vec<SymbolFound>
         .map_err(|_| shell_failure("fetch.stopped", "The search stopped before it finished."))?
 }
 
+/// Grev was started once more, and what was started has ended by now. The window that is there comes
+/// forward.
+fn come_forward(app: &AppHandle) {
+    log::note("started.again", &[]);
+    for window in app.webview_windows().values() {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Makes this a Grev of its own, which keeps its settings in a folder of its own. Otherwise it would
+/// bring the person's own window forward and end. Answers where its pages keep what they have to
+/// keep then.
+fn stand_apart(config: &mut Config, config_dir: &Path) -> PathBuf {
+    let folder = std::path::absolute(config_dir).unwrap_or_else(|_| config_dir.to_owned());
+    let mut hasher = DefaultHasher::new();
+    folder.hash(&mut hasher);
+    // What keeps Grev to one window goes by this name.
+    config
+        .identifier
+        .push_str(&format!(".{:016x}", hasher.finish()));
+    folder.join("pages")
+}
+
+/// Opens the window, as `tauri.conf.json` has it. `pages` is where its pages keep what they have to
+/// keep, if that is not the usual place.
+fn open_window(app: &AppHandle, pages: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let folder = match pages {
+        Some(folder) => folder,
+        None => app.path().app_local_data_dir()?,
+    };
+    fs::create_dir_all(&folder)?;
+    let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+    #[cfg(windows)]
+    let window = window.with_environment(web_view::environment(&folder)?);
+    window.data_directory(folder).build()?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    cannot_start::watch();
+    let mut context = tauri::generate_context!();
+    // The same settings folder the command line uses, so both record changes under the same device.
+    let Some(config_dir) = Identity::config_dir() else {
+        cannot_start::say(&Cause::NoPlace)
+    };
+    let version = Version::parse(&context.package_info().version.to_string())
+        .unwrap_or_else(Version::of_this);
+    log::begin(&config_dir, version);
+    // Every trial is told where to keep its settings.
+    let pages = env::var_os(Identity::CONFIG_DIR_VARIABLE)
+        .map(|_| stand_apart(context.config_mut(), &config_dir));
+    let app = tauri::Builder::default()
+        // Before all others, so that a second Grev ends before it has done anything.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            come_forward(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
-            // The same settings folder the command line uses, so both record changes
-            // under the same device.
-            let config_dir = Identity::config_dir()
-                .ok_or("this system has no folder for application settings")?;
-            let identity = Identity::load_or_create(&config_dir)?;
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(move |app| {
+            let identity = Identity::load_or_create(&config_dir).unwrap_or_else(|error| {
+                cannot_start::say(&match error.kind() {
+                    io::ErrorKind::InvalidData => Cause::Damaged(Identity::file_in(&config_dir)),
+                    _ => Cause::Settings(config_dir.clone(), error),
+                })
+            });
+            let releases = Box::new(updates::OnGitHub(app.handle().clone()));
+            let updates = Updates::new(&config_dir, version, releases);
             let mut desk = Desk::new(config_dir, identity);
+            desk.updates = Some(updates);
             desk.chosen = Chosen::new(books_dir());
             desk.printer = Some(Arc::new(grev_print::Printer::new()));
             desk.keychain = Arc::new(grev_fetch::System);
@@ -953,7 +1079,7 @@ pub fn run() {
             desk.tend_on_open = Some(backups::tend_on_open(app.handle().clone()));
             let handle = app.handle().clone();
             desk.start_reading = Some(Box::new(move |book: &mut App| {
-                let Ok(program) = std::env::current_exe() else {
+                let Ok(program) = env::current_exe() else {
                     return;
                 };
                 let reader =
@@ -962,8 +1088,16 @@ pub fn run() {
                 // A book whose documents cannot be read still opens: they say so one by one.
                 let _ = book.start_reading(
                     Box::new(reader),
-                    Box::new(move |hash: &str| {
-                        let _ = windows.emit(DOCUMENTS_READ, hash);
+                    Box::new(move |news: ReadingNews<'_>| {
+                        match news {
+                            ReadingNews::Read(_) => {}
+                            ReadingNews::Off(why) => {
+                                let number = number_in(why).map(Word::Number);
+                                log::note("reading.off", number.as_slice());
+                            }
+                            ReadingNews::On => log::note("reading.on", &[]),
+                        }
+                        let _ = windows.emit(DOCUMENTS_READ, news.hash());
                     }),
                 );
             }));
@@ -981,12 +1115,25 @@ pub fn run() {
                     }
                 })
             }));
-            // The desk is in place before the last book opens, since watching its folder may
-            // hand it files at once.
+            // The desk is in place before the window, whose pages ask it things at once, and before
+            // the last book opens, since watching its folder may hand it files at once.
             app.manage(desk);
+            // Tauri would say this in a window of its own first, and in other words.
+            if tauri::webview_version().is_err() {
+                cannot_start::say(&Cause::NoPages);
+            }
+            if let Err(error) = open_window(app.handle(), pages) {
+                cannot_start::say(&Cause::Other(error.to_string()));
+            }
+            cannot_start::is_over();
+            log::note("started", &[]);
             settings::enlarge(app.handle());
-            app.state::<Desk>().reopen_last();
+            // A fault that a book brings out must not keep Grev from starting, or it would never
+            // start again.
+            let desk = app.state::<Desk>();
+            let _ = catch_unwind(AssertUnwindSafe(|| desk.reopen_last()));
             backups::tend_every_hour(app.handle().clone());
+            updates::tend_every_hour(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1040,18 +1187,26 @@ pub fn run() {
             export::stop_export,
             export::show_export,
             settings::interface_settings,
-            settings::save_text_size
+            settings::save_text_size,
+            updates::updates,
+            updates::allow_updates,
+            updates::look_for_update,
+            updates::put_off_update,
+            updates::install_update,
+            updates::stop_update,
+            updates::report_details
         ])
-        .build(tauri::generate_context!())
-        .expect("the desktop shell could not start")
-        .run(|app, event| {
+        .build(context)
+        .unwrap_or_else(|error| cannot_start::say(&Cause::Other(error.to_string())));
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
             // What is being taken out as the app is closed would be left half done.
-            if let RunEvent::Exit = event
-                && let Some(desk) = app.try_state::<Desk>()
-            {
+            if let Some(desk) = app.try_state::<Desk>() {
                 desk.open.stop_export();
             }
-        });
+            log::note("ended", &[]);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1076,6 +1231,42 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], Identity::APP_ID);
+    }
+
+    #[test]
+    fn a_grev_with_settings_of_its_own_never_meets_the_window_of_another() {
+        let configured = include_str!("../tauri.conf.json");
+        let name_in = |folder: &str| {
+            let mut config: Config = serde_json::from_str(configured).unwrap();
+            let pages = stand_apart(&mut config, Path::new(folder));
+            assert_eq!(pages, Path::new(folder).join("pages"));
+            config.identifier
+        };
+        let (one, other) = (name_in("C:\\Trial one"), name_in("C:\\Trial two"));
+        assert!(one.starts_with(&format!("{}.", Identity::APP_ID)), "{one}");
+        assert_ne!(one, other);
+        assert_eq!(one, name_in("C:\\Trial one"));
+    }
+
+    #[test]
+    fn the_uninstaller_clears_what_windows_keeps_by_the_names_it_has() {
+        let uninstaller = include_str!("../installer/hooks.nsh");
+        let name_in = |code: &'static str, called: &str| {
+            let (_, rest) = code
+                .split_once(&format!("const {called}: &str = \""))
+                .unwrap();
+            rest.split_once('"').unwrap().0
+        };
+        let reader = include_str!("../../../../crates/grev-reader/src/parent.rs");
+        let container = name_in(reader, "CONTAINER");
+        let profile = format!("userenv::DeleteAppContainerProfile(w \"{container}\")");
+        assert!(uninstaller.contains(&profile), "{profile}");
+
+        // Windows lists a password by its account and then its service.
+        let keychain = include_str!("../../../../crates/grev-fetch/src/keychain.rs");
+        let (account, service) = (name_in(keychain, "ACCOUNT"), name_in(keychain, "SERVICE"));
+        let key = format!("advapi32::CredDeleteW(w \"{account}.{service}\", i 1, i 0)");
+        assert!(uninstaller.contains(&key), "{key}");
     }
 
     #[test]
@@ -1688,5 +1879,205 @@ mod tests {
             assert_eq!(refused.code, "shell.save");
             assert_eq!((digest(), told.get()), (before, 2));
         }
+    }
+
+    /// Where new versions come from in a test: there is always one, and its installer never runs.
+    struct NeverStarts {
+        desk: Arc<OnceLock<Weak<Desk>>>,
+        /// Whether a book was open when the installer was to run.
+        was_open: Arc<Mutex<Option<bool>>>,
+    }
+
+    impl grev_app::Releases for NeverStarts {
+        fn look(&self) -> Result<Option<grev_app::Release>, AppError> {
+            Ok(Some(grev_app::Release {
+                version: "99.0.0".to_owned(),
+                came_out: None,
+                notes: String::new(),
+                list: serde_json::Value::Null,
+            }))
+        }
+
+        fn fetch(
+            &self,
+            _: &grev_app::Release,
+            _: &mut dyn FnMut(u32, u32),
+            _: &dyn Fn() -> Result<(), AppError>,
+        ) -> Result<Vec<u8>, AppError> {
+            Ok(b"an installer".to_vec())
+        }
+
+        fn install(&self, _: &grev_app::Release, _: &[u8]) -> AppError {
+            let desk = self.desk.get().and_then(Weak::upgrade);
+            let is_open = desk.map(|desk| desk.open.key().is_some());
+            *self.was_open.lock().unwrap() = is_open;
+            AppError::UpdateNotStarted { why: String::new() }
+        }
+    }
+
+    #[test]
+    fn a_book_is_closed_for_an_update_and_open_again_if_that_does_not_start() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        let (itself, was_open) = (Arc::default(), Arc::default());
+        let mut desk = Desk::new(settings.path().to_owned(), identity());
+        desk.updates = Some(Updates::new(
+            settings.path(),
+            Version::of_this(),
+            Box::new(NeverStarts {
+                desk: Arc::clone(&itself),
+                was_open: Arc::clone(&was_open),
+            }),
+        ));
+        let desk = Arc::new(desk);
+        itself.set(Arc::downgrade(&desk)).unwrap();
+        desk.create(&request("Household"), books.path()).unwrap();
+        let updates = desk.updates.as_ref().unwrap();
+        updates.look(&grev_app::Moment::now()).unwrap();
+
+        let error = desk.install_update(&mut |_, _| {}).unwrap_err();
+
+        assert_eq!(error.code, "update.not_started");
+        assert_eq!(*was_open.lock().unwrap(), Some(false));
+        let open = desk.session().unwrap().book.map(|book| book.name);
+        assert_eq!(open.as_deref(), Some("Household"));
+    }
+
+    /// Whether a line of the log is a time, a version, and then only words of Grev's own, numbers
+    /// and lines of its code.
+    fn says_no_more_than_it_may(line: &str) -> bool {
+        let is_word = |part: &str| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || b"._".contains(&byte))
+        };
+        let is_number = |part: &str| {
+            let digits = part.strip_prefix('-').unwrap_or(part);
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        };
+        let is_place = |part: &str| {
+            part.rsplit_once(".rs:").is_some_and(|(file, line)| {
+                is_number(line)
+                    && !file.contains(':')
+                    && !file.starts_with('/')
+                    && !file.to_lowercase().contains("users")
+            })
+        };
+        let mut parts = line.split(' ');
+        let time: String = parts
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .map(|sign| if sign.is_ascii_digit() { '0' } else { sign })
+            .collect();
+        time == "0000-00-00T00:00:00Z"
+            && parts
+                .next()
+                .is_some_and(|part| Version::parse(part).is_some())
+            && parts.next().is_some_and(is_word)
+            && parts.all(|part| {
+                is_word(part) || is_number(part) || Version::parse(part).is_some() || is_place(part)
+            })
+    }
+
+    #[test]
+    fn nothing_of_a_book_or_of_whose_it_is_gets_into_the_log() {
+        let settings = tempfile::tempdir().unwrap();
+        let books = tempfile::tempdir().unwrap();
+        log::begin(settings.path(), Version::of_this());
+        // From here on, whatever another test does is written down as well, which can only help.
+        cannot_start::is_over();
+        cannot_start::watch();
+
+        let desk = Desk::new(settings.path().to_owned(), identity());
+        let quill = books.path().join("Quill family");
+        fs::create_dir(&quill).unwrap();
+        let letter = quill.join("Letter to Rosalind.txt");
+        fs::write(&letter, "Dear Rosalind, 4711.23 is due.").unwrap();
+
+        // Books that are not there, or are none, and files that are no accounts.
+        desk.open(&quill).unwrap_err();
+        desk.open(&quill.join("Gone")).unwrap_err();
+        desk.import(&letter, &quill).unwrap_err();
+        desk.create(&request("Quill household"), &quill).unwrap();
+        desk.create(&request(" "), &quill).unwrap_err();
+
+        // What a book refuses, with names and amounts in it.
+        for command in [
+            serde_json::json!({
+                "type": "postTransaction", "date": "2026-12-01", "description": "Rosalind's rent",
+                "splits": [
+                    { "account": "Expenses:Quill rent", "quantity": "4711.23" },
+                    { "account": "Assets:Rosalind", "quantity": "-4711.23" }
+                ]
+            }),
+            serde_json::json!({ "type": "deleteSecurity", "id": "Quill Holdings" }),
+        ] {
+            let command: Command = serde_json::from_value(command).unwrap();
+            desk.dispatch(command).unwrap_err();
+        }
+        let register = serde_json::json!({
+            "type": "register", "account": "Assets:Rosalind", "offset": 0, "limit": 10
+        });
+        desk.query(serde_json::from_value(register).unwrap())
+            .unwrap_err();
+
+        // Folders that will not do, and prices from nowhere.
+        desk.move_book(&quill.join("Quill household"), &mut |_, _| {})
+            .unwrap_err();
+        desk.choose_second_place(&quill.join("Quill household").join("inside"))
+            .unwrap_err();
+        desk.watch(&quill.join("Scans of Rosalind")).ok();
+        desk.fetch_prices(&|_| {}).unwrap_err();
+        shell_failure(
+            "shell.watch",
+            format!("{}: refused (os error 5)", letter.display()),
+        );
+        log::note_fetching("fetch.network");
+        log::note_fetching(&format!("{} was not found", letter.display()));
+        desk.close().unwrap();
+
+        // A fault of the code, whose words can hold anything.
+        let words = format!("cannot read {}", letter.display());
+        std::thread::spawn(move || panic!("{words}"))
+            .join()
+            .unwrap_err();
+
+        let log = fs::read_to_string(settings.path().join("log.txt")).unwrap();
+        for code in [
+            "store.not_a_book",
+            "import.not_gnucash",
+            "book.name_required",
+            "book.opened",
+            "account.not_found postTransaction",
+            "account.not_found register",
+            "move.failed",
+            "refused backup.place",
+            "failed shell.watch 5",
+            "failed fetch.network",
+            "panicked apps/desktop/src-tauri/src/lib.rs:",
+        ] {
+            assert!(log.contains(code), "{code} is not in\n{log}");
+        }
+        for line in log.lines() {
+            assert!(says_no_more_than_it_may(line), "{line}");
+        }
+        let report = log::details();
+        for named in [
+            "Quill",
+            "Rosalind",
+            "4711",
+            "QUILL",
+            "Letter",
+            "refused (",
+            "household",
+        ] {
+            assert!(!log.contains(named), "{named} is in\n{log}");
+            assert!(!report.contains(named), "{named} is in\n{report}");
+        }
+        for folder in [settings.path(), books.path()] {
+            let folder = folder.file_name().unwrap().to_str().unwrap();
+            assert!(!report.contains(folder), "{folder} is in\n{report}");
+        }
+        assert!(report.contains("panicked"), "{report}");
     }
 }

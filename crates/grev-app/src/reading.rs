@@ -30,6 +30,27 @@ use crate::api::{
 use crate::app::{App, Done};
 use crate::error::AppError;
 
+/// What whoever opened a book hears of the reading of its documents.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReadingNews<'a> {
+    /// The original with this hash has been read.
+    Read(&'a str),
+    /// No document can be read, as it turns out, and why.
+    Off(&'a str),
+    /// They can be read after all.
+    On,
+}
+
+impl<'a> ReadingNews<'a> {
+    /// The original that this is about, by its hash. Empty where it is about them all.
+    pub fn hash(self) -> &'a str {
+        match self {
+            ReadingNews::Read(hash) => hash,
+            ReadingNews::Off(_) | ReadingNews::On => "",
+        }
+    }
+}
+
 /// Whether a file of this type has anything to read: PDFs, pictures and e-invoices. A bank's
 /// statement file has already been read as a statement.
 pub(crate) fn readable(media_type: &str) -> bool {
@@ -106,7 +127,7 @@ impl ReadingQueue {
         reader: Box<dyn ReadFiles>,
         originals: Originals,
         cache: Cache,
-        told: Box<dyn Fn(&str) + Send>,
+        told: Box<dyn Fn(ReadingNews<'_>) + Send>,
     ) -> Self {
         let (wake, woken) = mpsc::channel();
         let (working, at_work) = mpsc::channel();
@@ -211,16 +232,18 @@ fn work(
     mut cache: Cache,
     progress: &Mutex<Progress>,
     woken: &Receiver<Wake>,
-    told: &dyn Fn(&str),
+    told: &dyn Fn(ReadingNews<'_>),
 ) {
     // Says whether files can be read, telling of it when that changes.
     let can_read = |seen: Result<(), Refusal>| {
         let off = seen.err().map(|refusal| refusal.detail.unwrap_or_default());
-        let on = off.is_none();
-        if turned(progress, off) {
-            told("");
+        if turned(progress, off.clone()) {
+            told(match &off {
+                Some(why) => ReadingNews::Off(why),
+                None => ReadingNews::On,
+            });
         }
-        on
+        off.is_none()
     };
     while let Ok(Wake::Work) = woken.recv() {
         let mut on = can_read(reader.check());
@@ -228,7 +251,7 @@ fn work(
             match read_one(&mut *reader, originals, &mut cache, &hash, &media_type) {
                 Ok(()) => {
                     done(progress);
-                    told(&hash);
+                    told(ReadingNews::Read(&hash));
                 }
                 Err(refusal) => on = can_read(Err(refusal)),
             }
@@ -318,13 +341,13 @@ pub(crate) fn ten_thousandths(share: f32) -> u32 {
 }
 
 impl App {
-    /// Starts reading the book's documents in the background with `reader`, telling `told` the
-    /// hash of each original as it is read, and nothing (an empty text) when it turns out that no
-    /// file can be read, or that they can be after all. Documents not read yet are queued at once.
+    /// Starts reading the book's documents in the background with `reader`. `told` hears of each
+    /// original as it is read, and when it turns out that none can be read, or that they can be
+    /// after all. Documents not read yet are queued at once.
     pub fn start_reading(
         &mut self,
         reader: Box<dyn ReadFiles>,
-        told: Box<dyn Fn(&str) + Send>,
+        told: Box<dyn Fn(ReadingNews<'_>) + Send>,
     ) -> Result<(), AppError> {
         // The book keeps a connection of its own open first: a cache held in memory lasts only
         // while some connection to it is open.

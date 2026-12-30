@@ -13,12 +13,18 @@
 //! Where the desktop app would ask the person for a file or a folder, this server takes the next
 //! of those it was started with (`--pick`). New books go where the desktop app puts them, so set
 //! `GREV_HOME` to have them go elsewhere. It makes no copies of a book by itself.
+//!
+//! It never looks for new versions of Grev. A file can tell of one (`--update`), which is then
+//! offered as the desktop app would offer it, and is not installed.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{StatusCode, header};
@@ -32,11 +38,12 @@ use grev_app::api::{
     BroughtBackView, ChartChoice, Command, CurrencyChoice, ErrorReport, ExportedView, FetchReport,
     FetchSettings, FetchSettingsView, FoundBackups, GoneBackView, ImportFileView, ImportOutcome,
     InterfaceSettings, MovedBookView, NewBookRequest, Outcome, PlaceView, PriceFetchQuery, Query,
-    RecentBookView, Session, SymbolFound,
+    RecentBookView, Session, SymbolFound, UpdatesView,
 };
 use grev_app::{
-    App, AppError, Backups, Chosen, CopyReason, FolderWatch, Identity, Moment, MoveSteps, OpenBook,
-    books_dir, find_backups, keep_text_size, known_charts, known_currencies, paced, text_size,
+    AboutThisComputer, App, AppError, Backups, Chosen, CopyReason, FolderWatch, Identity, Log,
+    Moment, MoveSteps, OpenBook, ReadingNews, Release, Releases, Updates, Version, books_dir,
+    find_backups, keep_text_size, known_charts, known_currencies, paced, text_size,
 };
 use grev_docs::helper::{self, ReadFiles, Refusal};
 use grev_docs::reading::{Reading, codes};
@@ -87,6 +94,8 @@ pub struct Start<'a> {
     /// The files and folders that a person would choose in the desktop app, in turn. The last of
     /// them is chosen again and again.
     pub pick: &'a [PathBuf],
+    /// The file that tells of a new version.
+    pub update: Option<&'a Path>,
 }
 
 /// What the server holds: the book that is open or in trouble, which is the one it was started
@@ -105,6 +114,8 @@ struct Served {
     /// Fetching prices, where recorded responses were given to answer from.
     fetching: Option<Fetching>,
     picks: Mutex<VecDeque<PathBuf>>,
+    /// What is known of new versions, where a file was given that tells of one.
+    updates: Option<Updates>,
 }
 
 type Shared = State<Arc<Served>>;
@@ -139,6 +150,77 @@ impl Fetching {
     }
 }
 
+/// A new version as a file tells of it. The file is read anew at each step, so that it can say
+/// something else at the next.
+struct ToldByFile(PathBuf);
+
+/// What the file holds: what a release's `latest.json` does, and which way it goes wrong, if it is
+/// to.
+#[derive(serde::Deserialize)]
+struct ToldVersion {
+    version: String,
+    #[serde(default)]
+    notes: String,
+    pub_date: Option<String>,
+    /// `offline`, `missing` or `refused`.
+    fails: Option<String>,
+}
+
+impl ToldByFile {
+    fn read(&self) -> Result<ToldVersion, AppError> {
+        let unreachable = |reason| AppError::UpdateUnreachable {
+            reason,
+            number: None,
+        };
+        let told: ToldVersion = fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .ok_or_else(|| unreachable(AppError::NO_FILE))?;
+        match told.fails.as_deref() {
+            Some("offline") => Err(unreachable(AppError::OFFLINE)),
+            Some("missing") => Err(unreachable(AppError::NO_FILE)),
+            _ => Ok(told),
+        }
+    }
+}
+
+impl Releases for ToldByFile {
+    fn look(&self) -> Result<Option<Release>, AppError> {
+        let told = self.read()?;
+        Ok(Some(Release {
+            version: told.version,
+            came_out: told.pub_date,
+            notes: told.notes,
+            list: serde_json::Value::Null,
+        }))
+    }
+
+    /// Takes four seconds over 64 MB, and fetches nothing.
+    fn fetch(
+        &self,
+        _: &Release,
+        went: &mut dyn FnMut(u32, u32),
+        go_on: &dyn Fn() -> Result<(), AppError>,
+    ) -> Result<Vec<u8>, AppError> {
+        const STEPS: u32 = 40;
+        for step in 1..=STEPS {
+            thread::sleep(Duration::from_millis(100));
+            go_on()?;
+            went(step * 64 * 1024 / STEPS, 64 * 1024);
+        }
+        match self.read()?.fails.as_deref() {
+            Some("refused") => Err(AppError::UpdateRefused),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn install(&self, _: &Release, _: &[u8]) -> AppError {
+        AppError::UpdateNotStarted {
+            why: "this server installs nothing".to_owned(),
+        }
+    }
+}
+
 /// The folder watched for new documents, as the interface asks about it.
 #[derive(serde::Serialize)]
 struct Watched {
@@ -170,8 +252,9 @@ impl Served {
     fn make_ready(&self, app: &mut App) {
         app.set_printer(Arc::new(grev_print::Printer::new()));
         let changes = self.changes.clone();
-        let told = move |hash: &str| {
-            let _ = changes.send(("read", serde_json::json!({ "hash": hash }).to_string()));
+        let told = move |news: ReadingNews<'_>| {
+            let news = serde_json::json!({ "hash": news.hash() });
+            let _ = changes.send(("read", news.to_string()));
         };
         // A book whose documents cannot be read still opens: they say so one by one.
         if let Some(reader) = (self.reader)() {
@@ -208,6 +291,30 @@ impl Served {
             picks.front().cloned()
         }
     }
+
+    /// Does something with what is known of new versions, and answers what is known then: null
+    /// where the server was started without a file that tells of one, and then the interface says
+    /// nothing of new versions.
+    fn with_updates(
+        &self,
+        work: impl FnOnce(&Updates, &Moment) -> Result<(), AppError>,
+    ) -> Reply<Option<UpdatesView>> {
+        let Some(updates) = &self.updates else {
+            return Ok(None);
+        };
+        let now = Moment::now();
+        work(updates, &now)?;
+        Ok(Some(updates.view(&now)))
+    }
+
+    /// Looks for a new version, if that is allowed and due, and tells the screens.
+    fn tend_updates(&self) {
+        if let Some(updates) = &self.updates
+            && let Ok(true) = updates.tend(&Moment::now())
+        {
+            self.tell("updates", &());
+        }
+    }
 }
 
 pub fn serve(
@@ -232,6 +339,14 @@ pub fn serve(
         }
         None => None,
     };
+    let updates = start.update.map(|file| {
+        say(&format!(
+            "Offering the new version that {} tells of.\n",
+            file.display()
+        ));
+        let releases = Box::new(ToldByFile(file.to_owned()));
+        Updates::new(&config_dir, Version::of_this(), releases)
+    });
     let served = Arc::new(Served {
         open: OpenBook::new(config_dir.clone(), identity),
         chosen: Chosen::new(books_dir()),
@@ -241,7 +356,9 @@ pub fn serve(
         watched: start.watch.map(|folder| folder.display().to_string()),
         fetching,
         picks: Mutex::new(start.pick.iter().cloned().collect()),
+        updates,
     });
+    served.tend_updates();
     let session = served
         .open
         .open(dir, &|app| served.make_ready(app))
@@ -324,6 +441,13 @@ pub fn serve(
         .route("/api/backups/bring", post(bring_to_second_place))
         .route("/api/backups/find", post(find))
         .route("/api/backups/bring-back", post(bring_back))
+        .route("/api/updates", get(updates_view))
+        .route("/api/updates/allow", post(allow_updates))
+        .route("/api/updates/look", post(look_for_update))
+        .route("/api/updates/put-off", post(put_off_update))
+        .route("/api/updates/install", post(install_update))
+        .route("/api/updates/stop", post(stop_update))
+        .route("/api/report", get(report_details))
         // A statement file travels inside a command, as base64, so a request may be a
         // good deal larger than the 2 MB a server accepts by default.
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -422,8 +546,9 @@ async fn query(State(served): Shared, Json(query): Json<Query>) -> Reply<Json<An
 }
 
 /// A stream of events: `changed` for every command that alters the book, `read` for every
-/// document read, and `check`, `export`, `bringing` and `moving` for how far a check, or taking
-/// everything out of a book, bringing one back or moving it, has got.
+/// document read, `updates` for something new about new versions, and `check`, `export`,
+/// `bringing`, `moving` and `update` for how far a check, or taking everything out of a book,
+/// bringing one back, moving it or fetching a new version, has got.
 async fn events(
     State(served): Shared,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>> + use<>> {
@@ -854,6 +979,87 @@ async fn bring_back(
             .bring_back(&given.request, &parent, &mut went, &prepare)?)
     })
     .await
+}
+
+// ---------------------------------------------------------------------------------------
+// New versions, and the details for a report
+// ---------------------------------------------------------------------------------------
+
+async fn updates_view(State(served): Shared) -> Reply<Json<Option<UpdatesView>>> {
+    away(served, |served| served.with_updates(|_, _| Ok(()))).await
+}
+
+/// Whether Grev may look for new versions by itself.
+#[derive(serde::Deserialize)]
+struct AllowedGiven {
+    allowed: bool,
+}
+
+async fn allow_updates(
+    State(served): Shared,
+    Json(given): Json<AllowedGiven>,
+) -> Reply<Json<Option<UpdatesView>>> {
+    let to = Arc::clone(&served);
+    let view = away(served, move |served| {
+        served.with_updates(|updates, _| updates.allow(given.allowed))
+    })
+    .await?;
+    // With a yes it looks at once, as the desktop app does.
+    tokio::task::spawn_blocking(move || to.tend_updates());
+    Ok(view)
+}
+
+async fn look_for_update(State(served): Shared) -> Reply<Json<Option<UpdatesView>>> {
+    away(served, |served| {
+        served.with_updates(|updates, now| updates.look(now))
+    })
+    .await
+}
+
+async fn put_off_update(State(served): Shared) -> Reply<Json<Option<UpdatesView>>> {
+    away(served, |served| {
+        served.with_updates(|updates, now| updates.put_off(now))
+    })
+    .await
+}
+
+/// Goes as far as the desktop app would, but for running an installer.
+async fn install_update(State(served): Shared) -> Reply<Json<()>> {
+    away(served, |served| {
+        let Some(updates) = &served.updates else {
+            return Ok(());
+        };
+        served.open.nothing_goes_on()?;
+        let mut went = paced(|progress| served.tell("update", &progress));
+        match updates.fetch(&mut went) {
+            Err(AppError::Stopped) => return Ok(()),
+            fetched => fetched?,
+        }
+        served.open.nothing_goes_on()?;
+        Err(updates.install().into())
+    })
+    .await
+}
+
+async fn stop_update(State(served): Shared) -> Reply<Json<()>> {
+    away(served, |served| {
+        if let Some(updates) = &served.updates {
+            updates.stop();
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The details for a report. This server writes nothing down, but it shows what the settings'
+/// folder already holds.
+async fn report_details(State(served): Shared) -> Json<String> {
+    let about = AboutThisComputer {
+        system_name: "Windows",
+        system: None,
+        pages: None,
+    };
+    Json(Log::new(&served.config_dir, Version::of_this()).report(&about))
 }
 
 // ---------------------------------------------------------------------------------------

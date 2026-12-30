@@ -1002,6 +1002,39 @@ export type InterfaceSettings = {
  */
 textSize: number, };
 
+export type UpdatesView = { 
+/**
+ * The version that is running.
+ */
+version: string, 
+/**
+ * Whether Grev may look for new versions by itself, or `null` until somebody has said.
+ */
+allowed: boolean | null, 
+/**
+ * When the list of versions was last read, or `null` if it never was.
+ */
+lookedAt: string | null, 
+/**
+ * A version that came out after the one that is running, if one was found.
+ */
+offer: UpdateOffer | null, };
+
+export type UpdateOffer = { version: string, 
+/**
+ * The day it came out, where the person is.
+ */
+date: string | null, 
+/**
+ * What changed in it, in the words of whoever released it: lines of plain text, some of them
+ * points of a list.
+ */
+notes: string, 
+/**
+ * Somebody said "Not today" to it today.
+ */
+putOff: boolean, };
+
 export type Session = { 
 /**
  * The open book, or `null` when the interface should offer to open or create one.

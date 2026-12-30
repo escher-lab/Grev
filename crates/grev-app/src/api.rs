@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use strum::{IntoStaticStr, VariantNames};
 use ts_rs::TS;
 
 // ---------------------------------------------------------------------------------------
@@ -23,8 +24,9 @@ use ts_rs::TS;
 // ---------------------------------------------------------------------------------------
 
 /// Something to do to a book.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS, IntoStaticStr, VariantNames)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[strum(serialize_all = "camelCase")]
 pub enum Command {
     CreateAccount(CreateAccount),
     /// Change what an account is called and says of itself. Its type and its currency change only
@@ -229,6 +231,13 @@ pub enum Command {
     UndoConfirmed,
     /// Reverse the latest undo.
     Redo,
+}
+
+impl Command {
+    /// What this command is called in its JSON, such as `createAccount`.
+    pub fn name(&self) -> &'static str {
+        self.into()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -661,8 +670,9 @@ pub struct UndoState {
 // ---------------------------------------------------------------------------------------
 
 /// A question about a book.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS, IntoStaticStr, VariantNames)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[strum(serialize_all = "camelCase")]
 pub enum Query {
     Book,
     Accounts,
@@ -815,6 +825,13 @@ pub enum Query {
     StatementLetter(Box<StatementLetterQuery>),
     /// The reminder a customer would be sent, made into a PDF, with nothing recorded.
     ReminderLetter(SendReminder),
+}
+
+impl Query {
+    /// What this query is called in its JSON, such as `register`.
+    pub fn name(&self) -> &'static str {
+        self.into()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -1852,6 +1869,34 @@ pub struct BookTrouble {
 pub struct InterfaceSettings {
     /// How large words are, in per cent: 100, 110, 125, 150 or 175.
     pub text_size: u32,
+}
+
+/// What this computer knows of new versions of Grev.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatesView {
+    /// The version that is running.
+    pub version: String,
+    /// Whether Grev may look for new versions by itself, or `null` until somebody has said.
+    pub allowed: Option<bool>,
+    /// When the list of versions was last read, or `null` if it never was.
+    pub looked_at: Option<String>,
+    /// A version that came out after the one that is running, if one was found.
+    pub offer: Option<UpdateOffer>,
+}
+
+/// A new version of Grev.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOffer {
+    pub version: String,
+    /// The day it came out, where the person is.
+    pub date: Option<String>,
+    /// What changed in it, in the words of whoever released it: lines of plain text, some of them
+    /// points of a list.
+    pub notes: String,
+    /// Somebody said "Not today" to it today.
+    pub put_off: bool,
 }
 
 // ---------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
-// What Grev is: its version, whose it is, and the licence it is under, with that licence in
-// full. The licence asks a program with a screen to show these, and to say that there is no
-// warranty.
+// What Grev is: its version and whether there is a later one, whose it is, what others made that it
+// is built on, and the licence it is under, with that licence in full. The licence asks a program
+// with a screen to show these, and to say that there is no warranty.
 
 import { useId } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
@@ -8,6 +8,8 @@ import cargo from "../../../../../../Cargo.toml?raw";
 import licence from "../../../../../../LICENSE?raw";
 import { Icon } from "../../components/Icon";
 import { useT } from "../../i18n";
+import { NewVersions } from "../updates/NewVersions";
+import { OfOthers } from "./OfOthers";
 
 /** Grev's version, taken when the interface is built from its one home, the workspace's own
  * Cargo.toml. */
@@ -72,8 +74,10 @@ export function AboutDrawer({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             <p>{t("about.free")}</p>
             <p>{t("about.warranty")}</p>
             <p>{t("about.source", { address: SOURCE_ADDRESS })}</p>
+            <NewVersions heading="h3" className="fetch-section" />
+            <OfOthers />
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text, scrolled by keyboard. */}
-            <section aria-labelledby={licenceId} tabIndex={0}>
+            <section className="fetch-section" aria-labelledby={licenceId} tabIndex={0}>
               <h3 id={licenceId}>{t("about.licence")}</h3>
               <div className="licence-text" lang="en">
                 {PARAGRAPHS.map((text) => (

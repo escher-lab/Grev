@@ -78,6 +78,15 @@ function Root() {
     [engine, queryClient],
   );
 
+  // It looks for new versions by itself too, once it may, and says when it has.
+  useEffect(
+    () =>
+      engine.onUpdatesChanged(() => {
+        void queryClient.invalidateQueries({ queryKey: keys.updates });
+      }),
+    [engine, queryClient],
+  );
+
   // With no book open, there is no page of one either. The next book begins at its Overview, and not
   // at an account, say, that only the one before it had.
   const isClosed = session.data?.book === null;

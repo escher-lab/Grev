@@ -105,6 +105,15 @@ export function httpTransport(base = "/api"): Transport {
     showExport: (folder) => call("/export/show", { folder }),
     interfaceSettings: () => call("/interface"),
     saveTextSize: (textSize) => call("/interface", { textSize }),
+    // The development server offers what a file tells of, and installs nothing. Started without one
+    // it answers null, and nothing speaks of new versions.
+    updates: () => call("/updates"),
+    allowUpdates: (allowed) => call("/updates/allow", { allowed }),
+    lookForUpdate: () => call("/updates/look", {}),
+    putOffUpdate: () => call("/updates/put-off", {}),
+    installUpdate: () => call("/updates/install", {}),
+    stopUpdate: () => call("/updates/stop", {}),
+    reportDetails: () => call("/report"),
 
     onChanged: (listener) => listen<BookChanged>("changed", listener),
     onRead: (listener) => listen<{ hash: string }>("read", ({ hash }) => listener(hash)),
@@ -112,6 +121,8 @@ export function httpTransport(base = "/api"): Transport {
     onCheckProgress: (listener) => listen<Progress>("check", listener),
     onMovingBook: (listener) => listen<Progress>("moving", listener),
     onExportProgress: (listener) => listen<Progress>("export", listener),
+    onUpdatesChanged: (listener) => listen<null>("updates", () => listener()),
+    onUpdateProgress: (listener) => listen<Progress>("update", listener),
   };
 }
 

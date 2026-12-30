@@ -27,6 +27,11 @@ const MOVING_BOOK = "moving-book";
  * work is done. */
 const TAKING_OUT = "taking-out";
 
+/** The event the shell sends to every window when it has something new to say of new versions, and
+ * as one is fetched: how many kilobytes have come. */
+const UPDATES_CHANGED = "updates-changed";
+const UPDATE_PROGRESS = "update-progress";
+
 export function tauriTransport(): Transport {
   async function call<Result>(command: string, args?: Record<string, unknown>): Promise<Result> {
     try {
@@ -92,6 +97,13 @@ export function tauriTransport(): Transport {
     showExport: (folder) => call("show_export", { folder }),
     interfaceSettings: () => call("interface_settings"),
     saveTextSize: (textSize) => call("save_text_size", { textSize }),
+    updates: () => call("updates"),
+    allowUpdates: (allowed) => call("allow_updates", { allowed }),
+    lookForUpdate: () => call("look_for_update"),
+    putOffUpdate: () => call("put_off_update"),
+    installUpdate: () => call("install_update"),
+    stopUpdate: () => call("stop_update"),
+    reportDetails: () => call("report_details"),
 
     onChanged(listener) {
       return subscribe<BookChanged>(BOOK_CHANGED, listener);
@@ -119,6 +131,14 @@ export function tauriTransport(): Transport {
 
     onExportProgress(listener) {
       return subscribe<Progress>(TAKING_OUT, listener);
+    },
+
+    onUpdatesChanged(listener) {
+      return subscribe<null>(UPDATES_CHANGED, () => listener());
+    },
+
+    onUpdateProgress(listener) {
+      return subscribe<Progress>(UPDATE_PROGRESS, listener);
     },
   };
 }

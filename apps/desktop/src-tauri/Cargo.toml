@@ -32,6 +32,26 @@ tauri = { version = "=2.12.5", features = [] }
 tauri-plugin-dialog = "=2.8.4"
 # Opens a document's original in the system's own app. Pinned: added for milestone 3.
 tauri-plugin-opener = "=2.7.3"
+# Keeps Grev to one window: a second start brings the first one forward. Pinned: added for
+# milestone 7.
+tauri-plugin-single-instance = "=2.5.5"
+# Finds, checks and installs new versions, once the person has said yes. Without its `zip`
+# feature, as Grev's installers are not packed again. Pinned: added for milestone 7.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
+# Lets the fetching of a new version be stopped. Tauri brings it along.
+tokio = { version = "1.54.1", default-features = false, features = ["time"] }
+
+[target.'cfg(windows)'.dependencies]
+# The system's own window, for saying why Grev cannot start. The pickers bring it along, with
+# this very feature.
+rfd = { version = "0.17.2", default-features = false, features = ["common-controls-v6"] }
+# What shows the pages, told to keep the reports of its crashes on the computer. Tauri brings both
+# along, and the first has to be the very version that Tauri has.
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Globalization", "Win32_System_Com"] }
+# Which Windows this is, for the details of a report. Tauri brings it along.
+windows-version = "0.1.7"
 
 [dev-dependencies]
+tauri = { version = "=2.12.5", features = ["test"] }
 tempfile = { workspace = true }

@@ -1608,10 +1608,14 @@ fn closing_the_book_ends_it_and_waits_until_nothing_is_left() {
         });
         waits.recv().unwrap();
         assert_eq!(names_in(&desk.out()).len(), 1);
+        let busy = open.nothing_goes_on().unwrap_err();
+        assert_eq!(busy.code(), "update.busy");
+        assert_eq!(busy.report().details["with"], "taking_out");
         open.close();
         assert!(names_in(&desk.out()).is_empty());
         assert_eq!(taking.join().unwrap().unwrap(), None);
     });
+    assert!(open.nothing_goes_on().is_ok());
 }
 
 #[test]

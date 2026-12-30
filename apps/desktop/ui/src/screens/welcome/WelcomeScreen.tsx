@@ -11,6 +11,7 @@ import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { BookTrouble, FoundBackups, ImportFileView, RecentBookView } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { BringBackDrawer } from "../backups/BringBackDrawer";
+import { UpdateBanner } from "../updates/UpdateBanner";
 import { AboutDrawer } from "./AboutDrawer";
 import { ImportDrawer } from "./ImportDrawer";
 import { NewBookDrawer } from "./NewBookDrawer";
@@ -84,6 +85,7 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
           </button>
         </div>
       </header>
+      <UpdateBanner asks={false} />
       <main className="main welcome pattern-blocks" ref={page}>
         <div className="card welcome-card">
           {trouble && (

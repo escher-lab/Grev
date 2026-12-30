@@ -182,8 +182,8 @@ fn start_with(app: &mut App, reader: impl ReadFiles + 'static) -> mpsc::Receiver
     let (told, hear) = mpsc::channel();
     app.start_reading(
         Box::new(reader),
-        Box::new(move |hash: &str| {
-            let _ = told.send(hash.to_owned());
+        Box::new(move |news| {
+            let _ = told.send(news.hash().to_owned());
         }),
     )
     .unwrap();

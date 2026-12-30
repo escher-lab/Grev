@@ -11,7 +11,7 @@
 mod moving;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
@@ -29,6 +29,7 @@ use crate::check::BookCheck;
 use crate::environment::Identity;
 use crate::error::AppError;
 use crate::export::{Export, TakeOut};
+use crate::log::Word;
 use crate::place::{new_folder, place_of, refuse_unsafe};
 use crate::settings::{self, Opening};
 use crate::work::UnderWay;
@@ -49,8 +50,34 @@ pub struct OpenBook {
     exporting: UnderWay,
     /// Set to end the move that is under way.
     moving: Mutex<Option<Arc<AtomicBool>>>,
-    /// The book that should have opened and did not, and where it is.
-    trouble: Mutex<Option<(PathBuf, BookTrouble)>>,
+    /// How many books are being made just now, brought back, or taken back to a copy.
+    making: AtomicU32,
+    /// The book that should have opened and did not.
+    trouble: Mutex<Option<Trouble>>,
+}
+
+/// A book that did not open.
+struct Trouble {
+    dir: PathBuf,
+    view: BookTrouble,
+    /// Why, as the log has it.
+    why: Vec<Word>,
+}
+
+/// Held while a book is made, which nobody can stop.
+struct Making<'a>(&'a AtomicU32);
+
+impl<'a> Making<'a> {
+    fn one(count: &'a AtomicU32) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl OpenBook {
@@ -63,6 +90,7 @@ impl OpenBook {
             checking: UnderWay::default(),
             exporting: UnderWay::default(),
             moving: Mutex::new(None),
+            making: AtomicU32::new(0),
             trouble: Mutex::new(None),
         }
     }
@@ -96,9 +124,16 @@ impl OpenBook {
             Some(_) => None,
             None => held(&self.trouble)
                 .as_ref()
-                .map(|(_, trouble)| trouble.clone()),
+                .map(|trouble| trouble.view.clone()),
         };
         Ok(Session { book, trouble })
+    }
+
+    /// Why the book that should be open is not, as the log has it. None if there is no such book.
+    pub fn why_not_open(&self) -> Option<Vec<Word>> {
+        held(&self.trouble)
+            .as_ref()
+            .map(|trouble| trouble.why.clone())
     }
 
     /// Makes `app`, the book in `dir`, the one that is open, in place of any other.
@@ -164,6 +199,34 @@ impl OpenBook {
         *held(&self.trouble) = None;
     }
 
+    /// Closes the book for a program that ends at once. When this returns, nothing is left half
+    /// done: a copy that is being made is waited for, and none is begun any more.
+    pub fn close_to_end(&self) {
+        if let Some(backups) = self.backups()
+            && let Ok(_quiet) = backups.have_quiet()
+        {
+            backups.leave();
+        }
+        self.close();
+    }
+
+    /// Refuses if something goes on that would be left half done, or have been for nothing, if this
+    /// program ended now.
+    pub fn nothing_goes_on(&self) -> Result<(), AppError> {
+        let with = if self.making.load(Ordering::Relaxed) > 0 {
+            "making"
+        } else if held(&self.moving).is_some() {
+            "moving"
+        } else if self.exporting.is_there() {
+            "taking_out"
+        } else if self.checking.is_there() {
+            "checking"
+        } else {
+            return Ok(());
+        };
+        Err(AppError::UpdateBusy { with })
+    }
+
     /// Opens the book in `dir`, which somebody chose. If there is one and it does not open, the
     /// session says which book it is, why, and what copies of it there are. While another book is
     /// open, that one stays open and the failure is returned.
@@ -215,6 +278,7 @@ impl OpenBook {
         parent: &Path,
         prepare: Prepare<'_>,
     ) -> Result<Session, AppError> {
+        let _making = Making::one(&self.making);
         let dir = new_folder(parent, &wanted.name)?;
         let app = App::create(&dir, &NewBook::from(wanted), self.identity.clone())?;
         self.put_prepared(app, &dir, prepare)
@@ -228,6 +292,7 @@ impl OpenBook {
         parent: &Path,
         prepare: Prepare<'_>,
     ) -> Result<ImportOutcome, AppError> {
+        let _making = Making::one(&self.making);
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
         let dir = new_folder(parent, &name)?;
         let (app, report) = App::import_gnucash(&dir, file, self.identity.clone())?;
@@ -239,7 +304,9 @@ impl OpenBook {
 
     /// Tries once more to open the book that did not.
     pub fn retry(&self, prepare: Prepare<'_>) -> Result<Session, AppError> {
-        let dir = held(&self.trouble).as_ref().map(|(dir, _)| dir.clone());
+        let dir = held(&self.trouble)
+            .as_ref()
+            .map(|trouble| trouble.dir.clone());
         match dir {
             Some(dir) => self.open_again(&dir, prepare),
             None => self.session(),
@@ -258,8 +325,12 @@ impl OpenBook {
     }
 
     fn say_trouble(&self, dir: &Path, error: &AppError) {
-        let trouble = book_trouble(dir, &self.config_dir, error);
-        *held(&self.trouble) = Some((dir.to_owned(), trouble));
+        let trouble = Trouble {
+            dir: dir.to_owned(),
+            view: book_trouble(dir, &self.config_dir, error),
+            why: error.words(),
+        };
+        *held(&self.trouble) = Some(trouble);
     }
 
     /// Takes the open book back to the copy called `name`, or the one that did not open. Whoever
@@ -273,9 +344,10 @@ impl OpenBook {
         now: &Moment,
         prepare: Prepare<'_>,
     ) -> Result<GoneBackView, AppError> {
+        let _making = Making::one(&self.making);
         let in_trouble = || {
             let trouble = held(&self.trouble);
-            let (dir, _) = trouble.as_ref()?;
+            let dir = &trouble.as_ref()?.dir;
             Some(Arc::new(Backups::of(dir, &self.config_dir, &self.identity)))
         };
         let backups = self
@@ -319,6 +391,7 @@ impl OpenBook {
         went: &mut dyn FnMut(u32, u32),
         prepare: Prepare<'_>,
     ) -> Result<BroughtBackView, AppError> {
+        let _making = Making::one(&self.making);
         let folder = Path::new(&wanted.folder);
         let dir = place_to_bring_back_to(folder, &wanted.name, parent)?;
         let brought = bring_back(folder, &wanted.name, &dir, went)?;

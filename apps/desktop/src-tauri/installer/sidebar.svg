@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The side of the installer's first and last page: the tumbling block of the app's icon, on ink.
+     An installer takes nothing but bitmaps, so sidebar.bmp is this drawing at its own size, in 24-bit
+     colour. Whoever changes one has to make the other again. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314" viewBox="0 0 164 314">
+  <title>Grev</title>
+  <rect width="164" height="314" fill="#000000"/>
+  <g transform="translate(82 142) scale(0.15) translate(-512 -512)" stroke="#ffffff" stroke-width="22" stroke-linejoin="round">
+    <path d="M512 176 803 344 512 512 221 344Z" fill="#ffffff"/>
+    <path d="M221 344 512 512 512 848 221 680Z" fill="#000000"/>
+    <path d="M512 512 803 344 803 680 512 848Z" fill="#0b47c0"/>
+  </g>
+</svg>

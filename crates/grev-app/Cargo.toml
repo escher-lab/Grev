@@ -25,6 +25,8 @@ jiff = { workspace = true }
 notify = "=8.2.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Names each command and query as its JSON does, for the log. The PDF library brings it along.
+strum = { version = "0.27.2", features = ["derive"] }
 thiserror = { workspace = true }
 ts-rs = { workspace = true }
 uuid = { workspace = true }

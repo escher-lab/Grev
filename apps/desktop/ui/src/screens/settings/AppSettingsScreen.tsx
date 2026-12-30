@@ -1,6 +1,6 @@
 // The settings: the book's copies and where else they go, the book itself and a check of it, taking
-// everything out of it, how large everything on the screen is, and the way to the settings that are
-// kept with what they are about.
+// everything out of it, how large everything on the screen is, new versions of Grev, what to do when
+// something goes wrong, and the way to the settings that are kept with what they are about.
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -18,8 +18,10 @@ import { FetchDrawer } from "../investments/FetchDrawer";
 import { SettingsDrawer } from "../investments/SettingsDrawer";
 import { MoveDrawer } from "../places/MoveDrawer";
 import { whereaboutsLine } from "../places/words";
+import { NewVersions } from "../updates/NewVersions";
 import { BackupsSections } from "./BackupsSections";
 import { CheckBook } from "./CheckBook";
+import { SomethingWrong } from "./SomethingWrong";
 import { TakeOut } from "./TakeOut";
 
 export function AppSettingsScreen() {
@@ -43,6 +45,8 @@ export function AppSettingsScreen() {
         <ThisBook onGoBack={() => setGoingBack(true)} />
         <TakeOut />
         <TextSize />
+        <NewVersions heading="h2" className="keeping-section" />
+        <SomethingWrong />
         <Elsewhere />
       </div>
       <GoBackDrawer

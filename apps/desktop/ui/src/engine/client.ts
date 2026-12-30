@@ -152,6 +152,7 @@ import type {
   TradePreviewView,
   TransactionHistoryView,
   TransactionView,
+  UpdatesView,
   VerifyView,
 } from "./bindings";
 
@@ -423,6 +424,32 @@ export interface Transport {
   interfaceSettings(): Promise<InterfaceSettings>;
   /** Keeps how large everything is to be, in per cent, and has the window grow where it can. */
   saveTextSize(textSize: number): Promise<InterfaceSettings>;
+
+  /**
+   * What is known of new versions, and whether Grev may look for them. This asks nobody. Null where
+   * there are none to look for, and then nothing speaks of them.
+   */
+  updates(): Promise<UpdatesView | null>;
+  /** Keeps whether Grev may look for new versions by itself. With a yes it does so at once. */
+  allowUpdates(allowed: boolean): Promise<UpdatesView | null>;
+  /** Looks for a new version now, whether or not Grev may do so by itself. */
+  lookForUpdate(): Promise<UpdatesView | null>;
+  /** Says no more of the version that is offered until tomorrow. */
+  putOffUpdate(): Promise<UpdatesView | null>;
+  /**
+   * Fetches the version that is offered, checks it and installs it, which ends the app. So this
+   * resolves only if `stopUpdate` ended it.
+   */
+  installUpdate(): Promise<void>;
+  /** Ends the fetching that is under way. Resolves once it has ended. */
+  stopUpdate(): Promise<void>;
+  /** Calls `listener` when the app has something new to say of new versions. */
+  onUpdatesChanged(listener: () => void): () => void;
+  /** Calls `listener` as a new version is fetched, with how many kilobytes have come. */
+  onUpdateProgress(listener: (progress: Progress) => void): () => void;
+
+  /** The details of a fault for a report: times, versions and codes. Nothing of it is sent. */
+  reportDetails(): Promise<string>;
 }
 
 /** The refusal where prices cannot be fetched from the internet. */
@@ -656,6 +683,42 @@ export class Engine {
 
   saveTextSize(textSize: number): Promise<InterfaceSettings> {
     return this.#transport.saveTextSize(textSize);
+  }
+
+  updates(): Promise<UpdatesView | null> {
+    return this.#transport.updates();
+  }
+
+  allowUpdates(allowed: boolean): Promise<UpdatesView | null> {
+    return this.#transport.allowUpdates(allowed);
+  }
+
+  lookForUpdate(): Promise<UpdatesView | null> {
+    return this.#transport.lookForUpdate();
+  }
+
+  putOffUpdate(): Promise<UpdatesView | null> {
+    return this.#transport.putOffUpdate();
+  }
+
+  installUpdate(): Promise<void> {
+    return this.#transport.installUpdate();
+  }
+
+  stopUpdate(): Promise<void> {
+    return this.#transport.stopUpdate();
+  }
+
+  onUpdatesChanged(listener: () => void): () => void {
+    return this.#transport.onUpdatesChanged(listener);
+  }
+
+  onUpdateProgress(listener: (progress: Progress) => void): () => void {
+    return this.#transport.onUpdateProgress(listener);
+  }
+
+  reportDetails(): Promise<string> {
+    return this.#transport.reportDetails();
   }
 
   /** What fetching prices would ask for, and of whom. */

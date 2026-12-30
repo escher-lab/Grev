@@ -4,13 +4,14 @@ Grev keeps accounts on your own computer: everyday money, investments, and the b
 business. It is double-entry accounting in a desktop app, in the spirit of
 [GnuCash](https://www.gnucash.org), and it can bring in a GnuCash book.
 
-**There is nothing to download yet.** The first release will be for Windows. Until then, Grev can be
-[built from this code](#working-on-it) and tried on the made-up books it can make. It is young:
-please do not trust it with the only copy of anything.
+**The first release is not out yet.** It will be for Windows, and [installing it](#installing-it) is
+described below. Until then, Grev can be [built from this code](#working-on-it) and tried on the
+made-up books it can make. It is young: please do not trust it with the only copy of anything.
 
 - **Your accounts stay with you.** A book is a folder on your computer. There is nothing to sign up
-  for, and nothing is sent anywhere unless you turn on fetching prices, which first shows you what
-  it would send, and to whom.
+  for, and Grev sends nothing anywhere unless you say yes: to
+  [looking for new versions](#new-versions), or to [fetching prices](#prices-from-the-internet). Each
+  first says what it would send, and to whom.
 - **Mistakes can be taken back.** Changes can be undone, and a book keeps the history of every one.
 - **A book is copied by itself,** to a second place too if you choose one, and can be taken back to
   any of its copies.
@@ -27,6 +28,53 @@ start with [CONTRIBUTING.md](CONTRIBUTING.md).
 Grev is not part of the GnuCash project, which has not endorsed it. It was written with the help of
 an AI, Claude, as its commits show.
 
+## Installing it
+
+Grev is for 64-bit Windows 11. Windows 10 should do as well, but has not been tried. Download the
+file whose name ends in `setup.exe` from
+[the page of the newest release](https://github.com/escher-lab/Grev/releases/latest), and open it. It
+installs Grev for you alone, and needs no administrator.
+
+**Windows warns you about it,** because it does not know Grev: the installer carries no certificate
+that Windows would accept. Where it says _Windows protected your PC_, press **More info** and then
+**Run anyway**. Your browser may ask before that whether to keep the file.
+
+**Some Windows 11 computers refuse it outright,** with no button to go on. They have Smart App
+Control switched on, which lets no unknown program without a certificate through. It can only be
+switched off for the whole computer, and that is not worth doing for Grev.
+
+**You can check the file first.** The release's page gives its checksum, and says how to have GitHub
+vouch that it was built from the code here.
+
+### New versions
+
+Once a book is open, Grev asks whether it may look for new versions, and it looks for none until you
+say yes. Then it reads one small file on GitHub once a day. GitHub sees your computer's internet
+address, as every website does. Nothing about you or your books is sent.
+
+When a new version is out, a line above the page says so, and "See what changed" shows what is new.
+Nothing is fetched until you press "Install". Then Grev checks that the makers of Grev have signed
+what it fetched, closes, and opens again as the new version. Anything they have not signed is not
+run. If the new version keeps books in another form, yours is [copied first](#backups).
+
+You can change your answer in Settings, and "Look now" is there too. Or update by hand, by opening
+the newer installer yourself. Your books and settings stay where they are either way.
+
+### Removing it
+
+Windows' own Settings remove Grev, under **Apps**. Your books are never touched. Grev's settings stay
+as well, unless you tick the box that clears them.
+
+### When something goes wrong
+
+Grev keeps a short log on your computer: times, versions, and codes for what went wrong. No name,
+amount or file name is in it, and Grev sends it nowhere. "Copy details for a report" in Settings
+copies its last lines, with your versions of Grev, Windows and WebView2, for you to read and to paste
+into [a report](https://github.com/escher-lab/Grev/issues/new/choose).
+
+If Grev cannot start at all, a window says why. Starting it a second time brings the window forward
+that is there already, as only one Grev runs at a time.
+
 ## What it does so far
 
 You can start a new book with a household's accounts, a small business's or none, or import a
@@ -37,7 +85,8 @@ them, undo and redo anything, and see the history of every transaction and of th
 book. A book is copied by itself on each day it changes, can be taken back to a copy, or
 made again from one if the computer is lost, and is checked from the app. It can be moved to
 another folder, and Grev warns about places where a book could be damaged. Everything in it
-can be taken out for other programs, its documents too. Bank statements come into one inbox,
+can be taken out for other programs, its documents too. Once you say yes to that, Grev looks for
+new versions of itself, and installs one when you ask it to. Bank statements come into one inbox,
 where each line waits with a proposal of where it goes; accounts are reconciled against
 statements; transactions that repeat are entered from schedules; and budgets set what you
 plan against what you do. Receipts, invoices and statements are kept
@@ -95,13 +144,13 @@ with the book. The Explorer groups by contact.
 | Layer               | Where                    | What it does                                                                                                         |
 | ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | Interface           | `apps/desktop/ui`        | Screens, in React and TypeScript, styled with Nordic Light. Holds no accounting rules and never touches the database |
-| Shell               | `apps/desktop/src-tauri` | The desktop window (Tauri 2). Keeps track of which book is open and passes calls through                             |
+| Shell               | `apps/desktop/src-tauri` | The desktop window (Tauri 2). Keeps track of which book is open, passes calls through, and updates the app           |
 | Command line        | `crates/grev-cli`        | The same commands and queries from a terminal                                                                        |
 | Application service | `crates/grev-app`        | The one entry point: run a command, answer a query                                                                   |
 | Import              | `crates/grev-import`     | Reads GnuCash books (XML, compressed XML, SQLite) and bank statements, and plans what to write                       |
 | Documents           | `crates/grev-docs`       | What a file is, what reading it found, e-invoices read exactly and written, and the cache of it all. No native code  |
 | Reading             | `crates/grev-reader`     | Reads documents in a helper process of their own: PDFs through PDFium, pictures through text recognition             |
-| Lock                | `crates/grev-sandbox`    | Locks that helper in, away from your files and the network. The only crate that may use `unsafe` code                |
+| Lock                | `crates/grev-sandbox`    | Locks that helper in, away from your files and the network. The engine's only crate that may use `unsafe` code       |
 | Store               | `crates/grev-store`      | A book on disk: the SQLite schema, migrations, change sets, undo, queries                                            |
 | Business            | `crates/grev-business`   | A document's figures and tax, when it falls due, and how its number is written. No files, no database                |
 | Domain              | `crates/grev-domain`     | Pure rules: exact amounts, commodities, accounts, balanced transactions, repeats, budget periods                     |
@@ -493,8 +542,10 @@ all. Nor is it encrypted: anyone who can open the new folder can read everything
 
 The More menu at the end of the bar holds the settings, "About Grev" and "Close book". The settings
 are one page: the copies and their second place; where the book is, how much room it takes, a way
-to move it, and a check of it; taking everything out; the text size; and links to the settings that
-are kept with what they are about: the watched folder, prices, investments and business details.
+to move it, and a check of it; taking everything out; the text size; [new versions](#new-versions);
+the details for a report [if something goes wrong](#when-something-goes-wrong); and links to the
+settings that are kept with what they are about: the watched folder, prices, investments and
+business details.
 
 "Check this book" does what `verify --originals` does, and Grev can be used meanwhile. It says in
 plain words what is wrong, where, and what to do about it.
@@ -1675,7 +1726,9 @@ pnpm --filter @grev/desktop installer
 ```
 
 It is built in `target/desktop`, away from the command line: Windows does not tell the desktop app's
-`Grev.exe` from the command line's `grev.exe`.
+`Grev.exe` from the command line's `grev.exe`. GitHub builds one from each upload as well, and
+`tools/trial/installed.mjs` tries it there on a Windows that has never seen Grev: it installs an older
+version, makes a book, has documents read, updates, and removes Grev again.
 
 From a terminal, without the app:
 
@@ -1762,7 +1815,9 @@ pnpm --filter @grev/ui dev
 and given several times, one after the other. It makes no copies by itself. New books go into `Grev`
 in your home folder, as they do in the app. To try things out, have `GREV_HOME` name another folder
 for them. With `--reading-off` it reads no document, to show what the screens say where the reading
-helper cannot be locked in.
+helper cannot be locked in. With `--update` it offers the new version that a file tells of, as a
+release's `latest.json` does. `"fails"` in that file has something go wrong: `offline`, `missing` or
+`refused`. Nothing is looked for or installed.
 
 After changing a type in `crates/grev-app/src/api.rs`, regenerate the interface's copy:
 
@@ -1860,9 +1915,10 @@ documents agreeing to the cent, and realized gains agreeing in every account but
 the made-up `investments.gnucash` posts a gain ten dollars short on purpose, which the import
 reports.
 
-`THIRD-PARTY-NOTICES.md` gives the licences of what Grev ships that others made: PDFium and
-everything built into it, PaddleOCR's models and the typeface, in full, and the crates and
-packages it depends on directly. After `tools/native/fetch.mjs`, write it again with:
+`THIRD-PARTY-NOTICES.md` gives the licences of what Grev ships that others made, in full: PDFium and
+everything built into it, PaddleOCR's models, the typeface, and every crate and package, those it
+depends on through others included. "About Grev" shows the same. After `tools/native/fetch.mjs`, write
+it again with:
 
 ```
 node tools/notices/write.mjs

@@ -201,4 +201,20 @@ describe("failures in words", () => {
         "line, and add the amount as a line of its own.",
     );
   });
+
+  it("say what keeps Grev from closing for a new version", () => {
+    const told = (what: string) => describeError(t, failure("update.busy", { with: what }));
+    const then = "so Grev cannot close yet. Wait until that is done, then try again.";
+    expect(told("making")).toBe(`A book or a copy of one is being made, ${then}`);
+    expect(told("moving")).toBe(`The book is being moved, ${then}`);
+    expect(told("taking_out")).toBe(`Everything is being taken out of the book, ${then}`);
+    expect(told("checking")).toBe(`The book is being checked, ${then}`);
+  });
+
+  it("say that an installer did not start, in Windows’ own words", () => {
+    const why = "Access is denied. (os error 5)";
+    expect(describeError(t, failure("update.not_started", { why }))).toBe(
+      `The installer did not start, so you still have the version you had. Windows says: ${why}`,
+    );
+  });
 });

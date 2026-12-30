@@ -1447,16 +1447,20 @@ fieldset.segmented {
   margin: 0;
 }
 
-/* A message across the top of every screen: what was entered when the book opened. */
+/* A message across the top of every screen: what was entered when the book opened, or a new version
+ * of Grev. It is read, so it has the reading size; and where the window is narrow, its buttons go
+ * beneath its words. */
 .shell-banner {
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   margin: 0;
   border-inline: 0;
   border-radius: 0;
+  font-size: var(--text-base);
 }
 .shell-banner > span {
-  flex: 1;
+  flex: 1 1 24rem;
 }
 
 /* --- budgets ---------------------------------------------------------------------------------- */
@@ -2212,6 +2216,41 @@ button.report-link:hover {
 .taken-out {
   display: grid;
   gap: var(--space-3);
+}
+
+/* The details for a report, as they would be copied. */
+.report-details {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: 20rem;
+  overflow: auto;
+}
+
+/* A text that was written as a file: its paragraphs and points, and what is kept as it stands. */
+.blocks {
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.blocks p {
+  margin: 0;
+}
+.blocks .kept-text {
+  white-space: pre-wrap;
+}
+.blocks ul,
+.steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+.drawer-more > .blocks {
+  padding-block: var(--space-2) var(--space-4);
 }
 
 /* How far something long has got: its bar, and how much of it is done. */

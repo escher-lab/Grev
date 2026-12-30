@@ -1673,6 +1673,9 @@ export const english = {
     "Grev is free software. You may use it, study it, share it and change it under the terms of the GNU General Public License, version 3 or (at your option) any later version.",
   "about.warranty": "It comes with no warranty of any kind, as far as the law allows.",
   "about.source": "Its source code is at {address}.",
+  "about.others": "What others made",
+  "about.others.hint":
+    "Grev is built on the work of others. These are their names and their licences.",
   "about.licence": "The licence in full",
   "about.close": "Close",
 
@@ -2042,6 +2045,57 @@ export const english = {
   "textSize.now":
     "Text size {size}%{end, select, larger {, the largest there is} smaller {, the smallest there is} other {}}",
 
+  // New versions of Grev: whether it may look for them, and one that it found.
+  "versions.title": "New versions",
+  "versions.hint":
+    "To look for one, Grev reads one small file on GitHub. GitHub then sees this computer’s internet address, as every website does. Nothing about you or your books is sent, and nothing is installed until you say so.",
+  "versions.daily": "Look for new versions once a day",
+  "versions.look": "Look now",
+  "versions.looking": "Looking for a new version",
+  "versions.now": "You have version {version}.",
+  "versions.none": "Grev last looked for a newer one on {when}, and there was none.",
+  "versions.newer": "You have version {version}, and version {newer} is out.",
+  "update.ask": "May Grev look for new versions?",
+  "update.ask.about":
+    "Once a day it would read one small file on GitHub. GitHub then sees this computer’s internet address, as every website does. Nothing about you or your books is sent. You can change this in Settings.",
+  "update.ask.yes": "Yes, once a day",
+  "update.ask.no": "No",
+  "update.out": "Version {version} of Grev is out.",
+  "update.see": "See what changed",
+  "update.later": "Not today",
+  "update.title": "Grev {version}",
+  "update.close": "Close",
+  "update.date": "It came out on {date}.",
+  "update.changed": "What changed",
+  "update.changed.none": "Nothing was written about that.",
+  "update.how": "How it is installed",
+  "update.how.fetch":
+    "Grev fetches it from GitHub, which sees this computer’s internet address again.",
+  "update.how.check":
+    "It checks that the makers of Grev have signed it. Nothing else is installed.",
+  "update.how.close":
+    "Grev closes, and a small window shows how far it has got. Then Grev opens again by itself. Your books and settings stay where they are.",
+  "update.how.lost": "What you have typed but not saved is lost, so save it first.",
+  "update.install": "Install",
+  "update.stop": "Stop",
+  "update.fetching": "Fetching it from GitHub",
+  "update.stopping": "Stopping",
+  "update.size": "{done} of {all}",
+  "update.last": "Checking it. Grev then closes, and opens again by itself.",
+  "update.stopped": "That was stopped, and nothing was changed.",
+
+  // When something goes wrong: this computer’s log, and the details of a fault for a report.
+  "fault.title": "If something goes wrong",
+  "fault.hint":
+    "Grev keeps a short log on this computer: times, versions, and codes for what went wrong. No names, no amounts, no file names and nothing else out of a book are in it. Grev sends it nowhere.",
+  "fault.report":
+    "To report a fault, write to {address} and paste the details in. Everyone can read what is written there.",
+  "fault.copy": "Copy details for a report",
+  "fault.copied": "Copied.",
+  "fault.notCopied":
+    "They could not be copied. Open “See the details” below, select them, and press Ctrl+C.",
+  "fault.see": "See the details",
+
   // The settings that are kept with what they are about.
   "elsewhere.title": "Other settings",
   "elsewhere.watch": "New documents in a folder, such as a scanner’s, are added by themselves",
@@ -2056,7 +2110,7 @@ export const english = {
   "error.store.already_exists":
     "That folder already holds a book. Open it instead, or choose another place.",
   "error.store.newer_schema":
-    "This book was last used by a newer version of the app. Update the app to open it.",
+    "This book was last used by a newer version of Grev. To open it, look for that version under “About Grev”.",
   "error.store.io":
     "{reason, select, full {The disk is full.} denied {Grev is not allowed to use {file}.} missing {{file} is not there.} in_cloud {{file} is only in the cloud and could not be fetched. Check that this computer is online, then try again.} other {{file} could not be read or written.}}",
   "error.store.database":
@@ -2086,6 +2140,14 @@ export const english = {
     "Nothing can be read, because the helper that reads documents could not be locked in: {why}.",
   "error.check.stopped": "The check was stopped before it was finished.",
   "error.shell.stopped": "That stopped before it was finished. Try again.",
+  "error.update.unreachable":
+    "{reason, select, offline {GitHub could not be reached. Check that this computer is online, then try again.} other {GitHub answered, but what Grev looked for is not there. Try again another day.}}",
+  "error.update.refused":
+    "What came from GitHub is not signed by the makers of Grev. It was not installed, and nothing was changed. If this happens again, please report it.",
+  "error.update.busy":
+    "{with, select, making {A book or a copy of one is being made} moving {The book is being moved} taking_out {Everything is being taken out of the book} checking {The book is being checked} other {Something is still going on}}, so Grev cannot close yet. Wait until that is done, then try again.",
+  "error.update.not_started":
+    "The installer did not start, so you still have the version you had. Windows says: {why}",
   "error.book.name_required": "Give the book a name.",
   "error.book.unknown_currency": "{code} is not a currency this version knows.",
   "error.book.missing": "That folder holds a database with no book in it.",

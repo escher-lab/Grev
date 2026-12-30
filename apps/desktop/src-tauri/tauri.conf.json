@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Grev",
         "width": 1280,
         "height": 800,
@@ -44,5 +45,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/escher-lab/Grev/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVBRThGRTJCM0RGRDk5MUIKUldRYm1mMDlLLzdvNmowc2NYY242cnJCZC9KWXN1ZFlUeG1RaktvdTNudk9EajkyY2xzdHk5TmcK",
+      "requireSignedVersion": true
+    }
   }
 }

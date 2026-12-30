@@ -86,9 +86,15 @@ impl Identity {
         BaseDirs::new().map(|dirs| dirs.config_dir().join(Self::APP_ID))
     }
 
-    /// Reads the identity kept in `dir`, or mints one and saves it there.
+    /// The file in `dir` that the identity is kept in.
+    pub fn file_in(dir: &Path) -> PathBuf {
+        dir.join(Self::DEVICE_FILE)
+    }
+
+    /// Reads the identity kept in `dir`, or mints one and saves it there. What the file holds is
+    /// [`InvalidData`](io::ErrorKind::InvalidData) if it is no identity.
     pub fn load_or_create(dir: &Path) -> io::Result<Self> {
-        let file = dir.join(Self::DEVICE_FILE);
+        let file = Self::file_in(dir);
         let device_id = match fs::read_to_string(&file) {
             Ok(text) => {
                 let stored: DeviceFile = serde_json::from_str(&text)

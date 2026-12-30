@@ -100,6 +100,11 @@ impl UnderWay {
         done
     }
 
+    /// Whether there is any.
+    pub(crate) fn is_there(&self) -> bool {
+        held(&self.0).is_some()
+    }
+
     /// Ends the work, and waits until it has let go of the book. False if there is none.
     pub(crate) fn stop(&self) -> bool {
         let work = held(&self.0).take();

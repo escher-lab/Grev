@@ -85,6 +85,20 @@ pub enum AppError {
     SettingsNotKept { why: String },
     #[error("the book's check was stopped before it was done")]
     Stopped,
+    /// `reason` is [`AppError::OFFLINE`] or [`AppError::NO_FILE`], and `number` what the system gave
+    /// for it.
+    #[error("the new versions of Grev could not be reached: {reason}")]
+    UpdateUnreachable {
+        reason: &'static str,
+        number: Option<i64>,
+    },
+    #[error("the new version is not signed with the key that Grev checks new versions against")]
+    UpdateRefused,
+    /// `with` is what goes on: `making`, `moving`, `taking_out` or `checking`.
+    #[error("Grev cannot be replaced while something goes on: {with}")]
+    UpdateBusy { with: &'static str },
+    #[error("the installer of the new version could not be started: {why}")]
+    UpdateNotStarted { why: String },
     #[error("`{chart}` is not a chart of accounts this version has")]
     UnknownChart { chart: String },
 
@@ -943,6 +957,10 @@ impl ErrorCode for AppError {
             AppError::PlaceNotChosen { .. } => "place.not_chosen",
             AppError::SettingsNotKept { .. } => "settings.not_kept",
             AppError::Stopped => "check.stopped",
+            AppError::UpdateUnreachable { .. } => "update.unreachable",
+            AppError::UpdateRefused => "update.refused",
+            AppError::UpdateBusy { .. } => "update.busy",
+            AppError::UpdateNotStarted { .. } => "update.not_started",
             AppError::UnknownChart { .. } => "book.unknown_chart",
             AppError::AccountNotFound { .. } => "account.not_found",
             AppError::AccountAmbiguous { .. } => "account.ambiguous",
@@ -1161,6 +1179,11 @@ impl ErrorCode for AppError {
 }
 
 impl AppError {
+    /// Why new versions are not reached: nobody answered.
+    pub const OFFLINE: &'static str = "offline";
+    /// Somebody answered, but did not have the file.
+    pub const NO_FILE: &'static str = "missing";
+
     /// What stood in the way, as [`StoreError::hindrance`] has it.
     pub(crate) fn hindrance(&self) -> &'static str {
         match self {
@@ -1209,9 +1232,11 @@ impl AppError {
             | AppError::PlaceNetwork { folder }
             | AppError::PlaceReserved { folder }
             | AppError::PlaceNotChosen { folder } => vec![("folder", folder.clone())],
-            AppError::SettingsNotKept { why } | AppError::ReaderNotLocked { why } => {
-                vec![("why", why.clone())]
-            }
+            AppError::SettingsNotKept { why }
+            | AppError::ReaderNotLocked { why }
+            | AppError::UpdateNotStarted { why } => vec![("why", why.clone())],
+            AppError::UpdateUnreachable { reason, .. } => vec![("reason", (*reason).to_owned())],
+            AppError::UpdateBusy { with } => vec![("with", (*with).to_owned())],
             AppError::UnknownCurrency { code }
             | AppError::CommodityNotFound { code }
             | AppError::CommodityAmbiguous { code } => vec![("code", code.clone())],

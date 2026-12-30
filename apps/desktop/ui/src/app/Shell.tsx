@@ -2,7 +2,7 @@
 // sections and the actions that apply everywhere, and beneath it the section itself.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { focusIfLost, pageHeading } from "../components/focus";
 import { Icon } from "../components/Icon";
@@ -11,6 +11,7 @@ import { today } from "../format/entry";
 import { useT } from "../i18n";
 import { type Returned, ReturnedDrawer } from "../screens/backups/ReturnedDrawer";
 import { invoiceWords } from "../screens/schedules/draft";
+import { UpdateBanner } from "../screens/updates/UpdateBanner";
 import { ImportReportDrawer } from "../screens/welcome/ImportReportDrawer";
 import { keys, useEngine, useProblems } from "./context";
 import { MoreMenu } from "./MoreMenu";
@@ -92,6 +93,7 @@ export function Shell() {
   const queryClient = useQueryClient();
   const t = useT();
 
+  const path = useRouterState({ select: (state) => state.location.pathname });
   const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
   // Left by an import, to be shown once the book it made is open.
   const report = useQuery<ImportReport | null>({
@@ -118,6 +120,8 @@ export function Shell() {
         <MoreMenu />
       </header>
       <DueOnOpen />
+      {/* The settings say all of it themselves. */}
+      {path !== "/settings" && <UpdateBanner asks />}
       <div className="shell">
         <Outlet />
       </div>

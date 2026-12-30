@@ -38,6 +38,26 @@ What the code keeps to:
 - **A new dependency needs a reason,** and a licence that fits together with the GNU General Public
   License, version 3. Say in the change what its licence is.
 
+## Making a release
+
+This is for those who look after Grev.
+
+1. Raise the version in `Cargo.toml`, and say in `CHANGELOG.md` what has changed. People read that in
+   the app before they install, so it is written for them.
+2. Run `node tools/release/actions.mjs`. It says which of the actions that GitHub's checks use have a
+   newer version. Each is named by its exact commit, so none of them changes by itself.
+3. Once every check of `main` has passed on GitHub, tag that commit with the version, such as
+   `v0.1.0`, and push the tag. Everything is built and tried again, and then waits for a yes on the
+   page of that run.
+4. After the yes, the installer is signed, and a draft of the release is made. Read it, and press
+   Publish. Installed copies that may look for new versions find it within a day.
+
+A tag such as `v0.1.0-try.1` tries all of it. Its draft says that it is only a trial, and both are to
+be deleted, never published.
+
+Installed copies trust the key that they were built to trust, and no other. If that key or its
+password is lost, everybody has to install the next version by hand.
+
 ## The licence of what you send
 
 By sending a change you agree that it is under the same licence as Grev: the GNU General Public

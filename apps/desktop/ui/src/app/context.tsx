@@ -208,6 +208,10 @@ export const keys = {
   returned: ["returned"],
   /** How the interface looks on this computer. */
   interface: ["interface"],
+  /** What is known of new versions of Grev, and whether it may look for them. */
+  updates: ["updates"],
+  /** The licences of what others made that Grev is built on. */
+  notices: ["notices"],
 } as const;
 
 interface Problems {

@@ -34,17 +34,16 @@ body:
       placeholder: |
         1. Open a new book
         2. ...
-  - type: input
-    id: version
+  - type: textarea
+    id: details
     attributes:
-      label: Which version of Grev?
-      description: '"About Grev" on the first screen says. If you built it yourself, give the commit.'
-    validations:
-      required: true
-  - type: input
-    id: system
-    attributes:
-      label: Which version of Windows, or which other system?
+      label: Details
+      description: |
+        In Grev's Settings, under "If something goes wrong", press "Copy details for a report" and paste them here. They are versions, times and codes, and hold nothing out of your book. If Grev does not start, press Ctrl+C in the window that says why, and paste that. If you built Grev yourself, give the commit too.
+      placeholder: |
+        Grev 0.1.0
+        Windows ...
+      render: text
     validations:
       required: true
   - type: checkboxes

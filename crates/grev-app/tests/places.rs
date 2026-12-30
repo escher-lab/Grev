@@ -753,3 +753,88 @@ fn an_old_folder_that_something_holds_gets_its_new_name_later() {
     let renamed = computer.folder("Cloud").join("Household (moved to Grev)");
     assert!(renamed.join("book.db").is_file());
 }
+
+#[test]
+fn whoever_would_end_the_program_hears_what_goes_on_with_a_book() {
+    let computer = Computer::with_book();
+    let open = &computer.open;
+    let seen = Mutex::new(Vec::new());
+    let look = || {
+        let with = open.nothing_goes_on().err().map(|error| {
+            assert_eq!(error.code(), "update.busy");
+            error.report().details["with"].clone()
+        });
+        seen.lock().unwrap().push(with);
+    };
+    let seen_now = || {
+        look();
+        let mut seen = std::mem::take(&mut *seen.lock().unwrap());
+        seen.dedup();
+        seen
+    };
+    assert_eq!(seen_now(), [None]);
+    let while_it = |what: &str| [Some(what.to_owned()), None];
+
+    open.check(&mut |_, _| look()).unwrap();
+    assert_eq!(seen_now(), while_it("checking"));
+    let copies = open.backups().unwrap().view(&Moment::now()).unwrap().copies;
+    open.go_back(&copies[0].name, &Moment::now(), &|_| look())
+        .unwrap();
+    assert_eq!(seen_now(), while_it("making"));
+    computer
+        .move_with(&computer.folder("Grev"), &mut |_, _| look())
+        .unwrap();
+    assert_eq!(seen_now(), while_it("moving"));
+    open.create(&wanted("Shop"), &computer.folder("Grev"), &|_| look())
+        .unwrap();
+    assert_eq!(seen_now(), while_it("making"));
+    // What fails goes on no more either.
+    open.create(&wanted(" "), &computer.folder("Grev"), &|_| look())
+        .unwrap_err();
+    assert_eq!(seen_now(), [None]);
+}
+
+#[test]
+fn a_book_closed_because_the_program_ends_is_left_with_nothing_half_done() {
+    let computer = Computer::with_book();
+    let open = &computer.open;
+    let backups = open.backups().unwrap();
+    let make = || backups.make(CopyReason::Asked, &Moment::now());
+    thread::scope(|threads| {
+        let making = threads.spawn(make);
+        open.close_to_end();
+        // The copy was made before the book was closed, or none was begun.
+        assert!(open.app().is_none());
+        for file in fs::read_dir(computer.old().join("backups")).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            assert!(!name.ends_with(".partial"), "{name}");
+        }
+        if let Err(error) = making.join().unwrap() {
+            assert_eq!(error.code(), "shell.no_book");
+        }
+    });
+    assert_eq!(make().unwrap_err().code(), "shell.no_book");
+
+    // If the program goes on after all, so does the book.
+    open.open_again(&computer.old(), &|_| {}).unwrap();
+    shop(open, "12.00");
+    let backups = open.backups().unwrap();
+    backups.make(CopyReason::Asked, &Moment::now()).unwrap();
+    assert!(backups.bring_to_second_place(&Moment::now()).unwrap());
+}
+
+#[test]
+fn why_a_book_did_not_open_is_known_by_its_code_and_number_alone() {
+    let computer = Computer::with_book();
+    let open = &computer.open;
+    assert_eq!(open.why_not_open(), None);
+    open.close();
+    fs::write(computer.old().join("book.db"), "a letter to Sam".repeat(80)).unwrap();
+    assert!(open.open(&computer.old(), &|_| {}).unwrap().book.is_none());
+    let why = open.why_not_open().unwrap();
+    let why: Vec<String> = why.iter().map(ToString::to_string).collect();
+    // SQLite's number for a file that is no database.
+    assert_eq!(why, ["book.damaged", "26"]);
+    open.close();
+    assert_eq!(open.why_not_open(), None);
+}

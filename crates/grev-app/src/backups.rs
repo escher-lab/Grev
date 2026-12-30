@@ -68,7 +68,8 @@ impl Moment {
         }
     }
 
-    fn day(&self, at: Timestamp) -> Date {
+    /// The day that `at` is on, where the person is.
+    pub(crate) fn day(&self, at: Timestamp) -> Date {
         self.zone.to_datetime(at).date()
     }
 
