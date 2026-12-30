@@ -73,10 +73,14 @@ impl Paddle {
                 format!("{}: {error}", folder.join(name).display()),
             )
         };
-        let detector =
-            Model::load_file(folder.join(DETECTOR)).map_err(|error| missing(DETECTOR, &error))?;
-        let reader =
-            Model::load_file(folder.join(READER)).map_err(|error| missing(READER, &error))?;
+        // The library could open the file itself, but it asks Windows for the file's whole path
+        // first, and not every Windows tells that to a program that is locked in.
+        let model = |name: &str| {
+            let file = std::fs::read(folder.join(name)).map_err(|error| missing(name, &error))?;
+            Model::load(file).map_err(|error| missing(name, &error))
+        };
+        let detector = model(DETECTOR)?;
+        let reader = model(READER)?;
         let settings = std::fs::read_to_string(folder.join(ALPHABET))
             .map_err(|error| missing(ALPHABET, &error))?;
         let listed = alphabet_of(&settings);

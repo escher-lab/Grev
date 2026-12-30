@@ -4,35 +4,41 @@
 //! hands over is held at once by something that gives it back.
 
 use std::ffi::{OsStr, OsString, c_void};
+use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter};
 use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
-use std::{env, ptr, thread};
+use std::{env, ptr};
 
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree,
-    SetHandleInformation, WAIT_OBJECT_0,
+    HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_ABANDONED,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT, SetEntriesInAclW,
-    SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_FILE_OBJECT, SetEntriesInAclW,
+    TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, FreeSid,
-    GetAce, GetTokenInformation, INHERIT_ONLY_ACE, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TokenIsAppContainer,
-    WELL_KNOWN_SID_TYPE, WinBuiltinAnyPackageSid, WinWorldSid,
+    GetAce, GetSecurityDescriptorControl, GetTokenInformation, INHERIT_ONLY_ACE,
+    InitializeSecurityDescriptor, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SECURITY_CAPABILITIES,
+    SECURITY_DESCRIPTOR, SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE,
+    SetKernelObjectSecurity, SetSecurityDescriptorControl, SetSecurityDescriptorDacl, TOKEN_QUERY,
+    TokenIsAppContainer, WELL_KNOWN_SID_TYPE, WinBuiltinAnyPackageSid, WinWorldSid,
 };
 use windows::Win32::Storage::FileSystem::{
-    FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+    FILE_ACCESS_RIGHTS, FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, READ_CONTROL,
+    WRITE_DAC,
 };
 use windows::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SetErrorMode, THREAD_ERROR_MODE,
@@ -48,13 +54,13 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute,
-    WaitForSingleObject,
+    CREATE_UNICODE_ENVIRONMENT, CreateMutexW, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ReleaseMutex,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -92,10 +98,8 @@ const APART: JOB_OBJECT_UILIMIT = JOB_OBJECT_UILIMIT(
 /// the container's own folder.
 const NEEDED: [&str; 4] = ["LOCALAPPDATA", "SystemDrive", "SystemRoot", "windir"];
 
-/// How often a start is tried while the container is being entered in Windows' list, and how
-/// long to wait in between. Entering it took under 0.1 s when this was written.
-const TRIES: u32 = 100;
-const PAUSE: Duration = Duration::from_millis(20);
+/// How long to wait for a [`Turn`], in milliseconds. One took under 0.1 s when this was written.
+const PATIENCE: u32 = 20_000;
 
 /// What went wrong, in Windows' own words.
 fn said(error: &windows::core::Error) -> io::Error {
@@ -169,6 +173,73 @@ fn allow(whom: PSID, rights: u32) -> EXPLICIT_ACCESS_W {
     }
 }
 
+/// Gives a file this list of rights in place of the one it had. What the old one said of itself
+/// stays: whether it takes anything from the folder above. Windows has a simpler way, but that
+/// works out anew what the file has from that folder, which may no longer be what it had.
+///
+/// # Safety
+///
+/// Both have to be what Windows gave, and still held.
+unsafe fn replace(
+    file: &File,
+    before: PSECURITY_DESCRIPTOR,
+    list: *const ACL,
+) -> windows::core::Result<()> {
+    let mut now = SECURITY_DESCRIPTOR::default();
+    let whole = PSECURITY_DESCRIPTOR((&raw mut now).cast());
+    let (mut said, mut version) = (0, 0);
+    // SAFETY: the caller answers for the two that are given. The new one is made here, where it
+    // stays until the last call is over, and so does each place an answer goes to.
+    unsafe {
+        GetSecurityDescriptorControl(before, &mut said, &mut version)?;
+        InitializeSecurityDescriptor(whole, version)?;
+        SetSecurityDescriptorDacl(whole, true, Some(list), false)?;
+        let mut stays =
+            SECURITY_DESCRIPTOR_CONTROL(said) & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED);
+        if stays.contains(SE_DACL_AUTO_INHERITED) {
+            // Windows keeps the one only if it is asked with the other.
+            stays |= SE_DACL_AUTO_INHERIT_REQ;
+        }
+        SetSecurityDescriptorControl(whole, stays, stays)?;
+        SetKernelObjectSecurity(
+            HANDLE(file.as_raw_handle()),
+            DACL_SECURITY_INFORMATION,
+            whole,
+        )
+    }
+}
+
+/// The turn to change what Windows' list of containers says of one. Windows does that in several
+/// steps, and two that do it at once undo each other's: a start can fail then, and now and again
+/// no later one works either. So programs do it one after another, as do the threads of one.
+struct Turn(OwnedHandle);
+
+impl Turn {
+    fn with(container: &str) -> io::Result<Self> {
+        // All the person's programs find the same thing by this name. It goes with the last.
+        let name = wide(format!("Local\\{container}"))?;
+        // SAFETY: the name ends in a zero and outlives the call, and the handle that comes back
+        // is this function's own.
+        let turn = unsafe {
+            let turn = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+            OwnedHandle::from_raw_handle(turn.map_err(|error| said(&error))?.0)
+        };
+        // SAFETY: the handle is open.
+        match unsafe { WaitForSingleObject(HANDLE(turn.as_raw_handle()), PATIENCE) } {
+            // It is free as well if the one that had it ended before passing it on.
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(turn)),
+            _ => Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open, and this is the thread that has the turn.
+        let _ = unsafe { ReleaseMutex(HANDLE(self.0.as_raw_handle())) };
+    }
+}
+
 /// A container, by its name and by the identity that rights to files are given to. The identity
 /// follows from the name, so it is the same at every start.
 struct Container {
@@ -193,44 +264,48 @@ impl Container {
     }
 
     /// Enters the container in Windows' own list, as it must be before anything can start in it.
-    /// It takes no administrator. One that is there already is mended if part of it is missing.
-    fn register(&self) -> io::Result<()> {
+    /// It takes no administrator. What there is of it goes first: a program that ends while it is
+    /// doing this can leave one half made, and Windows would mend only part of that.
+    fn register(&self, _: &Turn) -> io::Result<()> {
         let name = PCWSTR(self.name.as_ptr());
-        // SAFETY: both texts end in a zero and outlive the call, and no capability is asked for.
-        match unsafe { CreateAppContainerProfile(name, name, ABOUT, None) } {
-            Ok(id) => {
-                // SAFETY: this copy of the identity was made for this call, and nothing keeps it.
-                unsafe { FreeSid(id) };
-                Ok(())
-            }
-            Err(error) if error.code() == ERROR_ALREADY_EXISTS.to_hresult() => Ok(()),
-            Err(error) => Err(said(&error)),
-        }
+        // SAFETY: both texts end in a zero and outlive the calls, and no capability is asked for.
+        let made = unsafe {
+            // If this goes wrong, so does the next, and says why.
+            let _ = DeleteAppContainerProfile(name);
+            CreateAppContainerProfile(name, name, ABOUT, None)
+        };
+        let id = made.map_err(|error| said(&error))?;
+        // SAFETY: this copy of the identity was made for this call, and nothing keeps it.
+        unsafe { FreeSid(id) };
+        Ok(())
     }
 
-    /// Lets the container read a file, if it cannot already. The file's other rights stay.
+    /// Lets the container read a file, if it cannot already. Nothing else about its rights changes:
+    /// the list it gets is the one it had, with one entry more.
     fn let_read(&self, file: &Path) -> io::Result<()> {
-        let file = wide(file)?;
-        let file = PCWSTR(file.as_ptr());
+        // The file is opened as any other is, not named to Windows for it to open. Then nobody's
+        // privileges, such as an administrator may have for restoring files, pass its rights by.
+        let open = |access: FILE_ACCESS_RIGHTS| File::options().access_mode(access.0).open(file);
+        let held = open(READ_CONTROL)?;
         let mut rights: *mut ACL = ptr::null_mut();
         let mut holder = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: the name ends in a zero, and each answer has a place to go. The rights lie
-        // within the holder, which stays until the end.
+        // SAFETY: the file is open to have its rights read, and each answer has a place to go. The
+        // rights lie within the holder, which stays until the end.
         unsafe {
-            GetNamedSecurityInfoW(
-                file,
+            GetSecurityInfo(
+                HANDLE(held.as_raw_handle()),
                 SE_FILE_OBJECT,
                 DACL_SECURITY_INFORMATION,
                 None,
                 None,
                 Some(&mut rights),
                 None,
-                &mut holder,
+                Some(&mut holder),
             )
         }
         .ok()
         .map_err(|error| said(&error))?;
-        let _holder = Lent(holder.0);
+        let holder = Lent(holder.0);
         // SAFETY: the rights are looked at only if there are any, and are still held.
         if !rights.is_null() && unsafe { self.reads(rights) } {
             return Ok(());
@@ -248,21 +323,12 @@ impl Container {
         unsafe { SetEntriesInAclW(Some(&entries), Some(rights), &mut added) }
             .ok()
             .map_err(|error| said(&error))?;
-        let _added = Lent(added.cast());
-        // SAFETY: the name ends in a zero, and the new list was just made by Windows.
-        unsafe {
-            SetNamedSecurityInfoW(
-                file,
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                Some(added),
-                None,
-            )
-        }
-        .ok()
-        .map_err(|error| said(&error))
+        let added = Lent(added.cast());
+        let changed = open(WRITE_DAC)?;
+        // SAFETY: the file is open to have its rights changed. The old rights and the new list
+        // were given by Windows, and are held until this is over.
+        unsafe { replace(&changed, PSECURITY_DESCRIPTOR(holder.0), added.0.cast()) }
+            .map_err(|error| said(&error))
     }
 
     /// Whether a file's rights let the container read it already: under its own identity, or
@@ -547,29 +613,17 @@ pub fn start(what: &Start<'_>) -> Result<(Process, PipeWriter, PipeReader), NotL
     // SAFETY: this points to nothing, and only adds to what was asked for before.
     unsafe { SetErrorMode(THREAD_ERROR_MODE(GetErrorMode() | SEM_FAILCRITICALERRORS.0)) };
 
-    let mut tries = 0;
-    loop {
-        let refused = match launch(&container, &job, pipes, &mut asked) {
-            Ok(process) => return Ok((Process { process, job }, input, output)),
-            Err(error) => error,
-        };
-        // A container that is not in Windows' list looks like a missing file. It is not there
-        // the first time, nor for a moment while another start is entering it; and what one
-        // packaged app enters, no other program sees.
-        let missing = refused.code() == ERROR_FILE_NOT_FOUND.to_hresult();
-        if tries == TRIES || (tries > 0 && !missing) {
-            return Err(NotLocked::Starting(said(&refused)));
-        }
-        if tries > 0 {
-            thread::sleep(PAUSE);
-        }
-        tries += 1;
-        if let Err(error) = container.register()
-            && tries == TRIES
-        {
-            return Err(NotLocked::Making(error));
-        }
-    }
+    let mut begin = || launch(&container, &job, pipes, &mut asked);
+    // The container is in Windows' list already, but for the first time of all.
+    let process = begin().or_else(|_| {
+        let turn = Turn::with(what.container).map_err(NotLocked::Making)?;
+        // Another program may have entered it while this one waited.
+        begin().or_else(|_| {
+            container.register(&turn).map_err(NotLocked::Making)?;
+            begin().map_err(|error| NotLocked::Starting(said(&error)))
+        })
+    })?;
+    Ok((Process { process, job }, input, output))
 }
 
 /// A program that was started inside the lock, and its job.
@@ -637,6 +691,7 @@ pub fn locked_in() -> bool {
 
 pub fn forget(container: &str) -> io::Result<()> {
     let name = wide(container)?;
+    let _turn = Turn::with(container)?;
     // SAFETY: the name ends in a zero, and outlives the call.
     unsafe { DeleteAppContainerProfile(PCWSTR(name.as_ptr())) }.map_err(|error| said(&error))
 }

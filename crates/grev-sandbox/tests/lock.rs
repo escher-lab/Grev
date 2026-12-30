@@ -18,15 +18,20 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grev_sandbox::{Locked, NotLocked, Start};
 use windows::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, HWND, SetHandleInformation, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, HLOCAL, HWND, LocalFree, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows::Win32::Security::Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW};
-use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
+use windows::Win32::Security::Authorization::{
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+};
+use windows::Win32::Security::{
+    DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+};
 use windows::Win32::System::JobObjects::{
     JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
     JOBOBJECT_BASIC_UI_RESTRICTIONS, JobObjectBasicUIRestrictions, QueryInformationJobObject,
@@ -35,7 +40,7 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitFo
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetWindowTextW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PWSTR, w};
 
 /// Says what this program is to do when a test starts it again: a word, and what it takes.
 const ASKED: &str = "GREV_TEST_INSIDE";
@@ -135,6 +140,10 @@ fn said(line: &str) -> Option<(String, String)> {
     Some((name.to_owned(), value.to_owned()))
 }
 
+fn since_1970() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap()
+}
+
 /// Says whether something could be done, or what stood in its way.
 fn say_whether<T>(name: &str, done: io::Result<T>) {
     match done {
@@ -232,6 +241,13 @@ fn inside() {
             for line in BufReader::new(output).lines() {
                 println!("{}", line.unwrap());
             }
+        }
+        "together" => {
+            let container = std::mem::ManuallyDrop::new(Container(next()));
+            let moment = Duration::from_millis(next().parse().unwrap());
+            std::thread::sleep(moment.saturating_sub(since_1970()));
+            let (locked, _input, _output) = container.start("leave", &[], PLENTY).unwrap();
+            assert_eq!(locked.ended_within(PATIENCE).unwrap().code(), Some(7));
         }
         other => panic!("nobody asks for {other}"),
     }
@@ -533,30 +549,113 @@ fn many_can_start_at_once_in_a_container_that_is_new() {
     });
 }
 
-/// A file's rights, one to a line, as Windows' own program lists them.
-fn rights(file: &Path) -> Vec<String> {
-    let listed = Command::new("icacls").arg(file).output().unwrap();
-    String::from_utf8_lossy(&listed.stdout)
-        .replace(&file.display().to_string(), "")
-        .lines()
-        .map(|line| line.trim().to_owned())
-        .take_while(|line| !line.is_empty())
-        .collect()
+#[test]
+fn many_programs_can_start_one_at_once_in_a_container_that_is_new() {
+    let container = Container::of("together");
+    // By this moment they are all there and waiting for it.
+    let moment = since_1970() + Duration::from_millis(500);
+    let asked = format!("together|{}|{}", container.0, moment.as_millis());
+    let starting: Vec<Child> = (0..8).map(|_| outside(&asked)).collect();
+    for each in starting {
+        let ended = each.wait_with_output().unwrap();
+        assert!(ended.status.success(), "{ended:?}");
+    }
+}
+
+/// Asks Windows' own program for the registry, and gives back what it says.
+fn registry(asked: &[&str]) -> String {
+    let done = Command::new("reg").args(asked).output().unwrap();
+    assert!(done.status.success(), "{asked:?}: {done:?}");
+    String::from_utf8_lossy(&done.stdout).into_owned()
 }
 
 #[test]
-fn a_file_lent_gains_one_right_and_keeps_its_others() {
-    let (_folder, _, lent) = made_up();
+fn a_container_left_half_made_is_made_anew() {
+    let container = Container::of("half");
+    let starts = || {
+        let (locked, _input, _output) = container.start("leave", &[], PLENTY).unwrap();
+        assert_eq!(locked.ended_within(PATIENCE).unwrap().code(), Some(7));
+    };
+    starts();
+    // This is where Windows keeps its list. It is written down nowhere, and was found by looking.
+    let list = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings";
+    let found = registry(&["query", list, "/s", "/d", "/f", &container.0]);
+    let entry = found.lines().find(|line| line.starts_with("HKEY_"));
+    // A program that is ended while it makes one can leave an entry with nothing in it.
+    grev_sandbox::forget(&container.0).unwrap();
+    registry(&["add", entry.unwrap(), "/f"]);
+    starts();
+}
+
+/// A file's rights as Windows writes them down: whether they are shut off from those of the
+/// folder above, and each entry just as it stands.
+fn rights(file: &Path) -> (bool, Vec<String>) {
+    let mut holder = PSECURITY_DESCRIPTOR::default();
+    let mut text = PWSTR::null();
+    // SAFETY: the name outlives the calls, and each answer has a place to go. Both are given back
+    // once the text has been copied.
+    let written = unsafe {
+        GetNamedSecurityInfoW(
+            &HSTRING::from(file),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            &mut holder,
+        )
+        .ok()
+        .unwrap();
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            holder,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            None,
+        )
+        .unwrap();
+        let written = text.to_string().unwrap();
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        LocalFree(Some(HLOCAL(holder.0)));
+        written
+    };
+    let mut parts = written.split('(').map(str::to_owned);
+    let of_itself = parts.next().unwrap();
+    (of_itself.contains('P'), parts.collect())
+}
+
+/// Has Windows' own program change a file's rights.
+fn icacls(file: &Path, change: &[&str]) {
+    let changed = Command::new("icacls")
+        .arg(file)
+        .args(change)
+        .output()
+        .unwrap();
+    assert!(changed.status.success(), "{changed:?}");
+}
+
+#[test]
+fn a_file_lent_gains_one_right_and_nothing_else_about_it_changes() {
+    let (_folder, private, lent) = made_up();
+    // This one takes nothing from the folder above any more, and has to stay so.
+    icacls(&private, &["/inheritance:d"]);
     let container = Container::of("rights");
-    let before = rights(&lent);
-    for _ in 0..2 {
-        let (locked, _input, _output) = container
-            .start("leave", std::slice::from_ref(&lent), PLENTY)
-            .unwrap();
-        locked.ended_within(PATIENCE).unwrap();
-        let after = rights(&lent);
-        assert_eq!(after.len(), before.len() + 1, "{before:?}, then {after:?}");
-        assert!(before.iter().all(|right| after.contains(right)));
+    for (file, apart) in [(lent, false), (private, true)] {
+        let before = rights(&file);
+        assert_eq!(before.0, apart, "{before:?}");
+        for _ in 0..2 {
+            let (locked, _input, _output) = container
+                .start("leave", std::slice::from_ref(&file), PLENTY)
+                .unwrap();
+            locked.ended_within(PATIENCE).unwrap();
+            let mut after = rights(&file);
+            assert_eq!(after.0, apart, "{before:?}, then {after:?}");
+            let known = after.1.iter().filter(|entry| before.1.contains(entry));
+            assert_eq!(known.count(), before.1.len(), "{before:?}, then {after:?}");
+            after.1.retain(|entry| !before.1.contains(entry));
+            assert_eq!(after.1.len(), 1, "{before:?}, then {after:?}");
+        }
     }
 }
 
@@ -590,20 +689,15 @@ fn a_file_open_to_everyone_stays_so() {
 fn if_a_file_cannot_be_lent_nothing_starts_and_it_says_which() {
     let (_folder, _, lent) = made_up();
     // Not even its owner may change who may do what with it.
-    let changed = Command::new("icacls")
-        .arg(&lent)
-        .args(["/inheritance:r", "/grant:r", "*S-1-3-4:(RX)"])
-        .output()
-        .unwrap();
-    assert!(changed.status.success(), "{changed:?}");
+    icacls(&lent, &["/inheritance:r", "/grant:r", "*S-1-3-4:(RX)"]);
     let container = Container::of("refused");
-    match container.start("leave", &[lent], PLENTY) {
+    match container.start("leave", std::slice::from_ref(&lent), PLENTY) {
         Err(NotLocked::Reading { file, error }) => {
             assert_eq!(file, "lent.txt");
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         }
         Err(other) => panic!("{other}"),
-        Ok(_) => panic!("it started all the same"),
+        Ok(_) => panic!("it started all the same: {:?}", rights(&lent)),
     }
 }
 
