@@ -3,11 +3,11 @@
 // that should have opened did not, it says so first.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
+import { WithPath } from "../../components/Words";
 import type { BookTrouble, FoundBackups, ImportFileView, RecentBookView } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { BringBackDrawer } from "../backups/BringBackDrawer";
@@ -21,8 +21,6 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
   const engine = useEngine();
   const queryClient = useQueryClient();
   const t = useT();
-  const page = useRef<HTMLElement>(null);
-  useFocusKeeper(page);
   const [creating, setCreating] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [found, setFound] = useState<FoundBackups | null>(null);
@@ -86,7 +84,7 @@ export function WelcomeScreen({ trouble }: { trouble?: BookTrouble | undefined }
         </div>
       </header>
       <UpdateBanner asks={false} />
-      <main className="main welcome pattern-blocks" ref={page}>
+      <main className="main welcome pattern-blocks">
         <div className="card welcome-card">
           {trouble && (
             <Trouble
@@ -196,7 +194,9 @@ function RecentBooks(props: {
             >
               <span className="report-link-title">{book.name}</span>
               <span className="report-link-about">
-                {book.folder}
+                <span>
+                  <WithPath text={book.folder} />
+                </span>
                 {book.away && (
                   <span className="status">
                     <Icon name="warning" />

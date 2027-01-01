@@ -57,22 +57,64 @@ export function valueAxis(
     most += most === 0 ? 1 : Math.abs(most) * 0.1;
   }
   const scale = scaleLinear().domain([least, most]).range([bottom, top]).nice(4);
-  return { scale, ticks: scale.ticks(4) };
+  // Where there is nothing but nought, as in a new book, a line for any other figure says nothing.
+  const ticks = values.every((value) => value === 0) ? [0] : scale.ticks(4);
+  return { scale, ticks };
 }
 
-/** A tick's words: in full below ten thousand, short from there (10K, 1.2M), one way per axis. */
+/**
+ * A tick's words, one way for the whole axis: in full below ten thousand, and short from there (10K,
+ * 1.65M) where two decimals say it all. A tick is never rounded, or lines apart would read alike.
+ */
 export function tickWords(ticks: readonly number[], locale: string): (value: number) => string {
-  const compact = ticks.some((tick) => Math.abs(tick) >= 10_000);
-  const format = new Intl.NumberFormat(
-    locale,
-    compact ? { notation: "compact", maximumFractionDigits: 1 } : { maximumFractionDigits: 0 },
-  );
-  return (value) => format.format(value);
+  const written = (options: Intl.NumberFormatOptions) => new Intl.NumberFormat(locale, options);
+  const short = written({ notation: "compact", maximumFractionDigits: 2 });
+  const exact = written({ notation: "compact", maximumFractionDigits: 9 });
+  if (
+    ticks.some((tick) => Math.abs(tick) >= 10_000) &&
+    ticks.every((tick) => short.format(tick) === exact.format(tick))
+  ) {
+    return (value) => short.format(value);
+  }
+  const inParts = ticks.some((tick) => !Number.isInteger(tick));
+  const full = written({ minimumFractionDigits: inParts ? 2 : 0, maximumFractionDigits: 9 });
+  return (value) => full.format(value);
 }
 
 /** How wide text comes out at the axis's 14px, near enough to leave it room. */
 export function textWidth(text: string): number {
   return Math.ceil(text.length * 8.2);
+}
+
+/** A name under the axis, and where its middle goes. */
+export interface NameBelow {
+  index: number;
+  label: string;
+  x: number;
+}
+
+/**
+ * The names under the axis: every one where they fit side by side, otherwise every second or third,
+ * always keeping the latest. One that would run past the edge of the chart is moved in. With `all`,
+ * every name there is, for points named only where a month or a year begins.
+ */
+export function namesBelow(
+  labels: readonly string[],
+  middleOf: (index: number) => number,
+  width: number,
+  all = false,
+): NameBelow[] {
+  const last = labels.length - 1;
+  const names = labels.map((label, index) => {
+    const half = textWidth(label) / 2;
+    return { index, label, x: Math.max(half, Math.min(middleOf(index), width - half)) };
+  });
+  // The latest moves towards the one before it, which needs that much more room.
+  const moved = middleOf(last) - (names[last]?.x ?? 0);
+  const widest = Math.max(0, ...labels.map(textWidth));
+  const step = last > 0 ? (middleOf(last) - middleOf(0)) / last : width;
+  const every = all ? 1 : Math.max(1, Math.ceil((widest + 8 + moved) / Math.max(0.01, step)));
+  return names.filter(({ index, label }) => label !== "" && (last - index) % every === 0);
 }
 
 /** Decimal text as a number, for drawing only. */

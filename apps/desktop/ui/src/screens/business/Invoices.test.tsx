@@ -632,6 +632,27 @@ describe("sales", () => {
     expect(screen.getByLabelText("Line 1: Description")).toHaveValue("");
   });
 
+  it("delete a draft, and say so once, on the list it goes back to", async () => {
+    const { user, dispatched } = await openSales();
+    await user.click(await screen.findByRole("link", { name: "Invoice, not yet numbered" }));
+    await user.click(await screen.findByRole("button", { name: "Delete the draft" }));
+    const question = within(await screen.findByRole("alertdialog", { name: "Delete this draft?" }));
+    await user.click(question.getByRole("button", { name: "Delete the draft" }));
+
+    const said = "Deleted the draft.";
+    expect(await screen.findByText(said)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    expect(lastOf(dispatched, "deleteInvoice")).toMatchObject({ id: "doc-draft" });
+    expect(screen.queryByRole("link", { name: "Invoice, not yet numbered" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Coming back to the list does not say it again.
+    await user.click(screen.getByRole("link", { name: "Overview" }));
+    await user.click(await screen.findByRole("link", { name: "Business" }));
+    await screen.findByRole("table", { name: "Invoices, credit notes and quotes" });
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
   it("cancel an invoice only when told, and say so on its page alone", async () => {
     const { user, dispatched } = await openSales();
     await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));

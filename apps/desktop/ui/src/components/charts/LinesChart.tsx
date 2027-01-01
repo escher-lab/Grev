@@ -8,7 +8,7 @@
 import { scalePoint } from "d3-scale";
 import { line } from "d3-shape";
 import { type ReactNode, useState } from "react";
-import { drawn, textWidth, tickWords, useWidth, valueAxis } from "./axis";
+import { drawn, namesBelow, textWidth, tickWords, useWidth, valueAxis } from "./axis";
 import { ChartTip } from "./ChartTip";
 import { type HitAttributes, hitAttributes } from "./hits";
 
@@ -61,8 +61,11 @@ export function LinesChart(props: {
     .padding(0.5);
   const step = x.step();
   const at = (index: number) => x(props.steps[index]?.key ?? "") ?? left;
-  const widest = Math.max(...props.steps.map((one) => textWidth(one.label)));
-  const every = Math.max(1, Math.ceil((widest + 8) / Math.max(1, step)));
+  const names = namesBelow(
+    props.steps.map((one) => one.label),
+    at,
+    width,
+  );
   const lastIndex = props.steps.length - 1;
   const shown = active === null ? undefined : props.steps[active];
 
@@ -83,20 +86,17 @@ export function LinesChart(props: {
             </text>
           </g>
         ))}
-        {props.steps.map(
-          (one, index) =>
-            (lastIndex - index) % every === 0 && (
-              <text
-                key={one.key}
-                className="chart-axis-text"
-                x={at(index)}
-                y={bottom + 22}
-                textAnchor="middle"
-              >
-                {one.label}
-              </text>
-            ),
-        )}
+        {names.map((name) => (
+          <text
+            key={props.steps[name.index]?.key}
+            className="chart-axis-text"
+            x={name.x}
+            y={bottom + 22}
+            textAnchor="middle"
+          >
+            {name.label}
+          </text>
+        ))}
         {active !== null && (
           <line
             className="chart-cross"

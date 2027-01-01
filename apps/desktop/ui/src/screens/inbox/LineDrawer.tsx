@@ -6,6 +6,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { useScrollStop } from "../../components/useScrollStop";
 import type { AccountProposal, Command, Proposal } from "../../engine";
 import { formatAmount, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate, listOf } from "../../format/entry";
@@ -78,6 +79,7 @@ function LineDetails(props: {
   const row = view?.row;
   const title = row ? row.payee || row.memo : "";
   const waiting = row?.state === "waiting";
+  const scrollStop = useScrollStop(title);
 
   return (
     <>
@@ -95,7 +97,7 @@ function LineDetails(props: {
         </button>
       </header>
 
-      <div className="body">
+      <div className="body" {...scrollStop}>
         {line.isError && (
           <div className="banner banner-negative" role="alert">
             <Icon name="error" />

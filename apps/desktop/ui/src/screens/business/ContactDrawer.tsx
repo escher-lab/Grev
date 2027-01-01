@@ -66,6 +66,10 @@ export function ContactDrawer(props: {
   next: NextNumbers;
   onClose: () => void;
   onDone: (text: string) => void;
+  /** Hears that the contact is being deleted, or is to stay after all. */
+  onDeleting?: (deleting: boolean) => void;
+  /** Hears of it in place of `onDone` once the contact is deleted, and the page with it. */
+  onDeleted?: (text: string) => void;
 }) {
   return (
     <SideDrawer isOpen={props.draft !== null} onClose={props.onClose} wide>
@@ -79,6 +83,8 @@ function ContactForm(props: {
   next: NextNumbers;
   onClose: () => void;
   onDone: (text: string) => void;
+  onDeleting?: (deleting: boolean) => void;
+  onDeleted?: (text: string) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -128,12 +134,14 @@ function ContactForm(props: {
       return;
     }
     setConfirming(false);
+    props.onDeleting?.(true);
     try {
       await engine.dispatch({ type: "deleteContact", id: props.draft.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
-      props.onDone(t("contacts.deleted", { name: props.draft.contact.name }));
       props.onClose();
+      (props.onDeleted ?? props.onDone)(t("contacts.deleted", { name: props.draft.contact.name }));
     } catch (error) {
+      props.onDeleting?.(false);
       setProblem(error);
     }
   }

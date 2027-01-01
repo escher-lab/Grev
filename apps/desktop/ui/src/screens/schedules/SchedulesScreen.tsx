@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { Command, DueDate, Outcome, ScheduleView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { evaluateFigure, formatDate, today } from "../../format/entry";
@@ -163,7 +164,7 @@ export function SchedulesScreen() {
         ) : view.schedules.length === 0 ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("schedules.empty.title")}</h3>
+              <h2>{t("schedules.empty.title")}</h2>
               <p>{t("schedules.empty.body")}</p>
               <button type="button" className="btn btn-primary" onClick={newSchedule}>
                 <Icon name="plus" />
@@ -204,7 +205,7 @@ export function SchedulesScreen() {
               {view.due.length === 0 ? (
                 <p className="muted">{t("schedules.due.empty")}</p>
               ) : (
-                <div className="table-scroll">
+                <TableScroll>
                   <table className="table">
                     <caption className="sr-only">{t("schedules.due.caption")}</caption>
                     <thead>
@@ -300,13 +301,13 @@ export function SchedulesScreen() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               )}
             </section>
 
             <section className="schedules-section" aria-labelledby="schedules-all">
               <h2 id="schedules-all">{t("schedules.all.title")}</h2>
-              <div className="table-scroll">
+              <TableScroll>
                 <table className="table">
                   <caption className="sr-only">{t("schedules.all.caption")}</caption>
                   <thead>
@@ -335,7 +336,7 @@ export function SchedulesScreen() {
                         <td className="num">
                           <Figure amount={schedule.amount} commodity={schedule.currency} />
                         </td>
-                        <td>{describeRepeat(t, schedule.repeat, locale)}</td>
+                        <td className="col-words">{describeRepeat(t, schedule.repeat, locale)}</td>
                         <td>
                           {schedule.next ? (
                             formatDate(schedule.next, locale)
@@ -389,7 +390,7 @@ export function SchedulesScreen() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             </section>
           </>
         )}

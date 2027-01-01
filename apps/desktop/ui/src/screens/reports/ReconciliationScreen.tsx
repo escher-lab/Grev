@@ -9,6 +9,7 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
 import type {
   AccountKind,
@@ -109,7 +110,7 @@ export function ReconciliationScreen() {
         ) : view.accounts.length === 0 ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("reconciliation.none.title")}</h3>
+              <h2>{t("reconciliation.none.title")}</h2>
               <p>{t("reconciliation.none.body")}</p>
             </div>
           </div>
@@ -335,7 +336,7 @@ function Lines(props: {
     body = <p className="muted">{props.empty}</p>;
   } else {
     body = (
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table reconciliation-lines">
           <thead>
             <tr>
@@ -378,7 +379,7 @@ function Lines(props: {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     );
   }
   return (

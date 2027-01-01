@@ -21,8 +21,15 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
 });
 
-/** Each control that can be switched off, and the part of the page it stands on. */
-const CONTROLS: [name: string, tag: "button" | "select", classes: string, on: string][] = [
+/** Each control that can be switched off, the part of the page it stands on, and what says that it is
+ * off, where that is not `disabled`. */
+const CONTROLS: [
+  name: string,
+  tag: "button" | "select",
+  classes: string,
+  on: string,
+  by?: string,
+][] = [
   ["a list", "select", "", "page"],
   ["a list in a strip", "select", "", "control-strip"],
   ["a button", "button", "btn", "page"],
@@ -33,14 +40,16 @@ const CONTROLS: [name: string, tag: "button" | "select", classes: string, on: st
   ["a button with no edge", "button", "btn btn-ghost", "page"],
   ["a button with no edge in a strip", "button", "btn btn-ghost", "control-strip"],
   ["a button in the bar", "button", "bar-button", "topbar"],
+  ["a button at the end", "button", "btn", "page", "data-end"],
+  ["a button at the end in a strip", "button", "btn", "control-strip", "data-end"],
 ];
 
-function shown(tag: string, classes: string, on: string): HTMLElement {
+function shown(tag: string, classes: string, on: string, by = "disabled"): HTMLElement {
   const place = document.createElement("div");
   place.className = on;
   const control = document.createElement(tag);
   control.className = classes;
-  control.setAttribute("disabled", "");
+  control.setAttribute(by, "");
   place.append(control);
   document.body.append(place);
   return control;
@@ -87,8 +96,8 @@ describe.each(["light", "dark"])("what is switched off, in %s", (theme) => {
     document.documentElement.dataset.theme = theme;
   });
 
-  it.each(CONTROLS)("can be read: %s", (_, tag, classes, on) => {
-    const control = shown(tag, classes, on);
+  it.each(CONTROLS)("can be read: %s", (_, tag, classes, on, by) => {
+    const control = shown(tag, classes, on, by);
     expect(contrast(control)).toBeGreaterThanOrEqual(7);
     control.classList.add("pointed-at");
     expect(contrast(control)).toBeGreaterThanOrEqual(7);
@@ -105,8 +114,8 @@ describe.each(["light", "dark"])("what is switched off, in %s", (theme) => {
     expect(contrast(prompt as HTMLOptionElement)).toBeGreaterThanOrEqual(7);
   });
 
-  it.each(CONTROLS)("does not light up under the pointer: %s", (_, tag, classes, on) => {
-    const control = shown(tag, classes, on);
+  it.each(CONTROLS)("does not light up under the pointer: %s", (_, tag, classes, on, by) => {
+    const control = shown(tag, classes, on, by);
     const look = () => {
       const { color, backgroundColor, borderTopColor } = getComputedStyle(control);
       return { color, backgroundColor, borderTopColor };

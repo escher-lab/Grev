@@ -4,6 +4,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { useScrollStop } from "../../components/useScrollStop";
+import { WithPath } from "../../components/Words";
 import type { HistoryEntryView } from "../../engine";
 import { formatMoment, readerLocale } from "../../format/amount";
 import { describeAction, describeError, type Translate, useT } from "../../i18n";
@@ -16,10 +18,11 @@ export function HistoryScreen() {
   const t = useT();
   const locale = readerLocale();
   const history = useQuery({ queryKey: keys.history, queryFn: () => engine.history(SHOWN) });
+  const scrollStop = useScrollStop(t("historyScreen.title"));
 
   return (
     <main className="main">
-      <div className="page">
+      <div className="page" {...scrollStop}>
         <ProblemBanner />
         <div className="page-head">
           <div>
@@ -58,8 +61,8 @@ export function HistoryScreen() {
                       {formatMoment(entry.changeSet.at, locale)}
                     </time>
                   </td>
-                  <td>
-                    {what(t, entry)}
+                  <td className="col-words history-what">
+                    <WithPath text={what(t, entry)} />
                     {entry.reverted && (
                       <span className="pill history-undone">
                         <Icon name="undo" size={14} />

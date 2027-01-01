@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { createI18n } from "../i18n";
 import { letScroll } from "../test/scroll";
 import { PAGE_SIZE, type Pages, RowsInView } from "./RowsInView";
+import { useFocusKeeper } from "./useFocusKeeper";
 
 interface Line {
   id: string;
@@ -133,6 +134,55 @@ describe("a table drawing the rows in view", () => {
     rerender(<List lines={LINES.slice(0, 3)} />);
     expect(screen.getByRole("table", { name: "Lines" })).toHaveAttribute("aria-rowcount", "4");
     expect(rows().map((row) => row.textContent)).toEqual(["Name", "Line 1", "Line 2", "Line 3"]);
+  });
+});
+
+/** A page with a list whose rows each have a button, and the app's own keeper of the keyboard's place. */
+function PageOfButtons(props: { lines: readonly Line[] }) {
+  useFocusKeeper();
+  return (
+    <>
+      <h1>The page</h1>
+      <RowsInView
+        items={props.lines}
+        keyOf={keyOf}
+        columns={1}
+        className="table"
+        caption="Lines"
+        head={
+          <tr aria-rowindex={1}>
+            <th scope="col">Name</th>
+          </tr>
+        }
+        row={(line, index) => (
+          <tr aria-rowindex={index + 2}>
+            <td>
+              <button type="button">{line.name}</button>
+            </td>
+          </tr>
+        )}
+      />
+    </>
+  );
+}
+
+describe("the keyboard in a table drawing the rows in view", () => {
+  const focusFirst = () => act(() => screen.getByRole("button", { name: "Line 1" }).focus());
+
+  it("is taken nowhere else as the row it is in is scrolled away", async () => {
+    render(<PageOfButtons lines={LINES} />, { wrapper: Providers });
+    focusFirst();
+    scrollPast(2500);
+    expect(await screen.findByText("Line 2501")).toBeInTheDocument();
+    await act(() => new Promise<void>((done) => setTimeout(done, 100)));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("goes to the page's heading once its row is no longer in the list", async () => {
+    const { rerender } = render(<PageOfButtons lines={LINES} />, { wrapper: Providers });
+    focusFirst();
+    rerender(<PageOfButtons lines={LINES.slice(1)} />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "The page" })).toHaveFocus());
   });
 });
 

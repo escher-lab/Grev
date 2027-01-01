@@ -13,6 +13,8 @@ import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
 import { ProgressBar } from "../../components/ProgressBar";
+import { useScrollStop } from "../../components/useScrollStop";
+import { WithPath } from "../../components/Words";
 import type { MovedBookView, Progress } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { describeError, useT } from "../../i18n";
@@ -98,6 +100,7 @@ function Move(props: {
   const isLast = progress !== null && progress.done === progress.all;
   const { place } = where;
   const size = (kilobytes: number) => fileSize(t, kilobytes * 1024, locale);
+  const scrollStop = useScrollStop(t("move.title"));
 
   return (
     <>
@@ -115,14 +118,16 @@ function Move(props: {
           <Icon name="close" />
         </button>
       </header>
-      <div className="body">
+      <div className="body" {...scrollStop}>
         <p>{t("move.hint")}</p>
         {now.data && (
           <section className="book-place" aria-labelledby={`${saying}-now`}>
             <h3 id={`${saying}-now`}>{t("move.from")}</h3>
             <p className="status keeping-folder">
               <Icon name="folder" />
-              <span>{now.data.place.folder}</span>
+              <span>
+                <WithPath text={now.data.place.folder} />
+              </span>
             </p>
           </section>
         )}
@@ -180,6 +185,7 @@ function Move(props: {
 /** What came of it: where the book is, and what became of the folder it was in. */
 function Moved(props: { moved: MovedBookView; onClose: () => void }) {
   const t = useT();
+  const scrollStop = useScrollStop(t("moved.title"));
   const { folder, documents, missing, damaged, old } = props.moved;
   return (
     <>
@@ -196,14 +202,16 @@ function Moved(props: { moved: MovedBookView; onClose: () => void }) {
           <Icon name="close" />
         </button>
       </header>
-      <div className="body">
+      <div className="body" {...scrollStop}>
         <div className="banner banner-positive">
           <Icon name="check" />
           <span>{t("moved.done")}</span>
         </div>
         <p className="status keeping-folder">
           <Icon name="folder" />
-          <span>{folder}</span>
+          <span>
+            <WithPath text={folder} />
+          </span>
         </p>
         {documents > 0 && <p>{t("returned.brought.documents", { count: documents, missing })}</p>}
         {missing + damaged > 0 && (
@@ -222,7 +230,9 @@ function Moved(props: { moved: MovedBookView; onClose: () => void }) {
           <h3 id="moved-old">{t("moved.old")}</h3>
           <p className="status keeping-folder">
             <Icon name="folder" />
-            <span>{old.path}</span>
+            <span>
+              <WithPath text={old.path} />
+            </span>
           </p>
           {old.kind === "as_it_was" ? (
             <div className="banner banner-warning">

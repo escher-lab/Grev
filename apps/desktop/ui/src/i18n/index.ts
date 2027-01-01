@@ -130,9 +130,10 @@ export function describeError(t: Translate, error: unknown): string {
     const { kind = "", number = "", date = "" } = failure.details;
     details.item = describeItem(t, { kind, number, date }, readerLocale());
   }
-  // The screens name an account by its id, which would say nothing to a reader.
-  if (failure.code === "account.not_found") {
-    details.byId = String(ID.test(details.reference ?? ""));
+  // The screens name an account, a security or a currency by its id, which would say nothing to a
+  // reader.
+  if (failure.code === "account.not_found" || failure.code === "commodity.not_found") {
+    details.byId = String(ID.test(details.reference ?? details.code ?? ""));
   }
   // What uses an account comes as each kind's code with how many.
   if (failure.code.startsWith("account.in_use")) {

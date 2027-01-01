@@ -8,6 +8,7 @@ import { useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
+import { WithPath } from "../../components/Words";
 import type { PlaceView } from "../../engine";
 import { describeError, useT } from "../../i18n";
 
@@ -70,7 +71,9 @@ export function PlaceForBook(props: {
           <>
             <p id={shown} className="status keeping-folder">
               <Icon name="folder" />
-              <span>{place.folder}</span>
+              <span>
+                <WithPath text={place.folder} />
+              </span>
             </p>
             {place.kind === "synced" && (
               <div className="banner banner-warning">

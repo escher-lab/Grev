@@ -1,9 +1,10 @@
 // What every part of the inbox shares: its heading, the action that brings a statement in,
 // and the tabs between the waiting lines, the statements and the rules.
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { useEngine } from "../../app/context";
+import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { readerLocale } from "../../format/amount";
 import { useT } from "../../i18n";
@@ -96,8 +97,31 @@ export function useAnnouncement(page = ""): [ReactNode, (text: string, of?: stri
     (text: string, of = page) => setSaid({ text, page: of, old: false }),
     [page],
   );
+  // What the page before left for this one to say.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const left = queryClient.getQueryData<string>(keys.saidOnward);
+    if (left !== undefined) {
+      queryClient.removeQueries({ queryKey: keys.saidOnward });
+      announce(left);
+    }
+  }, [queryClient, announce]);
   const words = said.old ? <span className="note-gone">{said.text}</span> : said.text;
   return [said.page === page ? words : "", announce];
+}
+
+/**
+ * Leaves a sentence for the page that opens next, which says it as its own. What is deleted from a
+ * page of its own takes that page with it, so that nothing could be read there.
+ */
+export function useSayOnward(): (text: string) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (text: string) => {
+      queryClient.setQueryData(keys.saidOnward, text);
+    },
+    [queryClient],
+  );
 }
 
 /** A tile holding a count rather than an amount. */

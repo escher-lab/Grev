@@ -6,6 +6,31 @@
  * further work.
  */
 
+/* --- how tall controls are ------------------------------------------------------ */
+
+/* Nothing that is pressed is less tall than the design system's smallest target: a button of any
+ * size, and with it each field and each switch, so that what stands in one row lines up. */
+:root {
+  --control-h-sm: var(--target-min);
+  --control-h: var(--target-min);
+}
+
+/* A field whose name stands above it is in line with the buttons, switches and ticks beside it: they
+ * keep to the field, not to the middle of the field and its name. */
+.control-strip:has(> .field) {
+  align-items: end;
+}
+
+/* A button that has got to the end of what it goes through, such as a document's last page, looks as
+ * one that is switched off does. It is not, and so keeps the focus. */
+.btn[data-end],
+.btn[data-end]:hover {
+  border-color: var(--border);
+  background: var(--raised);
+  color: var(--muted);
+  cursor: default;
+}
+
 /* --- the ink bar -------------------------------------------------------------- */
 
 /* In the window the app opens in, 1280 pixels wide, everything in the bar keeps to one line, a
@@ -79,11 +104,11 @@
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out);
 }
-.bar-button:hover:not(:disabled) {
+.bar-button:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--on-bar) 18%, transparent);
 }
 /* Switched off: dimmer than a section's name, which can be pressed, but still there to be read. */
-.bar-button:disabled {
+.bar-button:is(:disabled, [aria-disabled="true"]) {
   color: color-mix(in srgb, var(--on-bar-muted) 85%, var(--bar));
   cursor: default;
 }
@@ -105,6 +130,63 @@
   padding: var(--space-6) var(--space-8) var(--space-12);
 }
 
+/* Where a table's headings stay in view as its rows scroll, what the keyboard reaches is brought
+ * into view clear of them. */
+.page,
+.drawer > .body,
+.register-scroll,
+.rows-in-view {
+  scroll-padding-block-start: var(--space-12);
+}
+/* So is the ring around it. */
+:focus-visible {
+  scroll-margin: var(--space-1);
+}
+
+/* A page or a drawer with nothing to press in it takes the focus itself. It fills its part of the
+ * window, so its ring is drawn within its edge. */
+:is(.page, .drawer > .body):focus-visible {
+  border-radius: 0;
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+/* At some text sizes the headings of a region that scrolls are drawn a hair below the edge which
+ * cuts its rows off, and the rows show there. What the headings throw upwards covers them. */
+:where(.register-scroll thead, .rows-in-view thead, .report-scroll thead) th {
+  box-shadow: 0 calc(-1 * var(--rule-width)) 0 var(--ground);
+}
+
+/* A table's headings stay in view as one piece, at the very top of what scrolls, over its padding,
+ * so no row shows above them. Separate borders keep their lines whole, and with them. A table in a
+ * region of its own scrolls there instead. */
+:where(:not(.table-scroll, .register-scroll, .rows-in-view, .report-scroll)) > .table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+:where(:not(.table-scroll, .register-scroll, .rows-in-view, .report-scroll)) > .table > thead {
+  position: sticky;
+  top: calc(-1 * var(--space-6));
+  z-index: 1;
+}
+.drawer > .body .table > thead {
+  top: calc(-1 * var(--space-5));
+}
+/* A window this low has no room to spare for them, and they go with their rows. */
+@media (max-height: 24rem) {
+  :where(:not(.table-scroll, .register-scroll, .rows-in-view, .report-scroll)) > .table > thead {
+    position: static;
+  }
+}
+:where(:not(.table-scroll, .register-scroll, .rows-in-view, .report-scroll)) > .table th {
+  position: static;
+}
+/* With borders of their own, a total and the row above it would have a line each. */
+:where(:not(.table-scroll, .register-scroll, .rows-in-view, .report-scroll))
+  > .table
+  tr:has(+ tr.total)
+  > :is(td, th) {
+  border-bottom: 0;
+}
 /* A fixed handful of tiles shares the full width, where the design system's default
  * leaves room for more to be added. */
 .tiles.tiles-fit {
@@ -116,6 +198,23 @@
 .page > .banner,
 .page > .card {
   margin-block-end: var(--space-5);
+}
+/* What stands at the end of a strip, after its room to spare, is at the end of the next line too where
+ * there is none. */
+.grow + .btn,
+.register-note + .btn {
+  margin-inline-start: auto;
+}
+/* More than one of them keep together there. */
+.strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-inline-start: auto;
+}
+.strip-actions:empty {
+  display: none;
 }
 
 .problem {
@@ -152,29 +251,18 @@ button.nav-item {
   min-inline-size: 18rem;
 }
 
-/* At some text sizes the headings of a region that scrolls are drawn a hair below the edge which
- * cuts its rows off, and the rows show there. What the headings throw upwards covers them. */
-:where(.register-scroll thead, .rows-in-view thead, .report-scroll thead) th {
-  box-shadow: 0 calc(-1 * var(--rule-width)) 0 var(--ground);
+/* The choice of kind is the sidebar's, until the window is too narrow for both the sidebar and the
+ * list, as with large text; then it moves into the control strip. */
+.accounts-kind-choice {
+  display: none;
 }
-
-/* The heading stays in view as one piece, at the very top of the page, over its padding, so no
- * row shows above it. Separate borders keep its lines whole, and with it. */
-.accounts-table {
-  border-collapse: separate;
-  border-spacing: 0;
-}
-.accounts-table thead {
-  position: sticky;
-  top: calc(-1 * var(--space-6));
-  z-index: 1;
-}
-.accounts-table th {
-  position: static;
-}
-/* Brought into view clear of that heading, as the keyboard goes back up the list. */
-.accounts-table tbody :is(a, button) {
-  scroll-margin-block-start: var(--space-12);
+@media (max-width: 56rem) {
+  .accounts-sidebar {
+    display: none;
+  }
+  .accounts-kind-choice {
+    display: block;
+  }
 }
 
 /* Rows are exactly the design system's row height. The padding that would otherwise set
@@ -193,15 +281,22 @@ button.nav-item {
   padding-inline-end: var(--space-1);
   white-space: nowrap;
 }
-.account-action .btn {
-  min-block-size: var(--target-min);
-}
 
 .accounts-table td.account-cell {
   padding-inline-start: calc(var(--depth, 0) * var(--space-6));
 }
-/* Where there is little room, as with large text, the space between things gives way before the
- * rows have to scroll sideways. */
+/* Where there is less room, the names take whatever width the figures leave. */
+@media (max-width: 75rem) {
+  .accounts-table th.num,
+  .accounts-table td.num {
+    inline-size: 1px;
+  }
+  .accounts-table td.num {
+    white-space: nowrap;
+  }
+}
+/* Where there is little, as with large text, the space between things gives way before the rows have
+ * to scroll sideways. */
 @media (max-width: 60rem) {
   .accounts-table th,
   .accounts-table td {
@@ -209,14 +304,6 @@ button.nav-item {
   }
   .accounts-table td.account-cell {
     padding-inline-start: calc(var(--depth, 0) * var(--space-4));
-  }
-  /* The names take whatever width the figures leave. */
-  .accounts-table th.num,
-  .accounts-table td.num {
-    inline-size: 1px;
-  }
-  .accounts-table td.num {
-    white-space: nowrap;
   }
   .accounts-table td.num > .muted {
     white-space: normal;
@@ -230,6 +317,12 @@ button.nav-item {
   min-inline-size: 0;
 }
 
+/* The accounts and the history scroll with their page, not in a region of their own, so that their
+ * headings stay in sight. One long word in them breaks, rather than make the page scroll sideways. */
+.account-name,
+.history-what {
+  overflow-wrap: anywhere;
+}
 .accounts-table tr[data-depth="0"] .account-name {
   font-weight: var(--weight-strong);
 }
@@ -296,18 +389,33 @@ a.account-name:hover {
 .welcome {
   align-items: center;
   justify-content: center;
+  min-block-size: 0;
   padding: var(--space-6);
 }
 
-/* The words sit on plain paper. The pattern is around them, never behind them. */
+/* The words sit on plain paper. The pattern is around them, never behind them. Where the window is
+ * too low for all of them, they scroll there. */
 .welcome-card {
+  --empty-title: var(--text-xl);
   inline-size: 100%;
   max-inline-size: 40rem;
   padding: 0;
+  overflow-y: auto;
 }
 
-.empty h1 {
+/* So it is where a page has nothing to show yet. */
+.pattern-blocks > .empty {
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  background: var(--surface);
+}
+
+/* What a page with nothing to show says instead stands right under the page's own heading. */
+.empty :is(h1, h2) {
   color: var(--ink);
+}
+.empty > h2 {
+  font-size: var(--empty-title, var(--text-lg));
 }
 .empty p {
   margin: 0;
@@ -327,6 +435,17 @@ a.account-name:hover {
 
 /* --- forms ------------------------------------------------------------------------------ */
 
+/* The name of a group of fields begins where they do. */
+legend {
+  padding: 0;
+}
+
+/* An example of what to type says how to go about it, so it is there to be read. */
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+
 /* React Aria wraps a dialog in a modal element. This lets the drawer inside it take the
  * full height of the window. */
 .drawer-modal {
@@ -337,6 +456,15 @@ a.account-name:hover {
 .field > input,
 .field > select {
   inline-size: 100%;
+}
+/* Beside a field with something said under it, one without keeps its own height. */
+.field {
+  align-content: start;
+}
+
+/* How something stands is said in smaller type, level with the words beside it. */
+.status {
+  vertical-align: middle;
 }
 
 /* What to do about an empty list, one or two things side by side. */
@@ -402,7 +530,6 @@ a.account-name:hover {
   border: 0;
 }
 .beginnings legend {
-  padding: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
 }
@@ -444,9 +571,11 @@ a.account-name:hover {
 
 /* Each part of a drawer is as tall as what it holds, and the drawer scrolls. A table's region
  * scrolls sideways by itself, so it would otherwise give up its height, all of it in a low
- * window, before the drawer scrolled at all. */
+ * window, before the drawer scrolled at all. And each part is as wide as the drawer, or a wide table
+ * would widen the drawer rather than scroll in its region. */
 .drawer > .body {
   grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* A drawer that holds a table needs more room than a form does. */
@@ -473,6 +602,9 @@ a.account-name:hover {
   display: grid;
   gap: var(--space-4);
   inline-size: min(32rem, 100%);
+  /* In a window too low for it, it scrolls. */
+  max-block-size: calc(100vh - 2 * var(--space-6));
+  overflow-y: auto;
   padding: var(--space-6);
   background: var(--surface);
   border: var(--border-width) solid var(--border);
@@ -506,9 +638,10 @@ a.account-name:hover {
   flex: none;
 }
 
+/* It has room for the whole of its example, on a line of its own where there is less. */
 .register-search {
-  flex: 1 1 22rem;
-  min-inline-size: 16rem;
+  flex: 1 1 28.5rem;
+  min-inline-size: min(28.5rem, 100%);
   max-inline-size: 40rem;
 }
 
@@ -538,20 +671,24 @@ a.account-name:hover {
 /* Separate borders keep every row exactly the height the list is told, and keep the
  * heading's rule in place as the rows scroll under it. */
 .register-table {
+  /* The register's own table says how many of its columns hold words, and how many figures. */
+  --words: 2;
+  --figures: 2;
+  --number: 4rem;
   table-layout: fixed;
-  /* Below this the words have no room left; the region scrolls sideways instead. */
-  min-inline-size: 56rem;
+  /* Each column of words keeps 8rem. In less room than that takes, the region scrolls sideways. */
+  min-inline-size: calc(22.25rem + var(--number) + var(--words) * 8rem + var(--figures) * 7.5rem);
   border-collapse: separate;
   border-spacing: 0;
 }
 /* Widths that hold their contents at the 16px base: a date, a cheque number, the word
  * Reconciled with its mark, figures into the tens of millions, and a balance into the
- * hundreds of millions in brackets. Description and account share the rest. */
+ * hundreds of millions in brackets. Description, contact and account share the rest. */
 .register-table .col-date {
   inline-size: 6.75rem;
 }
 .register-table .col-number {
-  inline-size: 4rem;
+  inline-size: var(--number);
 }
 .register-table .col-status {
   inline-size: 7rem;
@@ -573,23 +710,15 @@ a.account-name:hover {
 .register-table .col-value {
   inline-size: 10rem;
 }
-/* Its figures take more room, so the description keeps at least 13rem of its own. */
+/* Its figures take more room, and the description keeps at least 13rem of its own. */
 .register-table.register-trading {
-  min-inline-size: 72.5rem;
+  min-inline-size: calc(65rem + var(--figures) * 7.5rem);
 }
-/* An account for what is owed adds who each row is with, and what is still open on it.
- * Description, contact and account keep about 8rem each before the region scrolls sideways. */
-.register-table.register-business {
-  min-inline-size: 77rem;
-}
-/* Its numbers are documents' numbers, such as INV-2027-0012, so their column holds one whole, as
- * it does in any register that has one. */
+/* The numbers of an account for what is owed are documents' numbers, such as INV-2027-0012, so their
+ * column holds one whole, as it does in any register that has one. */
+.register-table.register-business,
 .register-table.register-numbers {
-  min-inline-size: 60.5rem;
-}
-.register-table.register-business .col-number,
-.register-table.register-numbers .col-number {
-  inline-size: 8.5rem;
+  --number: 8.5rem;
 }
 
 /* The accounts beside a register are a convenience, and need room the rows need more. In
@@ -661,8 +790,11 @@ a.account-name:hover {
   gap: var(--space-1);
   font-size: var(--text-sm);
 }
+/* It is pressed anywhere in the height of its row, the row's hairline included. */
 .state-toggle {
-  min-block-size: 2.25rem;
+  min-inline-size: var(--target-min);
+  min-block-size: var(--target-min);
+  margin-block-end: calc(-1 * var(--border-width));
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius);
@@ -691,10 +823,6 @@ a.account-name:hover {
   padding: var(--space-1) 0.125rem;
   background: var(--raised);
   border-block-end: 0;
-}
-/* Brought into view clear of the sticky column headings. */
-.editor {
-  scroll-margin-block-start: var(--space-12);
 }
 /* Its actions close it off. */
 .editor-actions > td {
@@ -980,7 +1108,10 @@ input.cell-input {
   gap: var(--space-3);
 }
 
+/* Tabs that do not fit side by side go on in another row. */
 .inbox-tabs {
+  flex-wrap: wrap;
+  row-gap: 0;
   margin-block-end: var(--space-5);
 }
 
@@ -1033,15 +1164,42 @@ input.cell-input {
   color: var(--on-bar);
 }
 
-/* A segmented choice that is a fieldset: the fieldset's own spacing goes, and its legend,
- * there for screen readers, does not count as the first segment. */
+/* A segmented choice that is a fieldset: the fieldset's own spacing goes. */
 fieldset.segmented {
   margin: 0;
   padding: 0;
   min-inline-size: 0;
 }
-.segmented > legend + * {
+/* Its choices are parted by one hairline, whether they stand side by side or, where they do not
+ * fit, in rows. The line around them all lies over their edges: it is thinner than a pixel where the
+ * page is enlarged, and they are as tall as the buttons beside them all the same. */
+.segmented {
+  position: relative;
+  isolation: isolate;
+  flex-wrap: wrap;
+  gap: var(--border-width);
+  border: 0;
+  background: var(--border);
+}
+.segmented::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.segmented > * {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-block-size: var(--control-h);
   border-left: 0;
+  background: var(--surface);
+}
+/* The choice that has the focus shows its ring whole, over that line. */
+.segmented > :focus-visible {
+  z-index: 1;
+  box-shadow: inset 0 0 0 3px var(--accent);
 }
 
 /* Where the inbox's lines go. Description and account share what the fixed columns leave. The
@@ -1071,7 +1229,8 @@ fieldset.segmented {
   inline-size: 8.25rem;
 }
 
-/* The select box fills its cell, so the whole cell takes the click, however tall the row. */
+/* A tick box in a table, as in the inbox, fills its cell, so the whole cell takes the click, however
+ * tall the row. */
 .inbox-check {
   display: flex;
   align-items: center;
@@ -1084,6 +1243,9 @@ fieldset.segmented {
   inline-size: 1.25rem;
   block-size: 1.25rem;
   accent-color: var(--accent);
+}
+.table :is(th, td):has(> .inbox-check) {
+  padding-block: 0;
 }
 
 /* A click on the account chooses another. */
@@ -1166,8 +1328,10 @@ fieldset.segmented {
   padding-block-start: var(--space-4);
   border-block-start: var(--border-width) solid var(--border);
 }
+/* Each choice of what a column holds is read whole. */
 .layout-columns select {
   inline-size: 100%;
+  min-inline-size: 11.5rem;
 }
 /* A column's name heads its row, in the row's own type: only the table's head is ruled. */
 .layout-columns tbody th {
@@ -1233,6 +1397,28 @@ fieldset.segmented {
   position: relative;
   overflow-x: auto;
 }
+/* One that fits every window but a narrow one, or a large text, scrolls only there. Everywhere else
+ * its headings stay in view. */
+.table-scroll-narrow {
+  position: relative;
+}
+@media (max-width: 53rem) {
+  .table-scroll-narrow {
+    overflow-x: auto;
+  }
+}
+/* Before a table scrolls, its columns shrink to their longest word, and large text would set the rest
+ * one word to a line. So what is read as words keeps some room, and what is read as one word stays
+ * on one line. */
+.col-words {
+  min-inline-size: 10rem;
+}
+.table td:has(> time) {
+  min-inline-size: 8.5rem;
+}
+.whole {
+  white-space: nowrap;
+}
 
 /* A statement's file name over its form, each kept whole: a name broken at its hyphens
  * reads as two. A table too wide for the window scrolls within its region. */
@@ -1256,6 +1442,10 @@ fieldset.segmented {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+/* Buttons of an icon alone keep to one line: stacked, they would make the row taller than its words. */
+.row-actions:has(> .btn-icon) {
+  flex-wrap: nowrap;
+}
 
 .layout-rename {
   display: flex;
@@ -1270,6 +1460,9 @@ fieldset.segmented {
   font-family: var(--font-mono);
   font-size: var(--text-base);
   overflow-wrap: anywhere;
+}
+.rules-table td:has(> .rule-condition) {
+  min-inline-size: 14rem;
 }
 
 /* --- the register's note about the inbox ------------------------------------------------------ */
@@ -1425,7 +1618,7 @@ fieldset.segmented {
 }
 .schedule-pattern {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
   gap: var(--space-3) var(--space-4);
 }
 .schedule-interval {
@@ -1561,6 +1754,12 @@ input[type="month"] {
 .documents-table {
   min-inline-size: 61rem;
 }
+/* With large text they scroll sideways in any case, so their names have the room for it. */
+@media (max-width: 53rem) {
+  .documents-table {
+    min-inline-size: 68rem;
+  }
+}
 .documents-table .col-select {
   inline-size: 3rem;
 }
@@ -1645,9 +1844,9 @@ input[type="month"] {
 
 .document-file {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-3) var(--space-4);
+  gap: var(--space-2) var(--space-4);
   padding: var(--space-4);
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius);
@@ -1660,10 +1859,27 @@ input[type="month"] {
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
-/* The file's own actions, one above the other: opening it, and replacing it. */
+/* How it stands goes below what is said of it. */
+.document-file > .status {
+  grid-column: 2;
+  justify-self: start;
+}
+/* The file's own actions, one above the other: opening it, and replacing it. With less room, as with
+ * large text, they go below too. */
 .document-file-actions {
   display: grid;
+  grid-area: 1 / 3 / span 2;
   gap: var(--space-2);
+}
+@media (max-width: 48rem) {
+  .document-file {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .document-file-actions {
+    grid-area: 3 / 2;
+    justify-self: start;
+    margin-block-start: var(--space-1);
+  }
 }
 
 /* What reading found: the page as drawn, stepped through a page at a time, then the text read
@@ -1799,6 +2015,10 @@ input[type="month"] {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
+}
+/* Its words stand beside the icon, not under it, however many lines they take. */
+.document-link > .document-mark + :is(a, span) {
+  max-inline-size: calc(100% - 1.75rem - var(--space-3));
 }
 
 .transaction-documents-waiting {
@@ -2000,6 +2220,8 @@ input[type="month"] {
   grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
   gap: var(--space-3) var(--space-4);
 }
+/* Whom a document is from is a name, and has a row to itself. */
+.review-supplier,
 .review-currency {
   grid-column: 1 / -1;
 }
@@ -2012,7 +2234,6 @@ input[type="month"] {
 }
 .review-match legend {
   margin-block-end: var(--space-2);
-  padding: 0;
   font-weight: var(--weight-strong);
 }
 .review-choice {
@@ -2090,6 +2311,22 @@ input[type="month"] {
     display: flex;
   }
 }
+/* In one too narrow for two, as with large text, the page stands above what it says, and they scroll
+ * with everything else. */
+@media (max-width: 53rem) {
+  .review-workspace {
+    flex: none;
+    min-block-size: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-page-frame {
+    max-block-size: 24rem;
+  }
+  .review-side {
+    border-block-start: var(--border-width) solid var(--border);
+    border-inline-start: 0;
+  }
+}
 
 /* Keeping documents: each kind's period, what may go, the files no document holds, and the
  * folder watched. Sections follow one another as the schedules' do. */
@@ -2143,10 +2380,6 @@ input[type="month"] {
 .keeping-check {
   inline-size: 3rem;
 }
-.keeping-check input {
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-}
 /* A long path goes on under itself, with its picture beside the first line. */
 .keeping-folder {
   align-items: flex-start;
@@ -2190,7 +2423,7 @@ input[type="month"] {
 }
 .settings-facts {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: var(--space-2) var(--space-6);
   margin: 0;
 }
@@ -2382,9 +2615,21 @@ button.report-link:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  max-inline-size: 100%;
+}
+/* A list is as wide as the longest of its choices, but never wider than the strip. */
+.report-control > select {
+  min-inline-size: 0;
+}
+.report-dates {
+  flex-wrap: wrap;
 }
 .report-date {
   inline-size: 9rem;
+}
+/* A browser's own field for a date is as wide as its date and its button need. */
+input[type="date"].report-date {
+  inline-size: auto;
 }
 .report-zero {
   display: inline-flex;
@@ -2397,9 +2642,8 @@ button.report-link:hover {
   block-size: 1.25rem;
 }
 .report-filter {
-  flex: 1 1 18rem;
-  min-inline-size: 14rem;
-  max-inline-size: 32rem;
+  flex: 1 1 28rem;
+  min-inline-size: min(28rem, 100%);
 }
 .report-tiles {
   margin-block-end: var(--space-5);
@@ -2414,6 +2658,12 @@ button.report-link:hover {
   overscroll-behavior: contain;
   background: var(--surface);
   border-block-end: var(--border-width) solid var(--border);
+}
+/* A figure the keyboard reaches is brought into view clear of them: of the names at the side, and of
+ * up to two rows of headings above. */
+.table-scroll:has(> .report-table) {
+  scroll-padding-block-start: 5.5rem;
+  scroll-padding-inline-start: 17rem;
 }
 /* A report's table is paper, as its first column is where it stays put while the rest scrolls:
  * set straight on the page, the two would read as different shades in dark mode. */
@@ -2452,15 +2702,30 @@ button.report-link:hover {
   font-weight: var(--weight-normal);
   white-space: nowrap;
 }
+/* In a narrow window, or with large text, a long name takes another line and leaves more of the
+ * figures in sight. */
+@media (max-width: 60rem) {
+  .report-table :is(.report-name, .report-section-name, .report-check-name) {
+    white-space: normal;
+  }
+}
+/* A name stands under its heading, further in for each level. One too long for its line goes on under
+ * its own first letter, clear of the control that folds it. */
 .report-table .report-name {
+  --start: calc(var(--space-3) + var(--depth, 0) * var(--space-5));
+  --fold: 0rem;
   border-bottom: var(--border-width) solid var(--border);
   min-inline-size: 16rem;
   padding-block: var(--space-2);
-  padding-inline-start: calc(var(--space-2) + var(--depth, 0) * var(--space-5));
+  padding-inline-start: calc(var(--start) + var(--fold));
+}
+.report-table .report-name:has(> .tree-toggle, > .report-fold-space) {
+  --fold: calc(var(--target-min) + var(--space-1));
 }
 /* A date leads some reports' rows, and needs none of the room kept for an account's name. */
 .report-table .report-name.report-date {
   min-inline-size: 0;
+  white-space: nowrap;
 }
 .report-table .report-section-name {
   font-size: var(--text-lg);
@@ -2481,12 +2746,13 @@ button.report-link:hover {
 /* The fold control sits in the name's line, its full-size hit area kept. */
 .report-table .tree-toggle {
   margin-block: calc(var(--space-2) * -1);
-  margin-inline-end: var(--space-1);
+  margin-inline: calc(-1 * var(--fold)) var(--space-1);
   vertical-align: middle;
 }
 .report-fold-space {
   display: inline-block;
-  inline-size: calc(var(--target-min) + var(--space-1));
+  inline-size: var(--fold);
+  margin-inline-start: calc(-1 * var(--fold));
 }
 .report-left-out {
   display: inline-flex;
@@ -2525,11 +2791,16 @@ button.report-link:hover {
   display: grid;
   gap: var(--space-2);
 }
+/* The icon stands by the first line of the words, which a button in them makes taller. */
 .report-notes li {
   display: grid;
   grid-template-columns: auto 1fr;
-  align-items: start;
+  align-items: baseline;
   gap: var(--space-2);
+}
+.report-notes svg {
+  position: relative;
+  inset-block-start: 0.1875rem;
 }
 
 /* Where a register's rows came from: a figure in a report, with the way back. */
@@ -2917,7 +3188,6 @@ a.ranked-row:hover .ranked-name {
   margin-block-start: var(--space-5);
 }
 .tax-choices legend {
-  padding: 0;
   margin-block-end: var(--space-2);
   font-weight: var(--weight-strong);
 }
@@ -3076,6 +3346,7 @@ a.ranked-row:hover .ranked-name {
 .security-wash {
   display: flex;
   justify-content: flex-end;
+  white-space: nowrap;
 }
 .security-accounts {
   margin: 0;
@@ -3143,11 +3414,6 @@ a.ranked-row:hover .ranked-name {
   display: grid;
   gap: var(--space-2);
 }
-/* A table's headings stick to the very top of a drawer's scrolling body, over its padding,
- * so no row shows above them as the body scrolls. */
-.drawer > .body .table th {
-  top: calc(-1 * var(--space-5));
-}
 /* What a transaction typed or brought in was, set apart by a hairline in the drawer. */
 .trade-mark {
   display: grid;
@@ -3169,8 +3435,14 @@ a.ranked-row:hover .ranked-name {
   inline-size: 8rem;
   text-align: end;
 }
+/* Each choice of how an account works its cost out is read whole, and the account's name has as much
+ * room as a choice. */
 .settings-accounts select {
   inline-size: 100%;
+  min-inline-size: 13rem;
+}
+.settings-accounts th.row-name {
+  min-inline-size: 13rem;
 }
 /* Each account's name heads its row, in the row's own type: only the table's head is
  * ruled. A total's name is set as the total is: bold, over a thin ink line. */
@@ -3225,7 +3497,6 @@ a.ranked-row:hover .ranked-name {
 .fetch-choices legend {
   float: left;
   inline-size: 100%;
-  padding: 0;
   margin-block-end: var(--space-2);
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);
@@ -3348,6 +3619,15 @@ a.ranked-row:hover .ranked-name {
 .business-section {
   margin-block-end: var(--space-8);
 }
+/* The parts of an investment report stand one under the other. */
+.investment-section + .investment-section {
+  margin-block-start: var(--space-8);
+}
+/* A heading stands clear of the table under it. */
+:is(.business-section, .investment-section, .settled-by, .drawer section:not([class]))
+  > :is(h2, h3):has(+ :is(.table-scroll, .table-scroll-narrow, .table)) {
+  margin-block-end: var(--space-3);
+}
 
 /* The business reports: each currency's part under its own heading, a statement's ageing
  * under its table. */
@@ -3432,7 +3712,7 @@ a.ranked-row:hover .ranked-name {
 }
 .business-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: var(--space-2) var(--space-6);
   margin: var(--space-4) 0 0;
 }
@@ -3441,6 +3721,7 @@ a.ranked-row:hover .ranked-name {
 }
 .business-facts dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 /* A contact's numbers wrap between themselves, never inside one. */
 .contact-number {
@@ -3566,8 +3847,20 @@ a.ranked-row:hover .ranked-name {
   justify-content: space-between;
   gap: var(--space-4);
 }
+/* A rate's values fit the drawer at any text size: their headings wrap, and a rate, which is a few
+ * figures, leaves the room to where it is from. */
+.tax-rate-values :is(th, td) {
+  padding-inline: var(--space-2);
+}
+.table.tax-rate-values th {
+  vertical-align: bottom;
+  white-space: normal;
+}
 .tax-rate-source {
   color: var(--muted);
+}
+.tax-rate-percent {
+  inline-size: 6rem;
 }
 
 .import-problems {
@@ -3682,6 +3975,7 @@ a.ranked-row:hover .ranked-name {
  * at its hyphens reads as three. Names have room for a few words a line, and a list too wide for
  * the window scrolls within its region. */
 .invoices-table .invoice-number,
+.costs-table .invoice-number,
 .invoices-table .invoice-date,
 .invoices-table td.num,
 .invoices-table .status,
@@ -3722,6 +4016,14 @@ a.ranked-row:hover .ranked-name {
 .invoice-lines-table select {
   inline-size: 100%;
 }
+/* What a line has under its description, such as the cost it charges on, moves none of its fields. They
+ * stand at the top, and its amount in the middle of their height. */
+.invoice-lines-table .invoice-line > tr:first-child > td {
+  vertical-align: top;
+}
+.invoice-line-amount {
+  line-height: var(--control-h);
+}
 .invoice-description,
 .invoice-account {
   min-inline-size: 14rem;
@@ -3757,11 +4059,6 @@ a.ranked-row:hover .ranked-name {
 }
 .job-notes {
   white-space: pre-line;
-}
-.invoice-card {
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-  accent-color: var(--accent);
 }
 
 /* A draft's line is a group of rows: its fields, then the days it was for under them. No
@@ -3911,8 +4208,17 @@ a.ranked-row:hover .ranked-name {
   align-items: start;
 }
 /* A payment's day and amount are short, so the account it moves through takes the room they
- * leave, and the end of its path, which tells it from the others, shows. */
+ * leave, and the end of its path, which tells it from the others, shows. Where there is less room, the
+ * amount goes under them, and then each under the one before. */
+.payment-money {
+  grid-template-columns: minmax(0, 1fr);
+}
 @media (min-width: 48rem) {
+  .payment-money {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+}
+@media (min-width: 64rem) {
   .payment-money {
     grid-template-columns: 11rem minmax(0, 1fr) 13rem;
   }
@@ -3934,31 +4240,21 @@ a.ranked-row:hover .ranked-name {
   margin: 0;
 }
 
-/* What is open in each currency, to choose which to settle: side by side where there is room,
- * and in rows where there is not, with one hairline between any two. */
+/* What is open in each currency, to choose which to settle. */
 .payment-owed {
   display: grid;
   gap: var(--space-2);
   justify-items: start;
 }
-.payment-owed > .segmented {
-  flex-wrap: wrap;
-  gap: var(--border-width);
-  background: var(--border);
-}
 .payment-owed button {
-  flex: 1 1 auto;
-  min-block-size: var(--target-min);
+  justify-content: flex-start;
   padding-block: var(--space-2);
-  border-left: 0;
-  background: var(--surface);
   overflow-wrap: anywhere;
   text-align: start;
   white-space: normal;
 }
 .share-input {
   inline-size: 9rem;
-  min-block-size: var(--target-min);
 }
 
 /* The figures under the items stand to the right, as on paper; what is left of the payment
@@ -4077,4 +4373,46 @@ a.ranked-row:hover .ranked-name {
 }
 .book-place .status {
   font-size: var(--text-base);
+}
+
+/* --- the smallest window with the largest words --------------------------------------------- */
+
+/* 900 px wide at 175%. The room around things and between them gives way before their words do. */
+@media (max-width: 37rem) {
+  .page {
+    padding-inline: var(--space-4);
+  }
+  .drawer {
+    max-inline-size: 100vw;
+  }
+  /* A register's cells have no more room than this in any window. */
+  .table:where(:not(.register-table)) :is(th, td) {
+    padding-inline: var(--space-2);
+  }
+  .table:not(.report-table) th {
+    white-space: normal;
+  }
+
+  .tree-toggle,
+  .tree-spacer {
+    inline-size: 2rem;
+  }
+  .accounts-table :is(th, td) {
+    padding-inline-start: var(--space-1);
+  }
+  .accounts-table td.account-cell {
+    padding-inline-start: calc(var(--depth, 0) * var(--space-2));
+  }
+
+  /* The names held in place at the side of a report leave more still of its figures in sight. */
+  .report-table .report-name {
+    --start: calc(var(--space-2) + var(--depth, 0) * var(--space-2));
+    min-inline-size: 9rem;
+  }
+  .report-table .report-name:has(> .tree-toggle, > .report-fold-space) {
+    --fold: calc(2rem + var(--space-1));
+  }
+  .table-scroll:has(> .report-table) {
+    scroll-padding-inline-start: 12rem;
+  }
 }

@@ -9,6 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Icon } from "../components/Icon";
+import { oneAtATime } from "../components/oneAtATime";
 import { toEngineError, type UndoState } from "../engine";
 import { describeAction, useT } from "../i18n";
 import { keys, useEngine, useProblems } from "./context";
@@ -89,12 +90,13 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
 
   return (
     <div className="topbar-actions">
+      {/* With nothing to reverse they do nothing, but can still have the focus: whoever undoes the
+          first of all changes stays where they are, and hears that nothing is left. */}
       <button
         type="button"
         className="bar-button"
-        disabled={undo === null || busy}
         aria-describedby={undoHint}
-        onClick={() => request("undo")}
+        {...oneAtATime(undo === null || busy, () => request("undo"))}
       >
         <Icon name="undo" />
         {t("undo.label")}
@@ -102,9 +104,8 @@ export function UndoRedo({ state }: { state: UndoState | null }) {
       <button
         type="button"
         className="bar-button"
-        disabled={redo === null || busy}
         aria-describedby={redoHint}
-        onClick={() => request("redo")}
+        {...oneAtATime(redo === null || busy, () => request("redo"))}
       >
         <Icon name="redo" />
         {t("redo.label")}

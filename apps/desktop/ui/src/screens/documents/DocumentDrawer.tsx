@@ -19,7 +19,7 @@ import {
   type DocumentView,
   EngineError,
 } from "../../engine";
-import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
+import { formatDecimal, formatMoment, readerLocale, withUnit } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks } from "../../format/entry";
 import { describeAction, describeError, type Translate, translateOr, useT } from "../../i18n";
 import { toBase64 } from "../inbox/layout";
@@ -69,9 +69,12 @@ function DocumentDetails(props: {
 }) {
   const engine = useEngine();
   const t = useT();
+  // It cannot be asked for once it is deleted, and it is here until the drawer has closed.
+  const [going, setGoing] = useState(false);
   const document = useQuery({
     queryKey: keys.document(props.id),
     queryFn: () => engine.document(props.id),
+    enabled: !going,
   });
 
   return (
@@ -105,6 +108,7 @@ function DocumentDetails(props: {
           onClose={props.onClose}
           onOpen={props.onOpen}
           onAnnounce={props.onAnnounce}
+          onDeleting={setGoing}
         />
       ) : (
         <div className="body">
@@ -129,6 +133,8 @@ function DocumentForm(props: {
   onClose: () => void;
   onOpen: (id: string) => void;
   onAnnounce: (text: string) => void;
+  /** Hears whether the document is being deleted. */
+  onDeleting: (deleting: boolean) => void;
 }) {
   const { view } = props;
   const engine = useEngine();
@@ -171,16 +177,19 @@ function DocumentForm(props: {
     tax !== view.tax ||
     notes !== view.notes;
 
-  async function run(command: Command, done: string, close = false) {
+  /** Does something to the document, and says so. Its drawer goes with one that is deleted. */
+  async function run(command: Command, done: string, deletes = false) {
     setBusy(true);
+    props.onDeleting(deletes);
     try {
       await engine.dispatch(command);
       await queryClient.invalidateQueries({ queryKey: keys.book });
       props.onAnnounce(done);
-      if (close) {
+      if (deletes) {
         props.onClose();
       }
     } catch (error) {
+      props.onDeleting(false);
       problems.report(error);
     } finally {
       setBusy(false);
@@ -623,7 +632,7 @@ function LinkLine(props: { link: DocumentLinkView; t: Translate; locale: string 
             {t("document.link.transaction", {
               date: formatDate(link.date, locale),
               description: link.description,
-              amount: `${formatDecimal(link.amount, locale).text} ${link.currency.code}`,
+              amount: withUnit(formatDecimal(link.amount, locale).text, link.currency.code),
             })}
           </span>
           {account && <span className="muted">{link.accounts.join(", ")}</span>}

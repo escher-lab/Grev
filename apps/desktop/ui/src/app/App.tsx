@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tan
 import { RouterProvider } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
+import { useFocusInView } from "../components/useFocusInView";
+import { useFocusKeeper } from "../components/useFocusKeeper";
 import type { Engine } from "../engine";
 import { createI18n, describeError, useT } from "../i18n";
 import { WelcomeScreen } from "../screens/welcome/WelcomeScreen";
@@ -47,6 +49,8 @@ function Root() {
   const engine = useEngine();
   const queryClient = useQueryClient();
   const t = useT();
+  useFocusKeeper();
+  useFocusInView();
 
   const session = useQuery({ queryKey: keys.session, queryFn: () => engine.session() });
 

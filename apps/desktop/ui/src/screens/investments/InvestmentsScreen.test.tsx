@@ -121,8 +121,8 @@ describe("investments", () => {
     const history = within(screen.getByRole("table", { name: "Prices of NWT, newest first" }));
     const rows = history.getAllByRole("row").slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("190.1 USD"),
-      expect.stringContaining("187.45 USD"),
+      expect.stringContaining("190.1\u00a0USD"),
+      expect.stringContaining("187.45\u00a0USD"),
     ]);
 
     await user.click(screen.getByRole("button", { name: "Add a price" }));

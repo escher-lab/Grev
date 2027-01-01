@@ -3,7 +3,7 @@
 
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { today } from "../../format/entry";
 import { fakeEngine } from "../../test/fakeEngine";
@@ -384,6 +384,25 @@ describe("deleting an account", () => {
     // The keyboard goes on from the account after it.
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     expect(listed()).toContain(document.activeElement?.getAttribute("aria-label")?.slice(5));
+  });
+
+  it("asks nothing more about it, though the book says first that it has changed", async () => {
+    const { user, drawer, engine, queried, announceChange } = await openFor("Assets:Euro account");
+    const dispatch = engine.dispatch.bind(engine);
+    vi.spyOn(engine, "dispatch").mockImplementation(async (command) => {
+      const outcome = await dispatch(command);
+      announceChange();
+      await new Promise((done) => setTimeout(done, 20));
+      return outcome;
+    });
+    const asked = () => queried.filter((query) => query.type === "accountUses").length;
+    const before = asked();
+    await user.click(drawer.getByRole("button", { name: "Delete account" }));
+    const question = within(await screen.findByRole("alertdialog"));
+    await user.click(question.getByRole("button", { name: "Delete account" }));
+    await drawerGone();
+    expect(await screen.findByText("Euro account is deleted.")).toBeVisible();
+    expect(asked()).toBe(before);
   });
 
   it("leaves its register for the list of accounts", async () => {

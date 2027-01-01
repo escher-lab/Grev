@@ -7,8 +7,9 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { PriceListEntry } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { readerLocale, withUnit } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
@@ -67,7 +68,7 @@ export function PricesScreen() {
         ) : entries.length === 0 ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("prices.empty.title")}</h3>
+              <h2>{t("prices.empty.title")}</h2>
               <p>{t("prices.empty.body")}</p>
               <Link to="/investments" className="btn btn-primary">
                 <Icon name="plus" />
@@ -76,7 +77,7 @@ export function PricesScreen() {
             </div>
           </div>
         ) : (
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table">
               <caption className="sr-only">{t("prices.caption")}</caption>
               <thead>
@@ -109,7 +110,7 @@ export function PricesScreen() {
                   .join(" ")}
               </p>
             )}
-          </div>
+          </TableScroll>
         )}
       </div>
       <FetchDrawer
@@ -135,7 +136,7 @@ function PriceRow({ entry }: { entry: PriceListEntry }) {
   const latest = entry.latest;
   return (
     <tr className="table-row-h">
-      <td>
+      <td className="col-words">
         <Link
           to="/investments/prices/$commodity"
           params={{ commodity: entry.commodity.id }}
@@ -149,7 +150,7 @@ function PriceRow({ entry }: { entry: PriceListEntry }) {
       <td className="num">
         {latest ? (
           <>
-            {priceText(latest.price, locale)} {latest.currency.code}
+            {withUnit(priceText(latest.price, locale), latest.currency.code)}
             {!latest.exact && <Rounded />}
           </>
         ) : (
@@ -157,7 +158,7 @@ function PriceRow({ entry }: { entry: PriceListEntry }) {
         )}
       </td>
       <td>{latest ? formatDate(latest.date, locale) : ""}</td>
-      <td>{latest ? sourceWords(t, latest.source) : ""}</td>
+      <td className="col-words">{latest ? sourceWords(t, latest.source) : ""}</td>
       <td className="num">{entry.count.toLocaleString(locale)}</td>
     </tr>
   );

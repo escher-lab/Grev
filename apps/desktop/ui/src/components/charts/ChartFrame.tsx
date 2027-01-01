@@ -5,6 +5,7 @@
 
 import { type ReactNode, useId, useState } from "react";
 import { useT } from "../../i18n";
+import { TableScroll } from "../TableScroll";
 
 export interface LegendEntry {
   name: string;
@@ -65,7 +66,7 @@ export function ChartFrame(props: {
         </ul>
       )}
       {asTable && props.table !== undefined ? (
-        <div className="table-scroll chart-table">{props.table}</div>
+        <TableScroll className="chart-table">{props.table}</TableScroll>
       ) : (
         props.children
       )}

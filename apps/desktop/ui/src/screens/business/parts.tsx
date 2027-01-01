@@ -166,7 +166,7 @@ export function SetUpCard(props: { onSetUp: () => void }) {
   return (
     <div className="card pattern-blocks">
       <div className="empty">
-        <h3>{t("business.setUp.title")}</h3>
+        <h2>{t("business.setUp.title")}</h2>
         <p>{t("business.setUp.body")}</p>
         <button type="button" className="btn btn-primary" onClick={props.onSetUp}>
           <Icon name="settings" />

@@ -6,6 +6,7 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
 import { describeError, useT } from "../../i18n";
 import { businessSearchOf } from "./business";
 import { reportSearchOf } from "./data";
@@ -71,10 +72,7 @@ export function SavedReportScreen() {
           </Link>
         </p>
         {saved.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, saved.error)}</span>
-          </div>
+          <PageProblem title={t("saved.menu")}>{describeError(t, saved.error)}</PageProblem>
         ) : (
           <p className="sr-only" role="status">
             {t("report.loading")}

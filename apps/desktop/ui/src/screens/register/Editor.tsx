@@ -566,8 +566,7 @@ export function Editor(props: EditorProps) {
                 onChange={(event) => changeSplit(split.key, { memo: event.target.value })}
               />
             </td>
-            <td>{accountField(split)}</td>
-            <td />
+            <td colSpan={2}>{accountField(split)}</td>
             <td>{figureField(split, "debit")}</td>
             <td>{figureField(split, "credit")}</td>
             {props.business && <td />}

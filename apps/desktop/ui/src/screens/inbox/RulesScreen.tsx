@@ -6,6 +6,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
+import { WithPath } from "../../components/Words";
 import type { RuleView } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { ImportDrawer } from "./ImportDrawer";
@@ -111,7 +113,7 @@ export function RulesScreen() {
         ) : list.length === 0 ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("rules.empty.title")}</h3>
+              <h2>{t("rules.empty.title")}</h2>
               <p>{t("rules.empty.body")}</p>
               <button type="button" className="btn btn-primary" onClick={newRule}>
                 <Icon name="plus" />
@@ -123,7 +125,7 @@ export function RulesScreen() {
           <>
             <p>{t("rules.intro")}</p>
             <p className="muted">{t("rules.keys")}</p>
-            <div className="table-scroll">
+            <TableScroll>
               <table className="table rules-table">
                 <caption className="sr-only">{t("rules.caption")}</caption>
                 <thead>
@@ -152,9 +154,17 @@ export function RulesScreen() {
                         {rule.name && <span className="rule-name">{rule.name}</span>}
                         <code className="rule-condition">{rule.condition}</code>
                       </td>
-                      <td>{rule.fromAccount?.path ?? t("rules.anyAccount")}</td>
-                      <td>{rule.account.path}</td>
-                      <td>
+                      <td className="col-words">
+                        {rule.fromAccount ? (
+                          <WithPath text={rule.fromAccount.path} />
+                        ) : (
+                          t("rules.anyAccount")
+                        )}
+                      </td>
+                      <td className="col-words">
+                        <WithPath text={rule.account.path} />
+                      </td>
+                      <td className="col-words">
                         {rule.description ?? (
                           <span className="muted">{t("rules.bankWording")}</span>
                         )}
@@ -226,7 +236,7 @@ export function RulesScreen() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           </>
         )}
       </div>

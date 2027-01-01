@@ -21,6 +21,14 @@ describe("failures in words", () => {
     );
   });
 
+  it("name a security or a currency that is not there by its code, but never by its id", () => {
+    const told = (code: string) => describeError(t, failure("commodity.not_found", { code }));
+    expect(told("ACME")).toBe("There is no ACME in this book.");
+    expect(told("01a2a8e1-d277-778d-b880-101fee649391")).toBe(
+      "That security or currency is no longer in the book.",
+    );
+  });
+
   it("list what an e-invoice still needs, each field in words", () => {
     const fields = "buyer_postcode,buyer_reference,buyer_endpoint";
     expect(describeError(t, failure("einvoice.missing", { format: "xrechnung", fields }))).toBe(

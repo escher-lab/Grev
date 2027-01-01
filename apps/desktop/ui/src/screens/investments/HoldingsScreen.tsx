@@ -9,6 +9,7 @@ import { useEffect, useId, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon, type IconName } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
 import type {
   CommodityView,
@@ -148,7 +149,7 @@ export function HoldingsScreen() {
             {view.groups.length === 0 ? (
               <div className="card pattern-blocks">
                 <div className="empty">
-                  <h3>{t("holdings.empty.title")}</h3>
+                  <h2>{t("holdings.empty.title")}</h2>
                   <p>{t("holdings.empty.body")}</p>
                 </div>
               </div>
@@ -273,7 +274,7 @@ function changeWords(
 function HoldingsTable(props: { t: Translate; view: InvestmentsView; locale: string }) {
   const { t, view } = props;
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table holdings-table">
         <caption className="sr-only">{t("holdings.caption")}</caption>
         <thead>
@@ -333,7 +334,7 @@ function HoldingsTable(props: { t: Translate; view: InvestmentsView; locale: str
           </tr>
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -403,7 +404,7 @@ function Holding(props: {
   const name = row.account.path.split(":").pop() ?? row.account.path;
   return (
     <tr>
-      <th scope="row" className="holding-name">
+      <th scope="row" className="holding-name col-words">
         <Link to="/investments/security/$security" params={{ security: row.security.id }}>
           {row.security.name}
         </Link>

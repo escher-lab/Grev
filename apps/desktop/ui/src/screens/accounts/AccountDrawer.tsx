@@ -5,7 +5,7 @@
 // One the book has already can be closed, opened again or deleted at the foot. Where something
 // stands in the way, the drawer says what, and what to do about it.
 
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -22,7 +22,7 @@ import type {
   OpeningBalance,
 } from "../../engine";
 import { EngineError } from "../../engine";
-import { formatAmount, readerLocale } from "../../format/amount";
+import { formatAmount, readerLocale, withUnit } from "../../format/amount";
 import { currencyName } from "../../format/currency";
 import { entryText, evaluateFigure, listOf, rateFrom, today, tooLarge } from "../../format/entry";
 import { describeUses, useT } from "../../i18n";
@@ -76,10 +76,13 @@ function AccountPanel(props: Ends & { target: AccountTarget }) {
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
   const currencies = useQuery({ queryKey: keys.currencies, queryFn: () => engine.currencies() });
   const securities = useQuery({ queryKey: keys.securities, queryFn: () => engine.securities() });
+  // What uses an account cannot be asked once it is deleted, and the book says that it has changed
+  // before the drawer hears that this is done.
+  const [going, setGoing] = useState(false);
   const uses = useQuery({
     queryKey: keys.accountUses(id),
     queryFn: () => engine.accountUses(id),
-    enabled: id !== "",
+    enabled: id !== "" && !going,
     // Asked for afresh each time, since what uses an account says what can be done to it.
     gcTime: 0,
   });
@@ -114,6 +117,7 @@ function AccountPanel(props: Ends & { target: AccountTarget }) {
       securities: securities.data.securities.map((security) => security.commodity),
       onClose: props.onClose,
       onDone: props.onDone,
+      onDeleting: setGoing,
     };
     if (!("account" in target)) {
       const start = startFrom(target.typed, target.likely, known.accounts);
@@ -147,6 +151,8 @@ function AccountForm(
     base: CommodityView;
     currencies: readonly CurrencyChoice[];
     securities: readonly CommodityView[];
+    /** Hears that the account is being deleted, or is to stay after all. */
+    onDeleting(deleting: boolean): void;
   },
 ) {
   const { accounts, base, editing, securities, start } = props;
@@ -374,7 +380,7 @@ function AccountForm(
     const amount = formatAmount(editing.uses.holds, commodity, { locale, withSymbol: true }).text;
     obstacles.push(
       t("accountDrawer.close.holds", {
-        amount: commodity.kind === "currency" ? amount : `${amount} ${commodity.code}`,
+        amount: commodity.kind === "currency" ? amount : withUnit(amount, commodity.code),
       }),
     );
   }
@@ -395,18 +401,15 @@ function AccountForm(
     setConfirming(false);
     setProblem(null);
     setBusy(true);
+    props.onDeleting(true);
     try {
       await engine.dispatch({ type: "deleteAccount", account: account.id });
       // The page behind may be this account's own, so it hears before anything is asked again.
       props.onDone(t("accountDrawer.done.deleted", { account: account.name }), { deleted: true });
-      // What used it cannot be asked any more.
-      const uses = hashKey(keys.accountUses(account.id));
-      await queryClient.invalidateQueries({
-        queryKey: keys.book,
-        predicate: (query) => query.queryHash !== uses,
-      });
+      await queryClient.invalidateQueries({ queryKey: keys.book });
       props.onClose();
     } catch (error) {
+      props.onDeleting(false);
       setProblem(error);
     } finally {
       setBusy(false);

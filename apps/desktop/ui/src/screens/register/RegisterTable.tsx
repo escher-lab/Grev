@@ -9,6 +9,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   memo,
@@ -27,6 +28,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { useGrowingRows } from "../../components/useGrowingRows";
+import { useNextPlace } from "../../components/useNextPlace";
 import { WithPath } from "../../components/Words";
 import type {
   AccountView,
@@ -219,6 +221,16 @@ export function RegisterTable(props: {
     }
     focusRow(index);
   }
+
+  // The row with the cursor goes as the last transaction is deleted, or undone. The one before it is
+  // then the last, and with none left there is the line for a new one.
+  const nextPlace = useNextPlace(() => {
+    if (activeIndex === null && entryIndex === null) {
+      return false;
+    }
+    move(activeIndex ?? dataCount);
+    return true;
+  });
 
   useImperativeHandle(props.ref, () => ({
     startNew: () => {
@@ -558,6 +570,7 @@ export function RegisterTable(props: {
   return (
     <div className="register-scroll" ref={scrollRef} data-scroll-root="">
       <table
+        ref={nextPlace}
         className={
           trading
             ? "table register-table register-trading"
@@ -566,6 +579,13 @@ export function RegisterTable(props: {
               : longNumbers
                 ? "table register-table register-numbers"
                 : "table register-table"
+        }
+        // How many columns hold words, and how many figures: from them follows how narrow it may be.
+        style={
+          {
+            "--words": 2 + (sub ? 1 : 0) + (business ? 1 : 0),
+            "--figures": (trading ? 1 : 2) + (shownIn ? 1 : 0) + (business ? 1 : 0),
+          } as CSSProperties
         }
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard,

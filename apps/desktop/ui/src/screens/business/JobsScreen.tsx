@@ -9,6 +9,7 @@ import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { CommodityView, JobSummary } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -146,7 +147,7 @@ export function JobsScreen() {
               view.tiles.open + view.tiles.closed === 0 ? (
                 <div className="card pattern-blocks">
                   <div className="empty">
-                    <h3>{t("jobs.empty.title")}</h3>
+                    <h2>{t("jobs.empty.title")}</h2>
                     <p>{t("jobs.empty.body")}</p>
                     <button
                       type="button"
@@ -205,7 +206,7 @@ export function JobsTable(props: {
 }) {
   const t = useT();
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table jobs-table">
         <caption className="sr-only">{t("jobs.caption")}</caption>
         <thead>
@@ -246,7 +247,7 @@ export function JobsTable(props: {
                 )}
               </td>
               {!props.oneContact && (
-                <td>
+                <td className="col-words">
                   <Link to="/business/contact/$id" params={{ id: job.contact }}>
                     {job.contactName}
                   </Link>
@@ -274,6 +275,6 @@ export function JobsTable(props: {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

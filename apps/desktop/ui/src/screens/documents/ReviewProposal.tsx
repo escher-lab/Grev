@@ -12,6 +12,7 @@ import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { RateField } from "../../components/RateField";
+import { TableScroll } from "../../components/TableScroll";
 import type {
   AccountView,
   BillLineView,
@@ -25,7 +26,7 @@ import type {
   ReviewCandidate,
   ReviewField,
 } from "../../engine";
-import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
+import { formatDecimal, formatQuantity, readerLocale, withUnit } from "../../format/amount";
 import { evaluateFigure, formatDate, numberMarks, rateFrom } from "../../format/entry";
 import { type MessageId, type Translate, useT } from "../../i18n";
 import { offeredAccounts } from "../accounts/offered";
@@ -46,7 +47,7 @@ function BillLines(props: {
   return (
     <div className="review-bill-lines">
       <p className="field-hint">{t("review.bill.lines", { count: lines.length })}</p>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table">
           <caption className="sr-only">{t("review.bill.linesCaption")}</caption>
           <thead>
@@ -76,7 +77,7 @@ function BillLines(props: {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </div>
   );
 }
@@ -319,7 +320,7 @@ export function ReviewProposal(props: {
     const invalid = (key === "total" && totalInvalid) || (key === "tax" && taxInvalid);
     const changed = form[key] !== start[key];
     return (
-      <div className="field" key={name}>
+      <div className={name === "supplier" ? "field review-supplier" : "field"} key={name}>
         <label htmlFor={id(name)}>
           {t(FIELD_LABELS[name], { currency: currency?.code ?? review.currency.code })}
         </label>
@@ -659,7 +660,7 @@ function Candidate(props: { candidate: ReviewCandidate; locale: string; t: Trans
         {formatDate(transaction.date, locale)} · {transaction.description}
       </span>
       <span>
-        {formatDecimal(transaction.amount, locale).text} {transaction.currency.code}
+        {withUnit(formatDecimal(transaction.amount, locale).text, transaction.currency.code)}
         <span className="muted"> · {transaction.accounts.join(", ")}</span>
       </span>
       <span className="muted">{reasons.join(" · ")}</span>

@@ -19,6 +19,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -155,6 +156,8 @@ export function useGrowingRows<Row extends Element>(list: {
     };
   }, [virtualizer, scrollRef]);
 
+  // The row gone to may be drawn already, with nothing else to draw.
+  const [, drawAgain] = useReducer((times: number) => times + 1, 0);
   const moves = useMemo(() => {
     const hold = (index: number | null) => {
       const row = index === null ? undefined : virtualizer.measurementsCache[index];
@@ -170,6 +173,7 @@ export function useGrowingRows<Row extends Element>(list: {
       goTo: (index: number) => {
         going.current = index;
         show(index);
+        drawAgain();
       },
       isGoing: () => going.current !== null,
       screenfulFrom: (index: number, step: 1 | -1) => {

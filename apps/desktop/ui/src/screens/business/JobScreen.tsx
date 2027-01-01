@@ -5,18 +5,19 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { CommodityView, CostView, JobPage } from "../../engine";
 import { toEngineError } from "../../engine";
-import { formatDecimal, formatQuantity, readerLocale } from "../../format/amount";
+import { formatDecimal, formatQuantity, readerLocale, withUnit } from "../../format/amount";
 import { formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
-import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
+import { CountTile, useAnnouncement, useSayOnward } from "../inbox/InboxFrame";
 import { InvoiceTable } from "./InvoicesScreen";
 import { type JobDraft, JobDrawer } from "./JobDrawer";
 import { ActiveStatus } from "./parts";
@@ -46,13 +47,18 @@ export function JobScreen() {
   const problems = useProblems();
   const t = useT();
   const locale = readerLocale();
-  const page = useQuery({ queryKey: keys.job(id), queryFn: () => engine.job(id) });
+  // It cannot be asked for once it is deleted, and it is here until the list of jobs has opened.
+  const [going, setGoing] = useState(false);
+  const page = useQuery({
+    queryKey: keys.job(id),
+    queryFn: () => engine.job(id),
+    enabled: !going,
+  });
   const [announcement, announce] = useAnnouncement(id);
+  const sayOnward = useSayOnward();
   const [editing, setEditing] = useState<JobDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const view = page.data;
-  const pageRef = useRef<HTMLDivElement>(null);
-  useFocusKeeper(pageRef);
 
   /** Closes the job, or opens it again, keeping all else as it is. */
   async function setOpen(open: boolean) {
@@ -112,7 +118,7 @@ export function JobScreen() {
 
   return (
     <main className="main">
-      <div ref={pageRef} className="page business-page job-page">
+      <div className="page business-page job-page">
         <ProblemBanner />
         <Link to="/business/jobs" className="back-link">
           <Icon name="chevronLeft" />
@@ -122,15 +128,11 @@ export function JobScreen() {
           {announcement}
         </p>
         {page.isError && toEngineError(page.error).code === "job.not_found" ? (
-          <div className="banner banner-warning" role="status">
-            <Icon name="warning" />
-            <span>{t("jobPage.gone")}</span>
-          </div>
+          <PageProblem title={t("jobPage.gone.title")} gone>
+            {t("jobPage.gone")}
+          </PageProblem>
         ) : page.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, page.error)}</span>
-          </div>
+          <PageProblem title={t("jobPage.gone.title")}>{describeError(t, page.error)}</PageProblem>
         ) : !view ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
@@ -268,7 +270,11 @@ export function JobScreen() {
         draft={editing}
         onClose={() => setEditing(null)}
         onDone={announce}
-        onDeleted={() => void navigate({ to: "/business/jobs" })}
+        onDeleting={setGoing}
+        onDeleted={(said) => {
+          sayOnward(said);
+          void navigate({ to: "/business/jobs" });
+        }}
       />
     </main>
   );
@@ -283,7 +289,7 @@ function CostsTable(props: {
   const t = useT();
   const locale = readerLocale();
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table invoices-table">
         <caption className="sr-only">{t("jobPage.costs")}</caption>
         <thead>
@@ -314,9 +320,7 @@ function CostsTable(props: {
               </td>
               <td className="invoice-date">{formatDate(cost.bill.date, locale)}</td>
               <td>{cost.description}</td>
-              <td className="num">
-                {formatQuantity(cost.quantity, locale)} {cost.unit}
-              </td>
+              <td className="num">{withUnit(formatQuantity(cost.quantity, locale), cost.unit)}</td>
               <td className="num">
                 <Figure
                   amount={cost.net}
@@ -328,6 +332,6 @@ function CostsTable(props: {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

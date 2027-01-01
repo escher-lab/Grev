@@ -40,6 +40,13 @@ If you say yes, Grev looks once a day for a new version, and shows you what chan
 anything. To install one by hand, open its installer: your books and settings stay as they are.
 Windows' Settings remove Grev again, under **Apps**. That never touches a book.
 
+## If you use a screen reader
+
+All of Grev can be worked by keyboard, and a machine checks every page for names, labels and contrast.
+That finds only part of what can be wrong. If you use Grev with a screen reader, please
+[say what you meet](https://github.com/escher-lab/Grev/issues/new/choose): what is not read out, what is
+read out badly, and where you get stuck.
+
 ## The source
 
 _Source code_ below is the source of this version. `Cargo.lock` and `pnpm-lock.yaml` in it name every

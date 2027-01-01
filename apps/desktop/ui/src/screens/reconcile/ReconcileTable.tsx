@@ -7,6 +7,7 @@
 
 import { type KeyboardEvent, type MouseEvent, memo, useId, useMemo, useRef, useState } from "react";
 import { useGrowingRows } from "../../components/useGrowingRows";
+import { useNextPlace } from "../../components/useNextPlace";
 import type { AccountKind, CommodityView, ReconcileEntry } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -48,14 +49,14 @@ export function ReconcileTable(props: {
   );
   const isEntry = (index: number) => items[index]?.type === "entry";
 
-  const firstEntry = items.findIndex((item) => item.type === "entry");
-  const [active, setActive] = useState<number | null>(null);
-  const activeIndex =
-    active !== null && active < count && isEntry(active)
-      ? active
-      : firstEntry >= 0
-        ? firstEntry
-        : null;
+  // Where the cursor's own transaction has gone, it is on the nearest one above, or else the first.
+  const [active, setActive] = useState(0);
+  let near = Math.min(active, count - 1);
+  while (near >= 0 && !isEntry(near)) {
+    near -= 1;
+  }
+  const found = near >= 0 ? near : items.findIndex((item) => item.type === "entry");
+  const activeIndex = found >= 0 ? found : null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
@@ -79,6 +80,15 @@ export function ReconcileTable(props: {
     setActive(next);
     rows.goTo(next);
   }
+
+  // The row with the cursor goes when an undo takes its transaction away.
+  const nextPlace = useNextPlace(() => {
+    if (activeIndex === null) {
+      return false;
+    }
+    focusNear(activeIndex, 1);
+    return true;
+  });
 
   function indexOf(target: EventTarget): number | null {
     if (!(target instanceof Element)) {
@@ -181,6 +191,7 @@ export function ReconcileTable(props: {
   return (
     <div className="register-scroll reconcile-scroll" ref={scrollRef} data-scroll-root="">
       <table
+        ref={nextPlace}
         className={
           longNumbers
             ? "table register-table register-numbers reconcile-table"

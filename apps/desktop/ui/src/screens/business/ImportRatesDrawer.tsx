@@ -183,20 +183,18 @@ function ImportForm(props: { onClose: () => void; onDone: (text: string) => void
           <>
             <fieldset className="import-prices-columns">
               <legend>{t("importRates.columns")}</legend>
-              <div className="trade-row">
-                {columnChoice("importRates.column.code", shown.code, (code) =>
-                  changeLayout({ code }),
-                )}
-                {columnChoice("importRates.column.name", shown.name, (name) =>
-                  changeLayout({ name }),
-                )}
-                {columnChoice("importRates.column.rate", shown.rate, (rate) =>
-                  changeLayout({ rate }),
-                )}
-                {columnChoice("importRates.column.from", shown.from, (column) =>
-                  changeLayout({ from: column }),
-                )}
-              </div>
+              {columnChoice("importRates.column.code", shown.code, (code) =>
+                changeLayout({ code }),
+              )}
+              {columnChoice("importRates.column.name", shown.name, (name) =>
+                changeLayout({ name }),
+              )}
+              {columnChoice("importRates.column.rate", shown.rate, (rate) =>
+                changeLayout({ rate }),
+              )}
+              {columnChoice("importRates.column.from", shown.from, (column) =>
+                changeLayout({ from: column }),
+              )}
             </fieldset>
             <SelectField
               label={t("importRates.written")}

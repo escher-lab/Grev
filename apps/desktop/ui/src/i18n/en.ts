@@ -5,7 +5,8 @@
 // is filled in, and `{count, plural, ...}` chooses wording by number.
 //
 // Write sentence case. Use the typographic apostrophe (’), not the plain one, which ICU
-// treats as an escape character.
+// treats as an escape character. \u00a0 is a space where no line ends: it keeps a figure with
+// what it counts.
 
 export const english = {
   "app.name": "Grev",
@@ -172,7 +173,7 @@ export const english = {
   "register.tile.count": "{count, plural, one {# transaction} other {# transactions}}",
   "register.tile.clearedSub": "Including reconciled",
   "register.search.label": "Filter transactions",
-  "register.search.placeholder": "Search, or try amount>50, account:groceries, document:no",
+  "register.search.placeholder": "Search, or try amount>50, account:food, document:no",
   "register.showing": "Showing {shown, number} of {total, number}",
   "register.ignored": "Not understood, so left out: {terms}",
   "register.new": "New transaction",
@@ -232,6 +233,7 @@ export const english = {
   "register.documents": "{count, plural, one {with # document} other {with # documents}}",
   "register.editAccount": "Edit account",
   "register.closed": "This account is closed. Nothing new goes into it.",
+  "register.gone.title": "Account",
   "register.gone": "This account is no longer in the book: an undo, or deleting it, took it away.",
   "register.backToAccounts": "Back to accounts",
   "register.empty.title": "No transactions yet",
@@ -291,7 +293,7 @@ export const english = {
   "inbox.tile.choose": "Need an account",
   "inbox.tile.choose.sub": "Nothing to go on yet",
   "inbox.search.label": "Filter lines",
-  "inbox.search.placeholder": "Search, or try amount>50, money:in, account:groceries",
+  "inbox.search.placeholder": "Search, or try amount>50, money:in, account:food",
   "inbox.show.label": "Which lines",
   "inbox.show.all": "All",
   "inbox.show.ready": "Ready",
@@ -429,7 +431,7 @@ export const english = {
   "importStatement.format.mt940": "MT940",
   "importStatement.bankAccount": "Bank account",
   "importStatement.period": "Period",
-  "importStatement.periodValue": "{from} to {to}",
+  "importStatement.periodValue": "{from} to\u00a0{to}",
   "importStatement.opening": "Opening balance",
   "importStatement.closing": "Closing balance",
   "importStatement.account": "Into account",
@@ -529,7 +531,7 @@ export const english = {
   "statements.reconcile": "Reconcile to it",
   "statements.notReconciled": "Not yet",
   "statements.lines":
-    "{waiting, number} waiting, {done, number} entered, {dismissed, number} put aside",
+    "{waiting, number}\u00a0waiting, {done, number}\u00a0entered, {dismissed, number}\u00a0put\u00a0aside",
   "statements.check.agrees": "Agrees",
   "statements.check.differs": "Book shows {book}",
   "statements.check.waiting": "Lines still waiting",
@@ -910,7 +912,7 @@ export const english = {
   "report.fold": "Fold {account}",
   "report.unfold": "Unfold {account}",
   "report.open.figure": "Transactions behind {figure}: {row}, {dates}",
-  "report.open.plan": "What the budget plans for {row}",
+  "report.open.plan": "The budget’s plan of {figure}: {row}, {dates}",
   "report.view": "Show the figures as",
   "report.chart.netWorth": "Net worth",
   "report.chart.netWorth.note": "At the end of each column’s dates",
@@ -1027,7 +1029,7 @@ export const english = {
   "explore.currency": "Currency",
   "explore.currency.in": "All in {code}",
   "explore.currency.own": "Only those in {code}",
-  "explore.filter.placeholder": 'Words, or terms such as amount>50 or description:"Rent"',
+  "explore.filter.placeholder": 'Words, amount>50, description:"Rent"',
   "explore.dimension.account_1": "Accounts, top level",
   "explore.dimension.account_2": "Accounts, second level",
   "explore.dimension.account_3": "Accounts, third level",
@@ -1509,6 +1511,7 @@ export const english = {
   "accounts.sidebar.label": "Kinds of account",
   "accounts.sidebar.heading": "Show",
   "accounts.filter.all": "All accounts",
+  "accounts.choice": "{kind} ({count})",
   "accounts.kind.asset": "Assets",
   "accounts.kind.liability": "Liabilities",
   "accounts.kind.equity": "Equity",
@@ -2594,10 +2597,10 @@ export const english = {
   "document.type.xml": "XML",
   "document.type.bankFile": "Bank file",
   "document.type.text": "Text",
-  "document.size.bytes": "{size} bytes",
-  "document.size.kilobytes": "{size} KB",
-  "document.size.megabytes": "{size} MB",
-  "document.size.gigabytes": "{size} GB",
+  "document.size.bytes": "{size}\u00a0bytes",
+  "document.size.kilobytes": "{size}\u00a0KB",
+  "document.size.megabytes": "{size}\u00a0MB",
+  "document.size.gigabytes": "{size}\u00a0GB",
   "document.origin.added": "chosen",
   "document.origin.dropped": "dropped in",
   "document.origin.pasted": "pasted",
@@ -3351,6 +3354,8 @@ export const english = {
 
   // One security's page.
   "securityPage.back": "All holdings",
+  "securityPage.gone.title": "Security",
+  "securityPage.gone": "This security is no longer in the book.",
   "securityPage.subtitle": "{code} on {exchange}",
   "securityPage.subtitle.unlisted": "{code}",
   "securityPage.edit": "Change details",
@@ -3485,7 +3490,7 @@ export const english = {
   "securities.column.actions": "Actions",
   "securities.notHeld": "Not held",
   "securities.noPrice": "No price yet",
-  "securities.priceOn": "{price} {currency}, {date}",
+  "securities.priceOn": "{price}\u00a0{currency}, {date}",
   "securities.edit": "Change {code}",
   "securities.empty.title": "No securities yet",
   "securities.empty.body":
@@ -4271,6 +4276,7 @@ export const english = {
   "invoice.back.purchases": "Back to purchases",
   "invoice.back.schedules": "Back to schedules",
   "invoice.saved": "Saved the draft.",
+  "invoice.gone.title": "Business document",
   "invoice.gone":
     "This document is no longer in the book: an undo, or deleting its draft, took it away.",
   "invoice.draftTitle":
@@ -4354,6 +4360,7 @@ export const english = {
   "invoice.delete.title": "Delete this draft?",
   "invoice.delete.body":
     "It has no number yet, so nothing is lost but the draft itself. Undo brings it back.",
+  "invoice.deleted": "Deleted the draft.",
   "invoice.markSent": "Mark as sent",
   "invoice.markSent.title": "Mark {number} as sent?",
   "invoice.markSent.body":
@@ -4492,6 +4499,7 @@ export const english = {
   "template.delete.title": "Delete this repeating invoice?",
   "template.delete.body":
     "Its schedule goes with it, and no more invoices are made. Those already made stay as they are. Undo brings it back.",
+  "template.deleted": "Deleted the repeating invoice.",
   "quote.accept": "Mark as accepted",
   "quote.decline": "Mark as declined",
   "quote.accept.done": "Marked {number} as accepted.",
@@ -4642,7 +4650,7 @@ export const english = {
   "paymentDrawer.column.discount": "Early-payment discount",
   "paymentDrawer.settle": "Settle {number}",
   "paymentDrawer.share": "Amount set against {number}",
-  "paymentDrawer.takeDiscount": "Take {amount}, until {date}",
+  "paymentDrawer.takeDiscount": "Take\u00a0{amount}, until\u00a0{date}",
   "paymentDrawer.takeDiscount.label": "Take the discount of {amount} on {number}",
   "paymentDrawer.settledTotal": "Set against items",
   "paymentDrawer.discountTotal": "Of that, discounts taken",
@@ -4688,6 +4696,7 @@ export const english = {
   "applyCredit.done": "Applied a credit to what is open with {name}.",
 
   "contactPage.back": "Back to contacts",
+  "contactPage.gone.title": "Contact",
   "contactPage.gone": "This contact is no longer in the book.",
   "contactPage.number": "{role} {number}",
   "contactPage.tile.owesYou": "Owes you",
@@ -4773,6 +4782,7 @@ export const english = {
   "job.inUse":
     "{count, plural, one {A document or line names it, so it can be closed but not deleted.} other {# documents and lines name it, so it can be closed but not deleted.}}",
   "jobPage.back": "Back to jobs",
+  "jobPage.gone.title": "Job",
   "jobPage.gone": "This job is no longer in the book.",
   "jobPage.edit": "Change",
   "jobPage.close": "Close the job",
@@ -4865,7 +4875,8 @@ export const english = {
   "error.investments.method": "{account} holds no security, so it has no way of working out cost.",
   "error.investments.gains_account":
     "Only an income account can receive realized gains, and {account} is not one.",
-  "error.commodity.not_found": "There is no {code} in this book.",
+  "error.commodity.not_found":
+    "{byId, select, true {That security or currency is no longer in the book.} other {There is no {code} in this book.}}",
   "error.commodity.ambiguous":
     "More than one security is called {code}. Give its exchange too, such as NYSE:{code}.",
   "error.commodity.invalid_code":

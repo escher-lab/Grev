@@ -7,8 +7,9 @@ import { useId, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
-import type { CommodityView, PriceView } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { TableScroll } from "../../components/TableScroll";
+import { type CommodityView, type PriceView, toEngineError } from "../../engine";
+import { readerLocale, withUnit } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { useAnnouncement } from "../inbox/InboxFrame";
@@ -38,6 +39,7 @@ export function PriceHistoryScreen() {
   const [deleting, setDeleting] = useState<PriceView | null>(null);
   const view = history.data;
   const code = view?.commodity.code ?? "";
+  const isGone = history.isError && toEngineError(history.error).code === "commodity.not_found";
 
   // What a price can be in: the book's own currency and every other currency it holds.
   const currencies: CommodityView[] = [];
@@ -95,8 +97,11 @@ export function PriceHistoryScreen() {
         </p>
 
         {history.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
+          <div
+            className={isGone ? "banner banner-warning" : "banner banner-negative"}
+            role={isGone ? "status" : "alert"}
+          >
+            <Icon name={isGone ? "warning" : "error"} />
             <span>{describeError(t, history.error)}</span>
           </div>
         ) : !view ? (
@@ -136,7 +141,7 @@ export function PriceHistoryScreen() {
             {view.prices.length === 0 ? (
               <p className="muted">{t("priceHistory.empty")}</p>
             ) : (
-              <div className="table-scroll">
+              <TableScroll>
                 <table className="table">
                   <caption className="sr-only">{t("priceHistory.caption", { code })}</caption>
                   <thead>
@@ -158,7 +163,7 @@ export function PriceHistoryScreen() {
                         <tr key={price.id} className="table-row-h">
                           <td>{date}</td>
                           <td className="num">
-                            {priceText(price.price, locale)} {price.currency.code}
+                            {withUnit(priceText(price.price, locale), price.currency.code)}
                             {!price.exact && <Rounded />}
                           </td>
                           <td>{sourceWords(t, price.source)}</td>
@@ -196,7 +201,7 @@ export function PriceHistoryScreen() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </section>
         )}

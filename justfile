@@ -15,6 +15,11 @@ test:
     cargo test --workspace
     pnpm --filter @grev/ui test
 
+# Look at every page and drawer in a hidden Edge, and work the app by keyboard alone.
+screens:
+    cargo build -p grev-cli
+    pnpm --filter @grev/ui screens
+
 # Check formatting, lints and types without changing anything.
 check:
     cargo fmt --all --check

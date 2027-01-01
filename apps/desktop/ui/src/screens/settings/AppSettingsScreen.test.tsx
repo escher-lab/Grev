@@ -296,10 +296,10 @@ describe("going back to an earlier copy", () => {
     );
     expect(told).not.toHaveTextContent("The book as it was until now");
 
-    // What the choice was made with has gone, so the focus goes to the page's heading.
+    // The drawer it was chosen in has gone, so the focus goes to the button that opened that.
     await user.keyboard("{Escape}");
     await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Settings", level: 1 })).toHaveFocus(),
+      expect(copies().getByRole("button", { name: "Go back to an earlier copy" })).toHaveFocus(),
     );
   });
 

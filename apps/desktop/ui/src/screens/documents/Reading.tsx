@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { untilTheEnd } from "../../components/untilTheEnd";
 import type {
   DocumentReadingView,
   DocumentRowView,
@@ -192,8 +193,7 @@ function PageViewer(props: {
             type="button"
             className="btn btn-icon"
             aria-label={t("document.reading.previousPage")}
-            disabled={number <= 1}
-            onClick={() => props.onPage(number - 1)}
+            {...untilTheEnd(number <= 1, () => props.onPage(number - 1))}
           >
             <Icon name="chevronLeft" />
           </button>
@@ -204,8 +204,7 @@ function PageViewer(props: {
             type="button"
             className="btn btn-icon"
             aria-label={t("document.reading.nextPage")}
-            disabled={number >= count}
-            onClick={() => props.onPage(number + 1)}
+            {...untilTheEnd(number >= count, () => props.onPage(number + 1))}
           >
             <Icon name="chevron" />
           </button>

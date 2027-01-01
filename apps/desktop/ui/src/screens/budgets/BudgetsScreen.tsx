@@ -8,7 +8,9 @@ import { type CSSProperties, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
+import { untilTheEnd } from "../../components/untilTheEnd";
 import type { BudgetRowView, BudgetView, CommodityView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { canonical, today, toMinor } from "../../format/entry";
@@ -31,6 +33,8 @@ export function BudgetsScreen() {
   const list = budgets.data?.budgets ?? [];
   const chosen = list.find((budget) => budget.id === search.budget) ?? list[0];
   const span = search.span ?? "period";
+  // A budget cannot be asked for once it is deleted, and the list still has it for a moment.
+  const [going, setGoing] = useState<string | null>(null);
   const shown = useQuery({
     queryKey: keys.budget(chosen?.id ?? "", search.period ?? -1, span, day),
     queryFn: () =>
@@ -40,7 +44,7 @@ export function BudgetsScreen() {
         span,
         today: day,
       }),
-    enabled: chosen !== undefined,
+    enabled: chosen !== undefined && chosen.id !== going,
     // Moving between periods keeps the last one on screen until the next arrives.
     placeholderData: (previous) => (previous?.budget.id === chosen?.id ? previous : undefined),
   });
@@ -96,7 +100,7 @@ export function BudgetsScreen() {
         ) : !chosen ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("budgets.empty.title")}</h3>
+              <h2>{t("budgets.empty.title")}</h2>
               <p>{t("budgets.empty.body")}</p>
               <button type="button" className="btn btn-primary" onClick={newBudget}>
                 <Icon name="plus" />
@@ -135,6 +139,7 @@ export function BudgetsScreen() {
           announce(text);
           void navigate({ search: id ? { budget: id } : {} });
         }}
+        onDeleting={setGoing}
       />
       <PlanDrawer
         target={planning}
@@ -193,8 +198,7 @@ function Shown(props: {
             className="btn btn-icon"
             aria-label={t("budgets.previous", { unit: view.span === "year" ? "year" : unit })}
             title={t("budgets.previous", { unit: view.span === "year" ? "year" : unit })}
-            disabled={view.first === 0}
-            onClick={() => props.onGo(view.first - 1)}
+            {...untilTheEnd(view.first === 0, () => props.onGo(view.first - 1))}
           >
             <Icon name="chevronLeft" />
           </button>
@@ -204,8 +208,7 @@ function Shown(props: {
             className="btn btn-icon"
             aria-label={t("budgets.next", { unit: view.span === "year" ? "year" : unit })}
             title={t("budgets.next", { unit: view.span === "year" ? "year" : unit })}
-            disabled={view.last >= view.budget.periods - 1}
-            onClick={() => props.onGo(view.last + 1)}
+            {...untilTheEnd(view.last >= view.budget.periods - 1, () => props.onGo(view.last + 1))}
           >
             <Icon name="chevron" />
           </button>
@@ -243,14 +246,16 @@ function Shown(props: {
           </fieldset>
         )}
         <span className="grow" />
-        <button type="button" className="btn" onClick={props.onChange}>
-          <Icon name="edit" />
-          {t("budgets.change")}
-        </button>
-        <button type="button" className="btn btn-primary" onClick={() => props.onPlan(null)}>
-          <Icon name="plus" />
-          {t("budgets.plan")}
-        </button>
+        <div className="strip-actions">
+          <button type="button" className="btn" onClick={props.onChange}>
+            <Icon name="edit" />
+            {t("budgets.change")}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => props.onPlan(null)}>
+            <Icon name="plus" />
+            {t("budgets.plan")}
+          </button>
+        </div>
       </div>
 
       <div className="tiles tiles-fit budgets-tiles">
@@ -280,7 +285,7 @@ function Shown(props: {
         {view.rows.length === 0 ? (
           <p className="muted">{t("budgets.rows.empty", { span: label })}</p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table budgets-table">
               <caption className="sr-only">{t("budgets.caption", { span: label })}</caption>
               <thead>
@@ -313,7 +318,7 @@ function Shown(props: {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </section>
     </>

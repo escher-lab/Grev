@@ -17,7 +17,7 @@ export function DocumentsEmpty(props: {
     return (
       <div className="card">
         <div className="empty">
-          <h3>{t("documents.noMatch.title")}</h3>
+          <h2>{t("documents.noMatch.title")}</h2>
           <p>{t("documents.noMatch.body")}</p>
           <button type="button" className="btn" onClick={props.onShowAll}>
             {t("documents.noMatch.showAll")}
@@ -30,7 +30,7 @@ export function DocumentsEmpty(props: {
     return (
       <div className="card">
         <div className="empty">
-          <h3>{t("documents.reviewed.title")}</h3>
+          <h2>{t("documents.reviewed.title")}</h2>
           <p>{t("documents.reviewed.body")}</p>
         </div>
       </div>
@@ -39,7 +39,7 @@ export function DocumentsEmpty(props: {
   return (
     <div className="card pattern-blocks">
       <div className="empty">
-        <h3>{t("documents.empty.title")}</h3>
+        <h2>{t("documents.empty.title")}</h2>
         <p>{t("documents.empty.body")}</p>
         <button type="button" className="btn btn-primary" onClick={props.onAdd}>
           <Icon name="upload" />

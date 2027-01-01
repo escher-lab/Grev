@@ -122,32 +122,30 @@ function RepeatForm(props: {
           startsLabel={t("repeatInvoice.starts")}
         />
         <NextDates draft={draft} />
-        <div className="schedule-pattern">
-          <div className="field">
-            <label htmlFor={ids.issue}>{t("repeatInvoice.issue")}</label>
-            <select
-              id={ids.issue}
-              value={issue ? "issue" : "draft"}
-              onChange={(event) => setIssue(event.target.value === "issue")}
-            >
-              <option value="draft">{t("repeatInvoice.issue.no")}</option>
-              <option value="issue">{t("repeatInvoice.issue.yes")}</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor={ids.entry}>{t("repeatInvoice.entry")}</label>
-            <select
-              id={ids.entry}
-              value={draft.entry}
-              onChange={(event) => {
-                const entry = event.target.value as ScheduleEntryKind;
-                setDraft((current) => ({ ...current, entry }));
-              }}
-            >
-              <option value="automatic">{t("repeatInvoice.entry.automatic")}</option>
-              <option value="ask">{t("repeatInvoice.entry.ask")}</option>
-            </select>
-          </div>
+        <div className="field">
+          <label htmlFor={ids.issue}>{t("repeatInvoice.issue")}</label>
+          <select
+            id={ids.issue}
+            value={issue ? "issue" : "draft"}
+            onChange={(event) => setIssue(event.target.value === "issue")}
+          >
+            <option value="draft">{t("repeatInvoice.issue.no")}</option>
+            <option value="issue">{t("repeatInvoice.issue.yes")}</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor={ids.entry}>{t("repeatInvoice.entry")}</label>
+          <select
+            id={ids.entry}
+            value={draft.entry}
+            onChange={(event) => {
+              const entry = event.target.value as ScheduleEntryKind;
+              setDraft((current) => ({ ...current, entry }));
+            }}
+          >
+            <option value="automatic">{t("repeatInvoice.entry.automatic")}</option>
+            <option value="ask">{t("repeatInvoice.entry.ask")}</option>
+          </select>
         </div>
         {/* One left as a draft says so when it is issued. */}
         {issue && view.makes && <NewAccountNote account={view.makes} byTheFirst />}

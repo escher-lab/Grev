@@ -7,6 +7,7 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { ContactRole, ContactSummary } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { CountTile, useAnnouncement } from "../inbox/InboxFrame";
@@ -191,7 +192,7 @@ export function ContactsScreen() {
               view.customers + view.suppliers + view.employees === 0 ? (
                 <div className="card pattern-blocks">
                   <div className="empty">
-                    <h3>{t("contacts.empty.title")}</h3>
+                    <h2>{t("contacts.empty.title")}</h2>
                     <p>{t("contacts.empty.body")}</p>
                   </div>
                 </div>
@@ -199,7 +200,7 @@ export function ContactsScreen() {
                 <p>{t("contacts.none")}</p>
               )
             ) : (
-              <div className="table-scroll">
+              <TableScroll>
                 <table className="table">
                   <caption className="sr-only">{t("contacts.caption")}</caption>
                   <thead>
@@ -225,7 +226,7 @@ export function ContactsScreen() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </>
         )}
@@ -272,7 +273,7 @@ function ContactRow(props: { contact: ContactSummary; onOpen: () => void }) {
           </Fragment>
         ))}
       </td>
-      <td>
+      <td className="col-words">
         <Link to="/business/contact/$id" params={{ id: contact.id }}>
           {contact.name}
         </Link>

@@ -13,7 +13,11 @@ Show the fault in a made-up book instead. A security problem goes [another way](
 [Working on it](README.md#working-on-it) says what to install and how to run Grev. Before a large
 change, open an issue about it first, so that no work is wasted.
 
-Six checks must pass. GitHub runs them again on every change:
+If an installed Grev is open while you start the one you have built, only the installed one comes
+forward, with its own book. To have both open, first set `GREV_CONFIG_DIR` to an empty folder. The one
+you have built then keeps its settings there, and leaves yours alone.
+
+Seven checks must pass. GitHub runs them again on every change:
 
 ```
 cargo fmt --all --check
@@ -22,9 +26,47 @@ cargo test --workspace
 pnpm exec biome check .
 pnpm --filter @grev/ui check
 pnpm --filter @grev/ui test
+pnpm --filter @grev/ui screens
 ```
 
-What the code keeps to:
+### The checks of the screens
+
+The last of the seven opens every page and drawer in Microsoft Edge, which Windows has already. No
+window appears, and Edge has a profile of its own for it. Each is looked at in a wide window and a
+narrow one, with its words at 100% and at 150%, in the light and in the dark:
+
+- nothing is cut short, lies over something else, stands out of line, or makes the page scroll
+  sideways,
+- no word is broken in two, and none are squeezed into a narrow column,
+- words stand out from what is behind them by at least 7 to 1, and all that can be pressed has a name
+  and is large enough to hit,
+- what the keyboard reaches is in sight,
+- nothing goes wrong unseen, in the page or in the engine.
+
+The layout is looked at in windows of other widths too: at each at which the stylesheets change it, where
+it has the least room.
+
+Each question that Grev asks is then answered by keyboard: with no, which must change nothing, and
+with yes. And six things that people do with Grev are done from beginning to end by keyboard alone.
+
+It needs the command line, which `cargo test` has built by then, and `cargo build -p grev-cli` builds
+by itself. The books it opens are made up, and are made anew each time, with dates that end today.
+All of it takes some minutes. A part goes faster, by some of its name or by the window:
+
+```
+pnpm --filter @grev/ui screens -g "invoice"
+pnpm --filter @grev/ui screens --project "900 at 150%"
+```
+
+With `LARGEST=1` set, each is looked at with the largest text there is as well, 175%.
+
+What was found is listed at the end, each thing once. Pictures of it are in `scratch/screens/results`,
+and with `TRACES=1` set, a record of every step.
+
+A new page or drawer belongs in `apps/desktop/ui/e2e/stops`, with how to get there. Until it is, one
+of the checks fails and names it.
+
+### What the code keeps to
 
 - **Made-up data only.** Tests, samples and pictures never hold anybody's real accounts or papers.
 - **Nothing copied from GnuCash.** It is read as a specification of formats and behaviour. None of

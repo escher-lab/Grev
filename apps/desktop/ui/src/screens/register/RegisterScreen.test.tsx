@@ -320,9 +320,10 @@ describe("the register", () => {
 
   it("says so when an undo takes its account away, and leads back to the others", async () => {
     const { user, engine } = await openRegister();
-    // The account goes as it would with the undo of adding it.
+    await user.click(await rowFor("Weekly shop"));
+    // The account goes as it would with the undo of adding it, and the row in focus with it.
     await engine.dispatch({ type: "deleteAccount", account: "Assets:Checking" });
-    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.keyboard("{Control>}z{/Control}");
 
     expect(await screen.findByText(/^This account is no longer in the book/)).toBeVisible();
     const back = screen.getByRole("link", { name: "Back to accounts" });
@@ -369,6 +370,23 @@ describe("the register", () => {
     );
     await waitFor(() =>
       expect(screen.queryByRole("row", { name: /Weekly shop/ })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps the keyboard in the list when its last transaction goes", async () => {
+    const { user } = await openRegister(2);
+    await user.click(await rowFor("Stamp 2"));
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Stamp 2/ })).toBeNull());
+    await waitFor(async () => expect(await rowFor("Stamp 1")).toHaveFocus());
+
+    // With none left, it is on the line for a new one.
+    await user.type(screen.getByRole("searchbox", { name: "Filter transactions" }), "stamp");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Dinner/ })).toBeNull());
+    await user.click(await rowFor("Stamp 1"));
+    await user.keyboard("{Delete}");
+    await waitFor(async () =>
+      expect(within(await newLine()).getByRole("textbox", { name: "Date" })).toHaveFocus(),
     );
   });
 

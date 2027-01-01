@@ -5,7 +5,7 @@
 
 import { scaleBand } from "d3-scale";
 import { type ReactNode, useState } from "react";
-import { drawn, textWidth, tickWords, useWidth, valueAxis } from "./axis";
+import { drawn, namesBelow, textWidth, tickWords, useWidth, valueAxis } from "./axis";
 import { ChartTip } from "./ChartTip";
 import { type HitAttributes, hitAttributes } from "./hits";
 
@@ -82,13 +82,13 @@ export function ColumnChart(props: {
   const count = Math.max(1, props.series.length);
   const column = Math.max(2, Math.min(WIDEST, (band - GAP * (count - 1)) / count));
   const span = column * count + GAP * (count - 1);
-  // Every period's name where they fit side by side, otherwise every second or third, always
-  // keeping the latest.
-  const widest = Math.max(...props.groups.map((group) => textWidth(group.label)));
-  const every = Math.max(1, Math.ceil((widest + 8) / Math.max(1, x.step())));
-  const last = props.groups.length - 1;
   const base = Math.round(y(0)) + 0.5;
   const at = (key: string) => x(key) ?? left;
+  const names = namesBelow(
+    props.groups.map((group) => group.label),
+    (index) => at(props.groups[index]?.key ?? "") + band / 2,
+    width,
+  );
 
   const shown = active === null ? undefined : props.groups[active];
   return (
@@ -134,19 +134,20 @@ export function ColumnChart(props: {
                   )
                 );
               })}
-              {(last - index) % every === 0 && (
-                <text
-                  className="chart-axis-text"
-                  x={at(group.key) + band / 2}
-                  y={bottom + 22}
-                  textAnchor="middle"
-                >
-                  {group.label}
-                </text>
-              )}
             </g>
           );
         })}
+        {names.map((name) => (
+          <text
+            key={props.groups[name.index]?.key}
+            className="chart-axis-text"
+            x={name.x}
+            y={bottom + 22}
+            textAnchor="middle"
+          >
+            {name.label}
+          </text>
+        ))}
         <line className="chart-baseline" x1={left} x2={right} y1={base} y2={base} />
       </svg>
       <div className="chart-hits">

@@ -3,13 +3,14 @@
 // the closed ones shown too. These choices live in the address, so the view survives a reload
 // and can be returned to. Accounts are added here, and each is changed from its own row.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type CSSProperties, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { focusIfLost } from "../../components/focus";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
 import { Tile } from "../../components/Tile";
 import type { AccountKind, AccountView, CommodityView } from "../../engine";
 import { toMinor } from "../../format/entry";
@@ -38,7 +39,6 @@ const KIND_NAMES: Record<AccountKind, MessageId> = {
 
 export function AccountsScreen() {
   const engine = useEngine();
-  const queryClient = useQueryClient();
   const t = useT();
   const search = route.useSearch();
   const navigate = route.useNavigate();
@@ -46,17 +46,6 @@ export function AccountsScreen() {
   const [target, setTarget] = useState<AccountTarget | null>(null);
   const opener = useRef<Opener>({ button: null, place: 0 });
   const [announcement, announce] = useAnnouncement("accounts");
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // One deleted from its own register leads here. The keyboard goes on from the top of the page.
-  useEffect(() => {
-    const said = queryClient.getQueryData<string>(keys.accountDeleted);
-    if (said !== undefined) {
-      queryClient.removeQueries({ queryKey: keys.accountDeleted });
-      announce(said);
-      focusIfLost(() => heading.current);
-    }
-  }, [queryClient, announce]);
 
   const accounts = useQuery({ queryKey: keys.accounts, queryFn: () => engine.accounts() });
   const book = useQuery({ queryKey: keys.bookInfo, queryFn: () => engine.book() });
@@ -74,10 +63,7 @@ export function AccountsScreen() {
     return (
       <main className="main">
         <div className="page">
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, accounts.error)}</span>
-          </div>
+          <PageProblem title={t("accounts.title")}>{describeError(t, accounts.error)}</PageProblem>
         </div>
       </main>
     );
@@ -129,7 +115,7 @@ export function AccountsScreen() {
 
   return (
     <>
-      <aside className="sidebar">
+      <aside className="sidebar accounts-sidebar">
         <div className="sidebar-head">
           <h2>{t("accounts.title")}</h2>
           {book.data && (
@@ -161,9 +147,7 @@ export function AccountsScreen() {
 
           <div className="page-head">
             <div>
-              <h1 ref={heading} tabIndex={-1}>
-                {search.kind ? t(KIND_NAMES[search.kind]) : t("accounts.filter.all")}
-              </h1>
+              <h1>{search.kind ? t(KIND_NAMES[search.kind]) : t("accounts.filter.all")}</h1>
               <p>
                 {t("accounts.count", {
                   count: search.kind ? counts[search.kind] : countOfAll,
@@ -207,6 +191,24 @@ export function AccountsScreen() {
           )}
 
           <div className="control-strip">
+            {/* In a window too narrow for the sidebar, the same choice of kind. */}
+            <select
+              className="accounts-kind-choice"
+              aria-label={t("accounts.sidebar.label")}
+              value={search.kind ?? ""}
+              onChange={(event) =>
+                choose({ kind: ACCOUNT_KINDS.find((kind) => kind === event.target.value) })
+              }
+            >
+              <option value="">
+                {t("accounts.choice", { kind: t("accounts.filter.all"), count: countOfAll })}
+              </option>
+              {ACCOUNT_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {t("accounts.choice", { kind: t(KIND_NAMES[kind]), count: counts[kind] })}
+                </option>
+              ))}
+            </select>
             <input
               type="search"
               className="accounts-search"
@@ -272,7 +274,7 @@ export function AccountsScreen() {
           ) : searching ? (
             <div className="card">
               <div className="empty">
-                <h3>{t("accounts.noMatch.title")}</h3>
+                <h2>{t("accounts.noMatch.title")}</h2>
                 <p>
                   {awayFound > 0
                     ? t("accounts.noMatch.closed", { count: awayFound })
@@ -293,7 +295,7 @@ export function AccountsScreen() {
           ) : (
             <div className="card pattern-blocks">
               <div className="empty">
-                <h3>{t(away.length > 0 ? "accounts.empty.open" : "accounts.empty.title")}</h3>
+                <h2>{t(away.length > 0 ? "accounts.empty.open" : "accounts.empty.title")}</h2>
                 {view.accounts.length === 0 ? (
                   <p>{t("accounts.empty.body")}</p>
                 ) : (

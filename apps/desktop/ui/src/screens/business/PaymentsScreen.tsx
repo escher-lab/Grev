@@ -11,6 +11,7 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { PAGE_SIZE, type Pages, RowsInView } from "../../components/RowsInView";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
 import { WithNumbers, WithPath } from "../../components/Words";
 import type {
@@ -190,7 +191,7 @@ export function PaymentsScreen() {
               ) : (
                 <div className="card pattern-blocks">
                   <div className="empty">
-                    <h3>{t("payments.empty.title")}</h3>
+                    <h2>{t("payments.empty.title")}</h2>
                     <p>{t("payments.empty.body")}</p>
                   </div>
                 </div>
@@ -416,12 +417,12 @@ export function PaymentsTable(
     );
   }
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table payments-table">
         <caption className="sr-only">{t("payments.caption")}</caption>
         <thead>{head}</thead>
         <tbody>{props.payments.map(row)}</tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

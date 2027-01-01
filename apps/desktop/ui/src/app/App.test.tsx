@@ -170,22 +170,34 @@ describe("undo and redo", () => {
   it("says what Undo would reverse, sends the command, and announces the result", async () => {
     const { user, dispatched } = await openApp();
     const undo = await screen.findByRole("button", { name: "Undo" });
-    await waitFor(() => expect(undo).toBeEnabled());
+    const redo = screen.getByRole("button", { name: "Redo" });
+    await waitFor(() => expect(undo).not.toHaveAttribute("aria-disabled"));
 
     expect(undo).toHaveAccessibleDescription("Undo: Post transaction “Weekly shop”");
-    expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+    expect(redo).toHaveAttribute("aria-disabled", "true");
+    await user.click(redo);
+    expect(dispatched).toEqual([]);
 
     await user.click(undo);
 
     expect(await screen.findByText("Undone: Post transaction “Weekly shop”")).toBeInTheDocument();
     expect(dispatched).toEqual([{ type: "undo" }]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled());
-    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    await waitFor(() => expect(redo).not.toHaveAttribute("aria-disabled"));
+    // Nothing is left to undo, and the keyboard is still where it was.
+    expect(undo).toHaveAttribute("aria-disabled", "true");
+    expect(undo).toHaveAccessibleDescription("Nothing to undo");
+    expect(undo).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(dispatched).toEqual([{ type: "undo" }]);
   });
 
   it("answers Ctrl+Z and Ctrl+Y, but leaves them alone inside a text field", async () => {
     const { user, dispatched } = await openAccounts();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
+    const canPress = (name: string) =>
+      waitFor(() =>
+        expect(screen.getByRole("button", { name })).not.toHaveAttribute("aria-disabled"),
+      );
+    await canPress("Undo");
 
     await user.click(screen.getByRole("searchbox", { name: "Search accounts" }));
     await user.keyboard("{Control>}z{/Control}");
@@ -195,7 +207,7 @@ describe("undo and redo", () => {
     await user.keyboard("{Control>}z{/Control}");
     await waitFor(() => expect(dispatched).toEqual([{ type: "undo" }]));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled());
+    await canPress("Redo");
     await user.keyboard("{Control>}y{/Control}");
     await waitFor(() => expect(dispatched).toEqual([{ type: "undo" }, { type: "redo" }]));
   });
@@ -296,6 +308,34 @@ describe("with no book open", () => {
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
+describe("the keyboard's place", () => {
+  const isAt = (name: string) =>
+    waitFor(() => expect(screen.getByRole("heading", { name, level: 1 })).toHaveFocus());
+
+  it("is the top of the next page once a link has been followed", async () => {
+    const { user } = await openAccounts();
+
+    (await screen.findByRole("link", { name: "Checking" })).focus();
+    await user.keyboard("{Enter}");
+
+    await isAt("Checking");
+  });
+
+  it("is the top of what comes next once a book is closed, and once one is opened", async () => {
+    const { user } = await openApp();
+
+    (await screen.findByRole("button", { name: "More" })).focus();
+    await user.keyboard("{Enter}");
+    (await screen.findByRole("menuitem", { name: "Close book" })).focus();
+    await user.keyboard("{Enter}");
+    await isAt("Open a book or start a new one");
+
+    screen.getByRole("button", { name: "Open a book" }).focus();
+    await user.keyboard("{Enter}");
+    await isAt("Overview");
   });
 });
 

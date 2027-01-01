@@ -84,6 +84,11 @@ export function formatQuantity(quantity: string, locale: string): string {
   return shown.negative ? `-${shown.magnitude}` : shown.text;
 }
 
+/** A figure with what it counts or is in, such as 3.5 hours or 25.02 EUR, kept on one line. */
+export function withUnit(figure: string, unit: string): string {
+  return unit === "" ? figure : `${figure}\u00a0${unit}`;
+}
+
 /** A moment, such as when a change was made, in the reader's own way of writing it. */
 export function formatMoment(at: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(

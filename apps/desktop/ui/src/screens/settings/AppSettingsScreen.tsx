@@ -4,11 +4,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { TEXT_SIZES, useTextSize } from "../../app/textSize";
 import { Icon } from "../../components/Icon";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
+import { WithPath } from "../../components/Words";
 import { readerLocale } from "../../format/amount";
 import { describeError, useT } from "../../i18n";
 import { GoBackDrawer } from "../backups/GoBackDrawer";
@@ -27,13 +27,11 @@ import { TakeOut } from "./TakeOut";
 export function AppSettingsScreen() {
   const engine = useEngine();
   const t = useT();
-  const page = useRef<HTMLDivElement>(null);
-  useFocusKeeper(page);
   const backups = useQuery({ queryKey: keys.backups, queryFn: () => engine.backups() });
   const [goingBack, setGoingBack] = useState(false);
   return (
     <main className="main">
-      <div className="page settings-page" ref={page}>
+      <div className="page settings-page">
         <ProblemBanner />
         <div className="page-head">
           <div>
@@ -82,7 +80,9 @@ function ThisBook(props: { onGoBack: () => void }) {
       {place.data && (
         <dl className="settings-facts">
           <dt>{t("thisBook.folder")}</dt>
-          <dd>{place.data.folder}</dd>
+          <dd>
+            <WithPath text={place.data.folder} />
+          </dd>
           <dt>{t("thisBook.size")}</dt>
           <dd>{fileSize(t, place.data.kilobytes * 1024, locale)}</dd>
           <dt>{t("thisBook.documents")}</dt>

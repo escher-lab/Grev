@@ -237,6 +237,20 @@ describe("a long list of documents", () => {
     await waitFor(() => expect(document.activeElement).toHaveAttribute("aria-rowindex", "2"));
     expect(document.activeElement).toHaveAttribute("aria-selected", "true");
   });
+
+  it("keeps the keyboard in it when its last document is deleted", async () => {
+    const { user } = await openAllDocuments(3);
+    const table = await screen.findByRole("grid", { name: "Documents" });
+    await user.type(screen.getByLabelText("Filter documents"), "scan-");
+    await waitFor(() => expect(table).toHaveAttribute("aria-rowcount", "4"));
+    // The latest is first.
+    await user.click(await rowFor("scan-1.pdf"));
+    await user.keyboard("{Delete}");
+    const asked = await screen.findByRole("alertdialog");
+    await user.click(within(asked).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("row", { name: /scan-1\.pdf/ })).toBeNull());
+    await waitFor(async () => expect(await rowFor("scan-2.pdf")).toHaveFocus());
+  });
 });
 
 describe("reviewing documents", () => {
@@ -278,6 +292,20 @@ describe("reviewing documents", () => {
       }),
     );
     expect(await screen.findByText("Linked “Corner Grocer”")).toBeVisible();
+  });
+
+  it("goes on from the name of the next document once a button has dealt with one", async () => {
+    const { user } = await openDocuments({}, 1);
+    await user.click(await lineFor("Corner Grocer"));
+    const proposal = await screen.findByRole("form", { name: "Corner Grocer" });
+    act(() => within(proposal).getByRole("button", { name: "Link" }).focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("option", { name: /Corner Grocer/ })).toBeNull());
+    const next = await screen.findByRole("heading", { name: "photo.jpg", level: 2 });
+    await waitFor(() => expect(next).toHaveFocus());
+    // The keys that go through the review work from there.
+    await user.keyboard("{ArrowUp}");
+    expect(await screen.findByRole("heading", { name: "scan-1.pdf", level: 2 })).toBeVisible();
   });
 
   it("enters a supplier's e-invoice as a bill of its own lines, each with its tax code", async () => {
@@ -459,7 +487,12 @@ describe("what reading found", () => {
     expect(within(found).getByText("Page 1 of 2")).toBeVisible();
     await user.click(within(found).getByRole("button", { name: "Next page" }));
     expect(await within(found).findByText("Page 2 of 2")).toBeVisible();
-    expect(within(found).getByRole("button", { name: "Next page" })).toBeDisabled();
+    // There is no page after this one: the button says so, does nothing, and still has the focus.
+    const next = within(found).getByRole("button", { name: "Next page" });
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(within(found).getByText("Page 2 of 2")).toBeVisible();
 
     expect(within(found).getByRole("heading", { name: "From the e-invoice" })).toBeVisible();
     expect(within(found).getByText("Bright Power Ltd")).toBeVisible();

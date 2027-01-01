@@ -1714,12 +1714,14 @@ pnpm install
 node tools/native/fetch.mjs
 cargo test --workspace
 pnpm --filter @grev/ui test
+pnpm --filter @grev/ui screens
 pnpm --filter @grev/desktop tauri dev
 ```
 
-The `justfile` lists the everyday tasks if you use [just](https://just.systems), and
-[CONTRIBUTING.md](CONTRIBUTING.md) what a change must pass. To build an installer for Windows, with
-PDFium and the models inside it:
+`screens` opens every page and drawer of the app in the Edge that Windows has, without a window, and
+works it by keyboard alone. [CONTRIBUTING.md](CONTRIBUTING.md#the-checks-of-the-screens) says what it
+looks for, and what a change must pass. The `justfile` lists the everyday tasks if you use
+[just](https://just.systems). To build an installer for Windows, with PDFium and the models inside it:
 
 ```
 pnpm --filter @grev/desktop installer

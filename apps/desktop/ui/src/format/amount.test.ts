@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommodityView } from "../engine";
-import { formatAmount } from "./amount";
+import { formatAmount, withUnit } from "./amount";
 import { currencyName, likelyCurrency } from "./currency";
 
 const commodity = (code: string, scale: number, kind: CommodityView["kind"] = "currency") =>
@@ -44,6 +44,13 @@ describe("formatAmount", () => {
   it("gives shares and other non-currencies plain figures even when a symbol is asked for", () => {
     const shares = commodity("ACME", 4, "security");
     expect(formatAmount("10.5000", shares, { ...en, withSymbol: true }).text).toBe("10.5000");
+  });
+});
+
+describe("a figure with its unit", () => {
+  it("keeps to one line, and stands alone where there is none", () => {
+    expect(withUnit("3.5", "hours")).toBe("3.5\u00a0hours");
+    expect(withUnit("40", "")).toBe("40");
   });
 });
 

@@ -4,7 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { drawn } from "../../components/charts/axis";
 import { ChartFrame } from "../../components/charts/ChartFrame";
@@ -15,7 +15,6 @@ import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
 import { Tile } from "../../components/Tile";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { BookWhereaboutsView, CommodityView, OverviewView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { canonical, dayOf, formatDate, today, toMinor } from "../../format/entry";
@@ -42,12 +41,10 @@ export function OverviewScreen() {
     queryFn: () => engine.overview(day),
   });
   const view = shown.data;
-  const page = useRef<HTMLDivElement>(null);
-  useFocusKeeper(page);
 
   return (
     <main className="main">
-      <div className="page overview-page" ref={page}>
+      <div className="page overview-page">
         <ProblemBanner />
         <div className="page-head">
           <div>

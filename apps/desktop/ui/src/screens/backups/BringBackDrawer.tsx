@@ -9,6 +9,7 @@ import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
 import { ProgressBar } from "../../components/ProgressBar";
+import { WithPath } from "../../components/Words";
 import type { BackupView, FoundBackups, FoundBook, Progress } from "../../engine";
 import { describeError, useT } from "../../i18n";
 import { PlaceForBook, useWhereItGoes } from "../places/WhereItGoes";
@@ -126,7 +127,9 @@ function BringBack(props: {
           <>
             <p className="status keeping-folder">
               <Icon name="none" />
-              <span>{t("bringBack.none", { folder: found.folder })}</span>
+              <span>
+                <WithPath text={t("bringBack.none", { folder: found.folder })} />
+              </span>
             </p>
             <p>{t("bringBack.none.hint")}</p>
           </>
@@ -134,7 +137,9 @@ function BringBack(props: {
           <>
             <p className="status keeping-folder">
               <Icon name="folder" />
-              <span>{t("bringBack.found", { folder: found.folder })}</span>
+              <span>
+                <WithPath text={t("bringBack.found", { folder: found.folder })} />
+              </span>
             </p>
             <div className="keeping-actions">
               <button type="button" className="btn" {...oneAtATime(busy, props.onLookAgain)}>

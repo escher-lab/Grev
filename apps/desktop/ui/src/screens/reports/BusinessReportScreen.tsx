@@ -11,6 +11,7 @@ import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
 import type {
   AgeingView,
@@ -52,7 +53,7 @@ import {
 import { fileName } from "./print";
 import { printedBusiness } from "./printBusiness";
 import { DateField } from "./ReportScreen";
-import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
+import { SavedActions, useSavedReport } from "./SavedActions";
 
 const route = getRouteApi("/reports/business/$report");
 
@@ -85,8 +86,7 @@ export function BusinessReportScreen() {
     placeholderData: (previous) => (previous?.report === report ? previous : undefined),
   });
   const view = shown.data;
-  const savedReport = useSavedReport(search.saved);
-  const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
+  const { saved, onDeleting } = useSavedReport(search.saved);
   const [message, setMessage] = useState("");
   const [reminding, setReminding] = useState(false);
 
@@ -154,6 +154,7 @@ export function BusinessReportScreen() {
                 saved={saved}
                 onDone={setMessage}
                 onSaved={(id) => change({ saved: id })}
+                onDeleting={onDeleting}
               />
               <ExportMenu
                 prepare={async () => ({
@@ -220,7 +221,7 @@ function Body(props: { t: Translate; locale: string; view: BusinessReportView })
       return (
         <div className="card pattern-blocks">
           <div className="empty">
-            <h3>{props.t("businessReport.choose.title")}</h3>
+            <h2>{props.t("businessReport.choose.title")}</h2>
             <p>{props.t("businessReport.choose.body")}</p>
           </div>
         </div>
@@ -611,7 +612,7 @@ function AgeingBody(props: {
       {groups.map((group) => (
         <section key={group.currency.id} className="business-report-part">
           <CurrencyHead t={t} currency={group.currency} shown={several} />
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table">
               <caption className="sr-only">{t("businessReport.ageing.caption")}</caption>
               <thead>
@@ -670,7 +671,7 @@ function AgeingBody(props: {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </>
@@ -756,7 +757,7 @@ function StatementPart(props: {
           note={inCode ?? t("businessReport.tile.credit.note")}
         />
       </div>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table">
           <caption className="sr-only">
             {t("businessReport.statement.caption", { name: props.name })}
@@ -836,9 +837,9 @@ function StatementPart(props: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <h3 className="business-report-sub">{t("businessReport.statement.ageing", { date: to })}</h3>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table">
           <caption className="sr-only">{t("businessReport.statement.ageing.caption")}</caption>
           <Heads
@@ -859,7 +860,7 @@ function StatementPart(props: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </section>
   );
 }
@@ -936,7 +937,7 @@ function ByContactBody(props: {
       {report.groups.map((group) => (
         <section key={group.currency.id} className="business-report-part">
           <CurrencyHead t={t} currency={group.currency} shown={several} />
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table">
               <caption className="sr-only">{businessTitle(t, view.report)}</caption>
               <Heads
@@ -978,7 +979,7 @@ function ByContactBody(props: {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </>
@@ -1027,7 +1028,7 @@ function SalesTaxBody(props: {
       {report.groups.map((group) => (
         <section key={group.currency.id} className="business-report-part">
           <CurrencyHead t={t} currency={group.currency} shown={several} />
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table">
               <caption className="sr-only">{t("businessReport.salesTax.caption")}</caption>
               <Heads
@@ -1120,7 +1121,7 @@ function SalesTaxBody(props: {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </>
@@ -1176,7 +1177,7 @@ function TaxByCodeBody(props: {
       {report.groups.map((group) => (
         <section key={group.currency.id} className="business-report-part">
           <CurrencyHead t={t} currency={group.currency} shown={several} />
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table">
               <caption className="sr-only">{t("businessReport.taxByCode.caption")}</caption>
               <Heads
@@ -1234,7 +1235,7 @@ function TaxByCodeBody(props: {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </>
@@ -1276,7 +1277,7 @@ function JobProfitBody(props: {
           commodity={currency}
         />
       </div>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table">
           <caption className="sr-only">{t("businessReport.jobProfit.caption")}</caption>
           <thead>
@@ -1310,7 +1311,7 @@ function JobProfitBody(props: {
                       <Link to="/business/job/$id" params={{ id: row.job.id }}>
                         {row.job.name}
                       </Link>{" "}
-                      <span className="muted">{row.job.number}</span>
+                      <span className="muted whole">{row.job.number}</span>
                     </>
                   )}
                 </th>
@@ -1340,7 +1341,7 @@ function JobProfitBody(props: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </>
   );
 }
@@ -1421,7 +1422,7 @@ function JournalBody(props: {
       {report.groups.map((group) => (
         <section key={group.currency.id} className="business-report-part">
           <CurrencyHead t={t} currency={group.currency} shown={several} />
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table">
               <caption className="sr-only">{t("businessReport.journal.caption")}</caption>
               <Heads
@@ -1466,7 +1467,7 @@ function JournalBody(props: {
                 </tr>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
     </>

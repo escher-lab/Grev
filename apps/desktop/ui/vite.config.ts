@@ -24,6 +24,8 @@ export default defineConfig({
     target: "es2023",
   },
   test: {
+    // The checks in `e2e` are Playwright's, which has a browser for them.
+    include: ["src/**/*.test.{ts,tsx}"],
     environment: "jsdom",
     // Wherever they run, tests are in New York, where an evening is already tomorrow in UTC: a
     // day cut from a time the book keeps, which is in UTC, shows as the wrong one.

@@ -186,8 +186,8 @@ export const keys = {
   looseOriginals: ["book", "documents", "loose"],
   /** The folder watched for new documents: a setting of this computer, not of the book. */
   watchedFolder: ["watchedFolder"],
-  /** What the list of accounts says as it opens, left by the register of one just deleted. */
-  accountDeleted: ["book", "accountDeleted"],
+  /** What the next page says as it opens, left by the page of something just deleted. */
+  saidOnward: ["book", "saidOnward"],
   /** The report of the latest import, shown once the imported book opens. */
   importReport: ["importReport"],
   /** The open book's copies, and the second place they go to. */

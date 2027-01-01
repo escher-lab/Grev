@@ -17,6 +17,7 @@ import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { useT } from "../i18n";
 import { remInPixels } from "./useGrowingRows";
 import { useNewListFromTop } from "./useNewListFromTop";
+import { useNextPlace } from "./useNextPlace";
 
 /** How many items a page of a long list holds. */
 export const PAGE_SIZE = 200;
@@ -132,6 +133,11 @@ export function RowsInView<Item>(
     bodies.push(<Spacer key="rest" height={rest} columns={props.columns} />);
   }
 
+  // A row goes as the list is scrolled away from it, and whoever scrolls is not to be taken elsewhere.
+  // One that is no longer in the list has left the keyboard without a place.
+  const countAtFocus = useRef(count);
+  const nextPlace = useNextPlace(() => countAtFocus.current === count);
+
   return (
     <div
       className="rows-in-view"
@@ -140,7 +146,14 @@ export function RowsInView<Item>(
       // A link reached by the keyboard is scrolled clear of the headings over the rows.
       style={{ scrollPaddingBlockStart: headHeight }}
     >
-      <table className={props.className} aria-rowcount={count + 1}>
+      <table
+        ref={nextPlace}
+        className={props.className}
+        aria-rowcount={count + 1}
+        onFocus={() => {
+          countAtFocus.current = count;
+        }}
+      >
         <caption className="sr-only">{props.caption}</caption>
         <thead ref={headRef}>{props.head}</thead>
         {bodies}

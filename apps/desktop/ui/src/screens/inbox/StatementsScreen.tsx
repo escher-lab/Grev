@@ -8,6 +8,7 @@ import { type FormEvent, useState } from "react";
 import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { SavedLayoutView, StatementView } from "../../engine";
 import { formatDecimal, formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -45,7 +46,7 @@ export function StatementsScreen() {
             {statements.data.statements.length === 0 ? (
               <div className="card pattern-blocks">
                 <div className="empty">
-                  <h3>{t("statements.empty.title")}</h3>
+                  <h2>{t("statements.empty.title")}</h2>
                   <p>{t("statements.empty.body")}</p>
                   <button
                     type="button"
@@ -81,7 +82,7 @@ export function StatementsScreen() {
 function StatementTable({ statements, t }: { statements: StatementView[]; t: Translate }) {
   const locale = readerLocale();
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table statements-table">
         <caption className="sr-only">{t("statements.caption")}</caption>
         <thead>
@@ -149,7 +150,7 @@ function StatementTable({ statements, t }: { statements: StatementView[]; t: Tra
                   ? formatDecimal(statement.closing, locale).text
                   : t("statements.notStated")}
               </td>
-              <td>
+              <td className="col-words">
                 <BalanceCheck statement={statement} t={t} locale={locale} />
               </td>
               <td>
@@ -175,7 +176,7 @@ function StatementTable({ statements, t }: { statements: StatementView[]; t: Tra
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -256,83 +257,85 @@ function Layouts(props: { layouts: SavedLayoutView[]; onAnnounce: (text: string)
       {props.layouts.length === 0 ? (
         <p className="muted">{t("statements.layouts.empty")}</p>
       ) : (
-        <table className="table">
-          <caption className="sr-only">{t("statements.layouts.caption")}</caption>
-          <thead>
-            <tr>
-              <th scope="col">{t("statements.layouts.name")}</th>
-              <th scope="col">{t("statements.layouts.columns")}</th>
-              <th scope="col" className="num">
-                {t("statements.layouts.used")}
-              </th>
-              <th scope="col">
-                <span className="sr-only">{t("rules.column.actions")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {props.layouts.map((layout) => (
-              <tr key={layout.id} className="table-row-h">
-                <td>
-                  {renaming === layout.id ? (
-                    <form
-                      className="layout-rename"
-                      onSubmit={(event) => void rename(event, layout)}
-                    >
-                      <input
-                        type="text"
-                        aria-label={t("statements.layouts.renameLabel", { name: layout.name })}
-                        // biome-ignore lint/a11y/noAutofocus: the person asked to rename this.
-                        autoFocus
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") {
-                            setRenaming(null);
-                          }
-                        }}
-                      />
-                      <button type="submit" className="btn" disabled={name.trim() === ""}>
-                        {t("statements.layouts.saveName")}
-                      </button>
-                    </form>
-                  ) : (
-                    layout.name
-                  )}
-                </td>
-                <td>
-                  {layout.columns.length > 0 ? (
-                    layout.columns.join(", ")
-                  ) : (
-                    <span className="muted">{t("statements.layouts.noHeader")}</span>
-                  )}
-                </td>
-                <td className="num">{layout.used}</td>
-                <td>
-                  <div className="row-actions">
-                    {renaming !== layout.id && (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => {
-                          setName(layout.name);
-                          setRenaming(layout.id);
-                        }}
-                      >
-                        <Icon name="edit" />
-                        {t("statements.layouts.rename")}
-                      </button>
-                    )}
-                    <button type="button" className="btn" onClick={() => setDeleting(layout)}>
-                      <Icon name="trash" />
-                      {t("statements.layouts.delete")}
-                    </button>
-                  </div>
-                </td>
+        <div className="table-scroll-narrow">
+          <table className="table">
+            <caption className="sr-only">{t("statements.layouts.caption")}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t("statements.layouts.name")}</th>
+                <th scope="col">{t("statements.layouts.columns")}</th>
+                <th scope="col" className="num">
+                  {t("statements.layouts.used")}
+                </th>
+                <th scope="col">
+                  <span className="sr-only">{t("rules.column.actions")}</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {props.layouts.map((layout) => (
+                <tr key={layout.id} className="table-row-h">
+                  <td>
+                    {renaming === layout.id ? (
+                      <form
+                        className="layout-rename"
+                        onSubmit={(event) => void rename(event, layout)}
+                      >
+                        <input
+                          type="text"
+                          aria-label={t("statements.layouts.renameLabel", { name: layout.name })}
+                          // biome-ignore lint/a11y/noAutofocus: the person asked to rename this.
+                          autoFocus
+                          value={name}
+                          onChange={(event) => setName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              setRenaming(null);
+                            }
+                          }}
+                        />
+                        <button type="submit" className="btn" disabled={name.trim() === ""}>
+                          {t("statements.layouts.saveName")}
+                        </button>
+                      </form>
+                    ) : (
+                      layout.name
+                    )}
+                  </td>
+                  <td>
+                    {layout.columns.length > 0 ? (
+                      layout.columns.join(", ")
+                    ) : (
+                      <span className="muted">{t("statements.layouts.noHeader")}</span>
+                    )}
+                  </td>
+                  <td className="num">{layout.used}</td>
+                  <td>
+                    <div className="row-actions">
+                      {renaming !== layout.id && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            setName(layout.name);
+                            setRenaming(layout.id);
+                          }}
+                        >
+                          <Icon name="edit" />
+                          {t("statements.layouts.rename")}
+                        </button>
+                      )}
+                      <button type="button" className="btn" onClick={() => setDeleting(layout)}>
+                        <Icon name="trash" />
+                        {t("statements.layouts.delete")}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <ConfirmDialog
         isOpen={deleting !== null}

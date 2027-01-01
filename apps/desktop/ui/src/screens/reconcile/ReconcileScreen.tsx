@@ -10,6 +10,7 @@ import { keys, ProblemBanner, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
 import { Tile } from "../../components/Tile";
 import type {
   AccountKind,
@@ -57,10 +58,9 @@ export function ReconcileScreen() {
       <div className="page register-page reconcile-page">
         <ProblemBanner />
         {reconcile.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, reconcile.error)}</span>
-          </div>
+          <PageProblem title={t("register.reconcile")}>
+            {describeError(t, reconcile.error)}
+          </PageProblem>
         ) : !view ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
@@ -310,40 +310,42 @@ function ReconcileForm(props: {
           </span>
         )}
         <span className="grow" />
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            setTicked((current) => new Set([...current, ...upTo.map((entry) => entry.splitId)]))
-          }
-        >
-          {t("reconcile.tickAll")}
-        </button>
-        <button type="button" className="btn" onClick={() => setTicked(new Set())}>
-          {t("reconcile.untickAll")}
-        </button>
-        <button type="button" className="btn" disabled={busy || !dirty} onClick={save}>
-          {t("reconcile.save")}
-        </button>
-        {difference !== null && !balanced && (
+        <div className="strip-actions">
           <button
             type="button"
             className="btn"
-            disabled={busy || !dateValid}
-            onClick={() => setAdjusting(true)}
+            onClick={() =>
+              setTicked((current) => new Set([...current, ...upTo.map((entry) => entry.splitId)]))
+            }
           >
-            {t("reconcile.adjust")}
+            {t("reconcile.tickAll")}
           </button>
-        )}
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy || !balanced || !dateValid}
-          onClick={() => finish()}
-        >
-          <Icon name="check" />
-          {t("reconcile.finish")}
-        </button>
+          <button type="button" className="btn" onClick={() => setTicked(new Set())}>
+            {t("reconcile.untickAll")}
+          </button>
+          <button type="button" className="btn" disabled={busy || !dirty} onClick={save}>
+            {t("reconcile.save")}
+          </button>
+          {difference !== null && !balanced && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || !dateValid}
+              onClick={() => setAdjusting(true)}
+            >
+              {t("reconcile.adjust")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || !balanced || !dateValid}
+            onClick={() => finish()}
+          >
+            <Icon name="check" />
+            {t("reconcile.finish")}
+          </button>
+        </div>
       </div>
       <p className="register-note reconcile-problem" role="status">
         {props.announcement}
@@ -365,7 +367,7 @@ function ReconcileForm(props: {
       {view.entries.length === 0 ? (
         <div className="card">
           <div className="empty">
-            <h3>{t("reconcile.empty.title")}</h3>
+            <h2>{t("reconcile.empty.title")}</h2>
             <p>{t("reconcile.empty.body")}</p>
           </div>
         </div>

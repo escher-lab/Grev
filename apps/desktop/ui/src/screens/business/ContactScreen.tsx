@@ -4,16 +4,16 @@
 // payments. A payment is recorded, a credit applied or their details changed from here.
 
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
 import { Tile } from "../../components/Tile";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
 import type { ContactPageView, ContactSummary } from "../../engine";
 import { toEngineError } from "../../engine";
 import { describeError, type Translate, useT } from "../../i18n";
-import { useAnnouncement } from "../inbox/InboxFrame";
+import { useAnnouncement, useSayOnward } from "../inbox/InboxFrame";
 import { ApplyCreditDrawer } from "./ApplyCreditDrawer";
 import { type ContactDraft, ContactDrawer } from "./ContactDrawer";
 import { InvoiceTable } from "./InvoicesScreen";
@@ -26,19 +26,25 @@ const route = getRouteApi("/business/contact/$id");
 export function ContactScreen() {
   const { id } = route.useParams();
   const engine = useEngine();
+  const navigate = useNavigate();
   const t = useT();
-  const page = useQuery({ queryKey: keys.contactPage(id), queryFn: () => engine.contactPage(id) });
+  // They cannot be asked for once deleted, and are here until the list of contacts has opened.
+  const [going, setGoing] = useState(false);
+  const page = useQuery({
+    queryKey: keys.contactPage(id),
+    queryFn: () => engine.contactPage(id),
+    enabled: !going,
+  });
   const contacts = useQuery({
     queryKey: keys.contacts("", "", false),
     queryFn: () => engine.contacts({ search: "", inactive: false }),
   });
   const [announcement, announce] = useAnnouncement(id);
+  const sayOnward = useSayOnward();
   const [paying, setPaying] = useState<PaymentStart | null>(null);
   const [crediting, setCrediting] = useState(false);
   const [editing, setEditing] = useState<ContactDraft | null>(null);
   const view = page.data;
-  const pageRef = useRef<HTMLDivElement>(null);
-  useFocusKeeper(pageRef);
 
   async function edit() {
     try {
@@ -51,7 +57,7 @@ export function ContactScreen() {
 
   return (
     <main className="main">
-      <div ref={pageRef} className="page business-page contact-page">
+      <div className="page business-page contact-page">
         <ProblemBanner />
         <Link to="/business/contacts" className="back-link">
           <Icon name="chevronLeft" />
@@ -61,15 +67,13 @@ export function ContactScreen() {
           {announcement}
         </p>
         {page.isError && toEngineError(page.error).code === "contact.not_found" ? (
-          <div className="banner banner-warning" role="status">
-            <Icon name="warning" />
-            <span>{t("contactPage.gone")}</span>
-          </div>
+          <PageProblem title={t("contactPage.gone.title")} gone>
+            {t("contactPage.gone")}
+          </PageProblem>
         ) : page.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, page.error)}</span>
-          </div>
+          <PageProblem title={t("contactPage.gone.title")}>
+            {describeError(t, page.error)}
+          </PageProblem>
         ) : !view ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
@@ -173,6 +177,11 @@ export function ContactScreen() {
         next={contacts.data?.next ?? { customer: "", supplier: "", employee: "" }}
         onClose={() => setEditing(null)}
         onDone={announce}
+        onDeleting={setGoing}
+        onDeleted={(said) => {
+          sayOnward(said);
+          void navigate({ to: "/business/contacts" });
+        }}
       />
     </main>
   );

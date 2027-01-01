@@ -7,6 +7,7 @@ import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { CommodityView, ContactPageView, ContactSummary, OpenItemView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { canonical, evaluateFigure, formatDate, numberMarks, toMinor } from "../../format/entry";
@@ -215,7 +216,7 @@ function ApplyForm(props: {
               {targets.length === 0 ? (
                 <p className="muted">{t("applyCredit.nothingOpen", { name: contact.name })}</p>
               ) : (
-                <div className="table-scroll">
+                <TableScroll>
                   <table className="table payment-items-table">
                     <caption className="sr-only">{t("applyCredit.items")}</caption>
                     <thead>
@@ -272,7 +273,7 @@ function ApplyForm(props: {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               )}
               {targets.length > 0 && (
                 <dl className="payment-summary">

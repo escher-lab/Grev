@@ -10,6 +10,7 @@ import { useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
+import { WithPath } from "../../components/Words";
 import { type BackupsView, type SecondPlaceView, toEngineError } from "../../engine";
 import { formatMoment, readerLocale } from "../../format/amount";
 import { describeError, type Translate, useT } from "../../i18n";
@@ -126,7 +127,9 @@ export function BackupsSections(props: { onGoBack: () => void }) {
         {place && (
           <dl className="settings-facts">
             <dt>{t("place.folder")}</dt>
-            <dd>{place.bookFolder}</dd>
+            <dd>
+              <WithPath text={place.bookFolder} />
+            </dd>
           </dl>
         )}
         <div role="status">
@@ -219,7 +222,9 @@ function Copies(props: { t: Translate; view: BackupsView }) {
             })}
           </dd>
           <dt>{t("backups.folder")}</dt>
-          <dd>{view.folder}</dd>
+          <dd>
+            <WithPath text={view.folder} />
+          </dd>
         </dl>
       )}
     </>

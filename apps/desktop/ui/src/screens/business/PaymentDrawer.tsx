@@ -17,6 +17,7 @@ import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { RateField } from "../../components/RateField";
+import { TableScroll } from "../../components/TableScroll";
 import type {
   AccountRef,
   CommodityView,
@@ -798,7 +799,7 @@ function ItemsTable(props: {
   // The discount's column is there only when the date earns one on something.
   const discounts = items.some((item) => item.discount !== "");
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table payment-items-table">
         <caption className="sr-only">{t("paymentDrawer.items")}</caption>
         <thead>
@@ -910,6 +911,6 @@ function ItemsTable(props: {
           })}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

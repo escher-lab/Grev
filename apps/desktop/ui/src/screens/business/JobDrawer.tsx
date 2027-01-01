@@ -38,8 +38,10 @@ export function JobDrawer(props: {
   onClose: () => void;
   /** Says what was done, with the job it was done to. */
   onDone: (text: string, id: string) => void;
-  /** Called once the job is deleted. */
-  onDeleted?: () => void;
+  /** Hears that the job is being deleted, or is to stay after all. */
+  onDeleting?: (deleting: boolean) => void;
+  /** Hears of it in place of `onDone` once the job is deleted, and the page with it. */
+  onDeleted?: (text: string) => void;
 }) {
   return (
     <SideDrawer isOpen={props.draft !== null} onClose={props.onClose}>
@@ -48,6 +50,7 @@ export function JobDrawer(props: {
           draft={props.draft}
           onClose={props.onClose}
           onDone={props.onDone}
+          onDeleting={props.onDeleting}
           onDeleted={props.onDeleted}
         />
       )}
@@ -59,7 +62,8 @@ function JobForm(props: {
   draft: JobDraft;
   onClose: () => void;
   onDone: (text: string, id: string) => void;
-  onDeleted?: () => void;
+  onDeleting?: (deleting: boolean) => void;
+  onDeleted?: (text: string) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -130,13 +134,14 @@ function JobForm(props: {
       return;
     }
     setDeleting(false);
+    props.onDeleting?.(true);
     try {
       await engine.dispatch({ type: "deleteJob", id: draft.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
-      props.onDone(t("job.deleted", { name: props.draft.name }), draft.id);
       props.onClose();
-      props.onDeleted?.();
+      (props.onDeleted ?? props.onDone)(t("job.deleted", { name: props.draft.name }), draft.id);
     } catch (error) {
+      props.onDeleting?.(false);
       setProblem(error);
     }
   }

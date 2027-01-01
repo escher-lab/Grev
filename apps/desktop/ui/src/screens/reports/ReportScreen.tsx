@@ -39,7 +39,7 @@ import {
 import { kept } from "./explore";
 import { fileName, printedStatement } from "./print";
 import { reportTitle } from "./ReportsScreen";
-import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
+import { SavedActions, useSavedReport } from "./SavedActions";
 import { chartOf, StatementChart } from "./StatementChart";
 import { TaxAccountsDrawer, TaxLinesDrawer } from "./TaxDrawers";
 
@@ -78,8 +78,7 @@ export function ReportScreen() {
     placeholderData: (previous) => (previous?.report === report ? previous : undefined),
   });
   const view = shown.data;
-  const savedReport = useSavedReport(search.saved);
-  const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
+  const { saved, onDeleting } = useSavedReport(search.saved);
   const [message, setMessage] = useState("");
   const [choosingTax, setChoosingTax] = useState(false);
   const [editingLines, setEditingLines] = useState(false);
@@ -140,6 +139,7 @@ export function ReportScreen() {
                 saved={saved}
                 onDone={setMessage}
                 onSaved={(id) => change({ saved: id })}
+                onDeleting={onDeleting}
               />
               <ExportMenu
                 prepare={async () => ({
@@ -178,14 +178,14 @@ export function ReportScreen() {
             {view.layout === "budget" && view.budget === null ? (
               <div className="card pattern-blocks">
                 <div className="empty">
-                  <h3>{t("report.budget.none.title")}</h3>
+                  <h2>{t("report.budget.none.title")}</h2>
                   <p>{t("report.budget.none.body")}</p>
                 </div>
               </div>
             ) : view.layout === "lines" && view.taxLines.length === 0 ? (
               <div className="card pattern-blocks">
                 <div className="empty">
-                  <h3>{t("report.lines.none.title")}</h3>
+                  <h2>{t("report.lines.none.title")}</h2>
                   <p>{t("report.lines.none.body")}</p>
                   <button
                     type="button"

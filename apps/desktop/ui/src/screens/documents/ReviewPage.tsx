@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { untilTheEnd } from "../../components/untilTheEnd";
 import type { DocumentReadingView, FieldName, FieldPlace } from "../../engine";
 import { useT } from "../../i18n";
 import { readingOff, readingReason } from "./words";
@@ -132,8 +133,7 @@ export function ReviewPage(props: {
               type="button"
               className="btn btn-icon"
               aria-label={t("document.reading.previousPage")}
-              disabled={page <= 1}
-              onClick={() => props.onPage(page - 1)}
+              {...untilTheEnd(page <= 1, () => props.onPage(page - 1))}
             >
               <Icon name="chevronLeft" />
             </button>
@@ -144,8 +144,7 @@ export function ReviewPage(props: {
               type="button"
               className="btn btn-icon"
               aria-label={t("document.reading.nextPage")}
-              disabled={page >= count}
-              onClick={() => props.onPage(page + 1)}
+              {...untilTheEnd(page >= count, () => props.onPage(page + 1))}
             >
               <Icon name="chevron" />
             </button>
@@ -155,8 +154,7 @@ export function ReviewPage(props: {
             type="button"
             className="btn btn-icon"
             aria-label={t("review.page.zoomOut")}
-            disabled={props.zoom <= LEAST_ZOOM}
-            onClick={() => step(-1)}
+            {...untilTheEnd(props.zoom <= LEAST_ZOOM, () => step(-1))}
           >
             <Icon name="zoomOut" />
           </button>
@@ -167,16 +165,14 @@ export function ReviewPage(props: {
             type="button"
             className="btn btn-icon"
             aria-label={t("review.page.zoomIn")}
-            disabled={props.zoom >= MOST_ZOOM}
-            onClick={() => step(1)}
+            {...untilTheEnd(props.zoom >= MOST_ZOOM, () => step(1))}
           >
             <Icon name="zoomIn" />
           </button>
           <button
             type="button"
             className="btn"
-            disabled={props.zoom === 1}
-            onClick={() => props.onZoom(1)}
+            {...untilTheEnd(props.zoom === 1, () => props.onZoom(1))}
           >
             {t("review.page.fit")}
           </button>

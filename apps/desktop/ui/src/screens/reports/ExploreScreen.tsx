@@ -50,7 +50,7 @@ import {
 } from "./explore";
 import { fileName, printedExploration } from "./print";
 import { DateField } from "./ReportScreen";
-import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
+import { SavedActions, useSavedReport } from "./SavedActions";
 
 const route = getRouteApi("/reports/explore");
 
@@ -93,8 +93,7 @@ export function ExploreScreen() {
     // Changing what is shown keeps the last answer on screen until the next arrives.
     placeholderData: (previous) => previous,
   });
-  const savedReport = useSavedReport(search.saved);
-  const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
+  const { saved, onDeleting } = useSavedReport(search.saved);
   const view = shown.data;
   const [message, setMessage] = useState("");
 
@@ -147,6 +146,7 @@ export function ExploreScreen() {
                 saved={saved}
                 onDone={setMessage}
                 onSaved={(id) => change({ saved: id })}
+                onDeleting={onDeleting}
               />
               <ExportMenu
                 prepare={async () => ({

@@ -7,6 +7,7 @@ import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
 import { ProgressBar } from "../../components/ProgressBar";
+import { WithPath } from "../../components/Words";
 import type { ExportedView, Progress } from "../../engine";
 import { formatMoment, readerLocale } from "../../format/amount";
 import { describeError, useT } from "../../i18n";
@@ -149,7 +150,9 @@ function Done(props: { taken: ExportedView }) {
       )}
       <p className="status keeping-folder">
         <Icon name="folder" />
-        <span>{folder}</span>
+        <span>
+          <WithPath text={folder} />
+        </span>
       </p>
     </>
   );

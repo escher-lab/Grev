@@ -7,6 +7,7 @@ import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
+import { untilTheEnd } from "../../components/untilTheEnd";
 import type { TaxCodeInput, TaxRateView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { listOf } from "../../format/entry";
@@ -170,8 +171,7 @@ function CodeForm(props: {
                       className="btn btn-icon"
                       aria-label={t("taxCode.rates.up", { code: name })}
                       title={t("taxCode.rates.up", { code: name })}
-                      disabled={index === 0}
-                      onClick={() => move(index, -1)}
+                      {...untilTheEnd(index === 0, () => move(index, -1))}
                     >
                       <Icon name="arrowUp" />
                     </button>
@@ -180,8 +180,7 @@ function CodeForm(props: {
                       className="btn btn-icon"
                       aria-label={t("taxCode.rates.down", { code: name })}
                       title={t("taxCode.rates.down", { code: name })}
-                      disabled={index === code.rates.length - 1}
-                      onClick={() => move(index, 1)}
+                      {...untilTheEnd(index === code.rates.length - 1, () => move(index, 1))}
                     >
                       <Icon name="arrowDown" />
                     </button>

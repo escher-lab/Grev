@@ -7,6 +7,7 @@ import { useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Icon, type IconName } from "../../components/Icon";
 import { oneAtATime } from "../../components/oneAtATime";
+import { WithPath } from "../../components/Words";
 import type { BookTrouble } from "../../engine";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { GoBackDrawer } from "../backups/GoBackDrawer";
@@ -67,12 +68,18 @@ export function Trouble(props: {
       <div className="banner banner-negative" role="alert">
         <Icon name="error" />
         <span>
-          {trouble.gone
-            ? t("trouble.gone", { folder: trouble.folder })
-            : describeError(t, trouble.error)}
+          {trouble.gone ? (
+            <WithPath text={t("trouble.gone", { folder: trouble.folder })} />
+          ) : (
+            describeError(t, trouble.error)
+          )}
         </span>
       </div>
-      {!trouble.gone && <p>{t("trouble.folder", { folder: trouble.folder })}</p>}
+      {!trouble.gone && (
+        <p>
+          <WithPath text={t("trouble.folder", { folder: trouble.folder })} />
+        </p>
+      )}
       {trouble.error.code === "backup.failed" && <p>{t("trouble.notUpgraded")}</p>}
       <div className="keeping-actions">
         {ways.map(({ icon, words, go }, index) => (

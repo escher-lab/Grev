@@ -8,8 +8,9 @@ import { type FormEvent, useId, useState } from "react";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { CostToCharge, InvoicePage } from "../../engine";
-import { formatQuantity, readerLocale } from "../../format/amount";
+import { formatQuantity, readerLocale, withUnit } from "../../format/amount";
 import { describeError, useT } from "../../i18n";
 import { DrawerHead, decimalOf, ProblemNote, SideDrawer } from "./parts";
 
@@ -97,7 +98,7 @@ function CostsForm(props: {
           <p className="muted">{t("costs.none", { name: view.contact.name })}</p>
         ) : (
           <>
-            <div className="table-scroll">
+            <TableScroll>
               <table className="table costs-table">
                 <caption className="sr-only">{t("costs.caption")}</caption>
                 <thead>
@@ -118,15 +119,17 @@ function CostsForm(props: {
                   {listed.map((cost) => (
                     <tr key={cost.line} aria-selected={!left.has(cost.line)}>
                       <td>
-                        <input
-                          type="checkbox"
-                          aria-label={t("costs.choose", {
-                            description: cost.description,
-                            bill: cost.bill.number,
-                          })}
-                          checked={!left.has(cost.line)}
-                          onChange={(event) => toggle(cost.line, event.target.checked)}
-                        />
+                        <label className="inbox-check">
+                          <input
+                            type="checkbox"
+                            aria-label={t("costs.choose", {
+                              description: cost.description,
+                              bill: cost.bill.number,
+                            })}
+                            checked={!left.has(cost.line)}
+                            onChange={(event) => toggle(cost.line, event.target.checked)}
+                          />
+                        </label>
                       </td>
                       <td>
                         <span className="invoice-number">{cost.bill.number}</span>
@@ -135,7 +138,7 @@ function CostsForm(props: {
                       <td>{cost.description}</td>
                       <td>{cost.job ? `${cost.job.number} ${cost.job.name}` : ""}</td>
                       <td className="num">
-                        {formatQuantity(cost.quantity, locale)} {cost.unit}
+                        {withUnit(formatQuantity(cost.quantity, locale), cost.unit)}
                       </td>
                       <td className="num">
                         <Figure amount={cost.net} commodity={cost.currency} />
@@ -144,7 +147,7 @@ function CostsForm(props: {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
             {view.costsElsewhere > 0 && (
               <p className="muted">{t("costs.elsewhere", { count: view.costsElsewhere })}</p>
             )}

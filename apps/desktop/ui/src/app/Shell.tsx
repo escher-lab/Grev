@@ -4,7 +4,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { focusIfLost, pageHeading } from "../components/focus";
 import { Icon } from "../components/Icon";
 import type { EnteredSchedules, ImportReport } from "../engine";
 import { today } from "../format/entry";
@@ -131,11 +130,7 @@ export function Shell() {
       />
       <ReturnedDrawer
         returned={returned.data}
-        onClose={() => {
-          queryClient.setQueryData(keys.returned, null);
-          // What it was asked with was in a drawer, or on a screen, that has gone.
-          focusIfLost(pageHeading);
-        }}
+        onClose={() => queryClient.setQueryData(keys.returned, null)}
       />
     </div>
   );

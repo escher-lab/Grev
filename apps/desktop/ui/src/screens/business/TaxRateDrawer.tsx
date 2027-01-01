@@ -161,7 +161,7 @@ function RateForm(props: {
         ) : (
           <section aria-labelledby={`${formId}-values`}>
             <h3 id={`${formId}-values`}>{t("taxRate.values")}</h3>
-            <table className="table">
+            <table className="table tax-rate-values">
               <caption className="sr-only">{t("taxRate.values.caption")}</caption>
               <thead>
                 <tr>
@@ -190,7 +190,7 @@ function RateForm(props: {
                       <input
                         type="text"
                         inputMode="decimal"
-                        className="num"
+                        className="num tax-rate-percent"
                         aria-label={t("taxRate.values.rate")}
                         value={value.rate}
                         onChange={(event) => changeValue(index, { rate: event.target.value })}

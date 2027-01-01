@@ -132,6 +132,27 @@ describe("jobs", () => {
     expect(await screen.findByRole("heading", { name: "Kitchen refit", level: 1 })).toBeVisible();
   });
 
+  it("say on their list that one was deleted from its own page", async () => {
+    const { user, dispatched } = await openBusiness();
+    await user.click(screen.getByRole("link", { name: "Jobs" }));
+    await user.click(await screen.findByRole("button", { name: "New job" }));
+    let drawer = within(await screen.findByRole("dialog", { name: "New job" }));
+    await user.type(drawer.getByLabelText("Name"), "Kitchen refit");
+    await user.click(drawer.getByRole("button", { name: "Save the job" }));
+    expect(await screen.findByRole("heading", { name: "Kitchen refit", level: 1 })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    drawer = within(await screen.findByRole("dialog", { name: "Change the job" }));
+    await user.click(drawer.getByRole("button", { name: "Delete the job" }));
+    const question = within(await screen.findByRole("alertdialog", { name: "Delete this job?" }));
+    await user.click(question.getByRole("button", { name: "Delete the job" }));
+
+    expect(await screen.findByText("Deleted the job “Kitchen refit”.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    expect(lastOf(dispatched, "deleteJob")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("refuse a rate that cannot be read, saying how to write it", async () => {
     const { user, dispatched } = await openBusiness();
     await user.click(screen.getByRole("link", { name: "Jobs" }));
@@ -350,5 +371,27 @@ describe("repeating invoices", () => {
     await user.click(screen.getByRole("button", { name: "Change how it repeats" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
     expect(lastOf(dispatched, "saveInvoice")).toMatchObject({ lines: [{ quantity: "7" }] });
+  });
+
+  it("say among the schedules that one was deleted, its schedule with it", async () => {
+    const { user, dispatched } = await openBusiness();
+    await user.click(await screen.findByRole("link", { name: "INV-2027-0001" }));
+    await user.click(await screen.findByRole("button", { name: "Repeat" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Repeat this invoice" }));
+    await user.click(drawer.getByRole("button", { name: "Repeat it" }));
+    expect(
+      await screen.findByRole("heading", { name: "Repeating invoice", level: 1 }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Delete the repeating invoice" }));
+    const question = within(
+      await screen.findByRole("alertdialog", { name: "Delete this repeating invoice?" }),
+    );
+    await user.click(question.getByRole("button", { name: "Delete the repeating invoice" }));
+
+    expect(await screen.findByText("Deleted the repeating invoice.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
+    expect(lastOf(dispatched, "deleteInvoice")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

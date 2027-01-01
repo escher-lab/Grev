@@ -8,6 +8,7 @@ import { type FormEvent, useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { WithPath } from "../../components/Words";
 import type {
   AccountInvestingInput,
   AccountInvestingView,
@@ -232,60 +233,62 @@ function SettingsForm(props: {
         {holders.length > 0 && (
           <section>
             <h3>{t("settings.accounts")}</h3>
-            <table className="table settings-accounts">
-              <caption className="sr-only">{t("settings.accounts.caption")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{t("settings.account")}</th>
-                  <th scope="col">{t("settings.accountMethod")}</th>
-                  <th scope="col">{t("settings.tax")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {holders.map((setting) => {
-                  const id = setting.account.id;
-                  const current = fields[id] ?? fieldsOf(setting);
-                  return (
-                    <tr key={id}>
-                      <th scope="row" className="row-name">
-                        {setting.account.path}
-                      </th>
-                      <td>
-                        <select
-                          aria-label={t("settings.methodOf", { account: setting.account.path })}
-                          value={current.costBasis}
-                          onChange={(event) =>
-                            change(id, { costBasis: event.target.value as CostBasis | "book" })
-                          }
-                        >
-                          <option value="book">{t("settings.method.book")}</option>
-                          {METHODS.map((option) => (
-                            <option key={option} value={option}>
-                              {t(`settings.method.${option}` as MessageId)}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          aria-label={t("settings.taxOf", { account: setting.account.path })}
-                          value={current.tax}
-                          onChange={(event) =>
-                            change(id, { tax: event.target.value as AccountTax })
-                          }
-                        >
-                          {TAXES.map((option) => (
-                            <option key={option} value={option}>
-                              {t(`settings.tax.${option}` as MessageId)}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="table-scroll-narrow">
+              <table className="table settings-accounts">
+                <caption className="sr-only">{t("settings.accounts.caption")}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("settings.account")}</th>
+                    <th scope="col">{t("settings.accountMethod")}</th>
+                    <th scope="col">{t("settings.tax")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {holders.map((setting) => {
+                    const id = setting.account.id;
+                    const current = fields[id] ?? fieldsOf(setting);
+                    return (
+                      <tr key={id}>
+                        <th scope="row" className="row-name">
+                          <WithPath text={setting.account.path} />
+                        </th>
+                        <td>
+                          <select
+                            aria-label={t("settings.methodOf", { account: setting.account.path })}
+                            value={current.costBasis}
+                            onChange={(event) =>
+                              change(id, { costBasis: event.target.value as CostBasis | "book" })
+                            }
+                          >
+                            <option value="book">{t("settings.method.book")}</option>
+                            {METHODS.map((option) => (
+                              <option key={option} value={option}>
+                                {t(`settings.method.${option}` as MessageId)}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            aria-label={t("settings.taxOf", { account: setting.account.path })}
+                            value={current.tax}
+                            onChange={(event) =>
+                              change(id, { tax: event.target.value as AccountTax })
+                            }
+                          >
+                            {TAXES.map((option) => (
+                              <option key={option} value={option}>
+                                {t(`settings.tax.${option}` as MessageId)}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
 

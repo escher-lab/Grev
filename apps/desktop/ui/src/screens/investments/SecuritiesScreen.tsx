@@ -6,6 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { SecurityView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -70,7 +71,7 @@ export function SecuritiesScreen() {
         ) : list.length === 0 ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("securities.empty.title")}</h3>
+              <h2>{t("securities.empty.title")}</h2>
               <p>{t("securities.empty.body")}</p>
               <button
                 type="button"
@@ -83,7 +84,7 @@ export function SecuritiesScreen() {
             </div>
           </div>
         ) : (
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table">
               <caption className="sr-only">{t("securities.caption")}</caption>
               <thead>
@@ -111,7 +112,7 @@ export function SecuritiesScreen() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </div>
       <SecurityDrawer draft={editing} onClose={() => setEditing(null)} onDone={announce} />
@@ -135,7 +136,7 @@ function SecurityRow(props: { security: SecurityView; locale: string; onEdit: ()
           {security.commodity.code}
         </Link>
       </td>
-      <td>{security.commodity.name}</td>
+      <td className="col-words">{security.commodity.name}</td>
       <td>{security.exchange}</td>
       <td className="num">
         {latest ? (

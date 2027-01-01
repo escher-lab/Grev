@@ -22,6 +22,7 @@ import {
 import { Icon } from "../../components/Icon";
 import { useGrowingRows } from "../../components/useGrowingRows";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
+import { useNextPlace } from "../../components/useNextPlace";
 import type { AccountKind, AccountView, InboxRow, InboxShow } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -108,16 +109,15 @@ export function InboxTable(
     rows.goTo(next);
   }
 
-  // When the row with the cursor is taken away (the last line, entered or put aside), focus
-  // goes to the row that takes its place rather than leaving the list.
-  const rowHadFocus = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the count changes.
-  useLayoutEffect(() => {
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (rowHadFocus.current && lost && activeIndex !== null) {
-      focusRow(activeIndex);
+  // The row with the cursor goes as the last line is entered or put aside. The one before it is then
+  // the last, and the focus goes there rather than leaving the list.
+  const nextPlace = useNextPlace(() => {
+    if (activeIndex === null) {
+      return false;
     }
-  }, [count]);
+    focusRow(activeIndex);
+    return true;
+  });
 
   // Another search, account or view is another list: the cursor starts again on its first row,
   // and the focus follows it if it was in the list.
@@ -343,6 +343,7 @@ export function InboxTable(
   return (
     <div className="register-scroll inbox-scroll" ref={scrollRef} data-scroll-root="">
       <table
+        ref={nextPlace}
         className={`table register-table inbox-table${dismissedView ? " inbox-aside" : ""}`}
         // A real table keeps its rows and column headings for assistive technology; the
         // grid role adds that its rows are moved between and acted on with the keyboard.
@@ -352,17 +353,6 @@ export function InboxTable(
         aria-describedby={keysId}
         aria-rowcount={count + 1}
         onKeyDown={onKeyDown}
-        onFocus={(event) => {
-          if (event.target instanceof HTMLTableRowElement) {
-            rowHadFocus.current = true;
-          }
-        }}
-        onBlur={(event) => {
-          const next = event.relatedTarget;
-          if (next instanceof Node && !event.currentTarget.contains(next)) {
-            rowHadFocus.current = false;
-          }
-        }}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
       >

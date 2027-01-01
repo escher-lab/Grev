@@ -48,6 +48,10 @@ export function SecurityDrawer(props: {
   onClose: () => void;
   /** Called once saved or deleted, with words to announce. */
   onDone: (text: string) => void;
+  /** Hears that the security is being deleted, or is to stay after all. */
+  onDeleting?: (deleting: boolean) => void;
+  /** Hears of it in place of `onDone` once the security is deleted, and the page with it. */
+  onDeleted?: (text: string) => void;
 }) {
   return (
     <ModalOverlay
@@ -73,6 +77,8 @@ function SecurityForm(props: {
   draft: SecurityDraft;
   onClose: () => void;
   onDone: (text: string) => void;
+  onDeleting?: (deleting: boolean) => void;
+  onDeleted?: (text: string) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -130,12 +136,14 @@ function SecurityForm(props: {
       return;
     }
     setConfirming(false);
+    props.onDeleting?.(true);
     try {
       await engine.dispatch({ type: "deleteSecurity", id: draft.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
-      props.onDone(t("security.deleted", { code: props.draft.code }));
       props.onClose();
+      (props.onDeleted ?? props.onDone)(t("security.deleted", { code: props.draft.code }));
     } catch (error) {
+      props.onDeleting?.(false);
       setProblem(error);
     }
   }

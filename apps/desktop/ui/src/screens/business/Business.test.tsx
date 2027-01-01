@@ -142,6 +142,28 @@ describe("the business", () => {
     });
   });
 
+  it("deletes a contact from their own page, and says so on the list it goes back to", async () => {
+    const { user, dispatched } = await openContacts();
+    await user.click(await screen.findByRole("link", { name: "Harbor Lane Bakery (made up)" }));
+    await user.click(await screen.findByRole("button", { name: "Change details" }));
+    const drawer = within(
+      await screen.findByRole("dialog", { name: "Change Harbor Lane Bakery (made up)" }),
+    );
+    await user.click(drawer.getByRole("button", { name: "Delete" }));
+    const question = within(
+      await screen.findByRole("alertdialog", { name: "Delete Harbor Lane Bakery (made up)?" }),
+    );
+    await user.click(question.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText("Deleted Harbor Lane Bakery (made up).")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Business", level: 1 })).toBeVisible();
+    expect(lastOf(dispatched, "deleteContact")).toMatchObject({ id: "contact-bakery" });
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Harbor Lane Bakery (made up)" })).toBeNull(),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("refuses a contact with no name, and says why in words", async () => {
     const { user } = await openContacts();
     await user.click(await screen.findByRole("button", { name: "Add a contact" }));

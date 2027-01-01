@@ -4,12 +4,15 @@
 
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Icon } from "../../components/Icon";
+import { useScrollStop } from "../../components/useScrollStop";
 import type { ImportNote, ImportReport } from "../../engine";
 import { type Translate, translateOr, useT } from "../../i18n";
 
 export function ImportReportDrawer(props: { report: ImportReport | null; onClose: () => void }) {
   const t = useT();
   const { report } = props;
+  const title = t("import.title", { source: report?.source ?? "" });
+  const scrollStop = useScrollStop(title);
   return (
     <ModalOverlay
       className="drawer-backdrop"
@@ -27,7 +30,7 @@ export function ImportReportDrawer(props: { report: ImportReport | null; onClose
             <>
               <header>
                 <Heading slot="title" level={2}>
-                  {t("import.title", { source: report.source })}
+                  {title}
                 </Heading>
                 <button
                   type="button"
@@ -38,7 +41,7 @@ export function ImportReportDrawer(props: { report: ImportReport | null; onClose
                   <Icon name="close" />
                 </button>
               </header>
-              <div className="body">
+              <div className="body" {...scrollStop}>
                 <p>
                   {t("import.summary", {
                     accounts: report.accounts,

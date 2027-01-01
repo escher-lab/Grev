@@ -112,6 +112,17 @@ describe("the inbox", () => {
     expect(aside.queryByText("Choose an account")).toBeNull();
   });
 
+  it("keeps the keyboard in the list when its last line goes", async () => {
+    const { user } = await openInbox();
+    await rowFor("CORNER GROCER");
+    const last = () => screen.getAllByRole("row").at(-1) as HTMLElement;
+    const line = last();
+    await user.click(line);
+    await user.keyboard("d");
+    await waitFor(() => expect(line).not.toBeInTheDocument());
+    await waitFor(() => expect(last()).toHaveFocus());
+  });
+
   it("moves a screenful with Page Down and Page Up, however tall the lines' words make them", async () => {
     // The list is 800 pixels tall. From the 28th line on, out of sight at first, each is 200.
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (

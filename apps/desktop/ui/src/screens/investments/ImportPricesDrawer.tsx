@@ -8,7 +8,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
 import type { DateOrder, DecimalMark, PriceFileInput, PriceLayoutView } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { readerLocale, withUnit } from "../../format/amount";
 import { formatDate } from "../../format/entry";
 import { describeError, type MessageId, translateOr, useT } from "../../i18n";
 import { toBase64 } from "../inbox/layout";
@@ -381,7 +381,7 @@ function ImportPrices(props: { onClose: () => void; onImported: (text: string) =
                         <td>{formatDate(line.date, locale)}</td>
                         <td>{line.commodity.code}</td>
                         <td className="num">
-                          {priceText(line.price, locale)} {line.currency.code}
+                          {withUnit(priceText(line.price, locale), line.currency.code)}
                         </td>
                       </tr>
                     ))}

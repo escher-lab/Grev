@@ -10,13 +10,14 @@ import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { focusIfLost } from "../../components/focus";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
 import { Tile } from "../../components/Tile";
 import { type AccountView, type RegisterView, toEngineError } from "../../engine";
-import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatDecimal, readerLocale, withUnit } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, useT } from "../../i18n";
 import { AccountDrawer, type AccountTarget } from "../accounts/AccountDrawer";
-import { useAnnouncement } from "../inbox/InboxFrame";
+import { useAnnouncement, useSayOnward } from "../inbox/InboxFrame";
 import { TradeDrawer, type TradeTarget } from "../investments/TradeDrawer";
 import { fileName } from "../reports/print";
 import { reportTitle } from "../reports/ReportsScreen";
@@ -54,6 +55,7 @@ export function RegisterScreen() {
   const [trade, setTrade] = useState<TradeTarget | null>(null);
   const [editing, setEditing] = useState<AccountTarget | null>(null);
   const [announcement, announce] = useAnnouncement(accountId);
+  const sayOnward = useSayOnward();
 
   const reopen = useMutation({
     mutationFn: (account: AccountView) =>
@@ -122,16 +124,14 @@ export function RegisterScreen() {
                 <Icon name="chevronLeft" />
                 {t("register.backToAccounts")}
               </Link>
-              <div className="banner banner-warning" role="status">
-                <Icon name="warning" />
-                <span>{t("register.gone")}</span>
-              </div>
+              <PageProblem title={t("register.gone.title")} gone>
+                {t("register.gone")}
+              </PageProblem>
             </>
           ) : summary.isError ? (
-            <div className="banner banner-negative" role="alert">
-              <Icon name="error" />
-              <span>{describeError(t, summary.error)}</span>
-            </div>
+            <PageProblem title={t("register.gone.title")}>
+              {describeError(t, summary.error)}
+            </PageProblem>
           ) : !data || !view ? (
             <p className="sr-only" role="status">
               {t("app.loading")}
@@ -359,7 +359,7 @@ export function RegisterScreen() {
         onDone={(said, { deleted }) => {
           if (deleted) {
             // Its register goes with it, so it is said where this leads.
-            queryClient.setQueryData(keys.accountDeleted, said);
+            sayOnward(said);
             void navigate({ to: "/accounts" });
           } else {
             announce(said);
@@ -442,7 +442,7 @@ function HoldingTiles({ view }: { view: RegisterView }) {
           amount={holding.value}
           commodity={price.currency}
           note={t("register.tile.valueAt", {
-            price: `${formatDecimal(price.price, locale).text} ${price.currency.code}`,
+            price: withUnit(formatDecimal(price.price, locale).text, price.currency.code),
             date: formatDate(price.date, locale),
           })}
         />

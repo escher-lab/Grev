@@ -10,6 +10,7 @@ import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { CommodityView, ReconciliationView } from "../../engine";
 import { formatMoment, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -32,7 +33,7 @@ export function PastReconciliations(props: {
       {props.reconciliations.length === 0 ? (
         <p className="muted">{t("reconcile.past.empty")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table">
             <caption className="sr-only">{t("reconcile.past.caption")}</caption>
             <thead>
@@ -108,7 +109,7 @@ export function PastReconciliations(props: {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       <ConfirmDialog
         isOpen={reopening !== null}

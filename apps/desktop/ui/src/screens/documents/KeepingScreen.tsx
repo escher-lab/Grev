@@ -11,6 +11,8 @@ import { type ReactNode, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
+import { WithPath } from "../../components/Words";
 import type {
   CountedFrom,
   DocumentKind,
@@ -139,7 +141,7 @@ function Periods(props: { kinds: readonly KindKeepingView[]; announce: (text: st
     <section className="keeping-section" aria-labelledby="keeping-periods">
       <h2 id="keeping-periods">{t("keeping.periods.title")}</h2>
       <p className="muted keeping-hint">{t("keeping.periods.hint")}</p>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table keeping-periods">
           <caption className="sr-only">{t("keeping.periods.caption")}</caption>
           <thead>
@@ -170,7 +172,7 @@ function Periods(props: { kinds: readonly KindKeepingView[]; announce: (text: st
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </section>
   );
 }
@@ -313,7 +315,7 @@ function Past(props: { view: KeepingView; onDelete: (ids: string[]) => void }) {
               {t("keeping.past.shown", { shown: view.past.length, count: view.pastCount })}
             </p>
           )}
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table">
               <caption className="sr-only">{t("keeping.past.caption")}</caption>
               <thead>
@@ -339,7 +341,7 @@ function Past(props: { view: KeepingView; onDelete: (ids: string[]) => void }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </>
       )}
     </section>
@@ -427,20 +429,22 @@ function LooseFiles(props: {
           {props.loose.data ? t("keeping.loose.empty") : t("keeping.loading")}
         </p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table">
             <caption className="sr-only">{t("keeping.loose.caption")}</caption>
             <thead>
               <tr>
                 <th scope="col" className="keeping-check">
-                  <input
-                    type="checkbox"
-                    checked={all}
-                    aria-label={t("keeping.loose.selectAll")}
-                    onChange={() =>
-                      setChosen(all ? new Set() : new Set(files.map((file) => file.hash)))
-                    }
-                  />
+                  <label className="inbox-check">
+                    <input
+                      type="checkbox"
+                      checked={all}
+                      aria-label={t("keeping.loose.selectAll")}
+                      onChange={() =>
+                        setChosen(all ? new Set() : new Set(files.map((file) => file.hash)))
+                      }
+                    />
+                  </label>
                 </th>
                 <th scope="col">{t("keeping.column.file")}</th>
                 <th scope="col">{t("keeping.column.was")}</th>
@@ -454,22 +458,28 @@ function LooseFiles(props: {
               {files.map((file) => (
                 <tr key={file.hash} className="table-row-h" aria-selected={chosen.has(file.hash)}>
                   <td className="keeping-check">
-                    <input
-                      type="checkbox"
-                      checked={chosen.has(file.hash)}
-                      aria-label={t("keeping.loose.select", { file: nameOf(t, file) })}
-                      onChange={() => toggle(file.hash)}
-                    />
+                    <label className="inbox-check">
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(file.hash)}
+                        aria-label={t("keeping.loose.select", { file: nameOf(t, file) })}
+                        onChange={() => toggle(file.hash)}
+                      />
+                    </label>
                   </td>
-                  <td>{nameOf(t, file)}</td>
+                  <td className="col-words">{nameOf(t, file)}</td>
                   <td>{whatItWas(t, file, locale)}</td>
-                  <td>{file.leftAt ? formatMoment(file.leftAt, locale) : ""}</td>
+                  <td>
+                    {file.leftAt && (
+                      <time dateTime={file.leftAt}>{formatMoment(file.leftAt, locale)}</time>
+                    )}
+                  </td>
                   <td className="num">{fileSize(t, file.size, locale)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       <ConfirmDialog
         isOpen={asking}
@@ -538,7 +548,13 @@ function Watching(props: { announce: (text: string) => void }) {
       <p className="muted keeping-hint">{t("keeping.watch.hint")}</p>
       <p className="status keeping-folder">
         <Icon name="folder" size={18} />
-        {folder === null ? t("keeping.watch.none") : t("keeping.watch.watching", { folder })}
+        <span>
+          {folder === null ? (
+            t("keeping.watch.none")
+          ) : (
+            <WithPath text={t("keeping.watch.watching", { folder })} />
+          )}
+        </span>
       </p>
       {engine.canWatchFolder ? (
         <div className="keeping-actions">

@@ -11,6 +11,7 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { PAGE_SIZE, type Pages, RowsInView } from "../../components/RowsInView";
+import { TableScroll } from "../../components/TableScroll";
 import type {
   CommodityView,
   InvoiceKind,
@@ -308,7 +309,7 @@ function InvoiceList(props: {
               ) : (
                 <div className="card pattern-blocks">
                   <div className="empty">
-                    <h3>{t(sales ? "invoices.empty.sales" : "invoices.empty.purchases")}</h3>
+                    <h2>{t(sales ? "invoices.empty.sales" : "invoices.empty.purchases")}</h2>
                     <p>
                       {t(sales ? "invoices.empty.sales.body" : "invoices.empty.purchases.body")}
                     </p>
@@ -578,12 +579,12 @@ export function InvoiceTable(
     );
   }
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table invoices-table">
         <caption className="sr-only">{props.caption}</caption>
         <thead>{head}</thead>
         <tbody>{props.invoices.map(row)}</tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

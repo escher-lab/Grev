@@ -6,7 +6,7 @@
 import { scalePoint } from "d3-scale";
 import { line } from "d3-shape";
 import { type ReactNode, useState } from "react";
-import { drawn, textWidth, tickWords, useWidth, valueAxis } from "./axis";
+import { drawn, namesBelow, textWidth, tickWords, useWidth, valueAxis } from "./axis";
 import { ChartTip } from "./ChartTip";
 import { type HitAttributes, hitAttributes } from "./hits";
 
@@ -66,10 +66,13 @@ export function LineChart(props: {
     line<LinePoint>()
       .x((point) => at(point.key))
       .y(yOf)(props.points as LinePoint[]) ?? "";
-  const widest = Math.max(...props.points.map((point) => textWidth(point.label)));
-  const every = Math.max(1, Math.ceil((widest + 8) / Math.max(1, step)));
-  const lastIndex = props.points.length - 1;
-  const last = props.points[lastIndex];
+  const names = namesBelow(
+    props.points.map((point) => point.label),
+    (index) => at(props.points[index]?.key ?? ""),
+    width,
+    props.labels === "given",
+  );
+  const last = props.points.at(-1);
   const shown = active === null ? undefined : props.points[active];
 
   return (
@@ -89,21 +92,17 @@ export function LineChart(props: {
             </text>
           </g>
         ))}
-        {props.points.map(
-          (point, index) =>
-            point.label !== "" &&
-            (props.labels === "given" || (lastIndex - index) % every === 0) && (
-              <text
-                key={point.key}
-                className="chart-axis-text"
-                x={at(point.key)}
-                y={bottom + 22}
-                textAnchor="middle"
-              >
-                {point.label}
-              </text>
-            ),
-        )}
+        {names.map((name) => (
+          <text
+            key={props.points[name.index]?.key}
+            className="chart-axis-text"
+            x={name.x}
+            y={bottom + 22}
+            textAnchor="middle"
+          >
+            {name.label}
+          </text>
+        ))}
         {shown && (
           <line
             className="chart-cross"

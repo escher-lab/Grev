@@ -3,19 +3,28 @@
 // and income. Its details are changed in the same drawer as on the Securities tab.
 
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ChartFrame } from "../../components/charts/ChartFrame";
 import { LineChart, type LinePoint } from "../../components/charts/LineChart";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { PageProblem } from "../../components/PageProblem";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
-import type { CommodityView, PeriodReturn, PricePoint, SecurityPageView, Term } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import {
+  type CommodityView,
+  type PeriodReturn,
+  type PricePoint,
+  type SecurityPageView,
+  type Term,
+  toEngineError,
+} from "../../engine";
+import { readerLocale, withUnit } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, type MessageId, type Translate, useT } from "../../i18n";
-import { useAnnouncement } from "../inbox/InboxFrame";
+import { useAnnouncement, useSayOnward } from "../inbox/InboxFrame";
 import { Percent, percentText } from "./HoldingsScreen";
 import { priceText } from "./InvestmentsHead";
 import { type SecurityDraft, SecurityDrawer, securityDraftOf } from "./SecurityDrawer";
@@ -32,14 +41,19 @@ type Range = "year" | "five" | "all";
 export function SecurityScreen() {
   const { security } = route.useParams();
   const engine = useEngine();
+  const navigate = useNavigate();
   const t = useT();
   const locale = readerLocale();
   const day = today();
+  // It cannot be asked for once it is deleted, and it is here until the list has opened.
+  const [going, setGoing] = useState(false);
   const page = useQuery({
     queryKey: keys.securityPage(security, day),
     queryFn: () => engine.securityPage({ security }),
+    enabled: !going,
   });
   const [announcement, announce] = useAnnouncement(security);
+  const sayOnward = useSayOnward();
   const [editing, setEditing] = useState<SecurityDraft | null>(null);
   const [settings, setSettings] = useState(false);
   const view = page.data;
@@ -54,11 +68,14 @@ export function SecurityScreen() {
             {t("securityPage.back")}
           </Link>
         </p>
-        {page.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, page.error)}</span>
-          </div>
+        {page.isError && toEngineError(page.error).code === "commodity.not_found" ? (
+          <PageProblem title={t("securityPage.gone.title")} gone>
+            {t("securityPage.gone")}
+          </PageProblem>
+        ) : page.isError ? (
+          <PageProblem title={t("securityPage.gone.title")}>
+            {describeError(t, page.error)}
+          </PageProblem>
         ) : !view ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
@@ -107,7 +124,16 @@ export function SecurityScreen() {
           </>
         )}
       </div>
-      <SecurityDrawer draft={editing} onClose={() => setEditing(null)} onDone={announce} />
+      <SecurityDrawer
+        draft={editing}
+        onClose={() => setEditing(null)}
+        onDone={announce}
+        onDeleting={setGoing}
+        onDeleted={(said) => {
+          sayOnward(said);
+          void navigate({ to: "/investments/securities" });
+        }}
+      />
       <SettingsDrawer isOpen={settings} onClose={() => setSettings(false)} onDone={announce} />
     </main>
   );
@@ -205,7 +231,7 @@ function PriceChart(props: { t: Translate; view: SecurityPageView; locale: strin
     return Date.UTC(year, month - 1, day);
   };
   const begins = (date: string) => (range === "year" ? date.slice(0, 7) : date.slice(0, 4));
-  const shown = (price: string) => `${priceText(price, locale)} ${view.currency.code}`;
+  const shown = (price: string) => withUnit(priceText(price, locale), view.currency.code);
   // Where each month or year begins; the first point is named only where the next name is
   // far enough on not to crowd it.
   const starts = points
@@ -337,7 +363,7 @@ export function Returns(props: { t: Translate; periods: readonly PeriodReturn[];
       {periods.length === 0 ? (
         <p className="muted">{t("returns.empty")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table returns-table">
             <caption className="sr-only">{t("securityPage.returns.caption")}</caption>
             <thead>
@@ -381,7 +407,7 @@ export function Returns(props: { t: Translate; periods: readonly PeriodReturn[];
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </section>
   );
@@ -409,7 +435,7 @@ function Lots(props: { t: Translate; view: SecurityPageView; locale: string }) {
       {view.lots.length === 0 ? (
         <p className="muted">{t("securityPage.lots.none")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table">
             <caption className="sr-only">{t("securityPage.lots.caption")}</caption>
             <thead>
@@ -459,7 +485,7 @@ function Lots(props: { t: Translate; view: SecurityPageView; locale: string }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </Section>
   );
@@ -474,7 +500,7 @@ function Sales(props: { t: Translate; view: SecurityPageView; locale: string }) 
       {view.sales.length === 0 ? (
         <p className="muted">{t("securityPage.sales.none")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table">
             <caption className="sr-only">{t("securityPage.sales.caption")}</caption>
             <thead>
@@ -530,7 +556,7 @@ function Sales(props: { t: Translate; view: SecurityPageView; locale: string }) 
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </Section>
   );
@@ -541,7 +567,7 @@ function Trades(props: { t: Translate; view: SecurityPageView; locale: string })
   const security: CommodityView = view.security.commodity;
   return (
     <Section id="security-trades" title={t("securityPage.trades.title")}>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table">
           <caption className="sr-only">{t("securityPage.trades.caption")}</caption>
           <thead>
@@ -565,7 +591,7 @@ function Trades(props: { t: Translate; view: SecurityPageView; locale: string })
               <tr key={`${trade.transaction}-${trade.account.id}`}>
                 <td>{formatDate(trade.date, locale)}</td>
                 <td>{trade.kind ? tradeWord(t, trade.kind) : ""}</td>
-                <td>
+                <td className="col-words">
                   <Link to="/account/$accountId" params={{ accountId: trade.account.id }}>
                     {trade.description}
                   </Link>
@@ -585,7 +611,7 @@ function Trades(props: { t: Translate; view: SecurityPageView; locale: string })
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       {view.tradeCount > view.trades.length && (
         <p className="field-hint">
           {t("securityPage.trades.more", { shown: view.trades.length, count: view.tradeCount })}

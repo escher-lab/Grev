@@ -5,6 +5,7 @@
 import { Link } from "@tanstack/react-router";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Icon } from "../../components/Icon";
+import { WithPath } from "../../components/Words";
 import type { BackupView, BroughtBackView, GoneBackView, MissingDocument } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { useT } from "../../i18n";
@@ -95,7 +96,9 @@ function GoneBack(props: {
       </div>
       {kept && <p>{t("returned.back.kept", { when: copyName(kept, locale) })}</p>}
       {aside !== null && (
-        <p className="keeping-folder">{t("returned.back.aside", { folder: aside })}</p>
+        <p className="keeping-folder">
+          <WithPath text={t("returned.back.aside", { folder: aside })} />
+        </p>
       )}
       {loose > 0 && (
         <p>
@@ -128,7 +131,9 @@ function BroughtBack(props: {
       </div>
       <p className="status keeping-folder">
         <Icon name="folder" />
-        <span>{folder}</span>
+        <span>
+          <WithPath text={folder} />
+        </span>
       </p>
       {documents > 0 && (
         <p>{t("returned.brought.documents", { count: documents, missing: missing.length })}</p>

@@ -7,6 +7,8 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
+import { WithPath } from "../../components/Words";
 import type { TaxCodeView, TaxRateView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -117,34 +119,36 @@ export function TaxScreen() {
                 />
               </div>
               <span className="grow" />
-              <button type="button" className="btn" onClick={() => setImporting(true)}>
-                <Icon name="upload" />
-                {t("tax.import")}
-              </button>
-              <button type="button" className="btn" onClick={() => setRate({ rate: BLANK_RATE })}>
-                <Icon name="plus" />
-                {t("tax.addRate")}
-              </button>
-              <button type="button" className="btn" onClick={() => setCode({ code: BLANK_CODE })}>
-                <Icon name="plus" />
-                {t("tax.addCode")}
-              </button>
-              <button type="button" className="btn btn-primary" onClick={() => setPacking(true)}>
-                <Icon name="percent" />
-                {t("tax.addPack")}
-              </button>
+              <div className="strip-actions">
+                <button type="button" className="btn" onClick={() => setImporting(true)}>
+                  <Icon name="upload" />
+                  {t("tax.import")}
+                </button>
+                <button type="button" className="btn" onClick={() => setRate({ rate: BLANK_RATE })}>
+                  <Icon name="plus" />
+                  {t("tax.addRate")}
+                </button>
+                <button type="button" className="btn" onClick={() => setCode({ code: BLANK_CODE })}>
+                  <Icon name="plus" />
+                  {t("tax.addCode")}
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => setPacking(true)}>
+                  <Icon name="percent" />
+                  {t("tax.addPack")}
+                </button>
+              </div>
             </div>
             {view.codes.length === 0 && view.rates.length === 0 ? (
               <div className="card pattern-blocks">
                 <div className="empty">
-                  <h3>{t("tax.empty.title")}</h3>
+                  <h2>{t("tax.empty.title")}</h2>
                   <p>{t("tax.empty.body")}</p>
                 </div>
               </div>
             ) : (
               <>
                 <h2 className="group-head">{t("tax.codes.title")}</h2>
-                <div className="table-scroll">
+                <TableScroll>
                   <table className="table">
                     <caption className="sr-only">{t("tax.codes.caption")}</caption>
                     <thead>
@@ -174,9 +178,9 @@ export function TaxScreen() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
                 <h2 className="group-head">{t("tax.rates.title")}</h2>
-                <div className="table-scroll">
+                <TableScroll>
                   <table className="table">
                     <caption className="sr-only">{t("tax.rates.caption")}</caption>
                     <thead>
@@ -213,7 +217,7 @@ export function TaxScreen() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               </>
             )}
           </>
@@ -260,12 +264,12 @@ function CodeRow(props: { code: TaxCodeView; locale: string; onEdit: () => void 
   const { code } = props;
   return (
     <tr className="table-row-h">
-      <td>
+      <td className="whole">
         <button type="button" className="link-button" onClick={props.onEdit}>
           {code.code.code}
         </button>
       </td>
-      <td>{code.code.name}</td>
+      <td className="col-words">{code.code.name}</td>
       <td>
         {code.rates.length === 0
           ? t("tax.nothing")
@@ -307,12 +311,12 @@ function RateRow(props: { rate: TaxRateView; on: string; locale: string; onEdit:
     .pop();
   return (
     <tr className="table-row-h">
-      <td>
+      <td className="whole">
         <button type="button" className="link-button" onClick={props.onEdit}>
           {rate.rate.code}
         </button>
       </td>
-      <td>{rate.rate.name}</td>
+      <td className="col-words">{rate.rate.name}</td>
       <td className="num">
         {rate.today === null ? (
           <NoRate fixed={rate.fixed} />
@@ -321,7 +325,13 @@ function RateRow(props: { rate: TaxRateView; on: string; locale: string; onEdit:
         )}
       </td>
       <td>{since ? formatDate(since, props.locale) : ""}</td>
-      <td>{rate.salesAccount?.path ?? <span className="muted">{t("tax.noAccount")}</span>}</td>
+      <td>
+        {rate.salesAccount ? (
+          <WithPath text={rate.salesAccount.path} />
+        ) : (
+          <span className="muted">{t("tax.noAccount")}</span>
+        )}
+      </td>
       <td>{rate.usedBy.join(", ")}</td>
       <td>
         <div className="row-actions">

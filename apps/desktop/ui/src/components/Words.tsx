@@ -3,21 +3,19 @@
 
 import { Fragment, type ReactNode } from "react";
 
+/** After a colon or a slash in a path, but not between two of them, nor within a date or a time. */
+const AFTER_A_PART = /(?<=[:\\/])(?![:\\/])(?<!\d[:\\/](?=\d))/;
+
 /**
- * An account's path, or words that hold one, free to break after each colon rather than in the
- * middle of a name.
+ * An account's path or a folder's, or words that hold one, free to break after each colon or slash
+ * rather than in the middle of a name.
  */
 export function WithPath(props: { text: string }) {
-  const parts = props.text.split(":");
-  return parts.map((part, at) => (
+  return props.text.split(AFTER_A_PART).map((part, at) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a path's parts keep their order.
     <Fragment key={at}>
+      {at > 0 && <wbr />}
       {part}
-      {at < parts.length - 1 && (
-        <>
-          :<wbr />
-        </>
-      )}
     </Fragment>
   ));
 }

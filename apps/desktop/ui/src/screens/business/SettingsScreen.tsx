@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
 import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { Icon } from "../../components/Icon";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
+import { TableScroll } from "../../components/TableScroll";
 import type { BusinessView, SeriesView, TermsView } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { dayOf, formatDate } from "../../format/entry";
@@ -32,12 +32,10 @@ export function SettingsScreen() {
   const [editingTerms, setEditingTerms] = useState<TermsDraft | null>(null);
   const [editingSeries, setEditingSeries] = useState<SeriesDraft | null>(null);
   const view = business.data;
-  const pageRef = useRef<HTMLDivElement>(null);
-  useFocusKeeper(pageRef);
 
   return (
     <main className="main">
-      <div ref={pageRef} className="page business-page">
+      <div className="page business-page">
         <ProblemBanner />
         <BusinessHead />
         <p className="register-note" role="status">
@@ -172,7 +170,7 @@ function TermsTable(props: {
       {props.terms.length === 0 ? (
         <p>{t("businessSettings.terms.empty")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table">
             <caption className="sr-only">{t("businessSettings.terms.caption")}</caption>
             <thead>
@@ -188,7 +186,7 @@ function TermsTable(props: {
             <tbody>
               {props.terms.map((one) => (
                 <tr key={one.id} className="table-row-h">
-                  <td>
+                  <td className="col-words">
                     <button type="button" className="link-button" onClick={() => props.onEdit(one)}>
                       {one.terms.name}
                     </button>
@@ -235,7 +233,7 @@ function TermsTable(props: {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </section>
   );
@@ -256,7 +254,7 @@ function SeriesTable(props: {
           {t("businessSettings.series.add")}
         </button>
       </div>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table">
           <caption className="sr-only">{t("businessSettings.series.caption")}</caption>
           <thead>
@@ -280,10 +278,10 @@ function SeriesTable(props: {
                     {one.series.name}
                   </button>
                 </td>
-                <td>
+                <td className="whole">
                   <code>{one.series.pattern}</code>
                 </td>
-                <td>
+                <td className="whole">
                   {one.next || <span className="muted">{t("businessSettings.series.noNext")}</span>}
                 </td>
                 <td>
@@ -310,7 +308,7 @@ function SeriesTable(props: {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </section>
   );
 }

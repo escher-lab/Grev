@@ -23,7 +23,8 @@ import { keys, ProblemBanner, useEngine } from "../../app/context";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
-import { useFocusKeeper } from "../../components/useFocusKeeper";
+import { PageProblem } from "../../components/PageProblem";
+import { TableScroll } from "../../components/TableScroll";
 import type {
   AccountRef,
   CommodityView,
@@ -39,12 +40,12 @@ import type {
   SettledView,
 } from "../../engine";
 import { EngineError, toEngineError } from "../../engine";
-import { formatDecimal, readerLocale } from "../../format/amount";
+import { formatDecimal, readerLocale, withUnit } from "../../format/amount";
 import { currencyName } from "../../format/currency";
 import { dayOf, evaluateFigure, formatDate, numberMarks, today } from "../../format/entry";
 import { describeError, type MessageId, useT } from "../../i18n";
 import { offeredAccounts } from "../accounts/offered";
-import { useAnnouncement } from "../inbox/InboxFrame";
+import { useAnnouncement, useSayOnward } from "../inbox/InboxFrame";
 import { describeRepeat } from "../schedules/draft";
 import { CostsDrawer } from "./CostsDrawer";
 import { countryVatName, vatLeftOutWords } from "./countryVat";
@@ -67,17 +68,21 @@ export function InvoiceScreen() {
   const { id } = route.useParams();
   const engine = useEngine();
   const t = useT();
-  const page = useQuery({ queryKey: keys.invoice(id), queryFn: () => engine.invoice(id) });
+  // It cannot be asked for once it is deleted, and it is here until another page has opened.
+  const [going, setGoing] = useState(false);
+  const page = useQuery({
+    queryKey: keys.invoice(id),
+    queryFn: () => engine.invoice(id),
+    enabled: !going,
+  });
   const [announcement, announce] = useAnnouncement(id);
   const [onward, setOnward] = useState<Onward | null>(null);
   const takenUp = useCallback(() => setOnward(null), []);
   const view = page.data;
   const sales = view ? issuedKind(view.kind) : true;
-  const pageRef = useRef<HTMLDivElement>(null);
-  useFocusKeeper(pageRef);
   return (
     <main className="main">
-      <div ref={pageRef} className="page business-page invoice-page">
+      <div className="page business-page invoice-page">
         <ProblemBanner />
         {view?.kind === "template" ? (
           // A repeating invoice is listed with its schedule.
@@ -96,15 +101,11 @@ export function InvoiceScreen() {
         </p>
         {page.isError && toEngineError(page.error).code === "invoice.not_found" ? (
           // Undo, or deleting a draft, can take away the document this page was showing.
-          <div className="banner banner-warning" role="status">
-            <Icon name="warning" />
-            <span>{t("invoice.gone")}</span>
-          </div>
+          <PageProblem title={t("invoice.gone.title")} gone>
+            {t("invoice.gone")}
+          </PageProblem>
         ) : page.isError ? (
-          <div className="banner banner-negative" role="alert">
-            <Icon name="error" />
-            <span>{describeError(t, page.error)}</span>
-          </div>
+          <PageProblem title={t("invoice.gone.title")}>{describeError(t, page.error)}</PageProblem>
         ) : !view ? (
           <p className="sr-only" role="status">
             {t("app.loading")}
@@ -117,6 +118,7 @@ export function InvoiceScreen() {
             onOnward={setOnward}
             onTakenUp={takenUp}
             onSaved={announce}
+            onDeleting={setGoing}
           />
         ) : (
           <IssuedDocument view={view} onDone={announce} />
@@ -305,10 +307,13 @@ function DraftDocument(props: {
   /** What the page was to go on to has been taken up. */
   onTakenUp: () => void;
   onSaved: (text: string) => void;
+  /** Hears that the draft is being deleted, or is to stay after all. */
+  onDeleting: (deleting: boolean) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const sayOnward = useSayOnward();
   const t = useT();
   const locale = readerLocale();
   const { view } = props;
@@ -609,13 +614,16 @@ function DraftDocument(props: {
 
   async function remove() {
     setDeleting(false);
+    props.onDeleting(true);
     try {
       await engine.dispatch({ type: "deleteInvoice", id: view.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
+      sayOnward(t(template ? "template.deleted" : "invoice.deleted"));
       await navigate({
         to: template ? "/schedules" : sales ? "/business" : "/business/purchases",
       });
     } catch (error) {
+      props.onDeleting(false);
       setProblem(error);
     }
   }
@@ -971,7 +979,7 @@ function DraftDocument(props: {
               <option key={account.id} value={account.path} />
             ))}
           </datalist>
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table invoice-lines-table">
               <caption className="sr-only">{t("invoice.lines")}</caption>
               <thead>
@@ -1195,16 +1203,19 @@ function DraftDocument(props: {
                       )}
                       {view.kind === "voucher" && (
                         <td>
-                          <input
-                            type="checkbox"
-                            className="invoice-card"
-                            aria-label={cell(index, "invoice.line.card")}
-                            checked={line.card}
-                            onChange={(event) => changeLine(index, { card: event.target.checked })}
-                          />
+                          <label className="inbox-check">
+                            <input
+                              type="checkbox"
+                              aria-label={cell(index, "invoice.line.card")}
+                              checked={line.card}
+                              onChange={(event) =>
+                                changeLine(index, { card: event.target.checked })
+                              }
+                            />
+                          </label>
                         </td>
                       )}
-                      <td className="num">
+                      <td className="num invoice-line-amount">
                         {unchanged && saved ? (
                           <Figure amount={saved.amount} commodity={view.currency} />
                         ) : (
@@ -1242,7 +1253,7 @@ function DraftDocument(props: {
                 );
               })}
             </table>
-          </div>
+          </TableScroll>
           <div className="invoice-line-actions">
             <button
               type="button"
@@ -2011,7 +2022,7 @@ function IssuedDocument(props: {
         ))}
       </dl>
 
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table">
           <caption className="sr-only">{t("invoice.lines")}</caption>
           <thead>
@@ -2042,9 +2053,7 @@ function IssuedDocument(props: {
                   {line.card && <span className="invoice-kind">{t("invoice.line.card")}</span>}
                   <LineNotes line={line} documentJob={view.job?.id ?? ""} />
                 </td>
-                <td className="num">
-                  {shown(line.quantity, locale)} {line.unit}
-                </td>
+                <td className="num">{withUnit(shown(line.quantity, locale), line.unit)}</td>
                 <td className="num">{shownPrice(line.price, view.currency.scale, locale)}</td>
                 {discounted && (
                   <td className="num">
@@ -2059,7 +2068,7 @@ function IssuedDocument(props: {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <Totals view={view} stale={false} scale={view.currency.scale} />
       {view.notes !== "" && <p className="invoice-notes">{view.notes}</p>}
 
@@ -2069,7 +2078,7 @@ function IssuedDocument(props: {
           {view.settledBy.length === 0 ? (
             <p className="muted">{t("invoice.settledBy.none")}</p>
           ) : (
-            <div className="table-scroll">
+            <TableScroll>
               <table className="table">
                 <caption className="sr-only">{t("invoice.settledBy")}</caption>
                 <thead>
@@ -2115,7 +2124,7 @@ function IssuedDocument(props: {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </section>
       )}

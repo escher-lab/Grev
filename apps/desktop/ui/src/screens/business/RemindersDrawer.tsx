@@ -10,6 +10,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { ReminderDue, RemindersView } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
@@ -231,7 +232,7 @@ function RemindersBody(props: {
         {view.sent.length === 0 ? (
           <p className="muted">{t("reminders.history.none")}</p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table reminders-sent">
               <caption className="sr-only">{t("reminders.history.caption")}</caption>
               <thead>
@@ -267,7 +268,7 @@ function RemindersBody(props: {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </section>
     </>

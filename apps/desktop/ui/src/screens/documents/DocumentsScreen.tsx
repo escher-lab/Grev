@@ -305,7 +305,7 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
                 {adding ? t("documents.adding") : announcement}
               </span>
               {selected.size > 0 && (
-                <>
+                <div className="strip-actions">
                   <button type="button" className="btn" onClick={() => setDeleting(selectedIds)}>
                     <Icon name="trash" />
                     {t("documents.deleteSelected", { count: selected.size })}
@@ -314,7 +314,7 @@ function DocumentsScreen({ tab }: { tab: Tab }) {
                     <Icon name="check" />
                     {t("documents.fileSelected", { count: selected.size })}
                   </button>
-                </>
+                </div>
               )}
             </div>
 

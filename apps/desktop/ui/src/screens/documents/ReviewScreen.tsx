@@ -9,8 +9,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { keys, useEngine, useProblems } from "../../app/context";
+import { takeFocus } from "../../components/focus";
 import { Icon } from "../../components/Icon";
+import { untilTheEnd } from "../../components/untilTheEnd";
 import { useNewListFromTop } from "../../components/useNewListFromTop";
+import { useNextPlace } from "../../components/useNextPlace";
 import type {
   CommodityView,
   ConfirmAction,
@@ -245,6 +248,14 @@ export function ReviewWorkspace(props: {
     event.preventDefault();
   }
 
+  // A document reviewed takes the button that was pressed with it. The keyboard goes on from the name of
+  // the next one, as soon as that is there: the keys that go through the review work there too.
+  const side = useRef<HTMLDivElement>(null);
+  const nextPlace = useNextPlace(() => {
+    takeFocus(side.current?.querySelector("h2") ?? null);
+    return !review.isError;
+  });
+
   if (summary.isError) {
     return (
       <div className="banner banner-negative" role="alert">
@@ -327,8 +338,7 @@ export function ReviewWorkspace(props: {
               type="button"
               className="btn btn-icon"
               aria-label={t("review.previous")}
-              disabled={current === 0}
-              onClick={() => move(-1)}
+              {...untilTheEnd(current === 0, () => move(-1))}
             >
               <Icon name="chevronLeft" />
             </button>
@@ -337,8 +347,7 @@ export function ReviewWorkspace(props: {
               type="button"
               className="btn btn-icon"
               aria-label={t("review.next")}
-              disabled={current >= count - 1}
-              onClick={() => move(1)}
+              {...untilTheEnd(current >= count - 1, () => move(1))}
             >
               <Icon name="chevron" />
             </button>
@@ -367,7 +376,7 @@ export function ReviewWorkspace(props: {
       ) : (
         // The keys that move through the review work wherever the focus is within it.
         // biome-ignore lint/a11y/noStaticElementInteractions: see above
-        <div className="review-workspace" onKeyDown={onKeyDown}>
+        <div className="review-workspace" ref={nextPlace} onKeyDown={onKeyDown}>
           <ReviewQueue
             kind={props.kind}
             filter={props.filter}
@@ -396,7 +405,7 @@ export function ReviewWorkspace(props: {
               lit={lit}
             />
           )}
-          <div className="review-side">
+          <div className="review-side" ref={side}>
             {document.data && review.data && review.data.id === id ? (
               <ReviewProposal
                 key={id}

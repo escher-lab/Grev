@@ -47,6 +47,8 @@ export function BudgetDrawer(props: {
   onClose: () => void;
   /** Called once saved or deleted, with words to announce and the budget to show. */
   onDone: (text: string, budget: string | null) => void;
+  /** Hears which budget is being deleted, and null once that has come to its end. */
+  onDeleting: (budget: string | null) => void;
 }) {
   return (
     <ModalOverlay
@@ -72,6 +74,7 @@ function BudgetForm(props: {
   draft: BudgetDraft;
   onClose: () => void;
   onDone: (text: string, budget: string | null) => void;
+  onDeleting: (budget: string | null) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -118,6 +121,7 @@ function BudgetForm(props: {
       return;
     }
     setConfirming(false);
+    props.onDeleting(draft.id);
     try {
       await engine.dispatch({ type: "deleteBudget", id: draft.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
@@ -125,6 +129,8 @@ function BudgetForm(props: {
       props.onClose();
     } catch (error) {
       setProblem(error);
+    } finally {
+      props.onDeleting(null);
     }
   }
 

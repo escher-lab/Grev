@@ -12,6 +12,8 @@ import { keys, useEngine } from "../../app/context";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
 import { RateField } from "../../components/RateField";
+import { TableScroll } from "../../components/TableScroll";
+import { useScrollStop } from "../../components/useScrollStop";
 import type { CommodityView, IssuePreview, PostingLine } from "../../engine";
 import { readerLocale } from "../../format/amount";
 import { entryText, formatDate, rateFrom } from "../../format/entry";
@@ -87,6 +89,7 @@ function IssueForm(props: {
   const quote = view?.kind === "quote";
   const vat = view?.countryVat ?? null;
   const title = t(quote ? "issue.title.quote" : props.sales ? "issue.title" : "issue.title.enter");
+  const scrollStop = useScrollStop(title);
 
   function typeRate(text: string) {
     setRateText(text);
@@ -121,7 +124,7 @@ function IssueForm(props: {
   return (
     <>
       <DrawerHead title={title} onClose={props.onClose} />
-      <div className="body">
+      <div className="body" {...scrollStop}>
         {preview.isError ? (
           <div className="banner banner-negative" role="alert">
             <Icon name="error" />
@@ -269,7 +272,7 @@ function Posting(props: { lines: PostingLine[]; currency: CommodityView }) {
   return (
     <>
       <h3>{t("issue.posting")}</h3>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table">
           <caption className="sr-only">{t("issue.posting")}</caption>
           <thead>
@@ -297,7 +300,7 @@ function Posting(props: { lines: PostingLine[]; currency: CommodityView }) {
             })}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </>
   );
 }

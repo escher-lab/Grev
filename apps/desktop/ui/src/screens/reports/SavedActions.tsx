@@ -42,20 +42,28 @@ export function sameDefinition(a: SavedDefinition, b: SavedDefinition): boolean 
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-/** The saved report a screen's address names, if it still exists. */
+/**
+ * The saved report a screen's address names, if it still exists, and what is to hear that it is
+ * being deleted: from then on it is not asked for again, since the book has it no more.
+ */
 export function useSavedReport(id: string | undefined) {
   const engine = useEngine();
-  return useQuery({
+  const [going, setGoing] = useState<string>();
+  if (going !== undefined && going !== id) {
+    // The address names it no more. Undo may bring it back.
+    setGoing(undefined);
+  }
+  const { data, error } = useQuery({
     queryKey: keys.savedReport(id ?? ""),
     queryFn: () => engine.savedReport(id ?? ""),
-    enabled: id !== undefined,
+    enabled: id !== undefined && id !== going,
     retry: false,
   });
-}
-
-/** Whether an error says the report asked for is not there: deleted, or undone. */
-export function isMissing(error: unknown): boolean {
-  return error instanceof EngineError && error.code === "report.not_found";
+  const isMissing = error instanceof EngineError && error.code === "report.not_found";
+  return {
+    saved: isMissing ? undefined : data,
+    onDeleting: (deleting: boolean) => setGoing(deleting ? id : undefined),
+  };
 }
 
 type Naming = { mode: "new" | "copy" | "rename" } | null;
@@ -69,6 +77,8 @@ export function SavedActions(props: {
   onDone: (message: string) => void;
   /** Shows the report saved, by id, or none once deleted. */
   onSaved: (id: string | undefined) => void;
+  /** Hears that the saved report is being deleted, or is to stay after all. */
+  onDeleting: (deleting: boolean) => void;
 }) {
   const engine = useEngine();
   const queryClient = useQueryClient();
@@ -97,12 +107,14 @@ export function SavedActions(props: {
     if (!saved) {
       return;
     }
+    props.onDeleting(true);
     try {
       await engine.dispatch({ type: "deleteReport", id: saved.id });
       await queryClient.invalidateQueries({ queryKey: keys.book });
       props.onSaved(undefined);
       props.onDone(t("saved.deleted", { name: saved.name }));
     } catch (error) {
+      props.onDeleting(false);
       problems.report(error);
     }
   }

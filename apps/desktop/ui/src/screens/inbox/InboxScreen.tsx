@@ -297,56 +297,58 @@ export function InboxScreen() {
                 <span className="register-note" role="status">
                   {announcement}
                 </span>
-                {selected.size > 0 &&
-                  (show === "dismissed" ? (
+                <div className="strip-actions">
+                  {selected.size > 0 &&
+                    (show === "dismissed" ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => actions.onRestore(selectedLines())}
+                      >
+                        <Icon name="restore" />
+                        {t("inbox.restoreSelected", { count: selected.size })}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => actions.onDismiss(selectedLines())}
+                        >
+                          {t("inbox.dismissSelected", { count: selected.size })}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => actions.onEnter(selectedLines())}
+                        >
+                          {t("inbox.enterSelected", { count: selected.size })}
+                        </button>
+                      </>
+                    ))}
+                  {/* The one primary action, while anything is ready to enter; an empty inbox
+                    offers the import instead. */}
+                  {view.ready > 0 && show !== "dismissed" && (
                     <button
                       type="button"
-                      className="btn"
-                      onClick={() => actions.onRestore(selectedLines())}
+                      className="btn btn-primary"
+                      onClick={() =>
+                        void run(
+                          {
+                            type: "enterLines",
+                            lines: [],
+                            ready: true,
+                            ...(account ? { account } : {}),
+                          },
+                          (outcome) => t("inbox.entered", { count: counted(outcome) }),
+                        )
+                      }
                     >
-                      <Icon name="restore" />
-                      {t("inbox.restoreSelected", { count: selected.size })}
+                      <Icon name="check" />
+                      {t("inbox.enterReady", { count: view.ready })}
                     </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => actions.onDismiss(selectedLines())}
-                      >
-                        {t("inbox.dismissSelected", { count: selected.size })}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => actions.onEnter(selectedLines())}
-                      >
-                        {t("inbox.enterSelected", { count: selected.size })}
-                      </button>
-                    </>
-                  ))}
-                {/* The one primary action, while anything is ready to enter; an empty inbox
-                    offers the import instead. */}
-                {view.ready > 0 && show !== "dismissed" && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() =>
-                      void run(
-                        {
-                          type: "enterLines",
-                          lines: [],
-                          ready: true,
-                          ...(account ? { account } : {}),
-                        },
-                        (outcome) => t("inbox.entered", { count: counted(outcome) }),
-                      )
-                    }
-                  >
-                    <Icon name="check" />
-                    {t("inbox.enterReady", { count: view.ready })}
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
 
               {view.matchCount === 0 ? (
@@ -452,7 +454,7 @@ function Empty(props: {
     return (
       <div className="card pattern-blocks">
         <div className="empty">
-          <h3>{t("inbox.empty.title")}</h3>
+          <h2>{t("inbox.empty.title")}</h2>
           <p>{t("inbox.empty.body")}</p>
           <button type="button" className="btn btn-primary" onClick={props.onImport}>
             <Icon name="upload" />
@@ -465,7 +467,7 @@ function Empty(props: {
   return (
     <div className="card">
       <div className="empty">
-        <h3>{t("inbox.noMatch.title")}</h3>
+        <h2>{t("inbox.noMatch.title")}</h2>
         <p>{t("inbox.noMatch.body")}</p>
         <button type="button" className="btn" onClick={props.onShowAll}>
           {t("inbox.show.all")}
@@ -478,15 +480,10 @@ function Empty(props: {
 /**
  * Where focus goes once a payment drawer opened from a line closes. It came from the line in
  * full, which is gone by then, so it goes back to the list's current row instead, which the list
- * moves on once the line is entered, or to the page's heading when no line is left.
+ * moves on once the line is entered.
  */
 function backToTheList() {
-  focusIfLost(() => {
-    const row = document.querySelector<HTMLElement>('.inbox-page [role="grid"] tr[tabindex="0"]');
-    const heading = document.querySelector<HTMLElement>(".inbox-page h1");
-    if (!row && heading) {
-      heading.tabIndex = -1;
-    }
-    return row ?? heading;
-  });
+  focusIfLost(() =>
+    document.querySelector<HTMLElement>('.inbox-page [role="grid"] tr[tabindex="0"]'),
+  );
 }

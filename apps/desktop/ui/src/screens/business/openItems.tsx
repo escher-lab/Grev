@@ -6,6 +6,7 @@
 import { Link } from "@tanstack/react-router";
 import { Figure } from "../../components/Figure";
 import { Icon, type IconName } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import type { CommodityView, OpenItemKind, OpenItemView, PaymentKind } from "../../engine";
 import { formatAmount, readerLocale } from "../../format/amount";
 import { formatDate } from "../../format/entry";
@@ -141,7 +142,7 @@ export function OpenItemsTable(props: {
   const t = useT();
   const locale = readerLocale();
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="table open-items-table">
         <caption className="sr-only">{props.caption}</caption>
         <thead>
@@ -197,6 +198,6 @@ export function OpenItemsTable(props: {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

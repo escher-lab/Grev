@@ -12,6 +12,7 @@ import { LineChart, type LinePoint } from "../../components/charts/LineChart";
 import { ExportMenu } from "../../components/ExportMenu";
 import { Figure } from "../../components/Figure";
 import { Icon } from "../../components/Icon";
+import { TableScroll } from "../../components/TableScroll";
 import { Tile } from "../../components/Tile";
 import type {
   CommodityView,
@@ -30,7 +31,7 @@ import type {
   PriceHistoryReport,
   PriceStatus,
 } from "../../engine";
-import { readerLocale } from "../../format/amount";
+import { readerLocale, withUnit } from "../../format/amount";
 import { formatDate, today } from "../../format/entry";
 import { describeError, type MessageId, type Translate, useT } from "../../i18n";
 import { Percent } from "../investments/HoldingsScreen";
@@ -48,7 +49,7 @@ import {
 import { fileName } from "./print";
 import { gainsWords, printedInvestment, yearLabel } from "./printInvestment";
 import { DateField } from "./ReportScreen";
-import { isMissing, SavedActions, useSavedReport } from "./SavedActions";
+import { SavedActions, useSavedReport } from "./SavedActions";
 
 const route = getRouteApi("/reports/investments/$report");
 
@@ -98,8 +99,7 @@ export function InvestmentReportScreen() {
     placeholderData: (previous) => (previous?.report === report ? previous : undefined),
   });
   const view = shown.data;
-  const savedReport = useSavedReport(search.saved);
-  const saved = savedReport.isError && isMissing(savedReport.error) ? undefined : savedReport.data;
+  const { saved, onDeleting } = useSavedReport(search.saved);
   const [message, setMessage] = useState("");
 
   // What happened is said once, and shown for a little while.
@@ -154,6 +154,7 @@ export function InvestmentReportScreen() {
                 saved={saved}
                 onDone={setMessage}
                 onSaved={(id) => change({ saved: id })}
+                onDeleting={onDeleting}
               />
               <ExportMenu
                 prepare={async () => ({
@@ -181,7 +182,7 @@ export function InvestmentReportScreen() {
         ) : view.body.type === "empty" ? (
           <div className="card pattern-blocks">
             <div className="empty">
-              <h3>{t("investmentReport.empty.title")}</h3>
+              <h2>{t("investmentReport.empty.title")}</h2>
               <p>{t("investmentReport.empty.body")}</p>
               <Link to="/investments/securities" className="btn btn-primary">
                 <Icon name="plus" />
@@ -564,7 +565,7 @@ function PortfolioBody(props: {
           commodity={currency}
         />
       </div>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table investment-table">
           <caption className="sr-only">{t("investmentReport.portfolio.caption")}</caption>
           <thead>
@@ -608,11 +609,10 @@ function PortfolioBody(props: {
                         </td>
                         <td className="num">
                           {row.price &&
-                            `${priceText(row.price.price, locale)}${
-                              row.price.currency.id !== currency.id
-                                ? ` ${row.price.currency.code}`
-                                : ""
-                            }`}
+                            withUnit(
+                              priceText(row.price.price, locale),
+                              row.price.currency.id !== currency.id ? row.price.currency.code : "",
+                            )}
                         </td>
                         {figures(row.figures, own)}
                       </tr>
@@ -652,7 +652,7 @@ function PortfolioBody(props: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </>
   );
 }
@@ -742,13 +742,16 @@ function LotsBody(props: {
               t(`settings.method.${holding.method}` as MessageId),
               holding.price
                 ? t("investmentReport.priceOn", {
-                    price: `${priceText(holding.price.price, locale)} ${holding.price.currency.code}`,
+                    price: withUnit(
+                      priceText(holding.price.price, locale),
+                      holding.price.currency.code,
+                    ),
                     date: formatDate(holding.price.date, locale),
                   })
                 : t("holdings.price.missing"),
             ].join(" · ")}
           </p>
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table investment-table">
               <caption className="sr-only">
                 {t("investmentReport.lots.caption", { account: holding.account.path })}
@@ -821,7 +824,7 @@ function LotsBody(props: {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       ))}
       {view.us && <p className="field-hint">{t("investmentReport.lots.terms")}</p>}
@@ -853,7 +856,7 @@ function GainsBody(props: {
       {shown.rows.length === 0 ? (
         <p className="muted">{t("investmentReport.gains.none")}</p>
       ) : (
-        <div className="table-scroll">
+        <TableScroll>
           <table className="table report-table investment-table">
             <caption className="sr-only">{t(title)}</caption>
             <thead>
@@ -935,7 +938,7 @@ function GainsBody(props: {
               </tr>
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </section>
   );
@@ -1003,7 +1006,7 @@ function PriceHistoryBody(props: {
 }) {
   const { t, locale, report } = props;
   const code = report.currency.code;
-  const shown = (price: string) => `${priceText(price, locale)} ${code}`;
+  const shown = (price: string) => withUnit(priceText(price, locale), code);
   const points = drawn(report.prices);
   // Months are named over a year and a half or less; years over longer.
   const months = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
@@ -1116,7 +1119,7 @@ function PriceHistoryBody(props: {
       {report.trades.length > 0 && (
         <section className="investment-section" aria-labelledby="price-trades">
           <h2 id="price-trades">{t("investmentReport.prices.trades")}</h2>
-          <div className="table-scroll">
+          <TableScroll>
             <table className="table report-table investment-table">
               <caption className="sr-only">{t("investmentReport.prices.trades")}</caption>
               <thead>
@@ -1149,15 +1152,16 @@ function PriceHistoryBody(props: {
                     <td className="num">{priceText(trade.shares, locale)}</td>
                     <td className="num">
                       {trade.price &&
-                        `${priceText(trade.price, locale)}${
-                          trade.currency.code !== code ? ` ${trade.currency.code}` : ""
-                        }`}
+                        withUnit(
+                          priceText(trade.price, locale),
+                          trade.currency.code !== code ? trade.currency.code : "",
+                        )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       )}
     </>
@@ -1212,7 +1216,7 @@ function CostBasisBody(props: {
           </div>
         </div>
       )}
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table investment-table">
           <caption className="sr-only">{t("investmentReport.costBasis.caption")}</caption>
           <thead>
@@ -1298,7 +1302,7 @@ function CostBasisBody(props: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </>
   );
 }
@@ -1335,7 +1339,7 @@ function PerformanceBody(props: {
   ) => (
     <section className="investment-section" aria-labelledby={id}>
       <h2 id={id}>{t(title)}</h2>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="table report-table investment-table">
           <caption className="sr-only">{t(title)}</caption>
           <thead>
@@ -1387,7 +1391,7 @@ function PerformanceBody(props: {
             })}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </section>
   );
   return (
